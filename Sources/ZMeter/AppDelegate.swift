@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
     private var statusHosting: NSHostingView<AnyView>?
+    private var outsideClickMonitor: Any?
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -26,6 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if ProcessInfo.processInfo.environment["ZMETER_WINDOW"] == "1" {
             openDebugWindow()
+        }
+
+        if ProcessInfo.processInfo.environment["ZMETER_POPOVER"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, !self.popover.isShown else { return }
+                self.showPopover()
+            }
         }
     }
 
@@ -69,16 +77,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func togglePopover() {
-        guard let button = statusItem?.button else { return }
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            store.refresh()
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            showPopover()
         }
     }
 
+    private func showPopover() {
+        guard let button = statusItem?.button else { return }
+        store.refresh()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
     private func showContextMenu() {
+        if popover.isShown { popover.performClose(nil) }
         let menu = NSMenu()
         menu.autoenablesItems = false
 
@@ -121,6 +134,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         popover.behavior = .transient
         popover.animates = true
+        installOutsideClickDismiss()
+    }
+
+    /// `.transient` alone can't dismiss the popover: as an accessory app we
+    /// never become active from a status-item click, so outside clicks are
+    /// delivered to other apps and AppKit's own dismissal never sees them.
+    /// A global monitor only observes clicks that go to *other* apps — i.e.
+    /// exactly the "clicked outside the card" case — without interfering
+    /// with the status-item toggle (in-app clicks don't reach it).
+    private func installOutsideClickDismiss() {
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.popover.isShown else { return }
+                self.debugLog("outside click → dismiss popover")
+                self.popover.performClose(nil)
+            }
+        }
     }
 
     private func openDebugWindow() {
