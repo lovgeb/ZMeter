@@ -319,14 +319,19 @@ enum SnapshotBuilder {
             bucket.messages += totals.messages
         }
 
-        // Rows whose provider-reported cost implies an absurd unit price
-        // (Hermes's proxy reports costs ~10⁶× off) are excluded from every
-        // cost total; their token counts are real and stay.
+        // Costs are recomputed from token counts at OpenRouter reference
+        // rates (see ModelPricing) whenever the model is known: proxies
+        // disagree wildly on reported costs and some report garbage.
+        // Unknown models keep their provider-reported cost unless it
+        // implies an absurd unit price (Hermes's proxy reports ~10⁶× off).
         let saneCostPerMillion = 10.0
         var suspectRows = 0
         var suspectCost = 0.0
 
         func trustedCost(_ row: GraphJSON.ClientRow) -> Double {
+            if let priced = ModelPricing.cost(modelId: row.modelId, tokens: row.tokens) {
+                return priced
+            }
             let tokens = row.tokens.total
             guard tokens > 0 else {
                 // cost with no tokens is definitionally broken
@@ -549,8 +554,6 @@ enum SnapshotBuilder {
         var agentRecentDays = agentRecentDays0
         var agentTotals = agentTotals0
         var usage = usage0
-        var mergedToday = today
-        var mergedAll = all
         if let ac = autoclaw {
             var acToday = Bucket()
             var acWeek = Bucket()
@@ -579,10 +582,10 @@ enum SnapshotBuilder {
                 target.output += source.output
                 target.cacheRead += source.cacheRead
             }
-            absorb(acToday, into: &mergedToday)
-            absorb(acToday, into: &week)
+            absorb(acToday, into: &today)
+            absorb(acWeek, into: &week)
             absorb(acMonth, into: &month)
-            absorb(acAll, into: &mergedAll)
+            absorb(acAll, into: &all)
 
             usage.append(AgentUsage(
                 id: autoclawID, today: acToday, week: acWeek, month: acMonth, all: acAll, models: []

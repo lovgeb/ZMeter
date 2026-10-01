@@ -4,6 +4,9 @@ struct DashboardView: View {
     @EnvironmentObject var store: Store
     @State private var refreshAngle: Double = 0
     @State private var showAllModels = false
+    // model-rank card: sort by reference cost instead of tokens
+    // Debug hook: ZMETER_COST=1 opens with cost sorting active.
+    @State private var rankByCost = ProcessInfo.processInfo.environment["ZMETER_COST"] == "1"
     // 30-day-card legends: "+N" expands to the full list (20 max)
     @State private var showAllModelsLegend = false
     @State private var showAllAgentsLegend = false
@@ -376,28 +379,44 @@ struct DashboardView: View {
         return output.string(from: parsed)
     }
 
-    /// Syrtis-style model cost ranking: five-segment semantic bars per model.
-    /// Antigravity-routed entries (in-plan billing, zero cost) participate
-    /// in the same list as every other model.
+    /// Syrtis-style model ranking: five-segment semantic bars per model,
+    /// ordered by total tokens or by reference cost via the segmented
+    /// control. Antigravity-routed entries (in-plan billing, zero cost)
+    /// participate in the same list as every other model.
     private func modelRankCard(_ snapshot: UsageSnapshot) -> some View {
-        let models = snapshot.modelTotals.sorted { $0.cost > $1.cost }
+        let models = snapshot.modelTotals.sorted {
+            rankByCost ? $0.cost > $1.cost : $0.tokens > $1.tokens
+        }
+        let windowTokens = models.reduce(0) { $0 + $1.tokens }
         let windowCost = models.reduce(0) { $0 + $1.cost }
         let visible = showAllModels ? Array(models.prefix(20)) : Array(models.prefix(8))
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(L("MODELS · BY COST"))
+                Text(L("MODELS"))
                     .font(.system(size: 10, weight: .bold))
                     .tracking(0.8)
                     .foregroundColor(.secondary)
+                Picker("", selection: $rankByCost.animation(.easeInOut(duration: 0.15))) {
+                    Text(L("Usage")).tag(false)
+                    Text(L("Cost")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.mini)
+                .labelsHidden()
+                .frame(width: 84)
                 Spacer()
-                Text(prefersChinese ? "\(Fmt.cost(windowCost)) · \(models.count) 个模型（30 天）" : "\(models.count) models · \(Fmt.cost(windowCost)) (30d)")
+                Text("\(models.count) · \(Fmt.tokens(windowTokens)) · \(Fmt.cost(windowCost))")
                     .font(.caption2)
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                     .help(snapshot.suspectRows > 0
                           ? prefersChinese
-                          ? "已排除 \(snapshot.suspectRows) 条可疑费用记录（\(Fmt.cost(snapshot.suspectCost))）——provider 上报，约 10⁶ 倍虚高；token 计数保留"
-                          : "excluded \(snapshot.suspectRows) suspicious cost rows (\(Fmt.cost(snapshot.suspectCost))) — provider-reported, ~10⁶× overpriced; token counts remain included"
-                          : "")
+                          ? "\(models.count) 个模型 · 近 30 天 · 已排除 \(snapshot.suspectRows) 条可疑费用记录（\(Fmt.cost(snapshot.suspectCost))）——provider 上报，约 10⁶ 倍虚高；token 计数保留"
+                          : "\(models.count) models · 30d · excluded \(snapshot.suspectRows) suspicious cost rows (\(Fmt.cost(snapshot.suspectCost))) — provider-reported, ~10⁶× overpriced; token counts remain included"
+                          : prefersChinese
+                          ? "\(models.count) 个模型 · 近 30 天"
+                          : "\(models.count) models · 30d")
             }
             HStack(spacing: 10) {
                 legendItem(ModelColor.input, L("in (legend)"))
@@ -409,7 +428,8 @@ struct DashboardView: View {
             }
             VStack(spacing: 8) {
                 ForEach(visible) { segment in
-                    modelRow(segment, clients: snapshot.modelClients[segment.model] ?? [])
+                    modelRow(segment, clients: snapshot.modelClients[segment.model] ?? [],
+                             windowTokens: windowTokens, windowCost: windowCost, byCost: rankByCost)
                 }
             }
             if models.count > 8 {
@@ -438,7 +458,10 @@ struct DashboardView: View {
         }
     }
 
-    private func modelRow(_ segment: ModelSegment, clients: [String]) -> some View {
+    /// In cost mode the right-hand number and share switch to the cost
+    /// dimension; the segmented bar always shows token-kind composition.
+    private func modelRow(_ segment: ModelSegment, clients: [String],
+                          windowTokens: Int, windowCost: Double = 0, byCost: Bool = false) -> some View {
         VStack(spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
                 Text(segment.model)
@@ -446,22 +469,25 @@ struct DashboardView: View {
                     .truncationMode(.middle)
                     .font(.system(size: 11, weight: .medium))
                 Spacer(minLength: 8)
-                Text(Fmt.tokens(segment.tokens))
+                Text(byCost ? Fmt.cost(segment.cost) : Fmt.tokens(segment.tokens))
                     .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
             }
             HStack(spacing: 8) {
-                costBar(segment)
+                usageBar(segment)
                     .frame(height: 6)
-                Text(Fmt.cost(segment.cost))
+                let share = byCost
+                    ? segment.cost / max(windowCost, 0.01) * 100
+                    : Double(segment.tokens) / Double(max(windowTokens, 1)) * 100
+                Text(share >= 1 ? "\(Int(share))%" : "<1%")
                     .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    .foregroundColor(.green)
-                    .frame(minWidth: 48, alignment: .trailing)
+                    .foregroundColor(.secondary)
+                    .frame(minWidth: 40, alignment: .trailing)
             }
         }
         .help(modelTooltip(segment, clients: clients))
     }
 
-    private func costBar(_ segment: ModelSegment) -> some View {
+    private func usageBar(_ segment: ModelSegment) -> some View {
         let total = max(segment.tokens, 1)
         return GeometryReader { geo in
             HStack(spacing: 1) {
@@ -499,6 +525,10 @@ struct DashboardView: View {
         if segment.cacheWrite > 0 || segment.reasoning > 0 {
             lines.append("\(L("cacheW (legend)")) \(Fmt.tokens(segment.cacheWrite)) · \(L("reason (legend)")) \(Fmt.tokens(segment.reasoning))")
         }
+        if let price = ModelPricing.price(for: segment.model) {
+            let rates = String(format: "$%.3f · $%.3f", price.input, price.output)
+            lines.append("\(L("ref in/out per M")) \(rates) (\(price.slug))")
+        }
         return lines.joined(separator: "\n")
     }
 
@@ -506,6 +536,10 @@ struct DashboardView: View {
         VStack(spacing: 4) {
             totalRow(L("Week"), snapshot.week)
             totalRow(L("Month"), snapshot.month)
+            Text(L("OpenRouter reference rates"))
+                .font(.system(size: 9))
+                .foregroundColor(.secondary.opacity(0.7))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 4)
     }
