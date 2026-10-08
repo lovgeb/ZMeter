@@ -8,8 +8,9 @@ struct DashboardView: View {
     // Debug hook: ZMETER_COST=1 opens with cost sorting active.
     @State private var rankByCost = ProcessInfo.processInfo.environment["ZMETER_COST"] == "1"
     // 30-day-card legends: "+N" expands to the full list (20 max)
-    @State private var showAllModelsLegend = false
-    @State private var showAllAgentsLegend = false
+    // Debug hook: ZMETER_LEGEND=1 opens with both legends expanded.
+    @State private var showAllModelsLegend = ProcessInfo.processInfo.environment["ZMETER_LEGEND"] == "1"
+    @State private var showAllAgentsLegend = ProcessInfo.processInfo.environment["ZMETER_LEGEND"] == "1"
     // Debug hook: ZMETER_AGENT=1 opens in the by-agent stacked view.
     @State private var stackByAgent = ProcessInfo.processInfo.environment["ZMETER_AGENT"] == "1"
     @State private var scrollContentHeight: CGFloat = 0
@@ -300,6 +301,7 @@ struct DashboardView: View {
     /// stackable by model or by agent via the segmented control.
     private func stackedCard(_ snapshot: UsageSnapshot) -> some View {
         let days = stackByAgent ? snapshot.agentRecentDays : snapshot.recentDays
+        let modelColors = ModelColor.assign(snapshot.modelTotals.map(\.model))
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L("LAST 30 DAYS"))
@@ -331,18 +333,18 @@ struct DashboardView: View {
             if stackByAgent {
                 agentLegend(snapshot)
             } else {
-                modelLegend(snapshot)
+                modelLegend(snapshot, colors: modelColors)
             }
             StackedBars(days: days, displayName: { id in
                 stackByAgent ? AgentStyle.displayName(for: id) : id
-            }, usesThemeColors: stackByAgent)
+            }, usesThemeColors: stackByAgent, modelColors: stackByAgent ? nil : modelColors)
             .frame(height: 84)
         }
         .padding(12)
         .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func modelLegend(_ snapshot: UsageSnapshot) -> some View {
+    private func modelLegend(_ snapshot: UsageSnapshot, colors: [String: Color]) -> some View {
         let all = snapshot.modelTotals
         let top = Array(all.prefix(showAllModelsLegend ? 20 : 8))
         return LazyVGrid(
@@ -356,8 +358,8 @@ struct DashboardView: View {
             ForEach(top) { segment in
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(ModelColor.color(for: segment.model))
-                        .frame(width: 6, height: 6)
+                        .fill(colors[segment.model] ?? ModelColor.color(for: segment.model))
+                        .frame(width: 7, height: 7)
                     Text(segment.model)
                         .lineLimit(1)
                         .truncationMode(.tail)

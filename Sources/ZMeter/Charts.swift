@@ -383,21 +383,40 @@ enum ModelColor {
     static let cacheWrite = Color(red: 0.55, green: 0.36, blue: 0.96)
     static let reasoning = Color(red: 0.93, green: 0.28, blue: 0.60)
 
+    /// Ordered swatch ramp for the 30-day card: the k-th largest model takes
+    /// palette[k], so neighboring legend rows and adjacent stacked segments
+    /// always contrast. Hue families alternate warm/cool; the first eight are
+    /// pairwise distinct at a glance, later entries reuse hue families only
+    /// once they sit far apart in rank. Mid-tone shades read on both the
+    /// light and dark card backgrounds.
     static let palette: [Color] = [
-        Color(red: 0.39, green: 0.40, blue: 0.95),
-        Color(red: 0.08, green: 0.72, blue: 0.65),
-        Color(red: 0.85, green: 0.47, blue: 0.34),
-        Color(red: 0.96, green: 0.62, blue: 0.04),
-        Color(red: 0.55, green: 0.36, blue: 0.96),
-        Color(red: 0.13, green: 0.77, blue: 0.37),
-        Color(red: 0.93, green: 0.28, blue: 0.60),
-        Color(red: 0.26, green: 0.52, blue: 0.96),
-        Color(red: 0.00, green: 0.62, blue: 0.75),
-        Color(red: 0.49, green: 0.72, blue: 0.28),
-        Color(red: 0.72, green: 0.55, blue: 0.95),
-        Color(red: 0.55, green: 0.58, blue: 0.64),
+        Color(red: 0.23, green: 0.51, blue: 0.96),  // blue
+        Color(red: 0.96, green: 0.62, blue: 0.04),  // amber
+        Color(red: 0.06, green: 0.73, blue: 0.51),  // emerald
+        Color(red: 0.93, green: 0.28, blue: 0.60),  // pink
+        Color(red: 0.55, green: 0.36, blue: 0.96),  // violet
+        Color(red: 0.52, green: 0.80, blue: 0.09),  // lime
+        Color(red: 0.02, green: 0.71, blue: 0.83),  // cyan
+        Color(red: 0.94, green: 0.27, blue: 0.27),  // red
+        Color(red: 0.39, green: 0.45, blue: 0.55),  // slate
+        Color(red: 0.76, green: 0.47, blue: 0.24),  // copper
+        Color(red: 0.85, green: 0.27, blue: 0.94),  // fuchsia
+        Color(red: 0.39, green: 0.40, blue: 0.95),  // indigo
     ]
 
+    /// One color per model, assigned by usage rank over a largest-first
+    /// list. Past the palette the color repeats dimmed — minor models read
+    /// as receding slivers instead of faking hues the eye can't hold apart.
+    static func assign(_ rankedModels: [String]) -> [String: Color] {
+        var map: [String: Color] = [:]
+        for (rank, model) in rankedModels.enumerated() where map[model] == nil {
+            let base = palette[rank % palette.count]
+            map[model] = rank < palette.count ? base : base.opacity(0.5)
+        }
+        return map
+    }
+
+    /// Fallback when no ranking is available (stable hash scatter).
     static func color(for model: String) -> Color {
         var hash = 5381
         for byte in model.utf8 {
@@ -414,6 +433,9 @@ struct StackedBars: View {
     /// Agent stacking uses per-agent theme colors; light ones get a hairline
     /// border so white/yellow segments stay visible on light backgrounds.
     var usesThemeColors: Bool = false
+    /// Rank-assigned model colors from ModelColor.assign; nil stacks by agent
+    /// theme colors instead.
+    var modelColors: [String: Color]? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -425,7 +447,7 @@ struct StackedBars: View {
                         // biggest slice at the bottom of the stack
                         ForEach(day.segments.reversed()) { segment in
                             RoundedRectangle(cornerRadius: 1.5)
-                                .fill(strokeColor(segment.model))
+                                .fill(segmentColor(segment.model))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 1.5)
                                         .strokeBorder(
@@ -447,12 +469,11 @@ struct StackedBars: View {
         }
     }
 
-    /// Agent stacking uses the agent accent color instead of the model palette.
-    private func strokeColor(_ id: String) -> Color {
-        if displayName(String(id)) != id {
-            return AgentStyle.color(for: id)
+    private func segmentColor(_ id: String) -> Color {
+        if let modelColors {
+            return modelColors[id] ?? ModelColor.color(for: id)
         }
-        return ModelColor.color(for: id)
+        return AgentStyle.color(for: id)
     }
 
     static func tooltip(_ day: DayContribution, displayName: (String) -> String) -> String {
