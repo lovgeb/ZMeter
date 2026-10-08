@@ -242,6 +242,15 @@ final class Store: ObservableObject {
                     messages: entry.messageCount ?? 0,
                     models: entry.models ?? []
                 )
+            } else if id == AutoClawReader.clientID,
+                      let current = autoclaw?.currentHour, current.tokens > 0 {
+                // tokscale hourly cannot see this client; the reader counts
+                // the current local hour from transcripts itself
+                hour = LiveAgent.HourStat(
+                    tokens: current.tokens,
+                    messages: current.messages,
+                    models: []
+                )
             }
             var last: Date?
             if id == AutoClawReader.clientID {

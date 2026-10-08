@@ -590,7 +590,10 @@ enum SnapshotBuilder {
             absorb(acAll, into: &all)
 
             usage.append(AgentUsage(
-                id: autoclawID, today: acToday, week: acWeek, month: acMonth, all: acAll, models: []
+                id: autoclawID, today: acToday, week: acWeek, month: acMonth, all: acAll,
+                models: (ac.daily[todayKey]?.models ?? [:])
+                    .map { AgentModelRow(model: $0.key, tokens: $0.value, input: 0, output: 0, cacheRead: 0, cost: 0) }
+                    .sorted { $0.tokens > $1.tokens }
             ))
             usage.sort {
                 if $0.today.tokens != $1.today.tokens { return $0.today.tokens > $1.today.tokens }

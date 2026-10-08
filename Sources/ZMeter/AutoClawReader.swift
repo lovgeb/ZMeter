@@ -18,6 +18,15 @@ struct AutoClawDayStats {
     var input = 0
     var output = 0
     var cacheRead = 0
+    /// tokens per reported model, feeding the model-name line
+    var models: [String: Int] = [:]
+}
+
+/// Activity in the current local hour. tokscale's hourly split cannot see
+/// this client, so the working-now card's "this hour" line is counted here.
+struct AutoClawHourStats {
+    var tokens = 0
+    var messages = 0
 }
 
 struct AutoClawSummary {
@@ -28,6 +37,8 @@ struct AutoClawSummary {
     /// appending entries, so the write time is a second, more responsive
     /// "working now" signal.
     var lastWrite: Date?
+    /// nil when no usage landed in the current local hour.
+    var currentHour: AutoClawHourStats?
 
     func bucket(for key: String) -> AutoClawDayStats { daily[key] ?? AutoClawDayStats() }
     var allTokens: Int { daily.values.reduce(0) { $0 + $1.tokens } }
@@ -40,7 +51,8 @@ final class AutoClawReader {
     static let activeWindow: TimeInterval = 15 * 60
 
     private let queue = DispatchQueue(label: "zmeter.autoclaw", qos: .utility)
-    private var cache: [String: (mtime: Date, size: Int, daily: [String: AutoClawDayStats], last: Date?)] = [:]
+    private var cache: [String: (mtime: Date, size: Int, daily: [String: AutoClawDayStats],
+                                 last: Date?, hour: AutoClawHourStats?, hourStamp: String)] = [:]
 
     private var traceRoots: [URL] {
         let support = FileManager.default.homeDirectoryForCurrentUser
@@ -65,6 +77,12 @@ final class AutoClawReader {
         var merged = AutoClawSummary()
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let hourFormatter = DateFormatter()
+        hourFormatter.dateFormat = "yyyy-MM-dd HH"
+        hourFormatter.timeZone = calendar.timeZone
+
+        let now = Date()
+        let nowHourStamp = hourFormatter.string(from: now)
 
         for root in traceRoots {
             guard let accountDirs = try? FileManager.default.contentsOfDirectory(
@@ -87,17 +105,21 @@ final class AutoClawReader {
 
                         // ignore files untouched since yesterday: they cannot
                         // hold today's usage, and their history is cached
-                        let dayStart = calendar.startOfDay(for: Date())
+                        let dayStart = calendar.startOfDay(for: now)
                         if mtime < dayStart, let cached = cache[key], cached.mtime == mtime, cached.size == size {
-                            merge(cached.daily, last: cached.last, mtime: mtime, into: &merged)
+                            merge(cached.daily, hour: nil, last: cached.last, mtime: mtime, into: &merged)
                             continue
                         }
 
                         var daily: [String: AutoClawDayStats] = [:]
                         var last: Date?
+                        var hour: AutoClawHourStats?
+                        var hourStamp = ""
                         if let cached = cache[key], cached.mtime == mtime, cached.size == size {
                             daily = cached.daily
                             last = cached.last
+                            hour = cached.hour
+                            hourStamp = cached.hourStamp
                         } else if let content = try? String(contentsOf: file, encoding: .utf8) {
                             for line in content.split(separator: "\n") {
                                 guard let data = line.data(using: .utf8),
@@ -116,17 +138,32 @@ final class AutoClawReader {
                                 let output = usage["output"] as? Int ?? 0
                                 let cacheRead = usage["cacheRead"] as? Int ?? 0
                                 let cacheWrite = usage["cacheWrite"] as? Int ?? 0
+                                let step = input + output + cacheRead + cacheWrite
                                 stat.input += input
                                 stat.output += output
                                 stat.cacheRead += cacheRead
-                                stat.tokens += input + output + cacheRead + cacheWrite
+                                stat.tokens += step
                                 stat.messages += 1
+                                if let model = body["model"] as? [String: Any],
+                                   let modelID = model["model"] as? String {
+                                    stat.models[modelID, default: 0] += step
+                                }
                                 daily[dayKey] = stat
+                                if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
+                                    var current = hour ?? AutoClawHourStats()
+                                    current.tokens += step
+                                    current.messages += 1
+                                    hour = current
+                                }
                             }
-                            cache[key] = (mtime, size, daily, last)
+                            // the cached hour stat is only valid for the hour
+                            // it was parsed in; merge() drops stale stamps
+                            hourStamp = nowHourStamp
+                            cache[key] = (mtime, size, daily, last, hour, hourStamp)
                         }
 
-                        merge(daily, last: last, mtime: mtime, into: &merged)
+                        merge(daily, hour: hourStamp == nowHourStamp ? hour : nil,
+                              last: last, mtime: mtime, into: &merged)
                     }
                 }
             }
@@ -140,7 +177,7 @@ final class AutoClawReader {
         return formatter
     }
 
-    private func merge(_ daily: [String: AutoClawDayStats], last: Date?, mtime: Date,
+    private func merge(_ daily: [String: AutoClawDayStats], hour: AutoClawHourStats?, last: Date?, mtime: Date,
                        into summary: inout AutoClawSummary) {
         for (key, stat) in daily {
             var target = summary.daily[key] ?? AutoClawDayStats()
@@ -149,7 +186,16 @@ final class AutoClawReader {
             target.input += stat.input
             target.output += stat.output
             target.cacheRead += stat.cacheRead
+            for (model, tokens) in stat.models {
+                target.models[model, default: 0] += tokens
+            }
             summary.daily[key] = target
+        }
+        if let hour {
+            var current = summary.currentHour ?? AutoClawHourStats()
+            current.tokens += hour.tokens
+            current.messages += hour.messages
+            summary.currentHour = current
         }
         if let last, last > (summary.lastActivity ?? .distantPast) {
             summary.lastActivity = last
