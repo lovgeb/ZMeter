@@ -2,10 +2,16 @@ import Foundation
 
 /// AutoClaw embeds a pi runtime that records per-step usage in
 /// `~/Library/Application Support/AutoClaw*/accounts/<hash>/runtime/traces/
-/// <run>/trace-<step>.jsonl` (`model.response` lines carry a usage object
-/// with input/output/cacheRead/cacheWrite and an ISO timestamp). tokscale
-/// does not know this format, so ZMeter parses it directly and merges the
-/// result into the snapshot as the separate "autoclaw" client.
+/// <run>/transcript-<runId>.jsonl`: each committed `assistant` entry carries
+/// a usage object (input/output/cacheRead/cacheWrite) and a UTC ISO
+/// timestamp. tokscale does not know this format, so ZMeter parses it
+/// directly and merges the result into the snapshot as the separate
+/// "autoclaw" client.
+///
+/// Read transcripts, never the sibling `trace-<runId>.jsonl`: the trace file
+/// is only flushed when the run finishes, so an in-progress run would be
+/// invisible to both the token totals and the "working now" signals
+/// (transcripts are written live and are a superset of the trace entries).
 struct AutoClawDayStats {
     var tokens = 0
     var messages = 0
@@ -17,10 +23,10 @@ struct AutoClawDayStats {
 struct AutoClawSummary {
     var daily: [String: AutoClawDayStats] = [:]
     var lastActivity: Date?
-    /// Newest trace-file mtime. A run can stretch far past the active
+    /// Newest transcript-file mtime. A run can stretch far past the active
     /// window between model calls (long tool executions) while still
-    /// appending tool events, so the write time is a second, more
-    /// responsive "working now" signal.
+    /// appending entries, so the write time is a second, more responsive
+    /// "working now" signal.
     var lastWrite: Date?
 
     func bucket(for key: String) -> AutoClawDayStats { daily[key] ?? AutoClawDayStats() }
@@ -73,7 +79,7 @@ final class AutoClawReader {
                     guard let files = try? FileManager.default.contentsOfDirectory(
                         at: run, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: .skipsHiddenFiles
                     ) else { continue }
-                    for file in files where file.lastPathComponent.hasPrefix("trace-") {
+                    for file in files where file.lastPathComponent.hasPrefix("transcript-") {
                         let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
                         let mtime = values?.contentModificationDate ?? .distantPast
                         let size = values?.fileSize ?? 0
@@ -96,9 +102,11 @@ final class AutoClawReader {
                             for line in content.split(separator: "\n") {
                                 guard let data = line.data(using: .utf8),
                                       let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                                      entry["type"] as? String == "model.response",
-                                      let usage = entry["usage"] as? [String: Any],
-                                      let ts = entry["ts"] as? String else { continue }
+                                      entry["entryType"] as? String == "assistant",
+                                      let payload = entry["payload"] as? [String: Any],
+                                      let body = payload["data"] as? [String: Any],
+                                      let usage = body["usage"] as? [String: Any],
+                                      let ts = entry["committedAt"] as? String else { continue }
                                 let date = iso.date(from: ts) ?? isoFormatterWithoutFraction.date(from: ts)
                                 guard let date else { continue }
                                 if date > (last ?? .distantPast) { last = date }

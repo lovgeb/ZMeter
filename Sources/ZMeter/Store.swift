@@ -215,8 +215,8 @@ final class Store: ObservableObject {
         var working = Set(currentHourByClient.keys)
         if let ac = autoclaw {
             // a run can outlast the window between model calls (long tool
-            // executions) while still appending trace events, so the newest
-            // of model-activity and trace-write counts as its signal
+            // executions) while still appending transcript entries, so the
+            // newest of model-activity and transcript-write counts as its signal
             let last = [ac.lastActivity, ac.lastWrite].compactMap { $0 }.max()
             if let last, Date().timeIntervalSince(last) < AutoClawReader.activeWindow {
                 working.insert(AutoClawReader.clientID)
