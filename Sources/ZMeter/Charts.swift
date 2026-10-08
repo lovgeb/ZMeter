@@ -136,7 +136,7 @@ enum AgentBrand {
         "codex", "droid", "kilocode", "synthetic", "codebuff", "kiro",
         "cursor", "warp", "amp", "pi", "kimi", "cline", "jcode", "micode",
         "gjc", "grok", "hermes", "roocode", "mux", "crush", "goose", "zed",
-        "trae", "openclaw", "omp", "deveco",
+        "trae", "openclaw", "omp", "deveco", "antigravity",
     ]
 
     /// Full icons with no opaque background of their own — backed with a
@@ -179,9 +179,11 @@ enum AgentIcon {
 
     static func asset(_ id: String) -> NSImage? {
         if let image = assetCache[id] { return image }
-        guard AgentBrand.mono.contains(id) || AgentBrand.full.contains(id) else { return nil }
+        // the CLI-flavoured id shares the IDE's shipped artwork
+        let assetID = id == "antigravity-cli" ? "antigravity" : id
+        guard AgentBrand.mono.contains(assetID) || AgentBrand.full.contains(assetID) else { return nil }
         for ext in ["svg", "png"] {
-            guard let url = Bundle.main.resourceURL?.appendingPathComponent("icons/\(id).\(ext)") else {
+            guard let url = Bundle.main.resourceURL?.appendingPathComponent("icons/\(assetID).\(ext)") else {
                 continue
             }
             if let raw = NSImage(contentsOf: url), let image = alphaTrimmed(raw) {
@@ -268,12 +270,15 @@ enum AgentIcon {
         "kilocode": ["com.microsoft.VSCode"],
         "kilo": ["com.microsoft.VSCode"],
         "gemini": ["com.google.Gemini"],
+        "antigravity": ["com.google.antigravity"],
+        "antigravity-cli": ["com.google.antigravity"],
     ]
 
     private static let appNames: [String: [String]] = [
         "zcode": ["zcode", "z.ai"],
         "autoclaw": ["autoclaw"],
         "antigravity": ["antigravity"],
+        "antigravity-cli": ["antigravity"],
         "claude": ["claude", "claude code"],
         "codex": ["codex", "chatgpt"],
         "opencode": ["opencode"],

@@ -43,6 +43,7 @@ struct DashboardView: View {
                         errorBanner(error)
                     }
                     if let snapshot = store.snapshot {
+                        liveCard()
                         heroCard(snapshot)
                         stackedCard(snapshot)
                         modelRankCard(snapshot)
@@ -75,6 +76,107 @@ struct DashboardView: View {
     }
 
     // MARK: - Sections
+
+    /// Working-now card, pinned above the totals so "who is running" is the
+    /// first thing the popover answers. One row per recently active agent;
+    /// a thin idle line when nothing has happened in the current window.
+    private func liveCard() -> some View {
+        let live = store.liveAgents
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("WORKING NOW"))
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundColor(.secondary)
+                Spacer()
+                if !live.isEmpty {
+                    Text(prefersChinese ? "\(live.count) 个" : "\(live.count)")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    LiveDot()
+                }
+            }
+            if live.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "moon.zzz")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                    Text(L("All agents idle"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+            } else {
+                VStack(spacing: 9) {
+                    ForEach(live) { agent in
+                        liveRow(agent)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func liveRow(_ live: LiveAgent) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 6) {
+                AgentIconView(clientID: live.id, size: 13)
+                Text(AgentStyle.displayName(for: live.id))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(Fmt.tokens(live.today.tokens))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .layoutPriority(1)
+            }
+            if let recency = liveRecencyLine(live) {
+                Text(recency)
+                    .font(.system(size: 9))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            if !live.todayModels.isEmpty {
+                Text(live.todayModels.joined(separator: " + "))
+                    .font(.system(size: 9))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .help(liveTooltip(live))
+    }
+
+    /// First caption line: the freshest activity signal the source offers —
+    /// current-hour stats, or a reader's last-activity stamp.
+    private func liveRecencyLine(_ live: LiveAgent) -> String? {
+        if let hour = live.hour {
+            return "\(L("this hour")) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs"))"
+        }
+        if let last = live.lastActivity {
+            return Self.activityAge(last)
+        }
+        return nil
+    }
+
+    private func liveTooltip(_ live: LiveAgent) -> String {
+        var lines = [AgentStyle.displayName(for: live.id)]
+        lines.append("\(L("today")) \(Fmt.tokens(live.today.tokens)) · \(Fmt.cost(live.today.cost))")
+        if let hour = live.hour {
+            lines.append("\(L("this hour")) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs"))")
+        }
+        if let last = live.lastActivity {
+            lines.append(Self.activityAge(last))
+        }
+        if !live.todayModels.isEmpty {
+            lines.append(live.todayModels.joined(separator: " · "))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func activityAge(_ date: Date) -> String {
+        let minutes = max(0, Int(Date().timeIntervalSince(date) / 60))
+        if minutes < 1 { return prefersChinese ? "刚刚活跃" : "active just now" }
+        return prefersChinese ? "\(minutes) 分钟前活跃" : "active \(minutes) min ago"
+    }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -127,8 +229,9 @@ struct DashboardView: View {
     }
 
     /// Today's totals in the same card language as the other sections.
-    /// Two stat rows (anchor + breakdown) so long numbers never compete
-    /// for width inside one line; quota left% + reset stamps as caption.
+    /// The grand total already lives in the menu bar, so the card leads
+    /// with the in/out/cache breakdown plus estimated cost; quota left%
+    /// + reset stamps as caption.
     private func heroCard(_ snapshot: UsageSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -141,19 +244,15 @@ struct DashboardView: View {
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
-            HStack(alignment: .firstTextBaseline) {
-                stat(Fmt.tokens(snapshot.today.tokens), L("today tokens"), size: 24)
-                Spacer()
-                stat(Fmt.cost(snapshot.today.cost), L("est. cost"))
-                    .help(snapshot.suspectRows > 0
-                          ? "sanitized: \(snapshot.suspectRows) provider-reported cost rows excluded all-time"
-                          : "estimated from tokscale unit prices")
-            }
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 stat(Fmt.tokens(snapshot.today.input), L("in"))
                 stat(Fmt.tokens(snapshot.today.output), L("out"))
                 stat(Fmt.tokens(snapshot.today.cacheRead), L("cache"))
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                stat(Fmt.cost(snapshot.today.cost), L("est. cost"))
+                    .help(snapshot.suspectRows > 0
+                          ? "sanitized: \(snapshot.suspectRows) provider-reported cost rows excluded all-time"
+                          : "estimated from tokscale unit prices")
             }
             if let quota = store.quota {
                 Text(quotaCaption(quota))
@@ -319,7 +418,13 @@ struct DashboardView: View {
         var tooltipLines = [AgentStyle.displayName(for: segment.model)]
         if let agent {
             if agent.isActiveToday {
-                tooltipLines.append("\(L("today")) \(Fmt.tokens(agent.today.tokens)) · \(Fmt.cost(agent.today.cost)) · \(agent.today.messages) \(L("msgs"))")
+                // today.messages is only real for AutoClaw (tokscale's graph
+                // payload carries no per-client message counts)
+                var todayLine = "\(L("today")) \(Fmt.tokens(agent.today.tokens)) · \(Fmt.cost(agent.today.cost))"
+                if agent.today.messages > 0 {
+                    todayLine += " · \(agent.today.messages) \(L("msgs"))"
+                }
+                tooltipLines.append(todayLine)
                 let modelNames = agent.models.prefix(3).map(\.model).joined(separator: ", ")
                 if !modelNames.isEmpty {
                     tooltipLines.append(modelNames)
@@ -611,5 +716,28 @@ struct ContentHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// Pulsing "activity now" beacon for the working-now card: a green dot
+/// with a ring that expands and fades on a loop.
+struct LiveDot: View {
+    @State private var pulse = false
+
+    var body: some View {
+        Circle()
+            .fill(Color.green)
+            .frame(width: 7, height: 7)
+            .background(
+                Circle()
+                    .stroke(Color.green, lineWidth: 1.5)
+                    .scaleEffect(pulse ? 2.1 : 1.0)
+                    .opacity(pulse ? 0 : 0.7)
+            )
+            .onAppear {
+                withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) {
+                    pulse = true
+                }
+            }
     }
 }

@@ -2,12 +2,38 @@ import Foundation
 import Combine
 import ServiceManagement
 
+/// One row of the "working now" card: an agent with recent activity plus
+/// the details the card can honestly show for it.
+struct LiveAgent: Identifiable, Equatable {
+    struct HourStat: Equatable {
+        let tokens: Int
+        let messages: Int
+        let models: [String]
+    }
+
+    let id: String
+    /// current-hour stats from tokscale hourly — only set when the hour's
+    /// single active client is this agent (a shared hour can't be split)
+    let hour: HourStat?
+    /// precise last-activity stamp where a reader knows it (AutoClaw/DevEco)
+    let lastActivity: Date?
+    let today: Bucket
+    /// models by today's tokens, top two
+    let todayModels: [String]
+
+    static func == (lhs: LiveAgent, rhs: LiveAgent) -> Bool {
+        lhs.id == rhs.id && lhs.hour == rhs.hour && lhs.lastActivity == rhs.lastActivity
+            && lhs.today.tokens == rhs.today.tokens && lhs.today.cost == rhs.today.cost
+            && lhs.todayModels == rhs.todayModels
+    }
+}
+
 /// Main-thread state shared between the menu bar item and the dashboard UI.
 @MainActor
 final class Store: ObservableObject {
     @Published var snapshot: UsageSnapshot?
     @Published var quota: ProviderQuota?
-    @Published var workingAgents: [String] = []
+    @Published var liveAgents: [LiveAgent] = []
     @Published var loading = false
     @Published var errorMessage: String?
     @Published var lastRefresh: Date?
@@ -26,7 +52,7 @@ final class Store: ObservableObject {
     private var autoclaw: AutoClawSummary?
     private var antigravity: OmpAntigravitySummary?
     private var deveco: DevecoSummary?
-    private var hourlyClients: [String] = []
+    private var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Quota comes from a network call; don't hit the provider every token refresh.
     private let quotaTTL: TimeInterval = 300
 
@@ -167,22 +193,26 @@ final class Store: ObservableObject {
         guard !hourlyInflight else { return }
         if let lastHourlyFetch, Date().timeIntervalSince(lastHourlyFetch) < 120 { return }
         hourlyInflight = true
-        service.fetchCurrentHourClients { [weak self] clients in
+        service.fetchCurrentHour { [weak self] entries in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.hourlyInflight = false
                 self.lastHourlyFetch = Date()
-                self.hourlyClients = clients
+                self.currentHourByClient = Dictionary(
+                    entries.flatMap { entry in entry.clients.map { ($0, entry) } },
+                    uniquingKeysWith: { first, _ in first }
+                )
                 self.recomputeWorking()
             }
         }
     }
 
     /// Working now = token activity in the current hour (hourly), OR an
-    /// AutoClaw run / DevEco activity within the active window. The set also
-    /// drives the energy backoff (lastActiveSeen).
+    /// AutoClaw run / DevEco activity within the active window. The set
+    /// feeds both the working-now card and the energy backoff
+    /// (lastActiveSeen).
     private func recomputeWorking() {
-        var working = Set(hourlyClients)
+        var working = Set(currentHourByClient.keys)
         if let last = autoclaw?.lastActivity,
            Date().timeIntervalSince(last) < AutoClawReader.activeWindow {
             working.insert(AutoClawReader.clientID)
@@ -194,9 +224,36 @@ final class Store: ObservableObject {
         if !working.isEmpty {
             lastActiveSeen = Date()
         }
-        let sorted = working.sorted { AgentStyle.displayName(for: $0) < AgentStyle.displayName(for: $1) }
-        if sorted != workingAgents {
-            workingAgents = sorted
+
+        let live = working.map { id -> LiveAgent in
+            let agent = snapshot?.agents.first { $0.id == id }
+            // the hour stats only feed the row when the entry names this
+            // one client (per-client splits do; a shared-hour fallback
+            // from a failed split query must not double count)
+            var hour: LiveAgent.HourStat?
+            if let entry = currentHourByClient[id], entry.clients == [id] {
+                hour = LiveAgent.HourStat(
+                    tokens: entry.tokens,
+                    messages: entry.messageCount ?? 0,
+                    models: entry.models ?? []
+                )
+            }
+            let last = id == AutoClawReader.clientID ? autoclaw?.lastActivity
+                : id == DevecoReader.clientID ? deveco?.lastActivity : nil
+            return LiveAgent(
+                id: id,
+                hour: hour,
+                lastActivity: last,
+                today: agent?.today ?? Bucket(),
+                todayModels: agent.map { Array($0.models.prefix(2).map(\.model)) } ?? []
+            )
+        }
+        .sorted {
+            if $0.today.tokens != $1.today.tokens { return $0.today.tokens > $1.today.tokens }
+            return AgentStyle.displayName(for: $0.id) < AgentStyle.displayName(for: $1.id)
+        }
+        if live != liveAgents {
+            liveAgents = live
         }
     }
 

@@ -73,28 +73,45 @@ final class TokscaleService {
         }
     }
 
-    /// Clients with token activity in the current hour (for "working now").
-    func fetchCurrentHourClients(completion: @escaping ([String]) -> Void) {
+    /// Current-hour activity entries ("working now" signal for
+    /// tokscale-scanned agents). An hour shared by several clients is
+    /// re-queried per client (`hourly -c <id>`) so the working-now card
+    /// can show each agent's own numbers; empty when the hour has no
+    /// tokens yet.
+    func fetchCurrentHour(completion: @escaping ([HourlyJSON.Entry]) -> Void) {
         queue.async { [self] in
-            guard let output = try? run(["hourly", "--today", "--json", "--hide-zero"]) else {
-                completion([])
-                return
-            }
-            let trimmed = trimmingLeadingNoise(output)
-            guard let json = try? JSONDecoder().decode(HourlyJSON.self, from: trimmed) else {
-                completion([])
-                return
-            }
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd HH:00"
             formatter.timeZone = .current
-            let currentKey = formatter.string(from: Date())
-            var clients: Set<String> = []
-            for entry in json.entries where entry.hour == currentKey && entry.tokens > 0 {
-                clients.formUnion(entry.clients)
+            let hourKey = formatter.string(from: Date())
+
+            guard let combined = currentHourEntry(hourKey, clientFilter: nil) else {
+                completion([])
+                return
             }
-            completion(Array(clients))
+            guard combined.clients.count > 1 else {
+                completion(combined.clients.isEmpty ? [] : [combined])
+                return
+            }
+            var split: [HourlyJSON.Entry] = []
+            for client in combined.clients {
+                if let entry = currentHourEntry(hourKey, clientFilter: client) {
+                    split.append(entry)
+                }
+            }
+            completion(split.isEmpty ? [combined] : split)
         }
+    }
+
+    private func currentHourEntry(_ hourKey: String, clientFilter: String?) -> HourlyJSON.Entry? {
+        var arguments = ["hourly", "--today", "--json", "--hide-zero", "--no-spinner"]
+        if let clientFilter {
+            arguments += ["-c", clientFilter]
+        }
+        guard let output = try? run(arguments) else { return nil }
+        let trimmed = trimmingLeadingNoise(output)
+        guard let json = try? JSONDecoder().decode(HourlyJSON.self, from: trimmed) else { return nil }
+        return json.entries.first { $0.hour == hourKey && $0.tokens > 0 }
     }
 
     /// GLM_API_KEY from the environment, else the key zcode itself uses

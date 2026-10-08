@@ -12,7 +12,6 @@ func L(_ en: String) -> String {
 private let zhMap: [String: String] = [
     "Token Usage": "Token 用量",
     "TODAY · ALL AGENTS": "今日 · 全部 Agent",
-    "today tokens": "今日 token",
     "est. cost": "估算费用",
     "in": "输入",
     "out": "输出",
@@ -34,7 +33,6 @@ private let zhMap: [String: String] = [
     "Show less": "收起",
     "Week": "本周",
     "Month": "本月",
-    "all agents idle": "所有 Agent 空闲",
     "Scanning agent sessions…": "正在扫描 Agent 会话…",
     "Launch at Login": "登录时启动",
     "Quit": "退出",
@@ -49,4 +47,7 @@ private let zhMap: [String: String] = [
     "all": "累计",
     "OpenRouter reference rates": "按 OpenRouter 参考价计",
     "ref in/out per M": "参考价（每百万输入/输出）：",
+    "WORKING NOW": "正在工作",
+    "All agents idle": "所有 Agent 空闲",
+    "this hour": "本小时",
 ]

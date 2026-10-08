@@ -61,10 +61,12 @@ struct HourlyJSON: Decodable {
     struct Entry: Decodable {
         let hour: String
         let clients: [String]
+        let models: [String]?
         let input: Int
         let output: Int
         let cacheRead: Int
         let cacheWrite: Int
+        let messageCount: Int?
 
         var tokens: Int { input + output + cacheRead + cacheWrite }
     }
