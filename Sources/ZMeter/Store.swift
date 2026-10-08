@@ -213,9 +213,14 @@ final class Store: ObservableObject {
     /// (lastActiveSeen).
     private func recomputeWorking() {
         var working = Set(currentHourByClient.keys)
-        if let last = autoclaw?.lastActivity,
-           Date().timeIntervalSince(last) < AutoClawReader.activeWindow {
-            working.insert(AutoClawReader.clientID)
+        if let ac = autoclaw {
+            // a run can outlast the window between model calls (long tool
+            // executions) while still appending trace events, so the newest
+            // of model-activity and trace-write counts as its signal
+            let last = [ac.lastActivity, ac.lastWrite].compactMap { $0 }.max()
+            if let last, Date().timeIntervalSince(last) < AutoClawReader.activeWindow {
+                working.insert(AutoClawReader.clientID)
+            }
         }
         if let last = deveco?.lastActivity,
            Date().timeIntervalSince(last) < DevecoReader.activeWindow {
@@ -238,8 +243,12 @@ final class Store: ObservableObject {
                     models: entry.models ?? []
                 )
             }
-            let last = id == AutoClawReader.clientID ? autoclaw?.lastActivity
-                : id == DevecoReader.clientID ? deveco?.lastActivity : nil
+            var last: Date?
+            if id == AutoClawReader.clientID {
+                last = [autoclaw?.lastActivity, autoclaw?.lastWrite].compactMap { $0 }.max()
+            } else if id == DevecoReader.clientID {
+                last = deveco?.lastActivity
+            }
             return LiveAgent(
                 id: id,
                 hour: hour,

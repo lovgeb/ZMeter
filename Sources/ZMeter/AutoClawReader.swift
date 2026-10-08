@@ -17,6 +17,11 @@ struct AutoClawDayStats {
 struct AutoClawSummary {
     var daily: [String: AutoClawDayStats] = [:]
     var lastActivity: Date?
+    /// Newest trace-file mtime. A run can stretch far past the active
+    /// window between model calls (long tool executions) while still
+    /// appending tool events, so the write time is a second, more
+    /// responsive "working now" signal.
+    var lastWrite: Date?
 
     func bucket(for key: String) -> AutoClawDayStats { daily[key] ?? AutoClawDayStats() }
     var allTokens: Int { daily.values.reduce(0) { $0 + $1.tokens } }
@@ -78,7 +83,7 @@ final class AutoClawReader {
                         // hold today's usage, and their history is cached
                         let dayStart = calendar.startOfDay(for: Date())
                         if mtime < dayStart, let cached = cache[key], cached.mtime == mtime, cached.size == size {
-                            merge(cached.daily, last: cached.last, into: &merged)
+                            merge(cached.daily, last: cached.last, mtime: mtime, into: &merged)
                             continue
                         }
 
@@ -113,7 +118,7 @@ final class AutoClawReader {
                             cache[key] = (mtime, size, daily, last)
                         }
 
-                        merge(daily, last: last, into: &merged)
+                        merge(daily, last: last, mtime: mtime, into: &merged)
                     }
                 }
             }
@@ -127,7 +132,8 @@ final class AutoClawReader {
         return formatter
     }
 
-    private func merge(_ daily: [String: AutoClawDayStats], last: Date?, into summary: inout AutoClawSummary) {
+    private func merge(_ daily: [String: AutoClawDayStats], last: Date?, mtime: Date,
+                       into summary: inout AutoClawSummary) {
         for (key, stat) in daily {
             var target = summary.daily[key] ?? AutoClawDayStats()
             target.tokens += stat.tokens
@@ -139,6 +145,9 @@ final class AutoClawReader {
         }
         if let last, last > (summary.lastActivity ?? .distantPast) {
             summary.lastActivity = last
+        }
+        if mtime > (summary.lastWrite ?? .distantPast) {
+            summary.lastWrite = mtime
         }
     }
 }
