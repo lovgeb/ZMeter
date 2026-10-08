@@ -122,13 +122,19 @@ final class TokscaleService {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: argv[0])
         process.arguments = Array(argv.dropFirst())
-        if !extraEnvironment.isEmpty {
-            var environment = ProcessInfo.processInfo.environment
-            for (key, value) in extraEnvironment {
-                environment[key] = value
-            }
-            process.environment = environment
+        // A login-item launch gets PATH=/usr/bin:/bin:/usr/sbin:/sbin; tokscale
+        // is a `#!/usr/bin/env node` script, so the shebang can't resolve unless
+        // its own bin dir (where node lives) is prepended to PATH.
+        var environment = ProcessInfo.processInfo.environment
+        let binDir = URL(fileURLWithPath: argv[0]).deletingLastPathComponent().path
+        let inheritedPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        if !inheritedPath.split(separator: ":").contains(Substring(binDir)) {
+            environment["PATH"] = binDir + ":" + inheritedPath
         }
+        for (key, value) in extraEnvironment {
+            environment[key] = value
+        }
+        process.environment = environment
         let stdout = Pipe()
         let stderr = Pipe()
         process.standardOutput = stdout
