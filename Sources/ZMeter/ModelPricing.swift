@@ -99,6 +99,10 @@ enum ModelPricing {
             // Moonshot
             rate("moonshotai/kimi-k2.6", 0.650, 3.410, 0.150, also: ["kimi-k2.6"]),
             rate("moonshotai/kimi-k3", 0.480, 10.000, 0.480, also: ["kimi-k3", "k3"]),
+            // Kimi Code's reported model id is the bare "k3.1-pro" (tokscale
+            // client "kimi"); OpenRouter 2026-10-24 snapshot
+            rate("moonshotai/kimi-k3.1-pro", 2.000, 10.000, 0.200,
+                 also: ["kimi-k3.1-pro", "k3.1-pro"]),
             rate("moonshotai/kimi-k2.7-code", 0.671, 3.350, 0.180, also: ["kimi-k2.7-code"]),
             // Google
             rate("google/gemini-3.5-flash", 1.500, 9.000, 0.150, 0.083, also: ["gemini-3.5-flash"]),

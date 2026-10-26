@@ -12,14 +12,23 @@ import Foundation
 /// is only flushed when the run finishes, so an in-progress run would be
 /// invisible to both the token totals and the "working now" signals
 /// (transcripts are written live and are a superset of the trace entries).
+struct AutoClawModelUse {
+    var tokens = 0
+    var messages = 0
+    var input = 0
+    var output = 0
+    var cacheRead = 0
+}
+
 struct AutoClawDayStats {
     var tokens = 0
     var messages = 0
     var input = 0
     var output = 0
     var cacheRead = 0
-    /// tokens per reported model, feeding the model-name line
-    var models: [String: Int] = [:]
+    /// usage per reported model, feeding the model-name line and the
+    /// monthly export's agent × model detail
+    var models: [String: AutoClawModelUse] = [:]
 }
 
 /// Activity in the current local hour. tokscale's hourly split cannot see
@@ -146,7 +155,13 @@ final class AutoClawReader {
                                 stat.messages += 1
                                 if let model = body["model"] as? [String: Any],
                                    let modelID = model["model"] as? String {
-                                    stat.models[modelID, default: 0] += step
+                                    var use = stat.models[modelID] ?? AutoClawModelUse()
+                                    use.tokens += step
+                                    use.messages += 1
+                                    use.input += input
+                                    use.output += output
+                                    use.cacheRead += cacheRead
+                                    stat.models[modelID] = use
                                 }
                                 daily[dayKey] = stat
                                 if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
@@ -186,8 +201,14 @@ final class AutoClawReader {
             target.input += stat.input
             target.output += stat.output
             target.cacheRead += stat.cacheRead
-            for (model, tokens) in stat.models {
-                target.models[model, default: 0] += tokens
+            for (model, use) in stat.models {
+                var merged = target.models[model] ?? AutoClawModelUse()
+                merged.tokens += use.tokens
+                merged.messages += use.messages
+                merged.input += use.input
+                merged.output += use.output
+                merged.cacheRead += use.cacheRead
+                target.models[model] = merged
             }
             summary.daily[key] = target
         }

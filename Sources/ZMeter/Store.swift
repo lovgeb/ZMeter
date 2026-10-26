@@ -52,6 +52,9 @@ final class Store: ObservableObject {
     private var autoclaw: AutoClawSummary?
     private var antigravity: OmpAntigravitySummary?
     private var deveco: DevecoSummary?
+    /// readers deliver concurrently; the debug export gate wants to know
+    /// Deveco's callback ran even when its data is empty (deveco stays nil)
+    private var devecoArrived = false
     private var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Quota comes from a network call; don't hit the provider every token refresh.
     private let quotaTTL: TimeInterval = 300
@@ -148,6 +151,10 @@ final class Store: ObservableObject {
         guard let baseJSON else { return }
         snapshot = SnapshotBuilder.build(from: baseJSON, autoclaw: autoclaw, antigravity: antigravity,
                                          deveco: deveco)
+        // all three readers deliver concurrently — hold the debug export
+        // until each has landed at least once so no client is missing
+        let readersSettled = autoclaw != nil && antigravity != nil && devecoArrived
+        ReportExporter.debugExportIfRequested(snapshot: readersSettled ? snapshot : nil)
         recomputeWorking()
     }
 
@@ -185,6 +192,7 @@ final class Store: ObservableObject {
                         + "today: \(summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } })")
                 }
                 self.deveco = summary.daily.isEmpty ? nil : summary
+                self.devecoArrived = true
                 self.rebuildSnapshot()
                 self.recomputeWorking()
                 self.onUpdate?()

@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// Upward-pointing triangle chip for the cache subtotal; SwiftUI ships no
+/// triangle shape and the token-kind row needs a third distinct silhouette.
+private struct TokenTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct DashboardView: View {
     @EnvironmentObject var store: Store
     @State private var refreshAngle: Double = 0
@@ -17,7 +30,10 @@ struct DashboardView: View {
 
     /// Measured scroll-content height is capped so the popover scrolls
     /// instead of growing past the screen; header and controls stay pinned.
-    private let maxScrollHeight: CGFloat = 586
+    /// Debug hook: ZMETER_UNCLIPPED=1 drops the cap so bottom sections land
+    /// in one window screenshot (ZMETER_* family, no clicking needed).
+    private let maxScrollHeight: CGFloat =
+        ProcessInfo.processInfo.environment["ZMETER_UNCLIPPED"] == "1" ? 10_000 : 586
     private let pinnedChromeHeight: CGFloat = 62
 
     private static let dayFormatter: DateFormatter = {
@@ -180,39 +196,88 @@ struct DashboardView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(L("Token Usage"))
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-            if let snapshot = store.snapshot {
-                Text("· \(Self.dayFormatter.string(from: snapshot.generatedAt))")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+        // two aligned groups: the texts keep their shared baseline, the
+        // icon cluster shares one vertical center line so the export and
+        // refresh glyphs sit level with each other
+        HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(L("Token Usage"))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                if let snapshot = store.snapshot {
+                    Text("· \(Self.dayFormatter.string(from: snapshot.generatedAt))")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
             }
             Spacer()
-            if let updated = store.lastRefresh {
-                Text(Self.timeFormatter.string(from: updated))
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
-            Button {
-                store.refresh(force: true)
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .rotationEffect(.degrees(refreshAngle))
-            }
-            .buttonStyle(.plain)
-            .foregroundColor(.secondary)
-            .onChange(of: store.loading) { loading in
-                // One full turn per refresh. The fetch usually finishes in well
-                // under a second, so a repeatForever spinner would be cut off
-                // mid-cycle and read as a jump; cumulative 360° multiples keep
-                // the glyph orientation identical between refreshes.
-                guard loading else { return }
-                withAnimation(.linear(duration: 0.7)) {
-                    refreshAngle += 360
+            HStack(alignment: .center, spacing: 8) {
+                if let updated = store.lastRefresh {
+                    Text(Self.timeFormatter.string(from: updated))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                if let snapshot = store.snapshot {
+                    exportMenu(snapshot)
+                }
+                Button {
+                    store.refresh(force: true)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12))
+                        .rotationEffect(.degrees(refreshAngle))
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(.secondary)
+                .onChange(of: store.loading) { loading in
+                    // One full turn per refresh. The fetch usually finishes in well
+                    // under a second, so a repeatForever spinner would be cut off
+                    // mid-cycle and read as a jump; cumulative 360° multiples keep
+                    // the glyph orientation identical between refreshes.
+                    guard loading else { return }
+                    withAnimation(.linear(duration: 0.7)) {
+                        refreshAngle += 360
+                    }
                 }
             }
         }
+    }
+
+    /// Export entry in the header: one PNG report card per month and per
+    /// year, plus CSVs covering every month / year with agent × model rows.
+    private func exportMenu(_ snapshot: UsageSnapshot) -> some View {
+        Menu {
+            Section(L("Monthly image")) {
+                ForEach(Array(snapshot.months.prefix(12))) { month in
+                    Button(month.title) {
+                        ReportExporter.saveImage(month)
+                    }
+                }
+            }
+            Section(L("Yearly image")) {
+                ForEach(Array(snapshot.years.prefix(5))) { year in
+                    Button(year.title) {
+                        ReportExporter.saveImage(year)
+                    }
+                }
+            }
+            Section(L("CSV detail")) {
+                Button(L("All months")) {
+                    ReportExporter.saveCSV(snapshot.months)
+                }
+                Button(L("All years")) {
+                    ReportExporter.saveYearCSV(snapshot.years)
+                }
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundColor(.secondary)
+        .help(L("Export reports"))
+        .disabled(snapshot.months.isEmpty)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -323,12 +388,16 @@ struct DashboardView: View {
                         .foregroundColor(.secondary)
                 }
             }
-            HStack(alignment: .top, spacing: 18) {
+            HStack(alignment: .firstTextBaseline, spacing: 18) {
                 stat(Fmt.tokens(snapshot.all.tokens), L("total tokens"), sub: "\(snapshot.activeDays) " + L("active days"))
-                stat(Fmt.cost(snapshot.all.cost), L("total cost"))
-                if let maxDay = snapshot.maxDay {
-                    stat(Fmt.cost(maxDay.cost), L("max day"), sub: shortDay(maxDay.date))
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    tokenKindStat(Circle(), Fmt.tokens(snapshot.all.input), L("in"))
+                    tokenKindStat(RoundedRectangle(cornerRadius: 1.5), Fmt.tokens(snapshot.all.output), L("out"))
+                    tokenKindStat(TokenTriangle(), Fmt.tokens(snapshot.all.cacheRead), L("cache"))
                 }
+                .help(prefersChinese
+                      ? "输入 + 输出 + 缓存与总计的差值为推理 token（tokscale 单列，AutoClaw 不单列）"
+                      : "input + output + cache fall short of the total by reasoning tokens (tokscale lists them separately; AutoClaw does not)")
             }
             if stackByAgent {
                 agentLegend(snapshot)
@@ -473,6 +542,25 @@ struct DashboardView: View {
                 Text(sub)
                     .font(.system(size: 8.5))
                     .foregroundColor(.secondary.opacity(0.8))
+            }
+        }
+    }
+
+    /// 30-day header's token-kind subtotal: value over a neutral shape chip
+    /// + label. Circle/square/triangle carry the distinction (the color
+    /// legend below belongs to models, so shapes avoid that collision).
+    private func tokenKindStat<S: Shape>(_ chip: S, _ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            HStack(spacing: 3) {
+                chip.fill(Color.secondary)
+                    .frame(width: 8, height: 8)
+                Text(label)
+                    .font(.system(size: 9))
+                    .foregroundColor(.secondary)
             }
         }
     }
@@ -652,11 +740,16 @@ struct DashboardView: View {
     }
 
     private func totalRow(_ label: String, _ bucket: Bucket) -> some View {
-        HStack {
+        HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(.secondary)
-            Spacer()
+            Text("\(L("in")) \(Fmt.tokens(bucket.input)) · \(L("out")) \(Fmt.tokens(bucket.output)) · \(L("cache")) \(Fmt.tokens(bucket.cacheRead))")
+                .font(.system(size: 9).monospacedDigit())
+                .foregroundColor(.secondary.opacity(0.8))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 6)
             Text(Fmt.tokens(bucket.tokens))
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
             Text(Fmt.cost(bucket.cost))
@@ -664,6 +757,9 @@ struct DashboardView: View {
                 .foregroundColor(.secondary)
                 .frame(width: 64, alignment: .trailing)
         }
+        .help(prefersChinese
+              ? "输入 + 输出 + 缓存读，与总量的差值为推理 token"
+              : "input + output + cache read; the gap to the total is reasoning tokens")
     }
 
     private var controls: some View {

@@ -27,6 +27,7 @@ macOS 菜单栏应用，实时跟踪**所有 AI 编程 Agent** 的 token 消耗�
   - 底部：Week / Month 汇总
   - 工具行：**Quit**（左端，电源图标）、TUI 按钮（打开 tokscale 交互界面）、Launch at Login 开关（右端）
   - 调试钩子：`ZMETER_AGENT=1` 默认打开 Agent 维度
+  - **月度导出**（MonthlyReport.swift，头部分享图标）：每个自然月一张 **PNG 报表卡**（月度汇总 stat、按 Agent 每日堆叠图 + 图例、Agent 明细表（token / 调用次数 / 活跃天数 / 费用）、模型排行（Top 12 + 其余合计、份额条）、参考价脚注；ImageRenderer 固定浅色 2x 渲染，与系统主题无关），或一份覆盖**全部月份**的 CSV（UTF-8 BOM + CRLF，Excel 直接打开：月度汇总 / 月份×Agent / 月份×Agent×模型 三个分区，原始计数、费用 4 位小数）。按月聚合复用 SnapshotBuilder 同一次遍历与费用净化（suspect 行剔除口径一致），AutoClaw/DevEco/omp 全部合入，月份列 `2026-10` 可直接排序透视。tokscale 无单次请求时长，"用时"以**调用次数 + 活跃天数**承载；调用次数仅有按 Agent 数据的来源（AutoClaw、DevEco），tokscale 客户端为 "—"（日总量只在月度汇总体现）。AutoClaw 订阅内用量费用按 $0 计（与面板一致）
 - 每 60 秒自动刷新；打开面板时数据超过 15 秒旧则先刷
 - **节能调度**（`Store.startScheduler`）：刷新节奏自适应——AC 供电 60s / 电池 180s；面板空闲（连续 10 分钟无 Agent 活动）再退避 3×；定时器带 25% tolerance 供系统合并唤醒；"working now" 的 hourly 查询最多每 2 分钟一次；配额网络请求独立缓存 5 分钟。电池闲置时 node 子进程拉起频率从每分钟 2 次降到约每 9 分钟 2 次
 - 面板**可滚动**：固定最大高度（约 650pt），顶部刷新栏与底部工具栏始终钉住，中间内容（四张卡 + Agent 列表）超限时滚动
@@ -57,6 +58,7 @@ make run      # 打包并启动
 ```bash
 ZMETER_DEBUG=1 .build/release/ZMeter      # stdout 打印每次刷新汇总
 ZMETER_WINDOW=1 ZMETER_DEBUG=1 .build/release/ZMeter   # 仪表盘显示为普通窗口（截图调试用）
+ZMETER_EXPORT_TEST=1                      # 首个快照就绪后把最新月 PNG + 全部月 CSV 写到 /tmp/zmeter-export-test（免弹窗）
 ```
 
 ## 已知事项

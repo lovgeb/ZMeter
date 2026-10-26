@@ -125,7 +125,7 @@ enum AgentBrand {
         "zed": "#084fff", "kiro": "#9046ff", "trae": "#ef4444",
         "warp": "#01a4ff", "cline": "#5b8def", "antigravity-cli": "#6366f1",
         "jcode": "#84cc16", "micode": "#fb923c", "gjc": "#e11d48",
-        "grok": "#1f2937", "deveco": "#0a59f5",
+        "grok": "#1f2937", "deveco": "#0a59f5", "omp": "#9b4dff",
     ]
 
     /// Mono glyphs tinted white over the brand-color disc.
@@ -144,7 +144,7 @@ enum AgentBrand {
     /// on white so dark ink stays legible.
     static let backgroundFills: [String: Color] = [
         "cline": .white, "hermes": .white, "mux": .black, "amp": .black,
-        "omp": Color(red: 0.11, green: 0.11, blue: 0.12),
+        "omp": Color(hex: "#0f0a14"),
     ]
 
     static func color(for id: String) -> Color {
@@ -174,6 +174,7 @@ extension Color {
 @MainActor
 enum AgentIcon {
     private static var assetCache: [String: NSImage] = [:]
+    private static var fitCache: [String: CGFloat] = [:]
     private static var appCache: [String: NSImage] = [:]
     private static var appMissing: Set<String> = []
 
@@ -186,19 +187,36 @@ enum AgentIcon {
             guard let url = Bundle.main.resourceURL?.appendingPathComponent("icons/\(assetID).\(ext)") else {
                 continue
             }
-            if let raw = NSImage(contentsOf: url), let image = alphaTrimmed(raw) {
+            if let raw = NSImage(contentsOf: url), let (image, fit) = alphaTrimmed(raw) {
                 assetCache[id] = image
+                fitCache[id] = fit
                 return image
             }
         }
         return nil
     }
 
-    /// Rasterizes to a square canvas and crops to the artwork's alpha
-    /// bounding box, so every brand mark fills its canvas and all discs
-    /// carry marks of the same relative size regardless of source padding.
-    private static func alphaTrimmed(_ image: NSImage) -> NSImage? {
-        let canvas: CGFloat = 256
+    /// Largest fraction of the badge diameter at which the trimmed mark
+    /// still sits fully inside a circle. Marks whose widest row sits near
+    /// the canvas top or bottom (omp's π bar) would otherwise poke out of
+    /// the disc at the old fixed 0.9 scale.
+    static func markFit(_ id: String) -> CGFloat {
+        fitCache[id] ?? 0.9
+    }
+
+    /// Rasterizes to a true square canvas cropped to the artwork's alpha
+    /// bounding box (centered, never stretched), so every brand mark fills
+    /// its canvas and all discs carry marks of the same relative size
+    /// regardless of source padding. Also returns the circle-safe scale.
+    private static func alphaTrimmed(_ image: NSImage) -> (NSImage, CGFloat)? {
+        let canvas = 256
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let base = CGContext(
+                  data: nil, width: canvas, height: canvas,
+                  bitsPerComponent: 8, bytesPerRow: canvas * 4, space: sRGB,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        base.interpolationQuality = .high
         let rasterized = NSImage(size: NSSize(width: canvas, height: canvas))
         rasterized.lockFocus()
         image.draw(
@@ -208,51 +226,106 @@ enum AgentIcon {
             fraction: 1
         )
         rasterized.unlockFocus()
-        guard let tiff = rasterized.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let cg = rep.cgImage,
-              let data = cg.dataProvider?.data,
-              let bytes = CFDataGetBytePtr(data) else {
-            return rasterized
+        guard let cg = rasterized.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        base.draw(cg, in: CGRect(x: 0, y: 0, width: canvas, height: canvas))
+        guard let data = base.data else { return nil }
+        let bytes = data.bindMemory(to: UInt8.self, capacity: canvas * canvas * 4)
+        // scan in one known 8-bit RGBA layout — NSBitmapImageRep's byte
+        // order varies (16bpc reps put alpha elsewhere) and broke cropping
+        var minX = canvas, minY = canvas, maxX = -1, maxY = -1
+        for y in 0..<canvas {
+            let row = y * canvas * 4
+            for x in 0..<canvas where bytes[row + x * 4 + 3] > 8 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
         }
-        let width = cg.width
-        let height = cg.height
-        let bytesPerPixel = cg.bitsPerPixel / 8
-        var minX = width, minY = height, maxX = -1, maxY = -1
-        for y in 0..<height {
-            let rowStart = y * cg.bytesPerRow
-            for x in 0..<width {
-                if bytes[rowStart + x * bytesPerPixel + 3] > 8 {
-                    if x < minX { minX = x }
-                    if x > maxX { maxX = x }
-                    if y < minY { minY = y }
-                    if y > maxY { maxY = y }
+        guard let flat = base.makeImage() else { return nil }
+        guard maxX >= minX, maxY >= minY else {
+            return (NSImage(cgImage: flat, size: NSSize(width: canvas, height: canvas)), 0.9)
+        }
+        // a hair of padding keeps anti-aliased edges after the crop
+        let inset = 1
+        let cropX = max(0, minX - inset)
+        let cropY = max(0, minY - inset)
+        let cropW = min(canvas, maxX - minX + 1 + inset * 2)
+        let cropH = min(canvas, maxY - minY + 1 + inset * 2)
+        guard let cropped = flat.cropping(to: CGRect(x: cropX, y: cropY, width: cropW, height: cropH)) else { return nil }
+        let side = max(cropW, cropH)
+        guard let square = CGContext(
+            data: nil, width: side, height: side,
+            bitsPerComponent: 8, bytesPerRow: side * 4, space: sRGB,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        square.interpolationQuality = .high
+        square.draw(cropped, in: CGRect(
+            x: CGFloat((side - cropW) / 2), y: CGFloat((side - cropH) / 2),
+            width: CGFloat(cropW), height: CGFloat(cropH)
+        ))
+        // circle-safe scale: the farthest opaque pixel from center must
+        // land on the badge's radius
+        var maxR2 = 0.0
+        if let squareData = square.data {
+            let squareBytes = squareData.bindMemory(to: UInt8.self, capacity: side * side * 4)
+            let half = CGFloat(side) / 2
+            for y in 0..<side {
+                let row = y * side * 4
+                for x in 0..<side where squareBytes[row + x * 4 + 3] > 8 {
+                    let dx = CGFloat(x) + 0.5 - half
+                    let dy = CGFloat(y) + 0.5 - half
+                    let r2 = Double(dx * dx + dy * dy)
+                    if r2 > maxR2 { maxR2 = r2 }
                 }
             }
         }
-        guard maxX >= minX, maxY >= minY else { return rasterized }
-        // a hair of padding keeps anti-aliased edges after the crop
-        let inset = CGFloat(1)
-        let cropX = CGFloat(max(0, minX - 1))
-        let cropY = CGFloat(max(0, minY - 1))
-        let cropW = min(CGFloat(width), CGFloat(maxX - minX + 1) + inset * 2)
-        let cropH = min(CGFloat(height), CGFloat(maxY - minY + 1) + inset * 2)
-        let rect = CGRect(x: cropX, y: cropY, width: cropW, height: cropH)
-        guard let cropped = cg.cropping(to: rect) else { return rasterized }
-        // square logical size so scaledToFit centers the mark in the disc
-        let side = CGFloat(max(cropped.width, cropped.height))
-        return NSImage(cgImage: cropped, size: NSSize(width: side, height: side))
+        let fit = maxR2 > 0 ? CGFloat(min(1.0, Double(side) / 2 / maxR2.squareRoot())) : 0.9
+        guard let squareImage = square.makeImage() else { return nil }
+        return (NSImage(cgImage: squareImage, size: NSSize(width: side, height: side)), fit)
     }
 
     static func appIcon(for clientID: String) -> NSImage? {
         if let image = appCache[clientID] { return image }
         if appMissing.contains(clientID) { return nil }
-        guard let image = resolveApp(clientID) else {
+        guard let raw = resolveApp(clientID) else {
             appMissing.insert(clientID)
             return nil
         }
+        let image = clampedToSRGB(raw)
         appCache[clientID] = image
         return image
+    }
+
+    /// macOS 26 Liquid Glass app icons carry extended-range color (HDR
+    /// specular highlights). SwiftUI promotes any layer holding one to EDR,
+    /// which makes ImageRenderer emit 16-bit BT.2100 PQ PNGs that every SDR
+    /// viewer tone-maps to washed-out gray. Rasterizing into a plain 8-bit
+    /// sRGB bitmap clamps the out-of-gamut pixels (invisible at icon sizes)
+    /// and keeps exports in sRGB.
+    private static func clampedToSRGB(_ image: NSImage) -> NSImage {
+        let canvas = 128
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: canvas,
+            pixelsHigh: canvas,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return image }
+        rep.size = image.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: image.size),
+                   from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        let result = NSImage(size: image.size)
+        result.addRepresentation(rep)
+        return result
     }
 
     private static let appDirs: [URL] = [
@@ -350,7 +423,8 @@ struct AgentIconView: View {
                         .resizable()
                         .interpolation(.high)
                         .scaledToFit()
-                        .frame(width: size * 0.9, height: size * 0.9)
+                        .frame(width: size * AgentIcon.markFit(clientID),
+                               height: size * AgentIcon.markFit(clientID))
                 }
             } else if let appIcon = AgentIcon.appIcon(for: clientID) {
                 // macOS app icons carry transparent padding around their

@@ -219,6 +219,11 @@ struct UsageSnapshot {
     let week: Bucket
     let month: Bucket
     let all: Bucket
+    /// calendar-month rollups over the full history, newest first
+    /// (monthly export)
+    let months: [MonthReport]
+    /// same months rolled up per calendar year, newest first (yearly export)
+    let years: [YearReport]
 }
 
 enum SnapshotBuilder {
@@ -315,6 +320,32 @@ enum SnapshotBuilder {
         var modelClients: [String: Set<String>] = [:]
         var maxDay: MaxDayInfo?
 
+        // calendar-month rollups over the whole history (same sanitized
+        // costs as every other bucket); AutoClaw folds in after the loop
+        var monthAgents: [String: [String: MonthlyAgentAcc]] = [:]
+        var monthMessages: [String: Int] = [:]
+
+        func accumulateMonth(_ row: GraphJSON.ClientRow, cost: Double, date: String) {
+            let monthKey = String(date.prefix(7))
+            var agent = monthAgents[monthKey, default: [:]][row.client] ?? MonthlyAgentAcc()
+            agent.tokens += row.tokens.total
+            agent.input += row.tokens.input
+            agent.output += row.tokens.output
+            agent.cacheRead += row.tokens.cacheRead
+            agent.cost += cost
+            agent.dayTokens[date, default: 0] += row.tokens.total
+            var model = agent.models[row.modelId] ?? MonthlyModelAcc()
+            model.tokens += row.tokens.total
+            model.input += row.tokens.input
+            model.output += row.tokens.output
+            model.cacheRead += row.tokens.cacheRead
+            model.cacheWrite += row.tokens.cacheWrite
+            model.cost += cost
+            model.days.insert(date)
+            agent.models[row.modelId] = model
+            monthAgents[monthKey, default: [:]][row.client] = agent
+        }
+
         func add(_ totals: GraphJSON.Totals, to bucket: inout Bucket) {
             bucket.tokens += totals.tokens
             bucket.cost += totals.cost
@@ -353,6 +384,7 @@ enum SnapshotBuilder {
             let date = contribution.date
             all.messages += contribution.totals.messages
             if date == todayKey { today.messages += contribution.totals.messages }
+            monthMessages[String(date.prefix(7)), default: 0] += contribution.totals.messages
 
             var dayTokens = 0
             var dayTrustedCost = 0.0
@@ -365,7 +397,16 @@ enum SnapshotBuilder {
                 let cost = trustedCost(row)
                 dayTokens += row.tokens.total
                 dayTrustedCost += cost
+                // all.tokens is overwritten from json.summary below; the
+                // in/out/cacheRead breakdown accumulates here per row and
+                // sums to summary.totalTokens exactly (verified against the
+                // live payload), so the three subtotals decompose the
+                // displayed total. AutoClaw folds in via absorb() further down.
+                all.input += row.tokens.input
+                all.output += row.tokens.output
+                all.cacheRead += row.tokens.cacheRead
                 agents[row.client]?.add(row, trustedCost: cost, on: date)
+                accumulateMonth(row, cost: cost, date: date)
                 if date == todayKey {
                     today.add(tokens: row.tokens.total, cost: cost, input: row.tokens.input,
                               output: row.tokens.output, cacheRead: row.tokens.cacheRead)
@@ -395,6 +436,22 @@ enum SnapshotBuilder {
                     tokens: sanitized.tokens,
                     cost: sanitized.cost
                 )
+            }
+        }
+
+        // DevEco's per-day message counts exist only in its own summary —
+        // mergeDeveco folds tokens+cost into the contributions but the graph
+        // row shape has no messages field, so the monthly agent table would
+        // otherwise show "—" for a source that actually knows
+        if let deveco {
+            for (date, models) in deveco.daily {
+                let messages = models.values.reduce(0) { $0 + $1.messages }
+                guard messages > 0 else { continue }
+                let monthKey = String(date.prefix(7))
+                guard var agent = monthAgents[monthKey]?[devecoID] else { continue }
+                agent.messages += messages
+                agent.hasMessages = true
+                monthAgents[monthKey]?[devecoID] = agent
             }
         }
 
@@ -592,7 +649,7 @@ enum SnapshotBuilder {
             usage.append(AgentUsage(
                 id: autoclawID, today: acToday, week: acWeek, month: acMonth, all: acAll,
                 models: (ac.daily[todayKey]?.models ?? [:])
-                    .map { AgentModelRow(model: $0.key, tokens: $0.value, input: 0, output: 0, cacheRead: 0, cost: 0) }
+                    .map { AgentModelRow(model: $0.key, tokens: $0.value.tokens, input: 0, output: 0, cacheRead: 0, cost: 0) }
                     .sorted { $0.tokens > $1.tokens }
             ))
             usage.sort {
@@ -620,8 +677,34 @@ enum SnapshotBuilder {
                 input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
             ))
             agentTotals.sort { $0.tokens > $1.tokens }
+
+            // fold AutoClaw into the monthly rollups: real in/out splits and
+            // message counts per model, cost 0 (subscription-plan usage)
+            for (date, stat) in ac.daily where stat.tokens > 0 {
+                let monthKey = String(date.prefix(7))
+                var agent = monthAgents[monthKey, default: [:]][autoclawID] ?? MonthlyAgentAcc()
+                agent.tokens += stat.tokens
+                agent.input += stat.input
+                agent.output += stat.output
+                agent.cacheRead += stat.cacheRead
+                agent.messages += stat.messages
+                agent.hasMessages = true
+                agent.dayTokens[date, default: 0] += stat.tokens
+                for (model, use) in stat.models {
+                    var modelAcc = agent.models[model] ?? MonthlyModelAcc()
+                    modelAcc.tokens += use.tokens
+                    modelAcc.input += use.input
+                    modelAcc.output += use.output
+                    modelAcc.cacheRead += use.cacheRead
+                    modelAcc.days.insert(date)
+                    agent.models[model] = modelAcc
+                }
+                monthAgents[monthKey, default: [:]][autoclawID] = agent
+                monthMessages[monthKey, default: 0] += stat.messages
+            }
         }
 
+        let months = MonthlyBuilder.finalize(monthAgents, monthMessages: monthMessages)
         return UsageSnapshot(
             generatedAt: Date(),
             agents: usage,
@@ -637,7 +720,9 @@ enum SnapshotBuilder {
             today: today,
             week: week,
             month: month,
-            all: all
+            all: all,
+            months: months,
+            years: YearlyBuilder.finalize(from: months)
         )
     }
 
