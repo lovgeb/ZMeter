@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="flow-title flow-desc">
+  <title id="flow-title">ZMeter 数据流</title>
+  <desc id="flow-desc">数据流图：各 Agent 本地会话数据经 tokscale 汇总，tokscale 不识别的格式由 ZMeter 自建 Reader 增量解析，共同渲染进菜单栏与仪表盘。</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8A8C92"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="380" rx="24" fill="#101114"/>
+
+  <!-- column 1: local session data -->
+  <g id="sources">
+    <text x="64" y="80" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" letter-spacing="1" fill="#85878C">AGENT 本地会话数据 · tokscale 自动发现</text>
+    <rect x="64" y="94" width="340" height="130" rx="10" fill="#1B1C20" stroke="#35373C"/>
+    <text x="88" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#B9BBC0">~/.zcode · ~/.claude · ~/.codex</text>
+    <text x="88" y="160" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#B9BBC0">~/.opencode · ~/.hermes</text>
+    <text x="88" y="192" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#B9BBC0">~/.kimi-code · ~/.omp</text>
+
+    <text x="64" y="268" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" letter-spacing="1" fill="#85878C">tokscale 不识别 · ZMeter 自建 READER</text>
+    <rect x="64" y="282" width="340" height="66" rx="10" fill="#1B1C20" stroke="#35373C"/>
+    <text x="88" y="310" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#B9BBC0">AutoClaw traces · deveco.db</text>
+    <text x="88" y="336" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#B9BBC0">omp sessions · Antigravity 路由</text>
+  </g>
+
+  <!-- column 2: processors -->
+  <g id="processors">
+    <rect x="480" y="94" width="250" height="130" rx="10" fill="#1B1C20" stroke="#35373C"/>
+    <text x="504" y="130" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="20" font-weight="700" fill="#F2F3F5">tokscale CLI</text>
+    <text x="504" y="160" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#85878C">扫描会话数据</text>
+    <text x="504" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#85878C">tokens · cost · model</text>
+
+    <rect x="480" y="282" width="250" height="66" rx="10" fill="#1B1C20" stroke="#35373C"/>
+    <text x="504" y="310" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="19" font-weight="700" fill="#F2F3F5">自建 Reader</text>
+    <text x="504" y="336" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#85878C">增量解析 · 水印缓存</text>
+  </g>
+
+  <!-- column 3: ZMeter -->
+  <g id="zmeter">
+    <rect x="806" y="94" width="330" height="254" rx="10" fill="#16181D" stroke="#4285F5" stroke-width="1.5"/>
+    <text x="830" y="134" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="24" font-weight="800" fill="#F2F3F5">ZMeter</text>
+    <text x="830" y="160" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#85878C">AppKit + SwiftUI</text>
+
+    <circle cx="838" cy="198" r="3.5" fill="#F2F3F5"/>
+    <text x="854" y="204" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="18" fill="#D8D9DC">菜单栏双环 · 5h / Weekly 配额</text>
+    <circle cx="838" cy="240" r="3.5" fill="#F2F3F5"/>
+    <text x="854" y="246" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="18" fill="#D8D9DC">仪表盘 · 30 天堆叠 / 费用排行</text>
+    <circle cx="838" cy="282" r="3.5" fill="#F2F3F5"/>
+    <text x="854" y="288" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="18" fill="#D8D9DC">月报导出 · PNG 报表 / CSV</text>
+
+    <text x="830" y="330" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="#85878C">60s 自适应刷新 · 面板打开即时重刷</text>
+  </g>
+
+  <!-- flow arrows -->
+  <g id="arrows" stroke="#8A8C92" stroke-width="2.2">
+    <line x1="404" y1="159" x2="470" y2="159" marker-end="url(#arrow)"/>
+    <line x1="404" y1="315" x2="470" y2="315" marker-end="url(#arrow)"/>
+    <line x1="730" y1="159" x2="796" y2="196" marker-end="url(#arrow)"/>
+    <line x1="730" y1="315" x2="796" y2="250" marker-end="url(#arrow)"/>
+  </g>
+</svg>

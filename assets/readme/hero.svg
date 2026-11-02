@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="368" viewBox="0 0 1200 368" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">ZMeter</title>
+  <desc id="hero-desc">ZMeter：macOS 菜单栏应用，实时跟踪所有 AI 编程 Agent 的 token 消耗与订阅配额。右侧为菜单栏状态项示意：双环配额加今日 token 数字。</desc>
+
+  <defs></defs>
+
+  <rect width="1200" height="368" rx="24" fill="#101114"/>
+
+  <!-- left: title block -->
+  <g id="title-block">
+    <text x="64" y="86" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" letter-spacing="3" fill="#85878C">MACOS MENU BAR · TOKEN METER</text>
+    <text x="64" y="158" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="68" font-weight="800" fill="#F2F3F5">ZMeter</text>
+    <text x="64" y="202" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="24" fill="#D8D9DC">菜单栏实时跟踪所有 AI 编程 Agent 的</text>
+    <text x="64" y="236" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="24" fill="#D8D9DC">token 消耗与订阅配额余量</text>
+    <text x="64" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#85878C">tokscale 数据层 · 原生 AppKit + SwiftUI · 60s 自适应刷新</text>
+  </g>
+
+  <!-- right: menu bar status item scene -->
+  <g id="menubar-scene">
+    <rect x="706" y="76" width="430" height="42" rx="11" fill="#26272B" stroke="#3A3B40"/>
+
+    <!-- ZMeter status item -->
+    <rect x="722" y="82" width="178" height="30" rx="9" fill="#33353B"/>
+    <circle cx="744" cy="97" r="12" fill="none" stroke="#4A4B50" stroke-width="3"/>
+    <circle cx="744" cy="97" r="12" fill="none" stroke="#F2F3F5" stroke-width="3" stroke-linecap="round" stroke-dasharray="57.3 75.4" transform="rotate(-90 744 97)"/>
+    <circle cx="744" cy="97" r="6" fill="none" stroke="#4A4B50" stroke-width="3"/>
+    <circle cx="744" cy="97" r="6" fill="none" stroke="#F2F3F5" stroke-width="3" stroke-linecap="round" stroke-dasharray="20.4 37.7" transform="rotate(-90 744 97)"/>
+    <text x="762" y="103" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600" fill="#F2F3F5">265.9K</text>
+
+    <!-- system items -->
+    <circle cx="1020" cy="103" r="2.2" fill="#D8D9DC"/>
+    <path d="M 1014 98 A 9 9 0 0 1 1026 98" fill="none" stroke="#D8D9DC" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M 1009 93 A 15.5 15.5 0 0 1 1031 93" fill="none" stroke="#D8D9DC" stroke-width="2.4" stroke-linecap="round"/>
+    <rect x="1046" y="90" width="30" height="14" rx="4" fill="none" stroke="#85878C" stroke-width="1.5"/>
+    <rect x="1077.5" y="94" width="2.5" height="6" rx="1" fill="#85878C"/>
+    <rect x="1049" y="93" width="18" height="8" rx="2" fill="#D8D9DC"/>
+    <text x="1120" y="103" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#D8D9DC">10:37</text>
+
+    <text x="706" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#85878C">外环 5h Session · 内环 Weekly</text>
+
+    <!-- quota bars -->
+    <text x="706" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#B9BBC0">5h Session</text>
+    <text x="1136" y="182" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#85878C">76% · 00:49 重置</text>
+    <rect x="706" y="192" width="430" height="6" rx="3" fill="#26272B"/>
+    <rect x="706" y="192" width="327" height="6" rx="3" fill="#F2F3F5"/>
+
+    <text x="706" y="226" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#B9BBC0">Weekly</text>
+    <text x="1136" y="226" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#85878C">54% · 11/4 10:55 重置</text>
+    <rect x="706" y="236" width="430" height="6" rx="3" fill="#26272B"/>
+    <rect x="706" y="236" width="232" height="6" rx="3" fill="#F2F3F5"/>
+  </g>
+
+  <!-- bottom: tracked agent chips -->
+  <g id="agent-chips" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#B9BBC0">
+    <rect x="64" y="300" width="76" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="102" y="320" text-anchor="middle">ZCode</text>
+    <rect x="150" y="300" width="134" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="217" y="320" text-anchor="middle">Claude Code</text>
+    <rect x="294" y="300" width="76" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="332" y="320" text-anchor="middle">Codex</text>
+    <rect x="380" y="300" width="105" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="432" y="320" text-anchor="middle">OpenCode</text>
+    <rect x="495" y="300" width="76" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="533" y="320" text-anchor="middle">Cline</text>
+    <rect x="581" y="300" width="66" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="614" y="320" text-anchor="middle">Kimi</text>
+    <rect x="657" y="300" width="86" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="700" y="320" text-anchor="middle">DevEco</text>
+    <rect x="753" y="300" width="105" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="805" y="320" text-anchor="middle">AutoClaw</text>
+    <rect x="868" y="300" width="105" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="920" y="320" text-anchor="middle">Oh My Pi</text>
+    <rect x="983" y="300" width="86" height="30" rx="15" fill="#191A1E" stroke="#3A3B40"/>
+    <text x="1026" y="320" text-anchor="middle">Hermes</text>
+  </g>
+</svg>
