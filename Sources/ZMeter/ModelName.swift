@@ -1,0 +1,63 @@
+import Foundation
+
+/// Collapses provider-specific model-id variants onto one canonical name
+/// for display and aggregation, keeping only distinctions that are real
+/// model categories: family, version, size, modality, speed tier
+/// (glm-5.3 vs glm-5.3-flash vs glm-5.3-flashx, deepseek-v4 vs
+/// deepseek-v4.1, k3.1-pro vs k3.1-pro-highspeed).
+///
+/// What folds away: vendor/org prefixes (`z-ai/`, `moonshotai/`,
+/// `stepfun-ai/`, `cline-free/`), free-route suffixes (`:free`, `-free`),
+/// Antigravity's quota-tier suffixes (`-tiered`, gemini `-n`), and dated
+/// snapshot pins (`-0731`, `-1017`). Route prefixes ZMeter tracks as
+/// their own category (`antigravity/` in-plan billing, `openrouter/`
+/// router placeholder) are kept intact.
+///
+/// Cost is priced from the raw id by the caller — a `-free` route must
+/// stay free even though it displays under the base model.
+enum ModelName {
+    /// route prefixes that are themselves the category, not a vendor
+    private static let keptPrefixes = ["antigravity/", "openrouter/"]
+
+    static func canonical(_ raw: String) -> String {
+        var id = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return raw }
+
+        // hermes occasionally leaks a JSON config blob as the model id;
+        // its "default" field holds the real model
+        if id.hasPrefix("{"),
+           let regex = try? NSRegularExpression(pattern: #""default"\s*:\s*"([^"]+)""#),
+           let match = regex.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)),
+           match.numberOfRanges > 1,
+           let range = Range(match.range(at: 1), in: id) {
+            return canonical(String(id[range]))
+        }
+
+        if id.hasPrefix("~") { id.removeFirst() }
+
+        if keptPrefixes.contains(where: { id.hasPrefix($0) }) { return id }
+
+        while let slash = id.firstIndex(of: "/") {
+            let rest = id[id.index(after: slash)...]
+            if rest.isEmpty { break }
+            id = String(rest)
+        }
+
+        // serving-tier and free-route suffixes never name another model
+        while true {
+            if id.hasSuffix(":free") { id = String(id.dropLast(":free".count)); continue }
+            if id.hasSuffix("-free") { id = String(id.dropLast("-free".count)); continue }
+            if id.hasSuffix("-tiered") { id = String(id.dropLast("-tiered".count)); continue }
+            // antigravity's nano/quota tier rides on the base gemini id
+            if id.hasPrefix("gemini") && id.hasSuffix("-n") { id = String(id.dropLast(2)); continue }
+            break
+        }
+
+        // dated snapshot pins fold into the base model
+        if let range = id.range(of: #"-(\d{8}|\d{4})$"#, options: .regularExpression) {
+            id = String(id[..<range.lowerBound])
+        }
+
+        return id.isEmpty ? raw.lowercased() : id
+    }
+}

@@ -124,13 +124,25 @@ struct Bucket {
     var input = 0
     var output = 0
     var cacheRead = 0
+    var reasoning = 0
 
-    mutating func add(tokens: Int, cost: Double, input: Int, output: Int, cacheRead: Int) {
+    mutating func add(tokens: Int, cost: Double, input: Int, output: Int,
+                      cacheRead: Int, reasoning: Int = 0) {
         self.tokens += tokens
         self.cost += cost
         self.input += input
         self.output += output
         self.cacheRead += cacheRead
+        self.reasoning += reasoning
+    }
+
+    /// Kind subtotals without tokens/cost/messages — the day `Totals` add
+    /// covers those, so the two together decompose a bucket exactly.
+    mutating func addBreakdown(input: Int, output: Int, cacheRead: Int, reasoning: Int) {
+        self.input += input
+        self.output += output
+        self.cacheRead += cacheRead
+        self.reasoning += reasoning
     }
 }
 
@@ -271,7 +283,8 @@ enum SnapshotBuilder {
                 let tokens = row.tokens.total
                 if date == todayKey {
                     today.add(tokens: tokens, cost: trustedCost, input: row.tokens.input,
-                              output: row.tokens.output, cacheRead: row.tokens.cacheRead)
+                              output: row.tokens.output, cacheRead: row.tokens.cacheRead,
+                              reasoning: row.tokens.reasoning)
                     if let existing = models[row.modelId] {
                         models[row.modelId] = AgentModelRow(
                             model: existing.model,
@@ -294,14 +307,17 @@ enum SnapshotBuilder {
                 }
                 if date >= weekStartKey && date <= todayKey {
                     week.add(tokens: tokens, cost: trustedCost, input: row.tokens.input,
-                             output: row.tokens.output, cacheRead: row.tokens.cacheRead)
+                             output: row.tokens.output, cacheRead: row.tokens.cacheRead,
+                             reasoning: row.tokens.reasoning)
                 }
                 if date.hasPrefix(monthKey) {
                     month.add(tokens: tokens, cost: trustedCost, input: row.tokens.input,
-                              output: row.tokens.output, cacheRead: row.tokens.cacheRead)
+                              output: row.tokens.output, cacheRead: row.tokens.cacheRead,
+                              reasoning: row.tokens.reasoning)
                 }
                 all.add(tokens: tokens, cost: trustedCost, input: row.tokens.input,
-                        output: row.tokens.output, cacheRead: row.tokens.cacheRead)
+                        output: row.tokens.output, cacheRead: row.tokens.cacheRead,
+                        reasoning: row.tokens.reasoning)
             }
         }
 
@@ -394,6 +410,11 @@ enum SnapshotBuilder {
                         todayKey: todayKey, weekStartKey: weekStartKey, monthKey: monthKey
                     )
                 }
+                // aggregate under the canonical name so provider variants
+                // (z-ai/glm-5.3-flash, gemini-3.8-flash-tiered, …) merge;
+                // pricing stays on the raw id — a -free route must stay free
+                var namedRow = row
+                namedRow.modelId = ModelName.canonical(row.modelId)
                 let cost = trustedCost(row)
                 dayTokens += row.tokens.total
                 dayTrustedCost += cost
@@ -405,15 +426,29 @@ enum SnapshotBuilder {
                 all.input += row.tokens.input
                 all.output += row.tokens.output
                 all.cacheRead += row.tokens.cacheRead
-                agents[row.client]?.add(row, trustedCost: cost, on: date)
-                accumulateMonth(row, cost: cost, date: date)
+                all.reasoning += row.tokens.reasoning
+                agents[row.client]?.add(namedRow, trustedCost: cost, on: date)
+                accumulateMonth(namedRow, cost: cost, date: date)
                 if date == todayKey {
                     today.add(tokens: row.tokens.total, cost: cost, input: row.tokens.input,
-                              output: row.tokens.output, cacheRead: row.tokens.cacheRead)
+                              output: row.tokens.output, cacheRead: row.tokens.cacheRead,
+                              reasoning: row.tokens.reasoning)
+                }
+                // week/month kind subtotals accumulate per row: the day
+                // `sanitized` add below carries only tokens/cost/messages,
+                // so without this the footer's in/out/cache/reasoning would
+                // count AutoClaw alone
+                if date >= weekStartKey && date <= todayKey {
+                    week.addBreakdown(input: row.tokens.input, output: row.tokens.output,
+                                      cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning)
+                }
+                if date.hasPrefix(monthKey) {
+                    month.addBreakdown(input: row.tokens.input, output: row.tokens.output,
+                                       cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning)
                 }
                 if date >= recentStartKey {
-                    dayModels[date, default: [:]][row.modelId, default: ModelAgg()].add(row, cost: cost)
-                    modelClients[row.modelId, default: []].insert(row.client)
+                    dayModels[date, default: [:]][namedRow.modelId, default: ModelAgg()].add(namedRow, cost: cost)
+                    modelClients[namedRow.modelId, default: []].insert(row.client)
                     let perDay = dayAgents[date, default: [:]]
                     let existing = perDay[row.client] ?? (0, 0.0)
                     dayAgents[date, default: [:]][row.client] = (existing.0 + row.tokens.total,
@@ -461,7 +496,10 @@ enum SnapshotBuilder {
         if let av = antigravity {
             for (date, models) in av.daily where date >= recentStartKey {
                 for (model, usage) in models {
-                    let routedModel = antigravityPrefix + model
+                    // canonical on both sides so the subtraction still finds
+                    // the plain entry after the main loop's key rewrite
+                    let base = ModelName.canonical(model)
+                    let routedModel = antigravityPrefix + base
                     // the routed row carries omp's real in/out/cache split
                     var routed = dayModels[date]?[routedModel] ?? ModelAgg()
                     routed.tokens += usage.tokens
@@ -473,7 +511,7 @@ enum SnapshotBuilder {
                     modelClients[routedModel, default: []].insert("omp")
                     // scale the plain entry down proportionally so no field
                     // double counts the routed share
-                    if var plain = dayModels[date]?[model], plain.tokens > 0 {
+                    if var plain = dayModels[date]?[base], plain.tokens > 0 {
                         if plain.tokens > usage.tokens {
                             let scale = Double(plain.tokens - usage.tokens) / Double(plain.tokens)
                             plain.input = Int(Double(plain.input) * scale)
@@ -483,9 +521,9 @@ enum SnapshotBuilder {
                             plain.reasoning = Int(Double(plain.reasoning) * scale)
                             plain.cost *= scale
                             plain.tokens -= usage.tokens
-                            dayModels[date]?[model] = plain
+                            dayModels[date]?[base] = plain
                         } else {
-                            dayModels[date]?[model] = nil
+                            dayModels[date]?[base] = nil
                         }
                     }
                 }
@@ -648,8 +686,11 @@ enum SnapshotBuilder {
 
             usage.append(AgentUsage(
                 id: autoclawID, today: acToday, week: acWeek, month: acMonth, all: acAll,
+                // canonical + fold: two raw ids can land on one name
                 models: (ac.daily[todayKey]?.models ?? [:])
-                    .map { AgentModelRow(model: $0.key, tokens: $0.value.tokens, input: 0, output: 0, cacheRead: 0, cost: 0) }
+                    .map { (ModelName.canonical($0.key), $0.value.tokens) }
+                    .reduce(into: [String: Int]()) { $0[$1.0, default: 0] += $1.1 }
+                    .map { AgentModelRow(model: $0.key, tokens: $0.value, input: 0, output: 0, cacheRead: 0, cost: 0) }
                     .sorted { $0.tokens > $1.tokens }
             ))
             usage.sort {
@@ -691,13 +732,14 @@ enum SnapshotBuilder {
                 agent.hasMessages = true
                 agent.dayTokens[date, default: 0] += stat.tokens
                 for (model, use) in stat.models {
-                    var modelAcc = agent.models[model] ?? MonthlyModelAcc()
+                    let modelName = ModelName.canonical(model)
+                    var modelAcc = agent.models[modelName] ?? MonthlyModelAcc()
                     modelAcc.tokens += use.tokens
                     modelAcc.input += use.input
                     modelAcc.output += use.output
                     modelAcc.cacheRead += use.cacheRead
                     modelAcc.days.insert(date)
-                    agent.models[model] = modelAcc
+                    agent.models[modelName] = modelAcc
                 }
                 monthAgents[monthKey, default: [:]][autoclawID] = agent
                 monthMessages[monthKey, default: 0] += stat.messages

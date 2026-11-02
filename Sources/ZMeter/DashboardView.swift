@@ -617,7 +617,9 @@ struct DashboardView: View {
                 legendItem(ModelColor.input, L("in (legend)"))
                 legendItem(ModelColor.output, L("out (legend)"))
                 legendItem(ModelColor.cacheRead, L("cache (legend)"))
-                legendItem(ModelColor.cacheWrite, L("cacheW (legend)"))
+                // no cacheWrite chip: its only live source (omp) has been
+                // idle for 30+ days, so the 30-day bar never shows it — the
+                // bar segment and tooltip still handle it if it returns
                 legendItem(ModelColor.reasoning, L("reason (legend)"))
                 Spacer()
             }
@@ -717,8 +719,13 @@ struct DashboardView: View {
         let outLine = "\(L("out")) \(Fmt.tokens(segment.output)) (\(outPct)%)".replacingOccurrences(of: "  ", with: " ")
         let cacheLine = "\(L("cache")) \(Fmt.tokens(segment.cacheRead)) (\(cachePct)%)".replacingOccurrences(of: "  ", with: " ")
         lines.append("\(inLine) · \(outLine) · \(cacheLine)")
-        if segment.cacheWrite > 0 || segment.reasoning > 0 {
-            lines.append("\(L("cacheW (legend)")) \(Fmt.tokens(segment.cacheWrite)) · \(L("reason (legend)")) \(Fmt.tokens(segment.reasoning))")
+        // only non-zero kinds — the old combined line read "缓存写 0" on
+        // every reasoning-bearing model
+        if segment.cacheWrite > 0 {
+            lines.append("\(L("cacheW (legend)")) \(Fmt.tokens(segment.cacheWrite))")
+        }
+        if segment.reasoning > 0 {
+            lines.append("\(L("reason (legend)")) \(Fmt.tokens(segment.reasoning))")
         }
         if let price = ModelPricing.price(for: segment.model) {
             let rates = String(format: "$%.3f · $%.3f", price.input, price.output)
@@ -740,26 +747,26 @@ struct DashboardView: View {
     }
 
     private func totalRow(_ label: String, _ bucket: Bucket) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 5) {
             Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(.secondary)
-            Text("\(L("in")) \(Fmt.tokens(bucket.input)) · \(L("out")) \(Fmt.tokens(bucket.output)) · \(L("cache")) \(Fmt.tokens(bucket.cacheRead))")
+            Text("\(L("in")) \(Fmt.tokens(bucket.input)) · \(L("out")) \(Fmt.tokens(bucket.output)) · \(L("cache")) \(Fmt.tokens(bucket.cacheRead)) · \(L("reason (legend)")) \(Fmt.tokens(bucket.reasoning))")
                 .font(.system(size: 9).monospacedDigit())
                 .foregroundColor(.secondary.opacity(0.8))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 6)
+                .minimumScaleFactor(0.55)
+            Spacer(minLength: 0)
             Text(Fmt.tokens(bucket.tokens))
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
             Text(Fmt.cost(bucket.cost))
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundColor(.secondary)
-                .frame(width: 64, alignment: .trailing)
+                .frame(width: 58, alignment: .trailing)
         }
         .help(prefersChinese
-              ? "输入 + 输出 + 缓存读，与总量的差值为推理 token"
-              : "input + output + cache read; the gap to the total is reasoning tokens")
+              ? "输入 + 输出 + 缓存读 + 推理，与总量的差值为缓存写"
+              : "input + output + cache read + reasoning; the gap to the total is cache write")
     }
 
     private var controls: some View {
