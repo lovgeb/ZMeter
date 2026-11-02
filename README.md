@@ -12,6 +12,8 @@ ZMeter 是一枚 macOS 菜单栏图标：**外环 5 小时 Session 配额、内�
 
 数据层是 [tokscale](https://github.com/junhoyeo/tokscale)——它自动扫描各 Agent 写在本地的会话数据（如 `~/.zcode/cli/db/db.sqlite`、`~/.claude/projects/`、`~/.hermes/state.db`）。ZMeter 是薄薄一层 AppKit + SwiftUI 壳：定时调 `tokscale graph` 拿 JSON 渲染，自己不做解析、跟随上游；但 tokscale 不识别的三个格式由 ZMeter 自建增量 reader 直接补齐（见[数据源](#数据源)）。
 
+订阅配额依托 tokscale 的多 provider 订阅查询——上游已支持智谱 GLM、Claude、Codex、Copilot、Kimi、MiniMax 等 9 家，ZMeter 当前接入智谱 GLM Coding Plan（详见[订阅配额](#订阅配额)）。
+
 <p align="center">
   <img src="./assets/readme/dataflow.svg" width="100%" alt="数据流：各 Agent 本地会话数据与 ZMeter 自建 Reader 汇入仪表盘">
 </p>
@@ -55,6 +57,24 @@ ZMeter 是一枚 macOS 菜单栏图标：**外环 5 小时 Session 配额、内�
 
 AutoClaw / DevEco 的用量以独立 client 注入，今日/周/月、Agent 图例、30 天堆叠与模型费用榜全部自动生效。
 
+## 订阅配额
+
+菜单栏双环可视化的是**订阅套餐配额**：外环 Z.ai GLM Coding Plan 的 5 小时 Session 余量、内环 Weekly 余量，悬停可见重置时间。数据来自 `tokscale usage`（网络请求，独立缓存 5 分钟）；API key 优先取环境变量 `GLM_API_KEY`，否则自动读 zcode 的 `~/.zcode/cli/config.json`（`model.main.apiKey`），零配置可用。
+
+tokscale 数据层原生支持多家订阅套餐的配额查询，`tokscale usage --json` 会一并返回（以 tokscale 4.17.0 为准，跟随上游新增）：
+
+| Provider | 配额接口 | 认证 |
+| --- | --- | --- |
+| Z.ai / 智谱 GLM | `subscription/list` + `usage/quota/limit` | `GLM_API_KEY` / `ZAI_API_KEY` |
+| Anthropic Claude | `api.anthropic.com/api/oauth/usage` | Claude OAuth 登录态 |
+| OpenAI Codex | `chatgpt.com/.../wham/usage` + rate-limit | ChatGPT OAuth |
+| GitHub Copilot | `copilot_internal/user` | GitHub 凭据 |
+| Kimi | `coding/v1/usages` | 登录态 |
+| MiniMax | `coding_plan/remains` | 登录态 |
+| Amp / Grok / Sakana | balance / subscriptions / billing | 各自凭据 |
+
+ZMeter 当前**只接入智谱一家**——为个人使用刻意收窄；其余 provider 的数据已在上游返回中，壳层过滤后未渲染。要扩展第二家，改动点有两处：`QuotaParser`（`GraphJSON.swift`，加 provider 分支）与 `StatusBar`（双环的 5h Session / Weekly 结构是智谱配额专属映射，Claude 是 5h 块窗口、Codex 是 credit 重置窗口，环语义需 per-provider 重定义）。
+
 ## 安装
 
 从 [Releases](https://github.com/Henri3s/ZMeter/releases) 下载 `ZMeter.app.zip` 解压即用（ad-hoc 签名、未公证：首次打开被 Gatekeeper 拦截时**右键 → 打开**，或执行 `xattr -dr com.apple.quarantine ZMeter.app`）。
@@ -84,10 +104,6 @@ ZMETER_WINDOW=1 ZMETER_DEBUG=1 .build/release/ZMeter  # 仪表盘显示为普通
 ZMETER_EXPORT_TEST=1                                  # 首个快照就绪后把最新月 PNG + 全部月 CSV 写到 /tmp/zmeter-export-test
 ZMETER_AGENT=1                                        # 仪表盘默认打开 Agent 维度
 ```
-
-## 配额数据来源
-
-菜单栏的百分比是智谱 GLM Coding Plan 的 5 小时 Session 配额余量，来自 `tokscale usage`（网络请求，独立缓存 5 分钟）。API key 优先取环境变量 `GLM_API_KEY`，否则自动读 zcode 自己的 `~/.zcode/cli/config.json`（`model.main.apiKey`），零配置可用。
 
 ## 已知事项
 
