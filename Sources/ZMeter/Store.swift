@@ -8,7 +8,6 @@ struct LiveAgent: Identifiable, Equatable {
     struct HourStat: Equatable {
         let tokens: Int
         let messages: Int
-        let models: [String]
     }
 
     let id: String
@@ -18,13 +17,13 @@ struct LiveAgent: Identifiable, Equatable {
     /// precise last-activity stamp where a reader knows it (AutoClaw/DevEco)
     let lastActivity: Date?
     let today: Bucket
-    /// models by today's tokens, top two
-    let todayModels: [String]
+    /// the models it runs now, top two (see Store.runningModels)
+    let models: [String]
 
     static func == (lhs: LiveAgent, rhs: LiveAgent) -> Bool {
         lhs.id == rhs.id && lhs.hour == rhs.hour && lhs.lastActivity == rhs.lastActivity
             && lhs.today.tokens == rhs.today.tokens && lhs.today.cost == rhs.today.cost
-            && lhs.todayModels == rhs.todayModels
+            && lhs.models == rhs.models
     }
 }
 
@@ -50,7 +49,7 @@ final class Store: ObservableObject {
     private var lastAntigravitySync: Date?
     private var baseJSON: GraphJSON?
     private var autoclaw: AutoClawSummary?
-    private var antigravity: OmpAntigravitySummary?
+    private var omp: OmpSummary?
     private var deveco: DevecoSummary?
     /// readers deliver concurrently; the debug export gate wants to know
     /// Deveco's callback ran even when its data is empty (deveco stays nil)
@@ -149,11 +148,10 @@ final class Store: ObservableObject {
     /// soon as any side is ready.
     private func rebuildSnapshot() {
         guard let baseJSON else { return }
-        snapshot = SnapshotBuilder.build(from: baseJSON, autoclaw: autoclaw, antigravity: antigravity,
-                                         deveco: deveco)
+        snapshot = SnapshotBuilder.build(from: baseJSON, autoclaw: autoclaw, deveco: deveco)
         // all three readers deliver concurrently — hold the debug export
         // until each has landed at least once so no client is missing
-        let readersSettled = autoclaw != nil && antigravity != nil && devecoArrived
+        let readersSettled = autoclaw != nil && omp != nil && devecoArrived
         ReportExporter.debugExportIfRequested(snapshot: readersSettled ? snapshot : nil)
         recomputeWorking()
     }
@@ -174,11 +172,9 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                    print("[ZMeter] omp antigravity days: \(summary.daily.count) "
-                        + "models: \(Set(summary.daily.values.flatMap { $0.keys }).sorted()) "
-                        + "daily: \(summary.daily)")
+                    print("[ZMeter] omp live models: \(summary.liveModels)")
                 }
-                self.antigravity = summary
+                self.omp = summary
                 self.rebuildSnapshot()
                 self.onUpdate?()
             }
@@ -243,12 +239,12 @@ final class Store: ObservableObject {
             // the hour stats only feed the row when the entry names this
             // one client (per-client splits do; a shared-hour fallback
             // from a failed split query must not double count)
+            let hourEntry = currentHourByClient[id].flatMap { $0.clients == [id] ? $0 : nil }
             var hour: LiveAgent.HourStat?
-            if let entry = currentHourByClient[id], entry.clients == [id] {
+            if let entry = hourEntry {
                 hour = LiveAgent.HourStat(
                     tokens: entry.tokens,
-                    messages: entry.messageCount ?? 0,
-                    models: entry.models ?? []
+                    messages: entry.messageCount ?? 0
                 )
             } else if id == AutoClawReader.clientID,
                       let current = autoclaw?.currentHour, current.tokens > 0 {
@@ -256,8 +252,7 @@ final class Store: ObservableObject {
                 // the current local hour from transcripts itself
                 hour = LiveAgent.HourStat(
                     tokens: current.tokens,
-                    messages: current.messages,
-                    models: []
+                    messages: current.messages
                 )
             }
             var last: Date?
@@ -271,7 +266,7 @@ final class Store: ObservableObject {
                 hour: hour,
                 lastActivity: last,
                 today: agent?.today ?? Bucket(),
-                todayModels: agent.map { Array($0.models.prefix(2).map(\.model)) } ?? []
+                models: runningModels(id: id, agent: agent, hourModels: hourEntry?.models)
             )
         }
         .sorted {
@@ -281,6 +276,28 @@ final class Store: ObservableObject {
         if live != liveAgents {
             liveAgents = live
         }
+    }
+
+    /// The working card names what an agent runs now, not today's token
+    /// leaders — omp swaps models mid-session, and the morning's model
+    /// would outrank the one in use. Best signal first: omp's live
+    /// sessions, then this hour's models, then today's leaders; today's
+    /// tokens order each set. Zero-token rows drop out: tokscale lists
+    /// omp's web-search engines ("brave", "exa", …) as models.
+    private func runningModels(id: String, agent: AgentUsage?, hourModels: [String]?) -> [String] {
+        let ranked = (agent?.models ?? []).filter { $0.tokens > 0 }.map(\.model)
+        var current: [String] = []
+        if id == OmpReader.clientID, let live = omp?.liveModels, !live.isEmpty {
+            // a main session and its advisor reply in turns, so recency
+            // order would flip between refreshes; a live model the graph
+            // hasn't caught up on yet still shows, after the ranked ones
+            let liveSet = Set(live.map(ModelName.canonical))
+            current = ranked.filter(liveSet.contains) + liveSet.subtracting(ranked).sorted()
+        } else if let hourModels {
+            let inHour = Set(hourModels.map(ModelName.canonical))
+            current = ranked.filter(inHour.contains)
+        }
+        return Array((current.isEmpty ? ranked : current).prefix(2))
     }
 
     private func maybeFetchQuota(force: Bool) {

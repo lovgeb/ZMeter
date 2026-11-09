@@ -8,16 +8,16 @@ import Foundation
 ///
 /// What folds away: vendor/org prefixes (`z-ai/`, `moonshotai/`,
 /// `stepfun-ai/`, `cline-free/`), free-route suffixes (`:free`, `-free`),
-/// Antigravity's quota-tier suffixes (`-tiered`, gemini `-n`), and dated
-/// snapshot pins (`-0731`, `-1017`). Route prefixes ZMeter tracks as
-/// their own category (`antigravity/` in-plan billing, `openrouter/`
-/// router placeholder) are kept intact.
+/// Antigravity's quota-tier suffixes (`-tiered`, gemini `-n`), dated
+/// snapshot pins (`-0731`, `-1017`), and the `antigravity/` route prefix
+/// (same model, billed through Antigravity's plan). The `openrouter/`
+/// router placeholder stays intact.
 ///
 /// Cost is priced from the raw id by the caller — a `-free` route must
 /// stay free even though it displays under the base model.
 enum ModelName {
     /// route prefixes that are themselves the category, not a vendor
-    private static let keptPrefixes = ["antigravity/", "openrouter/"]
+    private static let keptPrefixes = ["openrouter/"]
 
     static func canonical(_ raw: String) -> String {
         var id = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)

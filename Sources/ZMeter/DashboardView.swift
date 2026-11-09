@@ -152,8 +152,8 @@ struct DashboardView: View {
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
-            if !live.todayModels.isEmpty {
-                Text(live.todayModels.joined(separator: " + "))
+            if !live.models.isEmpty {
+                Text(live.models.joined(separator: " + "))
                     .font(.system(size: 9))
                     .foregroundColor(.secondary)
                     .lineLimit(2)
@@ -183,8 +183,8 @@ struct DashboardView: View {
         if let last = live.lastActivity {
             lines.append(Self.activityAge(last))
         }
-        if !live.todayModels.isEmpty {
-            lines.append(live.todayModels.joined(separator: " · "))
+        if !live.models.isEmpty {
+            lines.append(live.models.joined(separator: " · "))
         }
         return lines.joined(separator: "\n")
     }

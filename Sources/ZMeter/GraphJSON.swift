@@ -241,11 +241,9 @@ struct UsageSnapshot {
 enum SnapshotBuilder {
     static let recentDaysCount = 30
     static let autoclawID = "autoclaw"
-    static let antigravityPrefix = "antigravity/"
     static let devecoID = "deveco"
 
     static func build(from json: GraphJSON, autoclaw: AutoClawSummary? = nil,
-                      antigravity: OmpAntigravitySummary? = nil,
                       deveco: DevecoSummary? = nil) -> UsageSnapshot {
         var json = json
         if let deveco { mergeDeveco(deveco, into: &json) }
@@ -487,46 +485,6 @@ enum SnapshotBuilder {
                 agent.messages += messages
                 agent.hasMessages = true
                 monthAgents[monthKey]?[devecoID] = agent
-            }
-        }
-
-        // split Antigravity-routed omp usage into `antigravity/<model>`
-        // entries and subtract them from the plain model ids, so the model
-        // dimension distinguishes the route without double counting
-        if let av = antigravity {
-            for (date, models) in av.daily where date >= recentStartKey {
-                for (model, usage) in models {
-                    // canonical on both sides so the subtraction still finds
-                    // the plain entry after the main loop's key rewrite
-                    let base = ModelName.canonical(model)
-                    let routedModel = antigravityPrefix + base
-                    // the routed row carries omp's real in/out/cache split
-                    var routed = dayModels[date]?[routedModel] ?? ModelAgg()
-                    routed.tokens += usage.tokens
-                    routed.input += usage.input
-                    routed.output += usage.output
-                    routed.cacheRead += usage.cacheRead
-                    routed.cacheWrite += usage.cacheWrite
-                    dayModels[date, default: [:]][routedModel] = routed
-                    modelClients[routedModel, default: []].insert("omp")
-                    // scale the plain entry down proportionally so no field
-                    // double counts the routed share
-                    if var plain = dayModels[date]?[base], plain.tokens > 0 {
-                        if plain.tokens > usage.tokens {
-                            let scale = Double(plain.tokens - usage.tokens) / Double(plain.tokens)
-                            plain.input = Int(Double(plain.input) * scale)
-                            plain.output = Int(Double(plain.output) * scale)
-                            plain.cacheRead = Int(Double(plain.cacheRead) * scale)
-                            plain.cacheWrite = Int(Double(plain.cacheWrite) * scale)
-                            plain.reasoning = Int(Double(plain.reasoning) * scale)
-                            plain.cost *= scale
-                            plain.tokens -= usage.tokens
-                            dayModels[date]?[base] = plain
-                        } else {
-                            dayModels[date]?[base] = nil
-                        }
-                    }
-                }
             }
         }
 

@@ -61,21 +61,25 @@ enum AgentStyle {
     ]
 
     /// Per-agent theme colors — one distinct hue per client so legend dots,
-    /// stacked bars and avatar fallbacks all read at a glance.
+    /// stacked bars and avatar fallbacks all read at a glance. Brand hues
+    /// win where they exist (claude, omp, deveco, kimi, zcode); collisions
+    /// resolve toward the next brand-plausible hue, never a near-duplicate:
+    /// the 30-day window regularly runs omp/claude/zcode/antigravity/hermes/
+    /// dsh/codebuddy/antigravity-cli/kimi/cline/autoclaw/deveco side by side.
     private static let named: [String: (Double, Double, Double)] = [
         "claude": (0.85, 0.47, 0.34),        // clay
         "zcode": (0.07, 0.07, 0.09),         // black
-        "hermes": (0.96, 0.96, 0.98),        // white
+        "hermes": (0.93, 0.28, 0.60),        // rose
         "opencode": (0.13, 0.77, 0.37),      // green
-        "autoclaw": (0.56, 0.57, 0.60),      // gray
+        "autoclaw": (0.13, 0.77, 0.37),      // green
         "codex": (0.55, 0.58, 0.64),         // slate
         "gemini": (0.26, 0.52, 0.96),        // blue
         "opencodereview": (0.96, 0.62, 0.04),// amber
-        "antigravity": (0.23, 0.51, 0.96),   // Google blue
+        "antigravity": (0.02, 0.62, 0.80),   // cyan (logo's teal-blue side)
         "omp": (0.55, 0.36, 0.96),           // violet
         "mcode": (0.93, 0.28, 0.60),         // pink
-        "cline": (0.96, 0.78, 0.10),         // yellow
-        "codebuddy": (0.23, 0.47, 0.87),     // blue
+        "cline": (0.39, 0.45, 0.55),         // slate
+        "codebuddy": (0.39, 0.40, 0.95),     // indigo
         "kimi": (0.98, 0.75, 0.14),          // yellow
         "copilot": (0.12, 0.62, 0.85),       // cyan
         "qwen": (0.49, 0.27, 0.93),          // deep violet
@@ -85,12 +89,16 @@ enum AgentStyle {
         "cursor": (0.60, 0.60, 0.60),        // silver
         "trae": (0.90, 0.30, 0.30),          // red
         "deveco": (0.04, 0.35, 0.96),        // HarmonyOS blue
+        "dsh": (0.96, 0.62, 0.04),           // amber
+        "antigravity-cli": (0.60, 0.60, 0.60), // silver (indigo would crowd omp/codebuddy)
     ]
 
     /// Very light theme colors need a hairline border to stay visible on
-    /// light backgrounds (legend dots, chips).
+    /// light backgrounds (legend dots, chips); derived from luminance so
+    /// palette edits can't leave a stale hand-list behind.
     static func isLight(_ id: String) -> Bool {
-        id == "hermes" || id == "cline"
+        let rgb = named[id] ?? palette[stableHash(id) % palette.count]
+        return 0.299 * rgb.0 + 0.587 * rgb.1 + 0.114 * rgb.2 > 0.82
     }
 
     static func color(for id: String) -> Color {
