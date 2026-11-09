@@ -64,4 +64,10 @@ private let zhMap: [String: String] = [
     "Agent detail": "Agent 明细",
     "Model detail": "模型明细",
     "Agent": "Agent",
+    "peak": "峰值",
+    "total cost (ref)": "总费用（参考价）",
+    "msgs (partial)": "条消息（部分来源）",
+    "Top cost pairs": "费用最高的组合",
+    "top agent": "主用 Agent",
+    "token share": "Token 占比",
 ]

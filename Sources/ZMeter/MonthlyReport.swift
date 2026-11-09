@@ -22,6 +22,24 @@ struct MonthlyAgentRow: Identifiable {
     var models: [ModelSegment] = []
 }
 
+/// The previous period's headline totals, attached by the builders so the
+/// report card can print period-over-period deltas without reaching back
+/// into the snapshot.
+struct ReportPrev {
+    let key: String          // "2026-10" or "2025"
+    let tokens: Int
+    let cost: Double
+    let messages: Int
+    let activeDays: Int
+}
+
+extension ReportPrev {
+    init(_ report: some ReportData) {
+        self.init(key: report.key, tokens: report.tokens, cost: report.cost,
+                  messages: report.messages, activeDays: report.activeDays)
+    }
+}
+
 /// One calendar month across all agents, built from the same contributions
 /// and sanitized costs the dashboard uses. Days carry per-agent segments so
 /// the report chart can stack by agent with theme colors.
@@ -36,6 +54,11 @@ struct MonthReport: Identifiable {
     var agents: [MonthlyAgentRow] = []
     var models: [ModelSegment] = []   // across agents, largest first
     var days: [DayContribution] = []  // ascending
+    /// the newest earlier month that has data; nil for the oldest
+    var prev: ReportPrev?
+    /// agent ids in the year's rank — the card's palette order, so an agent
+    /// wears the same color on its month and year cards; set at assembly
+    var colorOrder: [String] = []
 
     var id: String { key }
     var activeDays: Int { days.filter { $0.totalTokens > 0 }.count }
@@ -63,6 +86,8 @@ struct YearReport: Identifiable {
     var models: [ModelSegment] = []
     /// per-month totals stacked by agent, ascending ("2026-03" …)
     var chart: [DayContribution] = []
+    /// the newest earlier year that has data; nil for the oldest
+    var prev: ReportPrev?
 
     var id: String { key }
     var title: String { prefersChinese ? "\(key)年" : key }
@@ -87,6 +112,9 @@ protocol ReportData {
     var models: [ModelSegment] { get }
     var chart: [DayContribution] { get }
     var chartTitle: String { get }
+    var prev: ReportPrev? { get }
+    /// palette rank for agent colors (see MonthReport.colorOrder)
+    var colorOrder: [String] { get }
 }
 
 extension MonthReport: ReportData {
@@ -98,6 +126,7 @@ extension MonthReport: ReportData {
 extension YearReport: ReportData {
     var eyebrow: String { L("Yearly usage report") }
     var chartTitle: String { L("Monthly tokens by agent") }
+    var colorOrder: [String] { agents.map(\.id) }
 }
 
 // MARK: - Builder
@@ -129,7 +158,7 @@ struct MonthlyAgentAcc {
 enum MonthlyBuilder {
     static func finalize(_ monthAgents: [String: [String: MonthlyAgentAcc]],
                          monthMessages: [String: Int]) -> [MonthReport] {
-        monthAgents.keys.sorted(by: >).map { key in
+        var reports: [MonthReport] = monthAgents.keys.sorted(by: >).map { key in
             let byAgent = monthAgents[key] ?? [:]
             var modelTotals: [String: MonthlyModelAcc] = [:]
 
@@ -196,6 +225,9 @@ enum MonthlyBuilder {
                     )
                 }
 
+            // every bar stacks in the month's agent rank, so a client keeps
+            // its slot from day to day instead of jumping with that day's volume
+            let rank = Dictionary(uniqueKeysWithValues: agents.enumerated().map { ($1.id, $0) })
             var dayTokens: [String: [String: Int]] = [:]
             for (id, acc) in byAgent {
                 for (day, tokens) in acc.dayTokens where tokens > 0 {
@@ -205,7 +237,7 @@ enum MonthlyBuilder {
             let days = dayTokens.keys.sorted().map { date -> DayContribution in
                 let byClient = dayTokens[date] ?? [:]
                 let segments = byClient
-                    .sorted { $0.value > $1.value }
+                    .sorted { (rank[$0.key] ?? .max) < (rank[$1.key] ?? .max) }
                     .map { id, tokens in
                         ModelSegment(model: id, tokens: tokens, cost: 0,
                                      input: 0, output: 0, cacheRead: 0,
@@ -232,6 +264,11 @@ enum MonthlyBuilder {
                 days: days
             )
         }
+        // newest first, so each month's predecessor is the next element
+        for i in reports.indices.dropLast() {
+            reports[i].prev = ReportPrev(reports[i + 1])
+        }
+        return reports
     }
 }
 
@@ -252,7 +289,7 @@ enum YearlyBuilder {
 
     static func finalize(from months: [MonthReport]) -> [YearReport] {
         let groups = Dictionary(grouping: months) { String($0.key.prefix(4)) }
-        return groups.keys.sorted(by: >).map { year -> YearReport in
+        var years: [YearReport] = groups.keys.sorted(by: >).map { year -> YearReport in
             let ms = (groups[year] ?? []).sorted { $0.key < $1.key }
             var report = YearReport(key: year)
             var agents: [String: YearAgentAcc] = [:]
@@ -362,9 +399,39 @@ enum YearlyBuilder {
                                  cacheRead: macc.cacheRead, cacheWrite: macc.cacheWrite,
                                  reasoning: 0)
                 }
+            // stack every month in the year's agent rank, matching the
+            // monthly cards' fixed order
+            let rank = Dictionary(uniqueKeysWithValues: report.agents.enumerated().map { ($1.id, $0) })
+            report.chart = report.chart.map { month in
+                DayContribution(
+                    date: month.date,
+                    segments: month.segments.sorted { (rank[$0.model] ?? .max) < (rank[$1.model] ?? .max) },
+                    totalTokens: month.totalTokens,
+                    totalCost: month.totalCost
+                )
+            }
             return report
         }
+        for i in years.indices.dropLast() {
+            years[i].prev = ReportPrev(years[i + 1])
+        }
+        return years
     }
+}
+
+/// Days in the period a report key names ("2026-10" → 31, "2025" → 365).
+private func periodLength(_ key: String) -> Int? {
+    let parts = key.split(separator: "-").compactMap { Int($0) }
+    let calendar = Calendar.current
+    if parts.count == 2,
+       let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1)) {
+        return calendar.range(of: .day, in: .month, for: start)?.count
+    }
+    if parts.count == 1,
+       let start = calendar.date(from: DateComponents(year: parts[0], month: 1, day: 1)) {
+        return calendar.range(of: .day, in: .year, for: start)?.count
+    }
+    return nil
 }
 
 /// Non-generic home for the card's shared formatter — generic types can't
@@ -392,11 +459,16 @@ struct ReportCardView<D: ReportData>: View {
     private let panel = Color(white: 0.96)
     // brand accent for the report eyebrow; same blue as ModelColor rank #1
     private let accent = ModelColor.palette[0]
+    private let enShortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-    /// Rank-assigned palette colors — the report tints everything by usage
-    /// rank (agents and models alike) instead of agent brand colors, whose
-    /// gray/black/white entries read dull across a large canvas.
-    private var agentColors: [String: Color] { ModelColor.assign(data.agents.map(\.id)) }
+    /// Rank-assigned palette colors — the report tints agents by usage rank
+    /// instead of agent brand colors, whose gray/black/white entries read
+    /// dull across a large canvas. The rank is the year's (colorOrder), so
+    /// an agent keeps its color between month and year cards.
+    private var agentColors: [String: Color] {
+        ModelColor.assign(data.colorOrder + data.agents.map(\.id))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -432,20 +504,67 @@ struct ReportCardView<D: ReportData>: View {
     }
 
     private var statRow: some View {
-        HStack(alignment: .top, spacing: 24) {
-            stat(Fmt.tokens(data.tokens), L("total tokens"),
-                 sub: "\(L("in")) \(Fmt.tokens(data.input)) · \(L("out")) \(Fmt.tokens(data.output)) · \(L("cache")) \(Fmt.tokens(data.cacheRead))")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            stat(Fmt.cost(data.cost), L("total cost"))
-            stat("\(data.messages)", L("msgs"))
-            stat("\(data.activeDays)", L("active days"))
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 24) {
+                stat(Fmt.tokens(data.tokens), L("total tokens"),
+                     delta: deltaLine(data.tokens, data.prev?.tokens),
+                     subText: tokenSub, kindBarShown: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                stat(Fmt.cost(data.cost), L("total cost (ref)"),
+                     delta: deltaLine(data.cost, data.prev?.cost))
+                stat("\(data.messages)", L("msgs (partial)"),
+                     delta: deltaLine(data.messages, data.prev?.messages))
+                stat(activeDaysText, L("active days"), delta: activeDaysDelta)
+            }
+            if let derived = derivedLine {
+                VStack(alignment: .leading, spacing: 5) {
+                    Rectangle().fill(hairline).frame(height: 0.5)
+                    Text(derived)
+                        .font(.system(size: 8.5))
+                        .foregroundColor(sub.opacity(0.9))
+                }
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(panel, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func stat(_ value: String, _ label: String, sub subText: String? = nil) -> some View {
+    private var tokenSub: String {
+        var text = "\(L("in")) \(Fmt.tokens(data.input)) · \(L("out")) \(Fmt.tokens(data.output)) · \(L("cache")) \(Fmt.tokens(data.cacheRead))"
+        if data.cacheRead > 0 {
+            // the cache share reframes the headline — 96% cache means the
+            // raw total is mostly replayed context, not fresh input
+            let pct = Int((Double(data.cacheRead) / Double(max(data.tokens, 1)) * 100).rounded())
+            text += " · \(pct)%"
+        }
+        return text
+    }
+
+    /// input/output/cache strip under the headline total — reuses the
+    /// dashboard's token-kind colors so the semantics carry over
+    private var kindBar: some View {
+        let total = Double(max(data.input + data.output + data.cacheRead, 1))
+        let parts: [(Int, Color)] = [
+            (data.input, ModelColor.input),
+            (data.output, ModelColor.output),
+            (data.cacheRead, ModelColor.cacheRead),
+        ]
+        return GeometryReader { geo in
+            HStack(spacing: 1) {
+                ForEach(parts.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(parts[index].1)
+                        .frame(width: max(2, geo.size.width * Double(parts[index].0) / total))
+                }
+            }
+        }
+        .frame(width: 160, height: 3)
+    }
+
+    private func stat(_ value: String, _ label: String,
+                      delta: String? = nil, subText: String? = nil,
+                      kindBarShown: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
                 .font(.system(size: 17, weight: .bold, design: .rounded))
@@ -453,21 +572,150 @@ struct ReportCardView<D: ReportData>: View {
             Text(label)
                 .font(.system(size: 9))
                 .foregroundColor(sub)
+            if let delta {
+                Text(delta)
+                    .font(.system(size: 8.5).monospacedDigit())
+                    .foregroundColor(sub.opacity(0.9))
+            }
             if let subText {
                 Text(subText)
                     .font(.system(size: 8.5))
                     .foregroundColor(sub.opacity(0.85))
                     .lineLimit(1)
             }
+            if kindBarShown {
+                kindBar
+                    .padding(.top, 2)
+            }
         }
     }
 
+    // MARK: period-over-period
+
+    private func deltaLine(_ current: Int, _ previous: Int?) -> String? {
+        deltaLine(Double(current), previous.map { Double($0) })
+    }
+
+    /// "vs 10月 +23%" for a finished period. A running one compares daily
+    /// pace instead ("日均 vs 10月 +23%") — nine days against a full month
+    /// would always read as a collapse. nil without a positive baseline.
+    private func deltaLine(_ current: Double, _ previous: Double?) -> String? {
+        guard let previous, previous > 0, let prev = data.prev else { return nil }
+        var now = current
+        var base = previous
+        var paced = false
+        if let span = periodSpan, span.elapsed < span.total,
+           let prevDays = periodLength(prev.key) {
+            now = current / Double(span.elapsed)
+            base = previous / Double(prevDays)
+            paced = true
+        }
+        let pct = (now - base) / base * 100
+        let magnitude = abs(pct) < 1 ? "<1" : "\(Int(abs(pct).rounded()))"
+        let change = "\(pct >= 0 ? "+" : "−")\(magnitude)%"
+        let label = paced ? (prefersChinese ? "日均 " : "daily ") + prevLabel : prevLabel
+        return "\(label) \(change)"
+    }
+
+    /// the baseline's own active-day ratio ("vs 10月 31/31") — a percentage
+    /// change in active days against a partial month says nothing useful
+    private var activeDaysDelta: String? {
+        guard let prev = data.prev, let days = periodLength(prev.key) else { return nil }
+        return "\(prevLabel) \(prev.activeDays)/\(days)"
+    }
+
+    /// the baseline period's short name: "vs 10月" / "vs Oct" / "vs 2025"
+    private var prevLabel: String {
+        guard let key = data.prev?.key else { return "" }
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        if parts.count == 2 {
+            let month = parts[1]
+            return prefersChinese ? "vs \(month)月" : "vs \(enShortMonths[month - 1])"
+        }
+        return "vs \(key)"
+    }
+
+    // MARK: period span
+
+    private struct PeriodSpan {
+        let elapsed: Int
+        let total: Int
+    }
+
+    /// how far the period has lived: finished months/years are fully
+    /// elapsed, the running one stops at today
+    private var periodSpan: PeriodSpan? {
+        guard let total = periodLength(data.key) else { return nil }
+        let calendar = Calendar.current
+        let parts = data.key.split(separator: "-").compactMap { Int($0) }
+        let now = calendar.dateComponents([.year, .month], from: generatedAt)
+        let running = parts.count == 2
+            ? parts[0] == now.year && parts[1] == now.month
+            : parts.first == now.year
+        guard running else { return PeriodSpan(elapsed: total, total: total) }
+        let elapsed = parts.count == 2
+            ? calendar.component(.day, from: generatedAt)
+            : (calendar.ordinality(of: .day, in: .year, for: generatedAt) ?? total)
+        return PeriodSpan(elapsed: min(max(elapsed, 1), total), total: total)
+    }
+
+    private var activeDaysText: String {
+        guard let span = periodSpan else { return "\(data.activeDays)" }
+        return "\(data.activeDays)/\(span.elapsed)"
+    }
+
+    /// one quiet line of derived context — per-day (or per-month) pace and
+    /// blended price; while the period is still running, add where the
+    /// pace lands by its end
+    private var derivedLine: String? {
+        guard data.tokens > 0, let span = periodSpan else { return nil }
+        let isMonth = data.key.contains("-")
+        let divisor = isMonth ? Double(span.elapsed) : Double(max(span.elapsed / 30, 1))
+        let paceTokens = Int((Double(data.tokens) / divisor).rounded())
+        let paceCost = data.cost / divisor
+        let unit = String(format: "$%.2f/M", data.cost * 1_000_000 / Double(data.tokens))
+        var text: String
+        if isMonth {
+            text = prefersChinese
+                ? "日均 \(Fmt.tokens(paceTokens)) · \(Fmt.cost(paceCost))/天 · 混合单价 \(unit)"
+                : "\(Fmt.tokens(paceTokens))/day · \(Fmt.cost(paceCost))/day · blended \(unit)"
+        } else {
+            text = prefersChinese
+                ? "月均 \(Fmt.tokens(paceTokens)) · \(Fmt.cost(paceCost))/月 · 混合单价 \(unit)"
+                : "\(Fmt.tokens(paceTokens))/mo · \(Fmt.cost(paceCost))/mo · blended \(unit)"
+        }
+        if span.elapsed < span.total {
+            let projection = data.cost / divisor * (isMonth ? Double(span.total) : 12)
+            text += prefersChinese
+                ? (isMonth ? " · 按当前节奏月底约 \(Fmt.cost(projection))"
+                           : " · 按当前节奏全年约 \(Fmt.cost(projection))")
+                : (isMonth ? " · ≈\(Fmt.cost(projection)) by month end"
+                           : " · ≈\(Fmt.cost(projection)) for the year")
+        }
+        return text
+    }
+
     private var chart: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionLabel(data.chartTitle)
-            StackedBars(days: data.chart, displayName: { AgentStyle.displayName(for: $0) },
+        let days = paddedChart
+        // StackedBars floors every slice at 1.5pt with 1pt gaps, so the
+        // tallest bar overshoots its frame by up to 2.5pt per slice —
+        // reserve that headroom so it never runs into the header row
+        let peakSlices = days.max { $0.totalTokens < $1.totalTokens }?.segments.count ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                sectionLabel(data.chartTitle)
+                Spacer()
+                if let peak = peakLabel {
+                    Text(peak)
+                        .font(.system(size: 8.5).monospacedDigit())
+                        .foregroundColor(sub.opacity(0.85))
+                }
+            }
+            StackedBars(days: days, displayName: { AgentStyle.displayName(for: $0) },
                         usesThemeColors: false, modelColors: agentColors)
                 .frame(height: 92)
+                .padding(.top, CGFloat(peakSlices) * 2.5)
+            chartAxis
             agentLegend
         }
         .padding(14)
@@ -475,13 +723,93 @@ struct ReportCardView<D: ReportData>: View {
         .background(panel, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    /// calendar-complete bars: inactive days keep their slot as honest gaps
+    /// instead of compressing the timeline
+    private var paddedChart: [DayContribution] {
+        guard !data.chart.isEmpty else { return [] }
+        let existing = Dictionary(data.chart.map { ($0.date, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+        let calendar = Calendar.current
+        let parts = data.key.split(separator: "-").compactMap { Int($0) }
+        var keys: [String] = []
+        if parts.count == 2, let total = periodLength(data.key) {
+            let span = max(periodSpan?.elapsed ?? total, maxExistingDay(Set(existing.keys)))
+            for day in 1...span {
+                keys.append(String(format: "%04d-%02d-%02d", parts[0], parts[1], day))
+            }
+        } else if parts.count == 1, let year = parts.first {
+            let now = calendar.dateComponents([.year, .month], from: generatedAt)
+            let span = max(year == now.year ? (now.month ?? 12) : 12, existing.keys.count)
+            for month in 1...span {
+                keys.append(String(format: "%04d-%02d", year, month))
+            }
+        } else {
+            return data.chart
+        }
+        return keys.map { existing[$0] ?? DayContribution(date: $0, segments: [],
+                                                          totalTokens: 0, totalCost: 0) }
+    }
+
+    /// largest day number seen in the data, so a stray key never falls off
+    /// the padded axis
+    private func maxExistingDay(_ keys: Set<String>) -> Int {
+        keys.compactMap { Int($0.split(separator: "-").last ?? Substring()) }.max() ?? 0
+    }
+
+    /// one caption per bar slot — 31 slim digits or 12 month names all fit
+    private var chartAxis: some View {
+        HStack(spacing: 2) {
+            ForEach(paddedChart) { day in
+                Text(axisLabel(for: day.date))
+                    .font(.system(size: 7.5).monospacedDigit())
+                    .foregroundColor(sub.opacity(0.7))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+    }
+
+    private var peakLabel: String? {
+        guard let day = data.chart.max(by: { $0.totalTokens < $1.totalTokens }),
+              day.totalTokens > 0 else { return nil }
+        return "\(L("peak")) \(shortDate(day.date)) · \(Fmt.tokens(day.totalTokens))"
+    }
+
+    /// "4" from a day key; "10月"/"Oct" from a month key
+    private func axisLabel(for date: String) -> String {
+        let parts = date.split(separator: "-").compactMap { Int($0) }
+        if parts.count == 3, let day = parts.last {
+            return "\(day)"
+        }
+        if parts.count == 2, let month = parts.last {
+            return prefersChinese ? "\(month)月" : enShortMonths[month - 1]
+        }
+        return date
+    }
+
+    /// "11/4" from a day key; falls through to the month label
+    private func shortDate(_ date: String) -> String {
+        let parts = date.split(separator: "-").compactMap { Int($0) }
+        if parts.count == 3 {
+            return "\(parts[1])/\(parts[2])"
+        }
+        return axisLabel(for: date)
+    }
+
+    /// "<1%" rather than a truncated "0%" for small-but-real agents
+    private func shareText(_ tokens: Int, of total: Double) -> String {
+        let pct = Double(tokens) / total * 100
+        return tokens > 0 && pct < 1 ? "<1%" : "\(Int(pct.rounded()))%"
+    }
+
     private var agentLegend: some View {
         let total = Double(max(data.tokens, 1))
         return LazyVGrid(
             // two columns like the dashboard legends — full agent names
-            // always fit, no truncation
+            // always fit, no truncation; the wide gutter keeps a left-column
+            // value from reading as the label of the right column's dot
             columns: [
-                GridItem(.flexible(), alignment: .leading),
+                GridItem(.flexible(), spacing: 28, alignment: .leading),
                 GridItem(.flexible(), alignment: .leading),
             ],
             alignment: .leading,
@@ -497,7 +825,7 @@ struct ReportCardView<D: ReportData>: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
-                    Text("\(Fmt.tokens(agent.tokens)) · \(Int(Double(agent.tokens) / total * 100))%")
+                    Text("\(Fmt.tokens(agent.tokens)) · \(shareText(agent.tokens, of: total))")
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundColor(sub)
                 }
@@ -509,7 +837,7 @@ struct ReportCardView<D: ReportData>: View {
         VStack(alignment: .leading, spacing: 6) {
             sectionLabel(L("Agent detail"))
             HStack {
-                Text(L("Agent")).frame(width: 180, alignment: .leading)
+                tableHead(L("Agent"), 180, alignment: .leading)
                 Spacer()
                 tableHead("Token", 92)
                 tableHead(L("msgs"), 64)
@@ -540,23 +868,94 @@ struct ReportCardView<D: ReportData>: View {
                     Rectangle().fill(hairline).frame(height: 0.5)
                 }
             }
+            if let unattributed = unattributedMessages {
+                Text(prefersChinese
+                     ? "另有 \(unattributed) 条消息来自不区分 Agent 的来源"
+                     : "+\(unattributed) msgs from sources that don't split by agent")
+                    .font(.system(size: 9))
+                    .foregroundColor(sub)
+            }
+            if let pairs = topCostPairs {
+                costPairsStrip(pairs)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(panel, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    /// messages the headline counts but no agent row can claim — tokscale
+    /// only reports per-day totals across clients — so the column reconciles
+    private var unattributedMessages: Int? {
+        let attributed = data.agents.reduce(0) { $0 + ($1.messages ?? 0) }
+        let rest = data.messages - attributed
+        return rest > 0 ? rest : nil
+    }
+
+    /// the priciest agent×model combos — the agent table says who spends,
+    /// these lines say on what; hidden entirely when nothing was billable
+    private var topCostPairs: [(agent: String, model: String, tokens: Int, cost: Double)]? {
+        var pairs: [(agent: String, model: String, tokens: Int, cost: Double)] = []
+        for agent in data.agents {
+            for model in agent.models {
+                pairs.append((agent: agent.id, model: model.model,
+                              tokens: model.tokens, cost: model.cost))
+            }
+        }
+        pairs.sort { $0.cost > $1.cost }
+        let top = Array(pairs.prefix(3))
+        guard top.contains(where: { $0.cost >= 0.005 }) else { return nil }
+        return top
+    }
+
+    private func costPairsStrip(_ pairs: [(agent: String, model: String, tokens: Int, cost: Double)]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(L("Top cost pairs"))
+                .font(.system(size: 8.5, weight: .semibold))
+                .tracking(0.4)
+                .foregroundColor(sub)
+            ForEach(pairs.indices, id: \.self) { index in
+                let pair = pairs[index]
+                HStack(spacing: 8) {
+                    AgentIconView(clientID: pair.agent, size: 11)
+                        .overlay(Circle().strokeBorder(Color(white: 0.85), lineWidth: 0.5))
+                    Text("\(AgentStyle.displayName(for: pair.agent)) · \(pair.model)")
+                        .font(.system(size: 9.5))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Text("\(Fmt.tokens(pair.tokens)) · \(Fmt.cost(pair.cost))")
+                        .font(.system(size: 9.5).monospacedDigit())
+                        .foregroundColor(sub)
+                }
+            }
+        }
+        .padding(.top, 7)
+    }
+
     private var modelTable: some View {
-        let visible = Array(data.models.prefix(12))
-        let rest = data.models.dropFirst(12)
+        // money order: ranked by cost so the table opens on "where the bill
+        // went"; the token column and bar keep the underlying scale visible
+        let ranked = data.models.sorted {
+            // bucket sub-cent costs to zero exactly like Fmt.cost displays
+            // them, so a $0.0001 stray never outranks a 656M plan-covered row
+            let lhs = $0.cost < 0.005 ? 0 : $0.cost
+            let rhs = $1.cost < 0.005 ? 0 : $1.cost
+            if lhs != rhs { return lhs > rhs }
+            if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
+            return $0.model < $1.model
+        }
+        let visible = Array(ranked.prefix(12))
+        let rest = ranked.dropFirst(12)
         let total = Double(max(data.tokens, 1))
-        let colors = ModelColor.assign(data.models.map(\.model))
+        let owners = mainAgentByModel
         return VStack(alignment: .leading, spacing: 6) {
             sectionLabel(L("Model detail"))
             HStack {
-                tableHead(L("Model"), 190, alignment: .leading)
+                tableHead(L("Model"), 168, alignment: .leading)
                 Spacer()
-                tableHead("", 150)
+                tableHead(L("token share"), 118)
+                tableHead(L("top agent"), 78)
                 tableHead("Token", 84)
                 tableHead(L("total cost"), 72)
             }
@@ -566,9 +965,16 @@ struct ReportCardView<D: ReportData>: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(width: 190, alignment: .leading)
-                    shareBar(segment, total: total, color: colors[segment.model] ?? ModelColor.color(for: segment.model))
-                        .frame(width: 150, height: 6)
+                        .frame(width: 168, alignment: .leading)
+                    Spacer()
+                    shareBar(segment, total: total)
+                        .frame(width: 118, height: 6)
+                    Text(owners[segment.model] ?? "")
+                        .font(.system(size: 8.5))
+                        .foregroundColor(sub.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(width: 78, alignment: .trailing)
                     cell(Fmt.tokens(segment.tokens), 84)
                     cell(Fmt.cost(segment.cost), 72, color: sub)
                 }
@@ -590,15 +996,31 @@ struct ReportCardView<D: ReportData>: View {
         .background(panel, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func shareBar(_ segment: ModelSegment, total: Double, color: Color) -> some View {
+    /// single neutral tint — model rows must not borrow the agent palette,
+    /// or blue would mean Oh My Pi in the chart and gemini-3.8-flash here
+    private func shareBar(_ segment: ModelSegment, total: Double) -> some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color(white: 0.89))
                 Capsule()
-                    .fill(color)
+                    .fill(Color(white: 0.55))
                     .frame(width: max(3, geo.size.width * CGFloat(Double(segment.tokens) / total)))
             }
         }
+    }
+
+    /// heaviest user of each model — the agent×model cross the CSV already
+    /// carries, surfaced inline
+    private var mainAgentByModel: [String: String] {
+        var best: [String: (agent: String, tokens: Int)] = [:]
+        for agent in data.agents {
+            for segment in agent.models {
+                if segment.tokens > (best[segment.model]?.tokens ?? 0) {
+                    best[segment.model] = (agent: agent.id, tokens: segment.tokens)
+                }
+            }
+        }
+        return best.mapValues { AgentStyle.displayName(for: $0.agent) }
     }
 
     private func tableHead(_ label: String, _ width: CGFloat, alignment: HorizontalAlignment = .trailing) -> some View {
@@ -625,9 +1047,9 @@ struct ReportCardView<D: ReportData>: View {
     }
 
     private var footer: some View {
-        Text(prefersChinese
-             ? "费用按 OpenRouter 参考价从 token 数重算；订阅套餐内的用量（如 AutoClaw）按 $0 计。数据来自本机 tokscale 与 ZMeter 读取器；调用次数仅统计支持的来源。"
-             : "Costs recomputed from token counts at OpenRouter reference rates; plan-covered usage (e.g. AutoClaw) counts as $0. Data from local tokscale and ZMeter readers; message counts only where the source provides them.")
+            Text(prefersChinese
+                 ? "费用按 OpenRouter 参考价从 token 数重算（订阅套餐内的用量按 $0 计），总额为参考成本；模型表按费用排序。数据来自本机 tokscale 与 ZMeter 读取器；调用次数仅统计支持的来源。"
+                 : "Costs recomputed from token counts at OpenRouter reference rates (plan-covered usage counts as $0), so the headline is reference cost; model table sorted by cost. Data from local tokscale and ZMeter readers; message counts only where the source provides them.")
             .font(.system(size: 8.5))
             .foregroundColor(sub.opacity(0.85))
             .fixedSize(horizontal: false, vertical: true)

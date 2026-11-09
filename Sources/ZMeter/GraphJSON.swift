@@ -704,7 +704,14 @@ enum SnapshotBuilder {
             }
         }
 
-        let months = MonthlyBuilder.finalize(monthAgents, monthMessages: monthMessages)
+        var months = MonthlyBuilder.finalize(monthAgents, monthMessages: monthMessages)
+        let years = YearlyBuilder.finalize(from: months)
+        // a month card tints agents by its year's rank, so an agent keeps
+        // one color across the monthly and yearly cards
+        let yearOrder = Dictionary(uniqueKeysWithValues: years.map { ($0.key, $0.agents.map(\.id)) })
+        for i in months.indices {
+            months[i].colorOrder = yearOrder[String(months[i].key.prefix(4))] ?? []
+        }
         return UsageSnapshot(
             generatedAt: Date(),
             agents: usage,
@@ -722,7 +729,7 @@ enum SnapshotBuilder {
             month: month,
             all: all,
             months: months,
-            years: YearlyBuilder.finalize(from: months)
+            years: years
         )
     }
 
