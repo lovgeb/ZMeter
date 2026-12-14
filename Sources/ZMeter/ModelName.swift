@@ -8,16 +8,15 @@ import Foundation
 ///
 /// What folds away: vendor/org prefixes (`z-ai/`, `moonshotai/`,
 /// `stepfun-ai/`, `cline-free/`), free-route suffixes (`:free`, `-free`),
-/// Antigravity's quota-tier suffixes (`-tiered`, gemini `-n`), dated
+/// Antigravity's quota-tier, trial, and thinking-effort suffixes (`-tiered`,
+/// `-trial`, `-low`, `-medium`, `-high`, `-xhigh`, gemini `-n`), dated
 /// snapshot pins (`-0731`, `-1017`), and the `antigravity/` route prefix
-/// (same model, billed through Antigravity's plan). The `openrouter/`
+/// (same model, routed through Antigravity's plan). The `openrouter/`
 /// router placeholder stays intact.
-///
-/// Cost is priced from the raw id by the caller — a `-free` route must
-/// stay free even though it displays under the base model.
 enum ModelName {
     /// route prefixes that are themselves the category, not a vendor
     private static let keptPrefixes = ["openrouter/"]
+    private static let hermesDefaultRegex = try? NSRegularExpression(pattern: #""default"\s*:\s*"([^"]+)""#)
 
     static func canonical(_ raw: String) -> String {
         var id = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,7 +25,7 @@ enum ModelName {
         // hermes occasionally leaks a JSON config blob as the model id;
         // its "default" field holds the real model
         if id.hasPrefix("{"),
-           let regex = try? NSRegularExpression(pattern: #""default"\s*:\s*"([^"]+)""#),
+           let regex = hermesDefaultRegex,
            let match = regex.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)),
            match.numberOfRanges > 1,
            let range = Range(match.range(at: 1), in: id) {
@@ -43,11 +42,16 @@ enum ModelName {
             id = String(rest)
         }
 
-        // serving-tier and free-route suffixes never name another model
+        // serving-tier, effort-tier, trial, and free-route suffixes never name another model
         while true {
             if id.hasSuffix(":free") { id = String(id.dropLast(":free".count)); continue }
             if id.hasSuffix("-free") { id = String(id.dropLast("-free".count)); continue }
             if id.hasSuffix("-tiered") { id = String(id.dropLast("-tiered".count)); continue }
+            if id.hasSuffix("-trial") { id = String(id.dropLast("-trial".count)); continue }
+            if id.hasSuffix("-xhigh") { id = String(id.dropLast("-xhigh".count)); continue }
+            if id.hasSuffix("-high") { id = String(id.dropLast("-high".count)); continue }
+            if id.hasSuffix("-medium") { id = String(id.dropLast("-medium".count)); continue }
+            if id.hasSuffix("-low") { id = String(id.dropLast("-low".count)); continue }
             // antigravity's nano/quota tier rides on the base gemini id
             if id.hasPrefix("gemini") && id.hasSuffix("-n") { id = String(id.dropLast(2)); continue }
             break

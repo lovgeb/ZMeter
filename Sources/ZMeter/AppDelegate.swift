@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let store = Store()
     var statusItem: NSStatusItem?
     let popover = NSPopover()
@@ -11,10 +11,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var debugHosting: NSHostingController<AnyView>?
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
+    private var popoverAnchorWindow: NSWindow?
+    private var suppressedToggleEventNumber: Int?
+    private var appearanceObservation: NSKeyValueObservation?
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private static let resetDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d"
         return formatter
     }()
 
@@ -35,11 +44,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.showPopover()
             }
         }
+
+        if DebugSnapshot.isRequested {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                print("[ZMeter] DebugSnapshot timeout — terminating")
+                fflush(stdout)
+                exit(0)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        removeOutsideClickMonitor()
+        popoverAnchorWindow?.orderOut(nil)
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
     }
 
     // MARK: - Status item
 
-    private func setupStatusItem() {
+    func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.title = ""
@@ -54,23 +78,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Hugs the status item to its content width so there is no dead
-    /// margin on either side (re-run when the displayed number changes).
-    private func fitStatusItem() {
+    /// margin on either side. Because the popover is anchored to a separate
+    /// screen-pinned window rather than `NSStatusBarWindow`, resizing the
+    /// status item never shifts an open popover.
+    func fitStatusItem() {
         guard let hosting = statusHosting, let item = statusItem, let button = item.button else { return }
         hosting.layoutSubtreeIfNeeded()
-        let width = ceil(hosting.fittingSize.width)
-        item.length = width
-        hosting.frame = NSRect(x: 0, y: 0, width: width, height: button.bounds.height)
+        let contentWidth = ceil(hosting.fittingSize.width)
+        if item.length < 0 || abs(item.length - contentWidth) > 0.5 {
+            item.length = contentWidth
+        }
+        let targetFrame = NSRect(x: 0, y: 0, width: contentWidth, height: button.bounds.height)
+        if abs(hosting.frame.origin.x - targetFrame.origin.x) > 0.5
+            || abs(hosting.frame.width - targetFrame.width) > 0.5
+            || abs(hosting.frame.height - targetFrame.height) > 0.5 {
+            hosting.frame = targetFrame
+        }
         hosting.autoresizingMask = [.height]
     }
 
     @objc private func statusClicked() {
-        guard let event = NSApp.currentEvent, let button = statusItem?.button else {
+        guard let event = NSApp.currentEvent else {
             togglePopover()
             return
         }
         if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
             showContextMenu()
+        } else if event.type == .leftMouseUp {
+            if let suppressed = suppressedToggleEventNumber {
+                suppressedToggleEventNumber = nil
+                if event.eventNumber == suppressed {
+                    return
+                }
+            }
+            togglePopover()
         } else {
             togglePopover()
         }
@@ -87,7 +128,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showPopover() {
         guard let button = statusItem?.button else { return }
         store.refresh()
+        presentPopover(relativeTo: button)
+    }
+
+    /// Anchors `NSPopover` to a dedicated transparent window pinned at the
+    /// status-item button's screen frame so resizing `statusItem.length`
+    /// while the popover is open never repositions the popover.
+    func presentPopover(relativeTo button: NSStatusBarButton) {
+        suppressedToggleEventNumber = nil
+        if let buttonWindow = button.window {
+            let rectInWindow = button.convert(button.bounds, to: nil)
+            let screenRect = buttonWindow.convertToScreen(rectInWindow)
+            if screenRect.width > 0 && screenRect.height > 0 {
+                let anchor = ensurePopoverAnchorWindow()
+                anchor.setFrame(screenRect, display: false)
+                anchor.orderFrontRegardless()
+                if let anchorView = anchor.contentView {
+                    popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
+                    return
+                }
+            }
+        }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    private func ensurePopoverAnchorWindow() -> NSWindow {
+        if let existing = popoverAnchorWindow {
+            return existing
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.level = .statusBar
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        popoverAnchorWindow = window
+        return window
     }
 
     private func showContextMenu() {
@@ -99,6 +182,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refresh.target = self
         refresh.isEnabled = true
         menu.addItem(refresh)
+
+        let quotaSettings = NSMenuItem(title: L("Settings…"), action: #selector(openQuotaSettings), keyEquivalent: ",")
+        quotaSettings.target = self
+        quotaSettings.isEnabled = true
+        menu.addItem(quotaSettings)
 
         let loginTitle = store.launchAtLogin
             ? (prefersChinese ? "停用登录启动" : "Disable Launch at Login")
@@ -128,22 +216,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Popover
 
-    private func setupPopover() {
+    func setupPopover() {
         popover.contentViewController = NSHostingController(
             rootView: DashboardView().environmentObject(store)
         )
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
+        syncPopoverContentAppearance()
+        if appearanceObservation == nil {
+            appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.syncPopoverContentAppearance()
+                }
+            }
+        }
+    }
+
+    /// Keeps the outer `NSPopoverFrame` / `NSGlassView` on its native vibrant
+    /// glass while switching the SwiftUI content view to non-vibrant
+    /// `.darkAqua` / `.aqua` so `ScrollView` never breaks `.secondary` vibrancy.
+    func syncPopoverContentAppearance() {
+        guard let contentView = popover.contentViewController?.view else { return }
+        let best = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+        let targetName: NSAppearance.Name = (best == .darkAqua) ? .darkAqua : .aqua
+        if contentView.appearance?.name != targetName {
+            contentView.appearance = NSAppearance(named: targetName)
+        }
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        syncPopoverContentAppearance()
+        store.isPopoverOpen = true
+        store.refreshInstalledAgentsIfNeeded(force: false)
         installOutsideClickDismiss()
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        if let event = NSApp.currentEvent,
+           event.type == .leftMouseDown,
+           event.window === statusItem?.button?.window {
+            suppressedToggleEventNumber = event.eventNumber
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        store.isPopoverOpen = false
+        removeOutsideClickMonitor()
+        popoverAnchorWindow?.orderOut(nil)
+        fitStatusItem()
     }
 
     /// `.transient` alone can't dismiss the popover: as an accessory app we
     /// never become active from a status-item click, so outside clicks are
     /// delivered to other apps and AppKit's own dismissal never sees them.
-    /// A global monitor only observes clicks that go to *other* apps — i.e.
-    /// exactly the "clicked outside the card" case — without interfering
-    /// with the status-item toggle (in-app clicks don't reach it).
+    /// Installing the global monitor only while the popover is open avoids
+    /// waking the process on every click across the OS while idle.
     private func installOutsideClickDismiss() {
+        guard outsideClickMonitor == nil else { return }
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
@@ -155,10 +285,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func removeOutsideClickMonitor() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+    }
+
     private func openDebugWindow() {
+        store.isPopoverOpen = true
         debugLog("opening debug window (ZMETER_WINDOW=\(ProcessInfo.processInfo.environment["ZMETER_WINDOW"] ?? "nil"))")
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 348, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 480),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -193,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = debugWindow, let hosting = debugHosting else { return }
         DispatchQueue.main.async {
             let fitting = hosting.view.fittingSize
-            window.setContentSize(NSSize(width: 348, height: max(fitting.height, 200)))
+            window.setContentSize(NSSize(width: ZMetrics.popoverWidth, height: max(fitting.height, 200)))
         }
     }
 
@@ -207,36 +345,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The status item's numbers live in the hosting view (auto-updates via
     /// Store); this only maintains the tooltip.
-    private func updateTitle() {
+    func updateTitle() {
         guard let button = statusItem?.button else { return }
-        if let snapshot = store.snapshot {
-            var lines = snapshot.agents.map { agent in
-                "\(AgentStyle.displayName(for: agent.id)): \(Fmt.tokens(agent.today.tokens)) · \(Fmt.cost(agent.today.cost))"
-            }
-            lines.append("Week \(Fmt.tokens(snapshot.week.tokens)) · Month \(Fmt.tokens(snapshot.month.tokens)) · All \(Fmt.tokens(snapshot.all.tokens))")
-            if let quota = store.quota {
-                lines.append("")
-                lines.append("\(quota.provider) · \(quota.plan)")
-                if let session = quota.sessionRemainingPercent {
-                    lines.append("Session \(Int(session.rounded()))% left" + resetsSuffix(quota.sessionResetsAt))
-                }
-                if let weekly = quota.weeklyRemainingPercent {
-                    lines.append("Weekly \(Int(weekly.rounded()))% left" + resetsSuffix(quota.weeklyResetsAt))
-                }
-            }
-            button.toolTip = lines.joined(separator: "\n")
-        } else {
-            button.toolTip = store.errorMessage ?? "Waiting for first refresh…"
-        }
+        button.toolTip = Self.statusTooltip(
+            snapshot: store.snapshot,
+            installedInventory: store.installedAgentInventory,
+            statusBarQuotas: store.statusBarQuotas,
+            activeQuotas: store.activeQuotas,
+            statusBarStyle: store.quotaSettings.statusBarStyle,
+            errorMessage: store.errorMessage
+        )
         fitStatusItem()
+        DispatchQueue.main.async { [weak self] in
+            self?.fitStatusItem()
+        }
     }
 
-    private func resetsSuffix(_ date: Date?) -> String {
+    static func statusTooltip(
+        snapshot: UsageSnapshot?,
+        installedInventory: InstalledAgentInventory?,
+        statusBarQuotas: [ProviderQuota],
+        activeQuotas: [ProviderQuota],
+        statusBarStyle: StatusBarQuotaStyle,
+        errorMessage: String?,
+        chinese: Bool = prefersChinese,
+        calendar: Calendar = .current
+    ) -> String {
+        guard let snapshot else {
+            return errorMessage ?? L("Waiting for first refresh…", chinese: chinese)
+        }
+        let activeAgents = snapshot.agents.filter { agent in
+            agent.isActiveToday && (installedInventory?.isInstalled(agent.id) ?? true)
+        }
+        var lines: [String] = activeAgents.isEmpty
+            ? [L("No usage today", chinese: chinese)]
+            : activeAgents.map { agent in
+                "\(AgentStyle.displayName(for: agent.id)): \(Fmt.tokens(agent.today.tokens))"
+            }
+        lines.append(
+            "\(L("Week", chinese: chinese)) \(Fmt.tokens(snapshot.week.tokens)) · "
+            + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
+            + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
+        )
+        if !statusBarQuotas.isEmpty {
+            lines.append("")
+            lines.append(statusBarStyle == .rings ? L("Rings legend", chinese: chinese) : L("Bars legend", chinese: chinese))
+        }
+        for quota in activeQuotas {
+            lines.append("")
+            lines.append(quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)")
+            for metric in quota.metrics {
+                let value = metric.remainingPercent.map {
+                    let pct = Int($0.rounded())
+                    return chinese ? "剩 \(pct)%" : "\(pct)% left"
+                } ?? (metric.remainingLabel ?? "")
+                guard !value.isEmpty else { continue }
+                lines.append("\(metric.label) \(value)" + resetsSuffix(metric.resetsAt, chinese: chinese, calendar: calendar))
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func resetsSuffix(_ date: Date?, chinese: Bool, calendar: Calendar) -> String {
         guard let date else { return "" }
-        let format = Calendar.current.isDateInToday(date) ? "HH:mm" : "MMM d"
-        let formatter = DateFormatter()
-        formatter.dateFormat = format
-        return " · resets \(formatter.string(from: date))"
+        let formatter = calendar.isDateInToday(date) ? timeFormatter : resetDayFormatter
+        let stamp = formatter.string(from: date)
+        return chinese ? " · \(stamp) \(L("resets", chinese: chinese))" : " · \(L("resets", chinese: chinese)) \(stamp)"
     }
 
     // MARK: - Actions
@@ -245,20 +419,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.refresh(force: true)
     }
 
+    @objc private func openQuotaSettings() {
+        store.showQuotaSettings = true
+        if !popover.isShown {
+            showPopover()
+        }
+    }
+
     @objc private func toggleLogin() {
         store.toggleLaunchAtLogin()
     }
 
     @objc private func openTUI() {
-        let script = """
-        tell application "Terminal"
-            do script "tokscale tui"
-            activate
-        end tell
-        """
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
+        store.openTUI()
     }
 }

@@ -1,0 +1,4224 @@
+import AppKit
+import SwiftUI
+import XCTest
+import SQLite3
+@testable import ZMeter
+
+final class ZMeterTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZMeterTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    private func localDayString(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = Calendar.current.timeZone
+        return formatter.string(from: date)
+    }
+
+    private func utcISOString(for date: Date) -> String {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        iso.timeZone = TimeZone(identifier: "UTC")
+        return iso.string(from: date)
+    }
+
+    func testModelNameCanonical() {
+        XCTAssertEqual(ModelName.canonical("z-ai/glm-5.3-flash"), "glm-5.3-flash")
+        XCTAssertEqual(ModelName.canonical("moonshotai/kimi-k3.1-pro"), "kimi-k3.1-pro")
+        XCTAssertEqual(ModelName.canonical("antigravity/gemini-4-hydrogen-tiered-high"), "gemini-4-hydrogen")
+        XCTAssertEqual(ModelName.canonical("gemini-4-neon-xhigh"), "gemini-4-neon")
+        XCTAssertEqual(ModelName.canonical("claude-opus-5-5-medium"), "claude-opus-5-5")
+        XCTAssertEqual(ModelName.canonical("gemini-4-argon-trial"), "gemini-4-argon")
+        XCTAssertEqual(ModelName.canonical("gemini-3.8-flash-n"), "gemini-3.8-flash")
+        XCTAssertEqual(ModelName.canonical("deepseek-v4:free"), "deepseek-v4")
+        XCTAssertEqual(ModelName.canonical("hy4-flash-free"), "hy4-flash")
+        XCTAssertEqual(ModelName.canonical("deepseek-v4-flash-0731"), "deepseek-v4-flash")
+        XCTAssertEqual(ModelName.canonical("qwen3.8-max-20260902"), "qwen3.8-max")
+        XCTAssertEqual(ModelName.canonical("k3.1-pro-highspeed"), "k3.1-pro-highspeed")
+        XCTAssertEqual(ModelName.canonical("openrouter/auto"), "openrouter/auto")
+        XCTAssertEqual(ModelName.canonical(#"{"default":"z-ai/glm-5.3-flash"}"#), "glm-5.3-flash")
+    }
+
+    func testSubscriptionsFormattingAndTotals() {
+        let yearly = AgentSubscription(amount: 240, currency: .cny, cycle: .yearly)
+        XCTAssertEqual(yearly.monthlyAmount, 20, accuracy: 0.001)
+        XCTAssertEqual(yearly.yearlyAmount, 240, accuracy: 0.001)
+        XCTAssertEqual(SubscriptionFmt.amount(49.0, currency: .cny), "¥49")
+        XCTAssertEqual(SubscriptionFmt.amount(19.9, currency: .usd), "$19.9")
+        XCTAssertEqual(SubscriptionFmt.amount(29.99, currency: .usd), "$29.99")
+
+        let subs: [String: [AgentSubscription]] = [
+            "antigravity": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
+                AgentSubscription(amount: 120, currency: .cny, cycle: .yearly),
+            ],
+            "zcode": [
+                AgentSubscription(amount: 30, currency: .cny, cycle: .monthly),
+            ],
+        ]
+        let combined = SubscriptionFmt.combinedSummary(subs["antigravity"] ?? [])
+        XCTAssertTrue(combined.contains("$20"))
+        XCTAssertTrue(combined.contains("¥120"))
+        XCTAssertTrue(combined.contains(" + "))
+
+        let monthly = SubscriptionFmt.monthlyTotal(subs)
+        let yearlyTotal = SubscriptionFmt.yearlyTotal(subs)
+        XCTAssertNotNil(monthly)
+        XCTAssertNotNil(yearlyTotal)
+        XCTAssertTrue(monthly?.contains("¥40") == true)
+        XCTAssertTrue(monthly?.contains("$20") == true)
+        XCTAssertTrue(yearlyTotal?.contains("¥480") == true)
+        XCTAssertTrue(yearlyTotal?.contains("$240") == true)
+    }
+
+    func testSubscriptionPersistenceLegacyMigrationAndUnlimitedEntries() {
+        let legacyJSON = """
+        {
+          "antigravity": { "amount": 20, "currency": "usd", "cycle": "monthly" },
+          "zero": { "amount": 0, "currency": "cny", "cycle": "monthly" }
+        }
+        """
+        let migrated = SubscriptionPersistence.decode(from: Data(legacyJSON.utf8))
+        XCTAssertEqual(migrated["antigravity"]?.count, 1)
+        XCTAssertEqual(migrated["antigravity"]?.first?.amount, 20)
+        XCTAssertEqual(migrated["antigravity"]?.first?.currency, .usd)
+        XCTAssertEqual(migrated["antigravity"]?.first?.cycle, .monthly)
+        XCTAssertNil(migrated["antigravity"]?.first?.startDate)
+        XCTAssertNil(migrated["zero"])
+
+        let suiteName = "ZMeterTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let many = (1...32).map { idx in
+            AgentSubscription(
+                amount: Double(idx * 10),
+                currency: .cny,
+                cycle: .monthly,
+                startDate: String(format: "2026-01-%02d", min(idx, 28))
+            )
+        }
+        SubscriptionPersistence.save(["antigravity": many], to: defaults)
+
+        let reloaded = SubscriptionPersistence.load(from: defaults)
+        XCTAssertEqual(reloaded["antigravity"]?.count, 32)
+        XCTAssertEqual(reloaded["antigravity"]?.first?.amount, 10)
+        XCTAssertEqual(reloaded["antigravity"]?.first?.startDate, "2026-01-01")
+        XCTAssertEqual(reloaded["antigravity"]?.last?.amount, 320)
+
+        let negativeJSON = """
+        {
+          "claude": [
+            { "amount": 140, "currency": "cny", "cycle": "monthly" },
+            { "amount": -200, "currency": "cny", "cycle": "monthly", "startDate": "2026-12-01" },
+            { "amount": -50, "currency": "cny", "cycle": "weekly" },
+            { "amount": 80, "currency": "cny", "cycle": "daily" },
+            { "amount": -30, "currency": "cny", "cycle": "monthly" }
+          ],
+          "zero": [
+            { "amount": 0, "currency": "cny", "cycle": "monthly" }
+          ]
+        }
+        """
+        let decodedNeg = SubscriptionPersistence.decode(from: Data(negativeJSON.utf8))
+        XCTAssertEqual(decodedNeg["claude"]?.map(\.amount), [140, -200, -50, 80, -30])
+        XCTAssertEqual(decodedNeg["claude"]?[1].startDate, "2026-12-01")
+        XCTAssertEqual(decodedNeg["claude"]?[2].cycle, .weekly)
+        XCTAssertEqual(decodedNeg["claude"]?[3].cycle, .daily)
+        XCTAssertNil(decodedNeg["zero"])
+
+        SubscriptionPersistence.save([
+            "codex": [
+                AgentSubscription(amount: -120, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: 0, currency: .cny, cycle: .monthly),
+            ],
+        ], to: defaults)
+        let reloadedNeg = SubscriptionPersistence.load(from: defaults)
+        XCTAssertEqual(reloadedNeg["codex"]?.map(\.amount), [-120])
+    }
+
+    func testNegativeSubscriptionsRentalIncomeFormattingAndTotals() {
+        let mo = BillingCycle.monthly.shortUnit
+        let yr = BillingCycle.yearly.shortUnit
+
+        XCTAssertEqual(SubscriptionFmt.amount(-100, currency: .cny), "-¥100")
+        XCTAssertEqual(SubscriptionFmt.amount(-20.5, currency: .usd), "-$20.5")
+        XCTAssertEqual(SubscriptionFmt.amount(-0.0, currency: .cny), "¥0")
+        XCTAssertEqual(SubscriptionFmt.amount(-0.004, currency: .cny), "¥0")
+
+        XCTAssertEqual(SubscriptionFmt.parseAmount("49"), 49)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("-100"), -100)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("−50"), -50)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("－99.5"), -99.5)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("-19,9"), -19.9)
+        XCTAssertNil(SubscriptionFmt.parseAmount(""))
+        XCTAssertNil(SubscriptionFmt.parseAmount("-"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("0"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("-0"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("0.001"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("-0.001"))
+
+        XCTAssertEqual(
+            SubscriptionFmt.combinedSummary([
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
+            ]),
+            "¥140\(mo) - ¥200\(mo)"
+        )
+        XCTAssertEqual(
+            SubscriptionFmt.combinedSummary([
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly),
+            ]),
+            "-¥200\(mo) + ¥140\(mo)"
+        )
+        XCTAssertEqual(
+            SubscriptionFmt.combinedSummary([
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -50, currency: .cny, cycle: .monthly),
+            ]),
+            "-¥200\(mo) - ¥50\(mo)"
+        )
+        XCTAssertEqual(
+            SubscriptionFmt.combinedSummary([
+                AgentSubscription(amount: -80, currency: .cny, cycle: .monthly),
+            ]),
+            "-¥80\(mo)"
+        )
+
+        let netProfitSubs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
+            ],
+        ]
+        XCTAssertEqual(SubscriptionFmt.monthlyTotal(netProfitSubs), "-¥60\(mo)")
+        XCTAssertEqual(SubscriptionFmt.yearlyTotal(netProfitSubs), "-¥720\(yr)")
+
+        let breakEvenSubs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 100, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -100, currency: .cny, cycle: .monthly),
+            ],
+        ]
+        XCTAssertEqual(SubscriptionFmt.monthlyTotal(breakEvenSubs), "¥0\(mo)")
+        XCTAssertEqual(SubscriptionFmt.yearlyTotal(breakEvenSubs), "¥0\(yr)")
+
+        let oneBreakEvenPlusUSD: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 100, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -100, currency: .cny, cycle: .monthly),
+            ],
+            "codex": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
+            ],
+        ]
+        XCTAssertEqual(SubscriptionFmt.monthlyTotal(oneBreakEvenPlusUSD), "$20\(mo)")
+
+        let mixedOpposite: [String: [AgentSubscription]] = [
+            "claude": [AgentSubscription(amount: 40, currency: .cny, cycle: .monthly)],
+            "codex": [AgentSubscription(amount: -20, currency: .usd, cycle: .monthly)],
+        ]
+        let mixedMonthly = SubscriptionFmt.monthlyTotal(mixedOpposite)
+        XCTAssertTrue(mixedMonthly == "¥40 - $20 \(mo)" || mixedMonthly == "-$20 + ¥40 \(mo)")
+
+        XCTAssertTrue(SubscriptionFmt.isNetIncome(["claude": [AgentSubscription(amount: -50, currency: .cny, cycle: .monthly)]]))
+        XCTAssertTrue(SubscriptionFmt.isNetIncome(netProfitSubs))
+        XCTAssertFalse(SubscriptionFmt.isNetIncome(["claude": [AgentSubscription(amount: 50, currency: .cny, cycle: .monthly)]]))
+        XCTAssertFalse(SubscriptionFmt.isNetIncome(breakEvenSubs))
+        XCTAssertFalse(SubscriptionFmt.isNetIncome(mixedOpposite))
+    }
+
+    @MainActor
+    func testReportCSVIncludesNegativeOnlySubscriptions() {
+        let todayKey = localDayString(for: Date())
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 100),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: base)
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [AgentSubscription(amount: -150, currency: .cny, cycle: .monthly)]
+        ]
+        let csv = String(decoding: ReportExporter.csvData(for: snapshot.months, subscriptions: subs), as: UTF8.self)
+        XCTAssertTrue(csv.contains(prefersChinese ? ",订阅" : ",Subscription"))
+        XCTAssertTrue(csv.contains("-¥150\(BillingCycle.monthly.shortUnit)"))
+    }
+
+    func testAntigravityReaderTailingDedupAndResumedWatermark() throws {
+        let root = try makeTempDir()
+        let brain = root.appendingPathComponent("brain", isDirectory: true)
+        let manifestURL = root.appendingPathComponent("manifest.json")
+
+        let now = Date()
+        let t1 = now.addingTimeInterval(-120)
+        let t2 = now.addingTimeInterval(-60)
+        let t3 = now.addingTimeInterval(-30)
+        let dayKey = localDayString(for: t1)
+
+        // Session A: uncached, has PLANNER_RESPONSE + CHECKPOINT (no model)
+        let sessADir = brain.appendingPathComponent("sess-a/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessADir, withIntermediateDirectories: true)
+        let sessAFile = sessADir.appendingPathComponent("transcript.jsonl")
+
+        let line1 = """
+        {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1))","model":"gemini-4-hydrogen-xhigh","input_tokens":100,"cache_read_tokens":200,"output_tokens":50}
+        """
+        let line2 = """
+        {"step_index":2,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"\(utcISOString(for: t2))","input_tokens":10,"cache_read_tokens":20,"output_tokens":5}
+        """
+        try (line1 + "\n" + line2 + "\n").write(to: sessAFile, atomically: true, encoding: .utf8)
+
+        // Session B: cached in manifest up to t1; only steps after t1+1s should count when mtime > t1+1s
+        let sessBDir = brain.appendingPathComponent("sess-b/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessBDir, withIntermediateDirectories: true)
+        let sessBFile = sessBDir.appendingPathComponent("transcript.jsonl")
+        let oldLine = """
+        {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1.addingTimeInterval(-10)))","model":"gemini-4-neon-high","input_tokens":999,"cache_read_tokens":0,"output_tokens":1}
+        """
+        let newLine = """
+        {"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t3))","model":"gemini-4-neon-high","input_tokens":40,"cache_read_tokens":60,"output_tokens":10}
+        """
+        try (oldLine + "\n" + newLine + "\n").write(to: sessBFile, atomically: true, encoding: .utf8)
+
+        let t1Ms = Int64(t1.timeIntervalSince1970 * 1000)
+        let manifestJSON = """
+        {"version":1,"sessions":[{"sessionId":"sess-b","lastModifiedMs":\(t1Ms)}]}
+        """
+        try manifestJSON.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        let reader = AntigravityReader(
+            brainRoot: brain,
+            manifestURL: manifestURL,
+            summariesDBURL: root.appendingPathComponent("missing.db"),
+            cacheName: nil
+        )
+
+        let first = reader.summarySync()
+        XCTAssertEqual(first.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 385)
+        XCTAssertEqual(first.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.messages, 2)
+        // Session B must exclude oldLine (1000) and count only newLine (110)
+        XCTAssertEqual(first.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 110)
+        XCTAssertEqual(first.daily[dayKey]?["gemini-4-neon-high"]?.messages, 1)
+
+        // Append a third line to Session A and verify incremental tailing does not double-count
+        let line3 = """
+        {"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t3))","model":"gemini-4-hydrogen-xhigh","input_tokens":15,"cache_read_tokens":0,"output_tokens":5}
+        """
+        let fh = try FileHandle(forUpdating: sessAFile)
+        try fh.seekToEnd()
+        fh.write(Data((line3 + "\n").utf8))
+        try fh.close()
+
+        let second = reader.summarySync()
+        XCTAssertEqual(second.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 405)
+        XCTAssertEqual(second.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.messages, 3)
+
+        // Truncate/rewrite Session A smaller and verify full reset recovery
+        try (line3 + "\n").write(to: sessAFile, atomically: true, encoding: .utf8)
+        let third = reader.summarySync()
+        XCTAssertEqual(third.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 20)
+        XCTAssertEqual(third.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.messages, 1)
+    }
+
+    func testAutoClawReaderTailingAndCacheWrite() throws {
+        let root = try makeTempDir()
+        let runDir = root.appendingPathComponent("acc1/runtime/traces/run1", isDirectory: true)
+        try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
+        let transcript = runDir.appendingPathComponent("transcript-1.jsonl")
+
+        let now = Date()
+        let dayKey = localDayString(for: now)
+        let line1 = """
+        {"entryType":"user","committedAt":"\(utcISOString(for: now))","payload":{"text":"hi"}}
+        {"entryType":"assistant","committedAt":"\(utcISOString(for: now))","payload":{"data":{"model":{"model":"zai_auto"},"usage":{"input":10,"output":20,"cacheRead":30,"cacheWrite":40}}}}
+        """
+        try (line1 + "\n").write(to: transcript, atomically: true, encoding: .utf8)
+
+        let reader = AutoClawReader(traceRoots: [root], cacheName: nil)
+        let first = reader.summarySync()
+        XCTAssertEqual(first.daily[dayKey]?["zai_auto"]?.tokens, 100)
+        XCTAssertEqual(first.daily[dayKey]?["zai_auto"]?.cacheWrite, 40)
+        XCTAssertEqual(first.daily[dayKey]?["zai_auto"]?.messages, 1)
+
+        let line2 = """
+        {"entryType":"assistant","committedAt":"\(utcISOString(for: now))","payload":{"data":{"model":{"model":"zai_auto"},"usage":{"input":5,"output":5,"cacheRead":0,"cacheWrite":0}}}}
+        """
+        let fh = try FileHandle(forUpdating: transcript)
+        try fh.seekToEnd()
+        fh.write(Data((line2 + "\n").utf8))
+        try fh.close()
+
+        let second = reader.summarySync()
+        XCTAssertEqual(second.daily[dayKey]?["zai_auto"]?.tokens, 110)
+        XCTAssertEqual(second.daily[dayKey]?["zai_auto"]?.messages, 2)
+    }
+
+    func testSnapshotBuilderUnifiedMergeAndYearInvariant() {
+        let todayKey = localDayString(for: Date())
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 100),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "antigravity-cli",
+                            modelId: "gemini-4-neon-xhigh",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 20, output: 10, cacheRead: 70, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+
+        var ac = AutoClawSummary()
+        ac.daily[todayKey] = [
+            "zai_auto": DayModelUsage(messages: 2, input: 30, output: 20, cacheRead: 150, cacheWrite: 0, reasoning: 0)
+        ]
+
+        var ag = AntigravitySummary()
+        ag.daily[todayKey] = [
+            "gemini-4-neon-high": DayModelUsage(messages: 3, input: 40, output: 10, cacheRead: 50, cacheWrite: 0, reasoning: 0)
+        ]
+
+        let snapshot = SnapshotBuilder.build(from: base, autoclaw: ac, deveco: nil, t3: nil, antigravity: ag)
+
+        XCTAssertEqual(snapshot.today.tokens, 400)
+        XCTAssertEqual(snapshot.all.tokens, 400)
+
+        // antigravity (AntigravityReader) and antigravity-cli (tokscale) stay separate
+        let agAgent = snapshot.agents.first { $0.id == "antigravity" }
+        let agCliAgent = snapshot.agents.first { $0.id == "antigravity-cli" }
+        XCTAssertEqual(agAgent?.today.tokens, 100)
+        XCTAssertEqual(agCliAgent?.today.tokens, 100)
+
+        // AutoClaw model enters modelTotals, recentDays, and modelClients
+        let zai = snapshot.modelTotals.first { $0.model == "zai_auto" }
+        XCTAssertEqual(zai?.tokens, 200)
+        XCTAssertEqual(snapshot.modelClients["zai_auto"], ["autoclaw"])
+        XCTAssertEqual(snapshot.modelClients["gemini-4-neon"], ["antigravity", "antigravity-cli"])
+
+        // Yearly rollups agree with the sum of monthly rollups
+        for year in snapshot.years {
+            let yearMonthSum = snapshot.months
+                .filter { $0.key.hasPrefix(year.key + "-") }
+                .reduce(0) { $0 + $1.tokens }
+            XCTAssertEqual(year.tokens, yearMonthSum)
+        }
+    }
+
+    func testQuotaParserMultiProviderOrdering() throws {
+        let json = """
+        [
+          {
+            "provider": "Copilot",
+            "plan": "Individual",
+            "metrics": [
+              {"label": "Chat", "remaining_percent": 100.0, "remaining_label": "200/200 left", "resets_at": "2027-01-01"},
+              {"label": "Premium", "remaining_percent": 0.0, "remaining_label": "0/0 left", "resets_at": "2027-01-01"}
+            ]
+          },
+          {
+            "provider": "Z.ai",
+            "plan": "GLM Coding Max",
+            "metrics": [
+              {"label": "Session", "remaining_percent": 99.0, "remaining_label": null, "resets_at": "2026-12-06T17:03:32.675+00:00"},
+              {"label": "Weekly", "remaining_percent": 1.0, "remaining_label": null, "resets_at": "2026-12-07T15:00:04.999+00:00"}
+            ]
+          }
+        ]
+        """
+        let entries = try JSONDecoder().decode([UsageEntry].self, from: Data(json.utf8))
+        let all = QuotaParser.buildAll(from: entries)
+        XCTAssertEqual(all.map(\.provider), ["Z.ai", "Copilot"])
+        XCTAssertEqual(all.first?.sessionRemainingPercent, 99.0)
+        XCTAssertEqual(all.first?.weeklyRemainingPercent, 1.0)
+        XCTAssertEqual(all.last?.metrics.count, 2)
+        XCTAssertEqual(QuotaParser.build(from: entries)?.provider, "Z.ai")
+    }
+
+    func testJSONLStreamReverseChunkBoundaries() throws {
+        let dir = try makeTempDir()
+        let file = dir.appendingPathComponent("reverse.jsonl")
+        let content = "{\"n\":1,\"text\":\"first-line\"}\r\n{\"n\":2,\"text\":\"second-line\"}\n\n{\"n\":3,\"text\":\"third-no-newline\"}"
+        try content.write(to: file, atomically: true, encoding: .utf8)
+
+        var seen: [String] = []
+        JSONLStream.forEachLineReversed(in: file, chunkSize: 13) { data in
+            if let text = String(data: data, encoding: .utf8) {
+                seen.append(text)
+            }
+            return false
+        }
+        XCTAssertEqual(seen, [
+            "{\"n\":3,\"text\":\"third-no-newline\"}",
+            "{\"n\":2,\"text\":\"second-line\"}",
+            "{\"n\":1,\"text\":\"first-line\"}",
+        ])
+
+        var stoppedEarly: [String] = []
+        JSONLStream.forEachLineReversed(in: file, chunkSize: 13) { data in
+            if let text = String(data: data, encoding: .utf8) {
+                stoppedEarly.append(text)
+                return text.contains("\"n\":2")
+            }
+            return false
+        }
+        XCTAssertEqual(stoppedEarly, [
+            "{\"n\":3,\"text\":\"third-no-newline\"}",
+            "{\"n\":2,\"text\":\"second-line\"}",
+        ])
+    }
+
+    func testDevecoReaderSkipsLargeUserRowsAndCachesWatermarks() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("deveco.db")
+        let cacheName = "test-deveco-\(UUID().uuidString).json"
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+        }
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+
+        let createSQL = "CREATE TABLE message (session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);"
+        XCTAssertEqual(sqlite3_exec(db, createSQL, nil, nil, nil), SQLITE_OK)
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let dayKey = localDayString(for: Date())
+        let largeUserJSON = "{\"role\":\"user\",\"summary\":{\"diffs\":\"" + String(repeating: "x", count: 2_000_000) + "\"}}"
+        let assistant1 = "{\"role\":\"assistant\",\"modelID\":\"glm-5.3\",\"tokens\":{\"input\":100,\"output\":20,\"cache\":{\"read\":300,\"write\":10},\"reasoning\":5}}"
+        let assistant2 = "{\"role\":\"assistant\",\"modelID\":\"glm-5.3\",\"tokens\":{\"input\":50,\"output\":10,\"cache\":{\"read\":100,\"write\":0},\"reasoning\":0}}"
+
+        func insertRow(_ sid: String, _ created: Int64, _ updated: Int64, _ json: String) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, "INSERT INTO message VALUES (?, ?, ?, ?)", -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, sid, -1, transient)
+            sqlite3_bind_int64(stmt, 2, created)
+            sqlite3_bind_int64(stmt, 3, updated)
+            sqlite3_bind_text(stmt, 4, json, -1, transient)
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        insertRow("ses-1", nowMs - 2000, 1000, largeUserJSON)
+        insertRow("ses-1", nowMs - 1000, 2000, assistant1)
+        insertRow("ses-1", nowMs, 3000, assistant2)
+
+        let reader1 = DevecoReader(dbURL: dbURL, cacheName: cacheName)
+        let first = reader1.summarySync()
+        XCTAssertEqual(first.daily[dayKey]?["glm-5.3"]?.messages, 2)
+        XCTAssertEqual(first.daily[dayKey]?["glm-5.3"]?.tokens, 595)
+
+        // Second reader instance should load disk cache and keep identical totals on unchanged watermark
+        let reader2 = DevecoReader(dbURL: dbURL, cacheName: cacheName)
+        let second = reader2.summarySync()
+        XCTAssertEqual(second.daily[dayKey]?["glm-5.3"]?.messages, 2)
+        XCTAssertEqual(second.daily[dayKey]?["glm-5.3"]?.tokens, 595)
+    }
+
+    func testReadOnlySQLiteDirectAndWALCopyFallback() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("waltest.db")
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE items (id INTEGER, name TEXT);", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "INSERT INTO items VALUES (1, 'alpha');", nil, nil, nil), SQLITE_OK)
+
+        var directName: String?
+        let directOK = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-direct") { ro in
+            ro.query("SELECT name FROM items WHERE id = 1") { stmt in
+                directName = ReadOnlySQLite.text(stmt, 0)
+            } ? true : nil
+        }
+        XCTAssertEqual(directOK, true)
+        XCTAssertEqual(directName, "alpha")
+
+        // Force first (direct) pass to return nil so copy fallback executes and reads WAL sidecar
+        var attempts = 0
+        var fallbackName: String?
+        let fallbackOK = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-fallback") { ro -> Bool? in
+            attempts += 1
+            if attempts == 1 { return nil }
+            _ = ro.query("SELECT name FROM items WHERE id = 1") { stmt in
+                fallbackName = ReadOnlySQLite.text(stmt, 0)
+            }
+            return true
+        }
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(fallbackOK, true)
+        XCTAssertEqual(fallbackName, "alpha")
+
+        let tempContents = try FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory,
+            includingPropertiesForKeys: nil
+        )
+        XCTAssertFalse(tempContents.contains { $0.lastPathComponent.hasPrefix("zmeter-test-fallback-") })
+    }
+
+    func testT3ReaderHostedMergeAndDiskCache() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let cacheName = "test-t3-\(UUID().uuidString).json"
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+        }
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+
+        let schema = """
+        CREATE TABLE orchestration_v2_projection_provider_sessions (
+            provider_session_id TEXT,
+            provider TEXT,
+            updated_at TEXT,
+            payload_json TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_threads (
+            provider_thread_id TEXT,
+            provider_session_id TEXT,
+            provider TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_turns (
+            provider_thread_id TEXT,
+            started_at TEXT,
+            completed_at TEXT,
+            payload_json TEXT
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        let now = Date()
+        let recentStamp = utcISOString(for: now.addingTimeInterval(-30))
+        let staleStamp = utcISOString(for: now.addingTimeInterval(-3600))
+        let dayKey = localDayString(for: now)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        func exec(_ sql: String, _ params: [String]) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            for (i, val) in params.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), val, -1, transient)
+            }
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+            ["ps-agy", "antigravity", recentStamp, #"{"model":"gemini-4-neon-high"}"#]
+        )
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+            ["ps-claude", "claudeAgent", staleStamp, #"{"model":"claude-opus-5"}"#]
+        )
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+            ["pt-agy", "ps-agy", "antigravity"]
+        )
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+            ["pt-claude", "ps-claude", "claudeAgent"]
+        )
+        // Gross input 1000, cached 400 -> net input 600, output 100, cacheWrite 50, reasoning 25 => total 1175
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+            ["pt-agy", recentStamp, recentStamp, #"{"turnTokenUsage":{"inputTokens":1000,"outputTokens":100,"cachedInputTokens":400,"cacheCreationTokens":50,"reasoningTokens":25}}"#]
+        )
+        // claudeAgent must be excluded from T3 merge because tokscale already counts it
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+            ["pt-claude", staleStamp, staleStamp, #"{"turnTokenUsage":{"inputTokens":9999,"outputTokens":1,"cachedInputTokens":0,"cacheCreationTokens":0,"reasoningTokens":0}}"#]
+        )
+
+        let reader1 = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        let first = reader1.summarySync()
+        XCTAssertEqual(first.hosted.map(\.agentID), ["antigravity"])
+        XCTAssertEqual(first.hosted.first?.model, "gemini-4-neon-high")
+        let agyUsage = first.daily[dayKey]?["gemini-4-neon-high"]
+        XCTAssertEqual(agyUsage?.input, 600)
+        XCTAssertEqual(agyUsage?.cacheRead, 400)
+        XCTAssertEqual(agyUsage?.output, 100)
+        XCTAssertEqual(agyUsage?.cacheWrite, 50)
+        XCTAssertEqual(agyUsage?.reasoning, 25)
+        XCTAssertEqual(agyUsage?.tokens, 1175)
+        XCTAssertNil(first.daily[dayKey]?["claude-opus-5"])
+
+        let reader2 = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        let second = reader2.summarySync()
+        XCTAssertEqual(second.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 1175)
+    }
+
+    func testOpenChamberReaderLiveSessions() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("opencode.db")
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);", nil, nil, nil), SQLITE_OK)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        func insert(_ modelJSON: String, _ ms: Int64) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, "INSERT INTO session_v2 VALUES (?, ?)", -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, modelJSON, -1, transient)
+            sqlite3_bind_int64(stmt, 2, ms)
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        insert(#"{"id":"glm-5.3"}"#, nowMs)
+        insert(#"{"id":"glm-5.3"}"#, nowMs - 60_000) // duplicate model should collapse
+        insert(#"{"id":"kimi-k3"}"#, nowMs - 120_000)
+        insert(#"{"id":"old-model"}"#, nowMs - 2_000_000) // outside liveWindow (15m)
+
+        let summary = OpenChamberReader(dbURL: dbURL).summarySync()
+        XCTAssertEqual(summary.hosted.map(\.model), ["glm-5.3", "kimi-k3"])
+        XCTAssertEqual(summary.hosted.map(\.agentID), ["opencode", "opencode"])
+    }
+
+    func testJSONLStreamForEachLineChunkBoundariesAndIncompleteTail() throws {
+        let dir = try makeTempDir()
+        let file = dir.appendingPathComponent("forward.jsonl")
+        let initial = "{\"n\":1,\"text\":\"first-line\"}\r\n{\"n\":2,\"text\":\"partial"
+        try initial.write(to: file, atomically: true, encoding: .utf8)
+
+        var seen: [String] = []
+        let offset1 = JSONLStream.forEachLine(in: file, fromOffset: 0, chunkSize: 8) { data in
+            let text = String(data: data, encoding: .utf8) ?? ""
+            if text.hasSuffix("\"") || text.hasSuffix("}") {
+                seen.append(text)
+                return true
+            }
+            return false // reject incomplete tail
+        }
+        XCTAssertEqual(seen, ["{\"n\":1,\"text\":\"first-line\"}"])
+
+        // Finish writing the second line without newline; retry from offset1
+        let fh = try FileHandle(forUpdating: file)
+        try fh.seekToEnd()
+        fh.write(Data("-complete\"}\n{\"n\":3}".utf8))
+        try fh.close()
+
+        var resumed: [String] = []
+        let offset2 = JSONLStream.forEachLine(in: file, fromOffset: offset1, chunkSize: 8) { data in
+            resumed.append(String(data: data, encoding: .utf8) ?? "")
+            return true
+        }
+        XCTAssertEqual(resumed, ["{\"n\":2,\"text\":\"partial-complete\"}", "{\"n\":3}"])
+        XCTAssertGreaterThan(offset2, offset1)
+    }
+
+    @MainActor
+    func testMonthlyAndYearlyReportsPreserveReasoningAndCSVEscaping() {
+        let todayKey = localDayString(for: Date())
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 150),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 150, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "model,\"quoted\"",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 20, output: 30, cacheRead: 40, cacheWrite: 10, reasoning: 50
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+
+        let snapshot = SnapshotBuilder.build(from: base)
+        XCTAssertEqual(snapshot.months.first?.reasoning, 50)
+        XCTAssertEqual(snapshot.years.first?.reasoning, 50)
+        XCTAssertEqual(snapshot.months.first?.models.first?.reasoning, 50)
+        XCTAssertEqual(snapshot.years.first?.models.first?.reasoning, 50)
+
+        let csvData = ReportExporter.csvData(for: snapshot.months)
+        let csv = String(decoding: csvData, as: UTF8.self)
+        XCTAssertTrue(csv.hasPrefix("\u{FEFF}"))
+        XCTAssertTrue(csv.contains("\"model,\"\"quoted\"\"\""))
+        XCTAssertTrue(csv.contains(",20,30,40,10,50,150"))
+
+        let yearCsv = String(decoding: ReportExporter.yearCSVData(for: snapshot.years), as: UTF8.self)
+        XCTAssertTrue(yearCsv.contains(",20,30,40,10,50,150"))
+    }
+
+    func testBundledIconsRegisteredInAgentBrand() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let repoRoot = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let iconsDir = repoRoot.appendingPathComponent("Resources/icons", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(at: iconsDir, includingPropertiesForKeys: nil)
+        let stems = files
+            .filter { ["png", "svg"].contains($0.pathExtension.lowercased()) }
+            .map { $0.deletingPathExtension().lastPathComponent }
+        XCTAssertFalse(stems.isEmpty)
+        for stem in stems {
+            XCTAssertTrue(
+                AgentBrand.mono.contains(stem) || AgentBrand.full.contains(stem),
+                "Bundled icon '\(stem)' is missing from AgentBrand.mono / AgentBrand.full"
+            )
+        }
+    }
+
+    func testFmtTokensFormatting() {
+        XCTAssertEqual(Fmt.tokens(0), "0")
+        XCTAssertEqual(Fmt.tokens(999), "999")
+        XCTAssertEqual(Fmt.tokens(1_000), "1.0K")
+        XCTAssertEqual(Fmt.tokens(999_949), "999.9K")
+        XCTAssertEqual(Fmt.tokens(1_000_000), "1.0M")
+        XCTAssertEqual(Fmt.tokens(100_000_000), "100M")
+        XCTAssertEqual(Fmt.tokens(1_000_000_000), "1.00B")
+    }
+
+    func testStackedBarsHeightBudgetNeverOverflows() {
+        var segments: [ModelSegment] = [
+            ModelSegment(model: "m-lead-1", tokens: 50_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+            ModelSegment(model: "m-lead-2", tokens: 30_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+            ModelSegment(model: "m-lead-3", tokens: 15_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+        ]
+        for i in 4...35 {
+            segments.append(ModelSegment(
+                model: "m-tail-\(i)", tokens: 200,
+                input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+            ))
+        }
+
+        let barHeight: CGFloat = 84
+        let gap: CGFloat = 1
+        let slices = StackedBars.layoutSegments(segments, totalBarHeight: barHeight, minSliceHeight: 1.5, gap: gap)
+        XCTAssertFalse(slices.isEmpty)
+        XCTAssertTrue(slices.allSatisfy { $0.height >= 1.5 })
+        XCTAssertLessThanOrEqual(slices.filter(\.isTail).count, 1)
+
+        let totalRendered = slices.reduce(0) { $0 + $1.height } + CGFloat(max(0, slices.count - 1)) * gap
+        XCTAssertLessThanOrEqual(totalRendered, barHeight + 0.01)
+
+        // Tiny 2pt bar must collapse cleanly to a single slice within 2pt
+        let tiny = StackedBars.layoutSegments(segments, totalBarHeight: 2, minSliceHeight: 1.5, gap: gap)
+        XCTAssertEqual(tiny.count, 1)
+        XCTAssertEqual(tiny[0].height, 2, accuracy: 0.001)
+    }
+
+    func testAgentStyleDarkLuminanceDetection() {
+        XCTAssertTrue(AgentStyle.isDark("zcode"))
+        XCTAssertTrue(AgentStyle.isDark("dsh"))
+        XCTAssertTrue(AgentStyle.isDark("glm"))
+        XCTAssertFalse(AgentStyle.isDark("kimi"))
+        XCTAssertFalse(AgentStyle.isDark("claude"))
+    }
+
+    func testAntigravityAndCliStaySeparateInDisplayAndSubscriptions() {
+        XCTAssertEqual(AgentStyle.displayName(for: "antigravity"), "Antigravity")
+        XCTAssertEqual(AgentStyle.displayName(for: "antigravity-cli"), "Antigravity CLI")
+
+        let json = """
+        {
+          "antigravity": [
+            { "amount": 20, "currency": "usd", "cycle": "monthly" }
+          ],
+          "antigravity-cli": [
+            { "amount": 50, "currency": "cny", "cycle": "monthly" }
+          ]
+        }
+        """
+        let decoded = SubscriptionPersistence.decode(from: Data(json.utf8))
+        XCTAssertEqual(decoded["antigravity"]?.map(\.amount), [20])
+        XCTAssertEqual(decoded["antigravity-cli"]?.map(\.amount), [50])
+
+        let suiteName = "ZMeterTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        SubscriptionPersistence.save(decoded, to: defaults)
+        let reloaded = SubscriptionPersistence.load(from: defaults)
+        XCTAssertEqual(reloaded["antigravity"]?.map(\.amount), [20])
+        XCTAssertEqual(reloaded["antigravity-cli"]?.map(\.amount), [50])
+    }
+
+    func testTimePeriodBoundariesAndRollups() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.firstWeekday = 2 // Monday
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+
+        func contrib(_ date: String, client: String = "omp", model: String = "glm-5.3", tokens: Int) -> GraphJSON.Contribution {
+            GraphJSON.Contribution(
+                date: date,
+                totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                clients: [
+                    GraphJSON.ClientRow(
+                        client: client,
+                        modelId: model,
+                        providerId: "zhipu-coding-plan",
+                        tokens: GraphJSON.TokenBreakdown(
+                            input: tokens / 2,
+                            output: tokens / 4,
+                            cacheRead: tokens - (tokens / 2) - (tokens / 4),
+                            cacheWrite: 0,
+                            reasoning: 0
+                        )
+                    )
+                ]
+            )
+        }
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 1000 + 500 + 200 + 100 + 50 + 25),
+            contributions: [
+                contrib("2025-12-31", tokens: 1000), // prior year
+                contrib("2026-10-15", tokens: 500),  // same year, outside 30d
+                contrib("2026-11-12", tokens: 200),  // within 30d (Nov 10 .. Dec 9), prior month
+                contrib("2026-12-01", tokens: 100),  // same month, prior week
+                contrib("2026-12-07", tokens: 50),   // Monday of current week
+                contrib("2026-12-09", tokens: 25),   // today (Wednesday)
+            ]
+        )
+
+        let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
+
+        let day = snapshot.period(.day)
+        XCTAssertEqual(day.granularity, .singleDay)
+        XCTAssertEqual(day.bucket.tokens, 25)
+        XCTAssertEqual(day.activeDays, 1)
+        XCTAssertEqual(day.modelBars.count, 1)
+
+        let week = snapshot.period(.week)
+        XCTAssertEqual(week.granularity, .daily)
+        XCTAssertEqual(week.startKey, "2026-12-07")
+        XCTAssertEqual(week.bucket.tokens, 75) // Dec 7 (50) + Dec 9 (25)
+        XCTAssertEqual(week.activeDays, 2)
+        XCTAssertEqual(week.spanDays, 3)
+        XCTAssertEqual(week.modelBars.count, 7)
+
+        let month = snapshot.period(.month)
+        XCTAssertEqual(month.granularity, .daily)
+        XCTAssertEqual(month.bucket.tokens, 175) // Dec 1 + Dec 7 + Dec 9
+        XCTAssertEqual(month.activeDays, 3)
+        XCTAssertEqual(month.spanDays, 9)
+        XCTAssertEqual(month.modelBars.count, 9)
+
+        let year = snapshot.period(.year)
+        XCTAssertEqual(year.granularity, .daily)
+        XCTAssertEqual(year.startKey, "2026-01-01")
+        XCTAssertEqual(year.endKey, "2026-12-09")
+        XCTAssertEqual(year.bucket.tokens, 875) // 500 + 200 + 100 + 50 + 25
+        XCTAssertEqual(year.activeDays, 5)
+        XCTAssertEqual(year.modelBars.count, 343)
+    }
+
+    func testWeekAlwaysStartsOnMondayEvenWithSundayCalendar() {
+        var sundayCalendar = Calendar(identifier: .gregorian)
+        sundayCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        sundayCalendar.firstWeekday = 1 // Sunday
+
+        func contrib(_ date: String, tokens: Int) -> GraphJSON.Contribution {
+            GraphJSON.Contribution(
+                date: date,
+                totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                clients: [
+                    GraphJSON.ClientRow(
+                        client: "omp",
+                        modelId: "glm-5.3",
+                        tokens: GraphJSON.TokenBreakdown(
+                            input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                        )
+                    )
+                ]
+            )
+        }
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 1000),
+            contributions: [
+                contrib("2026-12-06", tokens: 400), // prior Sunday
+                contrib("2026-12-07", tokens: 100), // Monday
+                contrib("2026-12-13", tokens: 200), // Sunday
+                contrib("2026-12-14", tokens: 300), // next Monday
+            ]
+        )
+
+        // On Sunday 2026-12-13, the week must still be Mon 12-07 .. Sun 12-13
+        let sundayNow = sundayCalendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 19))!
+        let sundaySnap = SnapshotBuilder.build(from: json, now: sundayNow, calendar: sundayCalendar)
+        let sundayWeek = sundaySnap.period(.week)
+        XCTAssertEqual(sundayWeek.startKey, "2026-12-07")
+        XCTAssertEqual(sundayWeek.endKey, "2026-12-13")
+        XCTAssertEqual(sundayWeek.spanDays, 7)
+        XCTAssertEqual(sundayWeek.previousStartKey, "2026-11-30")
+        XCTAssertEqual(sundayWeek.previousEndKey, "2026-12-06")
+        XCTAssertEqual(sundayWeek.bucket.tokens, 300) // 12-07 (100) + 12-13 (200)
+        XCTAssertEqual(sundaySnap.week.tokens, 300)
+        XCTAssertEqual(sundayWeek.previousTokens, 400) // 12-06 (400)
+
+        // On Monday 2026-12-14, a new week Mon 12-14 .. Sun 12-20 begins
+        let mondayNow = sundayCalendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9))!
+        let mondaySnap = SnapshotBuilder.build(from: json, now: mondayNow, calendar: sundayCalendar)
+        let mondayWeek = mondaySnap.period(.week)
+        XCTAssertEqual(mondayWeek.startKey, "2026-12-14")
+        XCTAssertEqual(mondayWeek.endKey, "2026-12-20")
+        XCTAssertEqual(mondayWeek.spanDays, 1)
+        XCTAssertEqual(mondayWeek.previousStartKey, "2026-12-07")
+        XCTAssertEqual(mondayWeek.previousEndKey, "2026-12-07")
+        XCTAssertEqual(mondayWeek.bucket.tokens, 300) // 12-14 (300) only
+        XCTAssertEqual(mondaySnap.week.tokens, 300)
+        XCTAssertEqual(mondayWeek.previousTokens, 100) // 12-07 (100)
+    }
+
+    func testModelsByAgentPerPeriod() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+
+        func row(_ client: String, _ model: String, _ tokens: Int) -> GraphJSON.ClientRow {
+            GraphJSON.ClientRow(
+                client: client,
+                modelId: model,
+                tokens: GraphJSON.TokenBreakdown(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+            )
+        }
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 1000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-08",
+                    totals: GraphJSON.Totals(tokens: 600, messages: 3),
+                    clients: [
+                        row("omp", "z-ai/glm-5.3", 300),
+                        row("omp", "gemini-4-neon-xhigh", 200),
+                        row("zcode", "glm-5.3", 100),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-09",
+                    totals: GraphJSON.Totals(tokens: 400, messages: 2),
+                    clients: [
+                        row("omp", "glm-5.3-flash", 250),
+                        row("zcode", "glm-5.4", 150),
+                    ]
+                ),
+            ]
+        )
+
+        let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
+        let month = snapshot.period(.month)
+
+        let ompModels = month.modelsByAgent["omp"] ?? []
+        XCTAssertEqual(ompModels.map(\.model), ["glm-5.3", "glm-5.3-flash", "gemini-4-neon"])
+        XCTAssertEqual(ompModels.map(\.tokens), [300, 250, 200])
+        XCTAssertEqual(
+            ompModels.reduce(0) { $0 + $1.tokens },
+            month.agentTotals.first { $0.model == "omp" }?.tokens
+        )
+
+        let zcodeModels = month.modelsByAgent["zcode"] ?? []
+        XCTAssertEqual(zcodeModels.map(\.model), ["glm-5.4", "glm-5.3"])
+        XCTAssertEqual(zcodeModels.map(\.tokens), [150, 100])
+        XCTAssertEqual(
+            zcodeModels.reduce(0) { $0 + $1.tokens },
+            month.agentTotals.first { $0.model == "zcode" }?.tokens
+        )
+
+        let ompBars = month.modelBars(forAgent: "omp")
+        XCTAssertEqual(ompBars.count, 9)
+        XCTAssertEqual(ompBars.first { $0.date == "2026-12-08" }?.totalTokens, 500)
+        XCTAssertEqual(ompBars.first { $0.date == "2026-12-08" }?.segments.map(\.model), ["glm-5.3", "gemini-4-neon"])
+        XCTAssertEqual(ompBars.first { $0.date == "2026-12-09" }?.totalTokens, 250)
+    }
+
+    func testStatusBarQuotaModeAndBarFillHeight() throws {
+        let json = """
+        [
+          {
+            "provider": "Copilot",
+            "plan": "Individual",
+            "metrics": [
+              {"label": "Chat", "remaining_percent": 100.0, "remaining_label": "200/200 left", "resets_at": "2027-01-01"}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "plan": "Max",
+            "metrics": [
+              {"label": "5h", "remaining_percent": 80.0, "remaining_label": null, "resets_at": null},
+              {"label": "7d", "remaining_percent": 40.0, "remaining_label": null, "resets_at": null}
+            ]
+          },
+          {
+            "provider": "Z.ai",
+            "plan": "GLM Coding Max",
+            "metrics": [
+              {"label": "Session", "remaining_percent": 95.0, "remaining_label": null, "resets_at": null},
+              {"label": "Weekly", "remaining_percent": 12.0, "remaining_label": null, "resets_at": null}
+            ]
+          },
+          {
+            "provider": "Codex",
+            "plan": "Plus",
+            "metrics": [
+              {"label": "5-hour", "remaining_percent": 60.0, "remaining_label": null, "resets_at": null},
+              {"label": "Week", "remaining_percent": 50.0, "remaining_label": null, "resets_at": null}
+            ]
+          }
+        ]
+        """
+        let entries = try JSONDecoder().decode([UsageEntry].self, from: Data(json.utf8))
+        let all = QuotaParser.buildAll(from: entries)
+        let copilot = all.first { $0.provider == "Copilot" }!
+        let zai = all.first { $0.provider == "Z.ai" }!
+        let claude = all.first { $0.provider == "Claude" }!
+        let codex = all.first { $0.provider == "Codex" }!
+
+        XCTAssertFalse(copilot.hasWindowQuota)
+        XCTAssertTrue(zai.hasWindowQuota)
+        XCTAssertEqual(claude.sessionRemainingPercent, 80.0)
+        XCTAssertEqual(claude.weeklyRemainingPercent, 40.0)
+        XCTAssertEqual(codex.sessionRemainingPercent, 60.0)
+        XCTAssertEqual(codex.weeklyRemainingPercent, 50.0)
+
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: []), .rings([]))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [copilot]), .rings([]))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, copilot]), .rings([zai]))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, claude]), .rings([zai]))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [claude, codex]), .rings([claude]))
+
+        let threeCustom = QuotaDisplaySettings(
+            statusBarStyle: .bars,
+            statusBarProviderKeys: ["z.ai", "claude", "codex"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+        XCTAssertEqual(
+            StatusBarQuotaMode.resolve(from: [zai, copilot, claude, codex], settings: threeCustom),
+            .bars([zai, claude, codex])
+        )
+
+        let ringsMulti = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            statusBarProviderKeys: ["claude", "z.ai"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+        XCTAssertEqual(
+            StatusBarQuotaMode.resolve(from: [zai, claude, codex], settings: ringsMulti),
+            .rings([claude, zai])
+        )
+
+        XCTAssertEqual(QuotaBars.fillHeight(percent: nil, totalHeight: 15), 0)
+        XCTAssertEqual(QuotaBars.fillHeight(percent: 0, totalHeight: 15), 0)
+        XCTAssertEqual(QuotaBars.fillHeight(percent: -10, totalHeight: 15), 0)
+        XCTAssertEqual(QuotaBars.fillHeight(percent: 1, totalHeight: 15), 2, accuracy: 0.001)
+        XCTAssertEqual(QuotaBars.fillHeight(percent: 50, totalHeight: 15), 7.5, accuracy: 0.001)
+        XCTAssertEqual(QuotaBars.fillHeight(percent: 100, totalHeight: 15), 15, accuracy: 0.001)
+        XCTAssertEqual(QuotaBars.fillHeight(percent: 150, totalHeight: 15), 15, accuracy: 0.001)
+    }
+
+    func testSubscriptionSourceAttribution() {
+        // Direct classification checks: Zhipu GLM
+        XCTAssertEqual(SubscriptionSource.classify(client: "zcode", rawModelId: "glm-5.4", canonicalModelId: "glm-5.4", providerId: "zhipu"), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu-coding-plan"), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "claude", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai"), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "dsh", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zai-coding-cn"), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "opencode", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zhipuai_coding_plan"), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "custom, zai"), .zhipuGLM)
+        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "deepseek-v4-flash", canonicalModelId: "deepseek-v4-flash", providerId: "custom, zai"))
+        XCTAssertEqual(SubscriptionSource.classify(client: "autoclaw", rawModelId: "zai_auto", canonicalModelId: "zai_auto", providerId: nil), .zhipuGLM)
+        XCTAssertNil(SubscriptionSource.classify(client: "autoclaw", rawModelId: "qwen3.8-flash-next", canonicalModelId: "qwen3.8-flash-next", providerId: nil))
+        XCTAssertEqual(SubscriptionSource.classify(client: "deveco", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: nil), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: #"{"base_url":"https://open.bigmodel.cn/api/coding/paas/v4","default":"glm-5.1"}"#, canonicalModelId: "glm-5.1", providerId: "ollama_launch"), .zhipuGLM)
+
+        // Direct classification checks: Google One
+        XCTAssertEqual(SubscriptionSource.classify(client: "antigravity-cli", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: "google-antigravity"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google-ai-ultra"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "gemini-4-hydrogen", canonicalModelId: "gemini-4-hydrogen", providerId: "google, google_ai_ultra"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "antigravity", rawModelId: "claude-opus-5-5-high", canonicalModelId: "claude-opus-5-5", providerId: "anthropic"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "t3", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: nil), .googleOne)
+
+        // Excluded third-party relays & web search
+        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "z-ai/glm-5.3", canonicalModelId: "glm-5.3", providerId: "qiniu"))
+        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "zai-org/glm-5.2", canonicalModelId: "glm-5.2", providerId: "siliconflow"))
+        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "cline-pass/glm-5.2", canonicalModelId: "glm-5.2", providerId: "clinepass"))
+        XCTAssertNil(SubscriptionSource.classify(client: "pi", rawModelId: "auto/glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "magpie"))
+        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.2", canonicalModelId: "glm-5.2", providerId: "wecom_glm"))
+        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "google", canonicalModelId: "google", providerId: "web"))
+
+        // End-to-end SnapshotBuilder check
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+        let todayKey = "2026-12-09"
+
+        func clientRow(_ client: String, _ model: String, _ providerId: String?, _ tokens: Int) -> GraphJSON.ClientRow {
+            GraphJSON.ClientRow(
+                client: client,
+                modelId: model,
+                providerId: providerId,
+                tokens: GraphJSON.TokenBreakdown(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+            )
+        }
+
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 1700),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 1700, messages: 5),
+                    clients: [
+                        clientRow("zcode", "glm-5.4", "zhipu", 500),
+                        clientRow("omp", "claude-opus-5-5", "google-antigravity", 300),
+                        clientRow("hermes", "z-ai/glm-5.3", "qiniu", 900), // untracked relay
+                    ]
+                )
+            ]
+        )
+        var ac = AutoClawSummary()
+        ac.daily[todayKey] = [
+            "zai_auto": DayModelUsage(messages: 1, input: 200, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+            "qwen3.8-flash-next": DayModelUsage(messages: 1, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+        ]
+        var ag = AntigravitySummary()
+        ag.daily[todayKey] = [
+            "gemini-4-neon-high": DayModelUsage(messages: 1, input: 400, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+        ]
+
+        let snapshot = SnapshotBuilder.build(from: base, autoclaw: ac, antigravity: ag, now: now, calendar: calendar)
+        let day = snapshot.period(.day)
+        let zhipu = day.subscription(.zhipuGLM)
+        let google = day.subscription(.googleOne)
+
+        XCTAssertEqual(zhipu.bucket.tokens, 700) // zcode (500) + autoclaw zai_auto (200)
+        XCTAssertEqual(zhipu.agents.map(\.model), ["zcode", "autoclaw"])
+        XCTAssertEqual(zhipu.agentModels["zcode"], ["glm-5.4"])
+        XCTAssertEqual(zhipu.agentModels["autoclaw"], ["zai_auto"])
+
+        XCTAssertEqual(google.bucket.tokens, 700) // antigravity (400) + omp google-antigravity (300)
+        XCTAssertEqual(google.agents.map(\.model), ["antigravity", "omp"])
+        XCTAssertEqual(google.models.map(\.model), ["gemini-4-neon", "claude-opus-5-5"])
+
+        XCTAssertEqual(day.trackedSubscriptionTokens, 1400)
+        XCTAssertEqual(day.bucket.tokens, 2400) // 1700 + 300 (autoclaw) + 400 (antigravity)
+    }
+
+    func testTimePeriodDeltaPercent() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.firstWeekday = 2 // Monday
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+
+        func contrib(_ date: String, _ tokens: Int) -> GraphJSON.Contribution {
+            GraphJSON.Contribution(
+                date: date,
+                totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                clients: [
+                    GraphJSON.ClientRow(
+                        client: "omp",
+                        modelId: "glm-5.3",
+                        tokens: GraphJSON.TokenBreakdown(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                    )
+                ]
+            )
+        }
+
+        // Current windows on Wed 2026-12-09:
+        // - day: 2026-12-09 (150) vs 2026-12-08 (100) => +50%
+        // - week (Mon 12-07..Wed 12-09 = 150 + 50 = 200) vs prev Mon..Wed (11-30..12-02 = 300 + 100 = 400) => −50%
+        //   (prev Fri 12-04 = 999 must be excluded from same-elapsed-week baseline)
+        // - month (12-01..12-09 = 100 + 999 + 50 + 150 = 1299) vs Nov 1..9 (11-01 = 500, 11-09 = 500 = 1000) => +30%
+        //   (11-15 = 8888 must be excluded from same-elapsed-month baseline)
+        // - last30Days (11-10..12-09 = 8888 + 300 + 100 + 999 + 50 + 150 = 10487) vs (10-11..11-09 = 5000 + 500 + 500 = 6000)
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 16487),
+            contributions: [
+                contrib("2026-10-10", 7777), // outside prev 30d
+                contrib("2026-10-15", 5000), // in prev 30d
+                contrib("2026-11-01", 500),  // in prev month & prev 30d
+                contrib("2026-11-09", 500),  // in prev month & prev 30d
+                contrib("2026-11-15", 8888), // in current 30d, outside prev month same-elapsed
+                contrib("2026-11-30", 300),  // Monday of prev week
+                contrib("2026-12-01", 100),  // Tuesday of prev week & current month
+                contrib("2026-12-04", 999),  // Friday of prev week (excluded from week-to-date) & current month
+                contrib("2026-12-08", 100),  // yesterday & current week (zero on 12-09? no, 12-09 has 150 -> let's test)
+                contrib("2026-12-09", 150),  // today
+            ]
+        )
+
+        let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
+
+        let day = snapshot.period(.day)
+        XCTAssertEqual(day.bucket.tokens, 150)
+        XCTAssertEqual(day.previousTokens, 100)
+        XCTAssertEqual(day.previousStartKey, "2026-12-08")
+        XCTAssertEqual(day.previousEndKey, "2026-12-08")
+        XCTAssertEqual(day.formattedDeltaPercent, "+50%")
+
+        let week = snapshot.period(.week)
+        XCTAssertEqual(week.bucket.tokens, 250) // 12-08 (100) + 12-09 (150)
+        XCTAssertEqual(week.previousTokens, 400) // 11-30 (300) + 12-01 (100), excludes 12-04 (999)
+        XCTAssertEqual(week.previousStartKey, "2026-11-30")
+        XCTAssertEqual(week.previousEndKey, "2026-12-02")
+        XCTAssertEqual(week.formattedDeltaPercent, "−38%") // (250-400)/400 = -37.5% -> −38%
+
+        let month = snapshot.period(.month)
+        XCTAssertEqual(month.bucket.tokens, 1349) // 12-01 (100) + 12-04 (999) + 12-08 (100) + 12-09 (150)
+        XCTAssertEqual(month.previousTokens, 1000) // 11-01 (500) + 11-09 (500), excludes 11-15 (8888)
+        XCTAssertEqual(month.previousStartKey, "2026-11-01")
+        XCTAssertEqual(month.previousEndKey, "2026-11-09")
+        XCTAssertEqual(month.formattedDeltaPercent, "+35%")
+
+        let year = snapshot.period(.year)
+        XCTAssertEqual(year.bucket.tokens, 24314)
+        XCTAssertEqual(year.previousStartKey, "2025-01-01")
+        XCTAssertEqual(year.previousEndKey, "2025-12-09")
+        XCTAssertEqual(year.previousTokens, 0)
+        XCTAssertNil(year.formattedDeltaPercent)
+
+        // Month-end clamping: March 31 vs Feb 28 (non-leap 2026) + zero/flat/sub-1% formatting
+        let mar31 = calendar.date(from: DateComponents(year: 2026, month: 3, day: 31, hour: 12))!
+        let clampJson = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 2005),
+            contributions: [
+                contrib("2026-02-28", 1000),
+                contrib("2026-03-30", 1000),
+                contrib("2026-03-31", 1005),
+            ]
+        )
+        let clampSnap = SnapshotBuilder.build(from: clampJson, now: mar31, calendar: calendar)
+        XCTAssertEqual(clampSnap.period(.month).previousStartKey, "2026-02-01")
+        XCTAssertEqual(clampSnap.period(.month).previousEndKey, "2026-02-28")
+        XCTAssertEqual(clampSnap.period(.month).previousTokens, 1000)
+        XCTAssertEqual(clampSnap.period(.day).formattedDeltaPercent, "+<1%")
+        XCTAssertNil(clampSnap.period(.week).formattedDeltaPercent) // zero baseline
+
+        let flatSnap = SnapshotBuilder.build(
+            from: GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: 200),
+                contributions: [contrib("2026-12-08", 100), contrib("2026-12-09", 100)]
+            ),
+            now: now,
+            calendar: calendar
+        )
+        XCTAssertEqual(flatSnap.period(.day).formattedDeltaPercent, "0%")
+    }
+
+    func testTreemapGridLayoutInvariantsAndSorting() {
+        // 1. prepareItems sorts descending and collapses tail past maxNamed or below minShare
+        let raw = [
+            TreemapItem(id: "m-small", label: "m-small", tokens: 5, color: .gray),     // < 1.5%
+            TreemapItem(id: "m-mid", label: "m-mid", tokens: 200, color: .blue),
+            TreemapItem(id: "m-big", label: "m-big", tokens: 790, color: .green),
+            TreemapItem(id: "m-zero", label: "m-zero", tokens: 0, color: .red),
+            TreemapItem(id: "m-tiny", label: "m-tiny", tokens: 5, color: .orange),    // < 1.5%
+        ]
+        let prepared = TreemapGrid.prepareItems(raw, maxNamed: 10, minShare: 0.015, otherLabel: "Other")
+        XCTAssertEqual(prepared.map(\.id), ["m-big", "m-mid", TreemapGrid.tailID])
+        XCTAssertEqual(prepared.map(\.tokens), [790, 200, 10])
+        XCTAssertEqual(prepared.reduce(0) { $0 + $1.tokens }, 1000)
+        XCTAssertTrue(prepared.last?.tooltip?.contains("m-small") == true)
+        XCTAssertTrue(prepared.last?.tooltip?.contains("m-tiny") == true)
+
+        // maxNamed cap also folds remaining items into Other
+        let many = (1...12).map { i in
+            TreemapItem(id: "item-\(i)", label: "item-\(i)", tokens: 1000 - i * 10, color: .blue)
+        }
+        let capped = TreemapGrid.prepareItems(many, maxNamed: 5, minShare: 0.01, otherLabel: "Other")
+        XCTAssertEqual(capped.count, 6)
+        XCTAssertEqual(capped.last?.id, TreemapGrid.tailID)
+        XCTAssertEqual(capped.reduce(0) { $0 + $1.tokens }, many.reduce(0) { $0 + $1.tokens })
+
+        // 2. Empty and single-item edge cases
+        let bounds = CGRect(x: 0, y: 0, width: 316, height: 108)
+        XCTAssertTrue(TreemapGrid.layout([], in: bounds).isEmpty)
+
+        let single = [TreemapItem(id: "only", label: "only", tokens: 500, color: .blue)]
+        let singleTiles = TreemapGrid.layout(single, in: bounds, gap: 2)
+        XCTAssertEqual(singleTiles.count, 1)
+        XCTAssertEqual(singleTiles[0].rect, bounds)
+
+        // 3. Two equal items at gap = 0 split evenly
+        let equal = [
+            TreemapItem(id: "a", label: "a", tokens: 100, color: .blue),
+            TreemapItem(id: "b", label: "b", tokens: 100, color: .green),
+        ]
+        let equalTiles = TreemapGrid.layout(equal, in: bounds, gap: 0)
+        XCTAssertEqual(equalTiles.count, 2)
+        XCTAssertEqual(equalTiles[0].rect.width, 158, accuracy: 0.01)
+        XCTAssertEqual(equalTiles[0].rect.height, 108, accuracy: 0.01)
+        XCTAssertEqual(equalTiles[1].rect.minX, 158, accuracy: 0.01)
+
+        // 4. Multi-tile squarified layout invariants: area conservation, top-left largest, no overlap
+        let multi = [
+            TreemapItem(id: "1", label: "1", tokens: 500, color: .blue),
+            TreemapItem(id: "2", label: "2", tokens: 260, color: .orange),
+            TreemapItem(id: "3", label: "3", tokens: 120, color: .green),
+            TreemapItem(id: "4", label: "4", tokens: 70, color: .pink),
+            TreemapItem(id: "5", label: "5", tokens: 50, color: .purple),
+        ]
+        let gapZeroTiles = TreemapGrid.layout(multi, in: bounds, gap: 0)
+        XCTAssertEqual(gapZeroTiles.count, 5)
+        XCTAssertEqual(gapZeroTiles[0].rect.minX, 0, accuracy: 0.01)
+        XCTAssertEqual(gapZeroTiles[0].rect.minY, 0, accuracy: 0.01)
+
+        let boundsArea = Double(bounds.width * bounds.height)
+        let areaSum = gapZeroTiles.reduce(0.0) { $0 + Double($1.rect.width * $1.rect.height) }
+        XCTAssertEqual(areaSum, boundsArea, accuracy: 0.1)
+        for tile in gapZeroTiles {
+            let tileArea = Double(tile.rect.width * tile.rect.height)
+            XCTAssertEqual(tileArea / boundsArea, tile.share, accuracy: 0.002)
+        }
+
+        let gappedTiles = TreemapGrid.layout(multi, in: bounds, gap: 2)
+        XCTAssertEqual(gappedTiles.count, 5)
+        for i in gappedTiles.indices {
+            let r = gappedTiles[i].rect
+            XCTAssertGreaterThanOrEqual(r.width, 1)
+            XCTAssertGreaterThanOrEqual(r.height, 1)
+            XCTAssertTrue(bounds.contains(r))
+            for j in (i + 1)..<gappedTiles.count {
+                let inter = r.intersection(gappedTiles[j].rect)
+                XCTAssertTrue(inter.isNull || inter.width <= 0.001 || inter.height <= 0.001)
+            }
+        }
+    }
+
+    func testTokenCompositionBarSegmentsAndWidths() {
+        // Empty and negative edge cases
+        XCTAssertTrue(TokenCompositionBar.segments(input: 0, output: 0, cacheRead: 0).isEmpty)
+        XCTAssertTrue(TokenCompositionBar.segments(input: -10, output: 0, cacheRead: -5).isEmpty)
+        XCTAssertTrue(TokenCompositionBar.widths(for: [], totalWidth: 300).isEmpty)
+
+        // Single non-zero segment spans full width
+        let single = TokenCompositionBar.segments(input: 0, output: 0, cacheRead: 500)
+        XCTAssertEqual(single.count, 1)
+        XCTAssertEqual(single[0].ratio, 1.0, accuracy: 0.0001)
+        let singleWidths = TokenCompositionBar.widths(for: single, totalWidth: 300)
+        XCTAssertEqual(singleWidths.count, 1)
+        XCTAssertEqual(singleWidths[0], 300, accuracy: 0.01)
+
+        // Extreme skew preserves minimum visible width and orders segments as cache -> in -> out
+        let skewed = TokenCompositionBar.segments(input: 5, output: 1, cacheRead: 9_994)
+        XCTAssertEqual(skewed.map(\.id), ["cacheRead", "input", "output"])
+        let withReasoning = TokenCompositionBar.segments(input: 100, output: 50, cacheRead: 700, reasoning: 40)
+        XCTAssertEqual(withReasoning.map(\.id), ["cacheRead", "input", "reasoning", "output"])
+        let withReasoningAndOther = TokenCompositionBar.segments(
+            input: 100, output: 50, cacheRead: 700, reasoning: 40, other: 110
+        )
+        XCTAssertEqual(withReasoningAndOther.map(\.id), ["cacheRead", "input", "reasoning", "output", "other"])
+        let gap: CGFloat = 1.5
+        let widths = TokenCompositionBar.widths(for: skewed, totalWidth: 316, gap: gap, minSegmentWidth: 3)
+        XCTAssertEqual(widths.count, 3)
+        XCTAssertTrue(widths.allSatisfy { $0 >= 3 - 0.001 })
+        let sum = widths.reduce(0, +) + CGFloat(widths.count - 1) * gap
+        XCTAssertEqual(sum, 316, accuracy: 0.05)
+
+        // Tiny container never produces negative widths or overflows
+        let tiny = TokenCompositionBar.widths(for: skewed, totalWidth: 4, gap: gap, minSegmentWidth: 3)
+        XCTAssertEqual(tiny.count, 3)
+        XCTAssertTrue(tiny.allSatisfy { $0 >= 0 })
+        XCTAssertLessThanOrEqual(tiny.reduce(0, +) + CGFloat(tiny.count - 1) * gap, 4.05)
+
+        // Effective other filters <1% residual noise, excludes reasoning, keeps >=1% cacheWrite, and handles pure-other totals
+        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 845), 0)
+        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700, reasoning: 150), 0)
+        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700, reasoning: 100), 50)
+        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700), 150)
+        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 500, input: 0, output: 0, cacheRead: 0), 500)
+        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 0, input: 0, output: 0, cacheRead: 0), 0)
+    }
+
+    func testTreemapLabelLayoutTiers() {
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 150, height: 100)), .full)
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 72, height: 118)), .stacked)
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 44, height: 44)), .compact)
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 44, height: 32)), .compact)
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 44, height: 31)), .percentOnly)
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 75, height: 22)), .inlineStrip)
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 24, height: 42)), .percentOnly)
+        XCTAssertEqual(TreemapGrid.labelLayout(for: CGSize(width: 14, height: 12)), .none)
+    }
+
+    func testLocalizationEnglishDisambiguationAndChineseMapping() {
+        XCTAssertEqual(L("Week (tab)", chinese: false), "Week")
+        XCTAssertEqual(L("Month (tab)", chinese: false), "Month")
+        XCTAssertEqual(L("cacheW (legend)", chinese: false), "cache write")
+        XCTAssertEqual(L("reason (legend)", chinese: false), "reasoning")
+        XCTAssertEqual(L("Week (tab)", chinese: true), "周")
+        XCTAssertEqual(L("Month (tab)", chinese: true), "月")
+        XCTAssertEqual(L("cacheW (legend)", chinese: true), "缓存写")
+        XCTAssertEqual(L("reason (legend)", chinese: true), "推理")
+        XCTAssertEqual(L("SETTINGS", chinese: true), "设置")
+        XCTAssertEqual(L("Settings", chinese: true), "设置")
+        XCTAssertEqual(L("TOP BAR", chinese: true), "顶部栏补充")
+        XCTAssertEqual(L("SETTINGS", chinese: false), "SETTINGS")
+        XCTAssertEqual(L("Settings", chinese: false), "Settings")
+        XCTAssertEqual(L("TOP BAR", chinese: false), "TOP BAR")
+    }
+
+    @MainActor
+    func testDashboardShareTextAndCountFormatting() {
+        XCTAssertEqual(DashboardView.shareText(0, of: 0), "0%")
+        XCTAssertEqual(DashboardView.shareText(0, of: 1000), "0%")
+        XCTAssertEqual(DashboardView.shareText(5, of: 1000), "<1%")
+        XCTAssertEqual(DashboardView.shareText(890, of: 1000), "89%")
+        XCTAssertEqual(DashboardView.shareText(1000, of: 1000), "100%")
+        XCTAssertEqual(DashboardView.countString(0), "0")
+        XCTAssertTrue(DashboardView.countString(4006).contains("006"))
+    }
+
+    func testAgentStyleAntigravityCliContrastAndShortNames() {
+        XCTAssertEqual(AgentStyle.shortName(for: "omp"), "OMP")
+        XCTAssertEqual(AgentStyle.shortName(for: "antigravity"), "AG")
+        XCTAssertEqual(AgentStyle.shortName(for: "antigravity-cli"), "AG CLI")
+        XCTAssertEqual(AgentStyle.shortName(for: "claude"), "Claude")
+        XCTAssertEqual(AgentStyle.shortName(for: "dsh"), "DSH")
+
+        // Antigravity CLI must stay away from the muddy #999999 (~0.60) luminance cliff
+        let cliRGB = NSColor(AgentStyle.color(for: "antigravity-cli")).usingColorSpace(.sRGB)
+        XCTAssertNotNil(cliRGB)
+        if let cliRGB {
+            let lum = 0.299 * Double(cliRGB.redComponent)
+                + 0.587 * Double(cliRGB.greenComponent)
+                + 0.114 * Double(cliRGB.blueComponent)
+            XCTAssertGreaterThan(lum, 0.24)
+            XCTAssertLessThan(lum, 0.50)
+        }
+        // Antigravity CLI carries its own dark terminal disc fill, distinct from desktop Antigravity
+        XCTAssertNotNil(AgentBrand.backgroundFills["antigravity-cli"])
+        XCTAssertNil(AgentBrand.backgroundFills["antigravity"])
+    }
+
+    func testTreemapLayoutReadableFoldsBlankSliversAndResolvesShortLabels() {
+        let bounds = CGRect(x: 0, y: 0, width: 316, height: 126)
+        let skewed: [TreemapItem] = [
+            TreemapItem(id: "a1", label: "Antigravity", shortLabel: "AG", tokens: 4500, color: .cyan),
+            TreemapItem(id: "a2", label: "Claude Code", shortLabel: "Claude", tokens: 2000, color: .orange),
+            TreemapItem(id: "a3", label: "ZCode", shortLabel: "ZCode", tokens: 1400, color: .black),
+            TreemapItem(id: "a4", label: "Oh My Pi", shortLabel: "OMP", tokens: 800, color: .purple),
+            TreemapItem(id: "a5", label: "Antigravity CLI", shortLabel: "AG CLI", tokens: 500, color: .teal),
+            TreemapItem(id: "a6", label: "CodeBuddy", shortLabel: "Buddy", tokens: 300, color: .indigo),
+            TreemapItem(id: "a7", label: "Hermes", shortLabel: "Hermes", tokens: 210, color: .pink),
+            TreemapItem(id: "a8", label: "AutoClaw", shortLabel: "AutoClaw", tokens: 160, color: .green),
+            TreemapItem(id: "a9", label: "DevEco", shortLabel: "DevEco", tokens: 80, color: .blue),
+            TreemapItem(id: "a10", label: "Kimi", shortLabel: "Kimi", tokens: 50, color: .yellow),
+        ]
+
+        let tiles = TreemapGrid.layoutReadable(skewed, in: bounds, maxNamed: 10, minShare: 0.015, gap: 2.5)
+        XCTAssertFalse(tiles.isEmpty)
+        XCTAssertEqual(tiles.reduce(0) { $0 + $1.item.tokens }, skewed.reduce(0) { $0 + $1.tokens })
+        for tile in tiles where !tile.item.isTail {
+            XCTAssertNotEqual(
+                TreemapGrid.labelLayout(for: tile.rect.size),
+                .none,
+                "Named tile '\(tile.item.label)' rendered as a blank sliver (\(tile.rect.size))"
+            )
+        }
+
+        // Extreme 2-item skew folds unreadable sliver into Other
+        let extreme = [
+            TreemapItem(id: "lead", label: "Lead", tokens: 9970, color: .blue),
+            TreemapItem(id: "tiny", label: "Tiny", tokens: 30, color: .pink),
+        ]
+        let extremeTiles = TreemapGrid.layoutReadable(extreme, in: bounds, maxNamed: 10, minShare: 0.001, gap: 2.5)
+        XCTAssertEqual(extremeTiles.count, 2)
+        XCTAssertTrue(extremeTiles.last?.item.isTail == true)
+
+        // Short label substitution prevents mid-word truncation on narrow tiles
+        let omp = TreemapItem(id: "omp", label: "Oh My Pi", shortLabel: "OMP", tokens: 100, color: .purple, iconClientID: "omp")
+        XCTAssertEqual(TreemapGrid.resolvedLabel(for: omp, size: CGSize(width: 40, height: 36), tier: .compact), "OMP")
+        XCTAssertEqual(TreemapGrid.resolvedLabel(for: omp, size: CGSize(width: 120, height: 60), tier: .full), "Oh My Pi")
+
+        let agCli = TreemapItem(id: "antigravity-cli", label: "Antigravity CLI", shortLabel: "AG CLI", tokens: 100, color: .teal, iconClientID: "antigravity-cli")
+        XCTAssertEqual(TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 54, height: 66), tier: .stacked), "AG CLI")
+        XCTAssertEqual(TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 140, height: 64), tier: .full), "Antigravity CLI")
+
+        // Narrow-tall 31×59pt tile promotes AG CLI to compact (2-line "AG\nCLI" + pct)
+        // while keeping unbroken long model names at percentOnly (never mid-word truncated)
+        XCTAssertEqual(TreemapGrid.effectiveLabelLayout(for: agCli, size: CGSize(width: 31, height: 59)), .compact)
+        XCTAssertEqual(TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 31, height: 59), tier: .compact), "AG CLI")
+        let longModel = TreemapItem(id: "m1", label: "gemini-4-hydrogen", tokens: 100, color: .blue)
+        XCTAssertEqual(TreemapGrid.effectiveLabelLayout(for: longModel, size: CGSize(width: 31, height: 59)), .percentOnly)
+
+        // Sub-10pt blank Other tail sliver folds the smallest named tile into Other when head.count > 1
+        let tinyTailCase = [
+            TreemapItem(id: "a", label: "Alpha", tokens: 5000, color: .blue),
+            TreemapItem(id: "b", label: "Beta", tokens: 4000, color: .green),
+            TreemapItem(id: "c", label: "Gamma", tokens: 960, color: .orange),
+            TreemapItem(id: "d", label: "Delta", tokens: 40, color: .pink),
+        ]
+        let tinyTailTiles = TreemapGrid.layoutReadable(tinyTailCase, in: bounds, maxNamed: 10, minShare: 0.015, gap: 2.5)
+        XCTAssertEqual(tinyTailTiles.reduce(0) { $0 + $1.item.tokens }, 10_000)
+        for tile in tinyTailTiles {
+            if tile.item.isTail {
+                XCTAssertGreaterThanOrEqual(tile.rect.width, 10, "Tail tile rendered as sub-10pt sliver: \(tile.rect.size)")
+                XCTAssertGreaterThanOrEqual(tile.rect.height, 10, "Tail tile rendered as sub-10pt sliver: \(tile.rect.size)")
+            } else {
+                XCTAssertNotEqual(TreemapGrid.effectiveLabelLayout(for: tile.item, size: tile.rect.size), .none)
+            }
+        }
+    }
+
+    func testTreemapTileAppearanceContrastAndSeparation() {
+        let agentIDs = [
+            "antigravity", "antigravity-cli", "claude", "omp", "hermes",
+            "zcode", "dsh", "kimi", "codex", "autoclaw", "deveco"
+        ]
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            for (idx, color) in ModelColor.palette.enumerated() {
+                let app = TreemapTileAppearance.resolve(color: color, isTail: false, colorScheme: scheme)
+                let contrast = TreemapTileAppearance.wcagContrast(app.effectiveSurfaceLuminance, app.primaryTextLuminance)
+                XCTAssertGreaterThanOrEqual(
+                    contrast,
+                    4.5,
+                    "ModelColor.palette[\(idx)] contrast too low in \(scheme): \(contrast)"
+                )
+            }
+            for id in agentIDs {
+                let app = TreemapTileAppearance.resolve(
+                    color: AgentStyle.color(for: id),
+                    isTail: false,
+                    colorScheme: scheme
+                )
+                let contrast = TreemapTileAppearance.wcagContrast(app.effectiveSurfaceLuminance, app.primaryTextLuminance)
+                XCTAssertGreaterThanOrEqual(
+                    contrast,
+                    4.5,
+                    "AgentStyle(\(id)) contrast too low in \(scheme): \(contrast)"
+                )
+            }
+
+            let tail = TreemapTileAppearance.resolve(color: .gray, isTail: true, colorScheme: scheme)
+            let tailContrast = TreemapTileAppearance.wcagContrast(tail.effectiveSurfaceLuminance, tail.primaryTextLuminance)
+            XCTAssertGreaterThanOrEqual(tailContrast, 4.5, "Tail tile contrast too low in \(scheme): \(tailContrast)")
+
+            let zcode = TreemapTileAppearance.resolve(
+                color: AgentStyle.color(for: "zcode"),
+                isTail: false,
+                colorScheme: scheme
+            )
+            XCTAssertGreaterThan(
+                abs(zcode.effectiveSurfaceLuminance - tail.effectiveSurfaceLuminance),
+                0.015,
+                "zcode should remain visually distinct from Other tail tile in \(scheme)"
+            )
+
+            let ag = TreemapTileAppearance.resolve(
+                color: AgentStyle.color(for: "antigravity"),
+                isTail: false,
+                colorScheme: scheme
+            )
+            let agCli = TreemapTileAppearance.resolve(
+                color: AgentStyle.color(for: "antigravity-cli"),
+                isTail: false,
+                colorScheme: scheme
+            )
+            let agTop = NSColor(ag.topFill).usingColorSpace(.sRGB)!
+            let agCliTop = NSColor(agCli.topFill).usingColorSpace(.sRGB)!
+            let dist = hypot(
+                Double(agTop.redComponent - agCliTop.redComponent),
+                hypot(
+                    Double(agTop.greenComponent - agCliTop.greenComponent),
+                    Double(agTop.blueComponent - agCliTop.blueComponent)
+                )
+            )
+            XCTAssertGreaterThan(
+                dist,
+                0.06,
+                "antigravity and antigravity-cli top fills should stay visually distinct in \(scheme) (dist=\(dist))"
+            )
+        }
+    }
+
+    @MainActor
+    func testPeriodDeltaAndModelTooltipsLocalizationAndRounding() {
+        let enDelta = DashboardView.formatPeriodDeltaTooltip(
+            prefix: "vs yest",
+            range: "12/11",
+            previousTokens: 1_000_000,
+            currentTokens: 1_250_000,
+            deltaText: "+25%",
+            chinese: false
+        )
+        XCTAssertEqual(enDelta, "vs yest (12/11): 1.0M → 1.2M (+25%)")
+        XCTAssertFalse(enDelta.contains("（"))
+        XCTAssertFalse(enDelta.contains("）"))
+
+        let zhDelta = DashboardView.formatPeriodDeltaTooltip(
+            prefix: "较昨日",
+            range: "12/11",
+            previousTokens: 1_000_000,
+            currentTokens: 1_250_000,
+            deltaText: "+25%",
+            chinese: true
+        )
+        XCTAssertEqual(zhDelta, "较昨日（12/11）：1.0M → 1.2M（+25%）")
+
+        // Rounding + <1% consistency (input 0.4% -> <1%, cacheRead 89.6% -> 90%, not truncated 0%/89%)
+        let seg = ModelSegment(
+            model: "gemini-4-neon",
+            tokens: 1000,
+            input: 4,
+            output: 50,
+            cacheRead: 896,
+            cacheWrite: 40,
+            reasoning: 10
+        )
+        let enModelTip = DashboardView.formatModelTooltip(seg, clients: ["antigravity-cli"], chinese: false)
+        XCTAssertTrue(enModelTip.contains("Antigravity CLI"))
+        XCTAssertTrue(enModelTip.contains("cache 896 (90%)"))
+        XCTAssertTrue(enModelTip.contains("in 4 (<1%)"))
+        XCTAssertTrue(enModelTip.contains("reasoning 10 (1%)"))
+        XCTAssertTrue(enModelTip.contains("out 50 (5%)"))
+        XCTAssertTrue(enModelTip.contains("cache write 40 (4%)"))
+        let cIdx = enModelTip.range(of: "cache 896")?.lowerBound
+        let iIdx = enModelTip.range(of: "in 4")?.lowerBound
+        let rIdx = enModelTip.range(of: "reasoning 10")?.lowerBound
+        let oIdx = enModelTip.range(of: "out 50")?.lowerBound
+        if let cIdx, let iIdx, let rIdx, let oIdx {
+            XCTAssertLessThan(cIdx, iIdx)
+            XCTAssertLessThan(iIdx, rIdx)
+            XCTAssertLessThan(rIdx, oIdx)
+        } else {
+            XCTFail("Expected cache, in, reasoning, and out ranges in model tooltip")
+        }
+
+        XCTAssertEqual(L("Net income", chinese: true), "净收益")
+        XCTAssertEqual(L("other (legend)", chinese: false), "other")
+        XCTAssertEqual(L("other (legend)", chinese: true), "其他")
+        XCTAssertEqual(L("subscriptions (kpi)", chinese: false), "subscriptions")
+        XCTAssertEqual(L("subscriptions (kpi)", chinese: true), "订阅费用")
+    }
+
+    @MainActor
+    func testReportCardViewRendersMultiSlotSubsAndEmptyEdgeCase() {
+        let report = MonthReport(
+            key: "2026-12",
+            tokens: 1_000_000,
+            input: 100_000,
+            output: 50_000,
+            cacheRead: 700_000,
+            reasoning: 100_000,
+            messages: 1234,
+            agents: [
+                MonthlyAgentRow(
+                    id: "antigravity",
+                    tokens: 600_000,
+                    input: 60_000,
+                    output: 30_000,
+                    cacheRead: 420_000,
+                    reasoning: 60_000,
+                    messages: 800,
+                    activeDays: 10,
+                    models: [
+                        ModelSegment(model: "gemini-4-neon", tokens: 600_000, input: 60_000, output: 30_000, cacheRead: 420_000, cacheWrite: 30_000, reasoning: 60_000)
+                    ]
+                ),
+                MonthlyAgentRow(
+                    id: "zcode",
+                    tokens: 400_000,
+                    input: 40_000,
+                    output: 20_000,
+                    cacheRead: 280_000,
+                    reasoning: 40_000,
+                    messages: nil,
+                    activeDays: 8,
+                    models: [
+                        ModelSegment(model: "glm-5.4", tokens: 400_000, input: 40_000, output: 20_000, cacheRead: 280_000, cacheWrite: 20_000, reasoning: 40_000)
+                    ]
+                ),
+            ],
+            models: [
+                ModelSegment(model: "gemini-4-neon", tokens: 600_000, input: 60_000, output: 30_000, cacheRead: 420_000, cacheWrite: 30_000, reasoning: 60_000),
+                ModelSegment(model: "glm-5.4", tokens: 400_000, input: 40_000, output: 20_000, cacheRead: 280_000, cacheWrite: 20_000, reasoning: 40_000),
+            ],
+            days: [
+                DayContribution(
+                    date: "2026-12-10",
+                    segments: [
+                        ModelSegment(model: "antigravity", tokens: 600_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+                        ModelSegment(model: "zcode", tokens: 400_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+                    ],
+                    totalTokens: 1_000_000
+                )
+            ],
+            prev: ReportPrev(key: "2026-11", tokens: 800_000, messages: 1000, activeDays: 20),
+            colorOrder: ["antigravity", "zcode"]
+        )
+        let subs: [String: [AgentSubscription]] = [
+            "antigravity": [
+                AgentSubscription(amount: 480, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: 280, currency: .cny, cycle: .monthly),
+            ],
+            "zcode": [
+                AgentSubscription(amount: 375, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -385, currency: .cny, cycle: .monthly),
+            ],
+        ]
+
+        let renderer = ImageRenderer(
+            content: ReportCardView(data: report, generatedAt: Date(), subscriptions: subs)
+        )
+        renderer.scale = 2
+        XCTAssertNotNil(renderer.nsImage)
+        XCTAssertEqual(Int(renderer.nsImage?.size.width.rounded() ?? 0), 640)
+        XCTAssertGreaterThan(renderer.nsImage?.size.height ?? 0, 200)
+
+        // Yearly report with both multi-slot and single-slot monthly subscriptions
+        let yearReport = YearReport(
+            key: "2026",
+            tokens: 1_500_000,
+            input: 150_000,
+            output: 75_000,
+            cacheRead: 1_050_000,
+            reasoning: 150_000,
+            messages: 2468,
+            activeDays: 30,
+            agents: report.agents + [
+                MonthlyAgentRow(
+                    id: "claude",
+                    tokens: 500_000,
+                    input: 50_000,
+                    output: 25_000,
+                    cacheRead: 350_000,
+                    reasoning: 50_000,
+                    messages: 400,
+                    activeDays: 12,
+                    models: [
+                        ModelSegment(model: "claude-sonnet-4-6", tokens: 500_000, input: 50_000, output: 25_000, cacheRead: 350_000, cacheWrite: 25_000, reasoning: 50_000)
+                    ]
+                ),
+            ],
+            models: report.models + [
+                ModelSegment(model: "claude-sonnet-4-6", tokens: 500_000, input: 50_000, output: 25_000, cacheRead: 350_000, cacheWrite: 25_000, reasoning: 50_000)
+            ],
+            chart: [
+                DayContribution(
+                    date: "2026-12",
+                    segments: [
+                        ModelSegment(model: "antigravity", tokens: 600_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+                        ModelSegment(model: "claude", tokens: 500_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+                        ModelSegment(model: "zcode", tokens: 400_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+                    ],
+                    totalTokens: 1_500_000
+                )
+            ],
+            prev: ReportPrev(key: "2025", tokens: 1_200_000, messages: 2000, activeDays: 100)
+        )
+        var yearSubs = subs
+        yearSubs["claude"] = [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly)]
+        let yearRenderer = ImageRenderer(
+            content: ReportCardView(data: yearReport, generatedAt: Date(), subscriptions: yearSubs)
+        )
+        yearRenderer.scale = 2
+        XCTAssertNotNil(yearRenderer.nsImage)
+        XCTAssertEqual(Int(yearRenderer.nsImage?.size.width.rounded() ?? 0), 640)
+
+        if let auditDir = ProcessInfo.processInfo.environment["ZMETER_AUDIT_DIR"], !auditDir.isEmpty {
+            let dir = URL(fileURLWithPath: auditDir)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for (name, cg) in [
+                ("synthetic-month-other.png", renderer.cgImage),
+                ("synthetic-year-subs.png", yearRenderer.cgImage),
+            ] {
+                if let cg,
+                   let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                    try? png.write(to: dir.appendingPathComponent(name))
+                }
+            }
+        }
+
+        // Empty edge case must render cleanly without division-by-zero
+        let empty = MonthReport(key: "2026-12")
+        let emptyRenderer = ImageRenderer(
+            content: ReportCardView(data: empty, generatedAt: Date(), subscriptions: [:])
+        )
+        emptyRenderer.scale = 1
+        XCTAssertNotNil(emptyRenderer.nsImage)
+    }
+
+    @MainActor
+    func testDashboardEdgeStatesRenderEmptyPeriodsBannersAndLongQuotaLabels() {
+        let store = Store()
+        store.snapshot = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: [])
+        )
+        store.liveAgents = []
+        store.subscriptions = [:]
+        store.errorMessage = "Refresh failed: tokscale timed out after 30s"
+        store.exportNotice = Store.ExportNotice(url: URL(fileURLWithPath: "/tmp/ZMeter-2026-12.png"))
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            statusBarProviderKeys: [],
+            todayCardProviderKeys: ["enterprise gateway"],
+            hasCustomized: true
+        )
+        store.quotas = [
+            ProviderQuota(
+                provider: "Enterprise Gateway",
+                plan: "Pro",
+                sessionRemainingPercent: nil,
+                sessionResetsAt: nil,
+                weeklyRemainingPercent: nil,
+                weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "Chat", remainingPercent: nil, remainingLabel: "200 / 200 remaining", resetsAt: nil),
+                    QuotaMetricItem(label: "Completions", remainingPercent: nil, remainingLabel: "1,250 / 5,000 requests", resetsAt: nil),
+                    QuotaMetricItem(label: "Premium", remainingPercent: 8, remainingLabel: "Low balance", resetsAt: nil),
+                ]
+            ),
+        ]
+
+        let auditDir = ProcessInfo.processInfo.environment["ZMETER_AUDIT_DIR"]
+        for (name, scheme, appearanceName) in [
+            ("edge-dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
+            ("edge-light", ColorScheme.light, NSAppearance.Name.aqua),
+        ] {
+            let root = DashboardView()
+                .environmentObject(store)
+                .environment(\.colorScheme, scheme)
+                .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
+            let hosting = NSHostingView(rootView: root)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 1000)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            let size = NSSize(width: ZMetrics.popoverWidth, height: max(fit.height, 400))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                XCTFail("Failed to allocate bitmap rep for \(name)")
+                continue
+            }
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            XCTAssertGreaterThan(rep.pixelsWide, 300)
+            XCTAssertGreaterThan(rep.pixelsHigh, 300)
+
+            if let auditDir, !auditDir.isEmpty,
+               let png = rep.representation(using: .png, properties: [:]) {
+                let dir = URL(fileURLWithPath: auditDir)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? png.write(to: dir.appendingPathComponent("\(name).png"))
+            }
+        }
+    }
+
+    @MainActor
+    func testModelColorIconClientIDMapping() throws {
+        // Google (Gemini vs Gemma)
+        XCTAssertEqual(ModelColor.iconClientID(for: "gemini-4-hydrogen"), "gemini")
+        XCTAssertEqual(ModelColor.iconClientID(for: "antigravity/gemini-4-neon"), "gemini")
+        XCTAssertEqual(ModelColor.iconClientID(for: "gemma4:e4b"), "google")
+        // Anthropic & OpenAI
+        XCTAssertEqual(ModelColor.iconClientID(for: "claude-opus-5-5"), "claude")
+        XCTAssertEqual(ModelColor.iconClientID(for: "openrouter/anthropic/claude-opus-4"), "claude")
+        XCTAssertEqual(ModelColor.iconClientID(for: "gpt-5.5"), "codex")
+        XCTAssertEqual(ModelColor.iconClientID(for: "o3-mini"), "codex")
+        // Zhipu / Z.ai
+        XCTAssertEqual(ModelColor.iconClientID(for: "glm-5.4"), "zai")
+        XCTAssertEqual(ModelColor.iconClientID(for: "zai_auto"), "zai")
+        XCTAssertEqual(ModelColor.iconClientID(for: "zai_glm-5.3-flash"), "zai")
+        // DeepSeek (including gateway & abbreviated aliases)
+        XCTAssertEqual(ModelColor.iconClientID(for: "deepseek-v4.1-flash"), "deepseek")
+        XCTAssertEqual(ModelColor.iconClientID(for: "dsv4-flash-vision"), "deepseek")
+        XCTAssertEqual(ModelColor.iconClientID(for: "sn-deepseek-v4-1-flash"), "deepseek")
+        // Alibaba Qwen & Moonshot Kimi
+        XCTAssertEqual(ModelColor.iconClientID(for: "qwen3.8-max"), "qwen")
+        XCTAssertEqual(ModelColor.iconClientID(for: "qwq-32b"), "qwen")
+        XCTAssertEqual(ModelColor.iconClientID(for: "kimi-k2.6"), "kimi")
+        XCTAssertEqual(ModelColor.iconClientID(for: "k3"), "kimi")
+        XCTAssertEqual(ModelColor.iconClientID(for: "k3.1-pro"), "kimi")
+        // Tencent Hunyuan, NVIDIA, SenseTime, StepFun, MiniMax, iFlytek, Ant Group
+        XCTAssertEqual(ModelColor.iconClientID(for: "hy4-flash"), "hunyuan")
+        XCTAssertEqual(ModelColor.iconClientID(for: "hy4flash"), "hunyuan")
+        XCTAssertEqual(ModelColor.iconClientID(for: "hy3"), "hunyuan")
+        XCTAssertEqual(ModelColor.iconClientID(for: "nemotron-3.5-super-vl-120b-a12b"), "nvidia")
+        XCTAssertEqual(ModelColor.iconClientID(for: "sensenova-6.8-flash-lite"), "sensenova")
+        XCTAssertEqual(ModelColor.iconClientID(for: "sn-sensenova-6-8-flash-lite"), "sensenova")
+        XCTAssertEqual(ModelColor.iconClientID(for: "step-3.7-flash"), "stepfun")
+        XCTAssertEqual(ModelColor.iconClientID(for: "step-5-preview"), "stepfun")
+        XCTAssertEqual(ModelColor.iconClientID(for: "minimax-m3"), "minimax")
+        XCTAssertEqual(ModelColor.iconClientID(for: "astron-code-latest"), "spark")
+        XCTAssertEqual(ModelColor.iconClientID(for: "ling-3.0-flash"), "ling")
+        // Xiaomi, xAI, Meta, Mistral, ByteDance, Baidu, Cohere, Perplexity, OpenRouter, Liquid, Amazon, Meituan
+        XCTAssertEqual(ModelColor.iconClientID(for: "mimo-v2"), "micode")
+        XCTAssertEqual(ModelColor.iconClientID(for: "grok-4"), "grok")
+        XCTAssertEqual(ModelColor.iconClientID(for: "llama-4-maverick"), "meta")
+        XCTAssertEqual(ModelColor.iconClientID(for: "devstral-2"), "mistral")
+        XCTAssertEqual(ModelColor.iconClientID(for: "doubao-1.5-pro"), "doubao")
+        XCTAssertEqual(ModelColor.iconClientID(for: "ernie-4.5"), "wenxin")
+        XCTAssertEqual(ModelColor.iconClientID(for: "command-a"), "cohere")
+        XCTAssertEqual(ModelColor.iconClientID(for: "sonar-pro"), "perplexity")
+        XCTAssertEqual(ModelColor.iconClientID(for: "openrouter/free"), "openrouter")
+        XCTAssertEqual(ModelColor.iconClientID(for: "lfm-2.5-2.6b"), "liquid")
+        XCTAssertEqual(ModelColor.iconClientID(for: "nova-pro"), "nova")
+        XCTAssertEqual(ModelColor.iconClientID(for: "longcat-flash"), "longcat")
+        // Unaffiliated generic model falls back cleanly to nil
+        XCTAssertNil(ModelColor.iconClientID(for: "dots-3-note-preview"))
+
+        // Verify every ModelVendor has a registered brand mark and non-blank icon asset
+        let testFile = URL(fileURLWithPath: #filePath)
+        let iconsDir = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/icons", isDirectory: true)
+        for vendor in ModelVendor.allCases {
+            let id = vendor.iconID
+            XCTAssertTrue(
+                AgentBrand.mono.contains(id) || AgentBrand.full.contains(id),
+                "ModelVendor \(vendor) iconID '\(id)' missing from AgentBrand"
+            )
+            let svgURL = iconsDir.appendingPathComponent("\(id).svg")
+            let pngURL = iconsDir.appendingPathComponent("\(id).png")
+            let assetURL = FileManager.default.fileExists(atPath: svgURL.path) ? svgURL : pngURL
+            XCTAssertTrue(
+                FileManager.default.fileExists(atPath: assetURL.path),
+                "Missing icon asset for ModelVendor \(vendor) (\(id))"
+            )
+            let img = try XCTUnwrap(NSImage(contentsOf: assetURL), "Failed to load \(assetURL.lastPathComponent)")
+            let canvas = 32
+            let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil, width: canvas, height: canvas,
+                bitsPerComponent: 8, bytesPerRow: canvas * 4, space: sRGB,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            img.draw(in: NSRect(x: 0, y: 0, width: canvas, height: canvas), from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            let data = try XCTUnwrap(ctx.data)
+            let bytes = data.bindMemory(to: UInt8.self, capacity: canvas * canvas * 4)
+            let opaquePixels = (0..<(canvas * canvas)).filter { bytes[$0 * 4 + 3] > 8 }.count
+            XCTAssertGreaterThan(opaquePixels, 10, "Icon \(assetURL.lastPathComponent) rendered blank")
+        }
+    }
+
+    func testOmpUsageParserAndMultiSourceMerge() throws {
+        let ompJSON = """
+        {
+          "generatedAt": 1797150608126,
+          "reports": [
+            {
+              "provider": "google-antigravity",
+              "plan": "AI Ultra",
+              "limits": [
+                {
+                  "id": "google-antigravity:google:default:gemini-5h",
+                  "label": "Gemini",
+                  "scope": { "provider": "google-antigravity", "windowId": "5h", "modelFamily": "gemini" },
+                  "window": { "id": "5h", "label": "5 Hour", "durationMs": 18000000, "resetsAt": 1794491569000 },
+                  "amount": { "usedFraction": 0.25, "remainingFraction": 0.75, "unit": "percent" },
+                  "status": "ok"
+                },
+                {
+                  "id": "google-antigravity:google:default:gemini-weekly",
+                  "label": "Gemini",
+                  "scope": { "provider": "google-antigravity", "windowId": "weekly", "modelFamily": "gemini" },
+                  "window": { "id": "weekly", "label": "Weekly", "durationMs": 604800000, "resetsAt": 1794624894000 },
+                  "amount": { "usedFraction": 0.80, "unit": "percent" },
+                  "status": "ok"
+                },
+                {
+                  "id": "google-antigravity:google-argon:default:gemini-argon-wtu-weekly",
+                  "label": "Gemini (Argon)",
+                  "scope": { "provider": "google-antigravity", "windowId": "weekly" },
+                  "window": { "id": "weekly", "label": "Weekly", "durationMs": 604800000 },
+                  "amount": { "usedFraction": 1.0, "unit": "percent" },
+                  "status": "exhausted"
+                },
+                {
+                  "id": "google-antigravity:openai:default:3p-weekly",
+                  "label": "Claude & GPT (shared)",
+                  "scope": { "provider": "google-antigravity", "windowId": "weekly" },
+                  "window": { "id": "weekly", "label": "Weekly", "durationMs": 604800000 },
+                  "amount": { "usedFraction": 1.0, "unit": "percent" },
+                  "status": "exhausted"
+                },
+                {
+                  "id": "google-antigravity:anthropic:default:3p-weekly",
+                  "label": "Claude & GPT (shared)",
+                  "scope": { "provider": "google-antigravity", "windowId": "weekly" },
+                  "window": { "id": "weekly", "label": "Weekly", "durationMs": 604800000 },
+                  "amount": { "usedFraction": 1.0, "unit": "percent" },
+                  "status": "exhausted"
+                }
+              ]
+            },
+            {
+              "provider": "zhipu-coding-plan",
+              "plan": "GLM Max",
+              "limits": [
+                {
+                  "id": "zhipu:5h",
+                  "label": "5h",
+                  "window": { "id": "5h", "label": "5h", "durationMs": 18000000 },
+                  "amount": { "remainingFraction": 0.60, "unit": "percent" }
+                }
+              ]
+            }
+          ],
+          "accountsWithoutUsage": [
+            {
+              "provider": "google-ai-ultra",
+              "type": "oauth",
+              "email": "secret@example.com",
+              "accountId": "123456"
+            },
+            {
+              "provider": "kimi-code",
+              "type": "oauth",
+              "email": "secret2@example.com"
+            }
+          ]
+        }
+        """
+
+        let parsed = try OmpUsageParser.parse(data: Data(ompJSON.utf8))
+        XCTAssertEqual(parsed.quotas.map(\.canonicalKey), ["google-one", "z.ai"])
+
+        let google = try XCTUnwrap(parsed.quotas.first { $0.canonicalKey == "google-one" })
+        XCTAssertEqual(google.provider, "Google One")
+        XCTAssertEqual(google.plan, "AI Ultra")
+        XCTAssertEqual(try XCTUnwrap(google.sessionRemainingPercent), 75.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(google.weeklyRemainingPercent), 20.0, accuracy: 0.01)
+        XCTAssertEqual(google.sessionResetsAt?.timeIntervalSince1970 ?? 0, 1794491569.0, accuracy: 0.1)
+        XCTAssertEqual(google.weeklyResetsAt?.timeIntervalSince1970 ?? 0, 1794624894.0, accuracy: 0.1)
+        // Duplicate Claude & GPT (shared) across openai/anthropic is deduplicated
+        XCTAssertEqual(google.metrics.count, 4)
+
+        // google-one already produced a live report, so only Kimi remains in unavailableProviders (zero PII)
+        XCTAssertEqual(parsed.unavailableProviders, ["Kimi"])
+
+        let tokscaleZai = ProviderQuota(
+            provider: "Z.ai",
+            plan: "GLM Coding Max",
+            sessionRemainingPercent: 99,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 10,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "Session", remainingPercent: 99, remainingLabel: nil, resetsAt: nil),
+                QuotaMetricItem(label: "Weekly", remainingPercent: 10, remainingLabel: nil, resetsAt: nil),
+            ]
+        )
+        let copilot = ProviderQuota(
+            provider: "Copilot",
+            plan: "Individual",
+            sessionRemainingPercent: nil,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: nil,
+            weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil)]
+        )
+
+        let merged = QuotaParser.merge(tokscale: [copilot, tokscaleZai], omp: parsed.quotas)
+        XCTAssertEqual(merged.map(\.canonicalKey), ["z.ai", "google-one", "copilot"])
+        // tokscale wins on canonicalKey collision when both have window quota
+        XCTAssertEqual(try XCTUnwrap(merged.first?.sessionRemainingPercent), 99.0, accuracy: 0.01)
+    }
+
+    func testAgyUsageParserAndMergePriority() throws {
+        let agyJSON = """
+        {
+          "conversation_id": "",
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.9233068823814392,
+                      "reset_time": "2026-12-20T06:45:22Z"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.9697921872138977,
+                      "reset_time": "2026-12-13T17:21:17Z"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 1
+                    },
+                    {
+                      "id": "3p-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+
+        let parsed = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(parsed.canonicalKey, "google-one")
+        XCTAssertEqual(parsed.provider, "Google One")
+        XCTAssertEqual(try XCTUnwrap(parsed.sessionRemainingPercent), 96.9792, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(parsed.weeklyRemainingPercent), 92.3307, accuracy: 0.01)
+        XCTAssertNotNil(parsed.sessionResetsAt)
+        XCTAssertNotNil(parsed.weeklyResetsAt)
+        XCTAssertEqual(
+            parsed.metrics.map(\.label),
+            ["5h", "Weekly", "Claude & GPT · 5h", "Claude & GPT · Weekly"]
+        )
+
+        let errorJSON = #"{"status":"ERROR","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.5}]}]}}}"#
+        XCTAssertNil(try AgyUsageParser.parse(data: Data(errorJSON.utf8)))
+
+        let emptyGroupsJSON = #"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}"#
+        XCTAssertNil(try AgyUsageParser.parse(data: Data(emptyGroupsJSON.utf8)))
+
+        let zai = ProviderQuota(
+            provider: "Z.ai",
+            plan: "GLM Coding Max",
+            sessionRemainingPercent: 80,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 50,
+            weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "Session", remainingPercent: 80, remainingLabel: nil, resetsAt: nil)]
+        )
+        let ompGoogle = ProviderQuota(
+            provider: "Google One",
+            plan: "AI Ultra",
+            sessionRemainingPercent: 40,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 30,
+            weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "5h", remainingPercent: 40, remainingLabel: nil, resetsAt: nil)]
+        )
+
+        let merged = QuotaParser.merge(tokscale: [zai], omp: [ompGoogle], agy: [parsed])
+        XCTAssertEqual(merged.map(\.canonicalKey), ["z.ai", "google-one"])
+        let mergedGoogle = try XCTUnwrap(merged.first { $0.canonicalKey == "google-one" })
+        XCTAssertEqual(try XCTUnwrap(mergedGoogle.sessionRemainingPercent), 96.9792, accuracy: 0.01)
+    }
+
+    func testQuotaDisplaySettingsConstraintsDeduplicationAndPersistence() {
+        let zai = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 90, sessionResetsAt: nil,
+            weeklyRemainingPercent: 40, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "Session", remainingPercent: 90, remainingLabel: nil, resetsAt: nil)]
+        )
+        let google = ProviderQuota(
+            provider: "Google One", plan: "AI Ultra",
+            sessionRemainingPercent: 70, sessionResetsAt: nil,
+            weeklyRemainingPercent: 25, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "5h", remainingPercent: 70, remainingLabel: nil, resetsAt: nil)]
+        )
+        let claude = ProviderQuota(
+            provider: "Claude", plan: "Max",
+            sessionRemainingPercent: 80, sessionResetsAt: nil,
+            weeklyRemainingPercent: 50, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "5h", remainingPercent: 80, remainingLabel: nil, resetsAt: nil)]
+        )
+        let codex = ProviderQuota(
+            provider: "Codex", plan: "Plus",
+            sessionRemainingPercent: 60, sessionResetsAt: nil,
+            weeklyRemainingPercent: 30, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "5-hour", remainingPercent: 60, remainingLabel: nil, resetsAt: nil)]
+        )
+        let copilot = ProviderQuota(
+            provider: "Copilot", plan: "Individual",
+            sessionRemainingPercent: nil, sessionResetsAt: nil,
+            weeklyRemainingPercent: nil, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil)]
+        )
+
+        let detected = [zai, google, claude, codex, copilot]
+
+        // 1. Default uncustomized picks only z.ai + google-one for menu bar, empty for Today card
+        var settings = QuotaDisplaySettings.default
+        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "google-one"])
+        XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected), [])
+
+        // Changing style alone does not freeze the provider list, so newly arriving google-one auto-joins
+        settings.setStyle(.bars, detected: [zai, copilot])
+        XCTAssertFalse(settings.hasCustomized)
+        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "google-one"])
+
+        // Fallback when preferred providers are absent: picks first window provider
+        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: [copilot, claude, codex]).map(\.canonicalKey), ["claude"])
+
+        // 2. Adding up to 3 providers succeeds; 4th is rejected
+        settings.toggleStatusBarProvider("claude", detected: detected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai", "google-one", "claude"])
+        settings.toggleStatusBarProvider("codex", detected: detected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai", "google-one", "claude"])
+
+        // 3. Reordering moves provider left/right in menu bar
+        settings.moveStatusBarProvider("claude", offset: -1, detected: detected)
+        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "claude", "google-one"])
+
+        // 4. Today card strict deduplication: cannot opt in a provider already in menu bar
+        settings.toggleTodayCardProvider("z.ai", detected: detected)
+        XCTAssertFalse(settings.todayCardProviderKeys.contains("z.ai"))
+
+        // Opting in codex + copilot succeeds while claude is in menu bar
+        settings.toggleTodayCardProvider("codex", detected: detected)
+        settings.toggleTodayCardProvider("copilot", detected: detected)
+        XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey), ["codex", "copilot"])
+
+        // If claude was in Today card and later moves into menu bar, Today card hides it automatically
+        settings.toggleStatusBarProvider("claude", detected: detected) // remove claude -> now 2
+        settings.toggleTodayCardProvider("claude", detected: detected) // add claude to Today card
+        XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey), ["codex", "copilot", "claude"])
+        settings.toggleStatusBarProvider("claude", detected: detected) // re-add claude to menu bar -> Today card excludes it
+        XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey), ["codex", "copilot"])
+
+        // 5. Removing down to 1 keeps the last active provider protected
+        settings.toggleStatusBarProvider("claude", detected: detected)
+        settings.toggleStatusBarProvider("google-one", detected: detected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai"])
+        settings.toggleStatusBarProvider("z.ai", detected: detected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai"])
+
+        // 6. Persistence round-trip
+        settings.setStyle(.bars, detected: detected)
+        let suiteName = "ZMeterQuotaTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        QuotaDisplayPersistence.save(settings, to: defaults)
+        let loaded = QuotaDisplayPersistence.load(from: defaults)
+        XCTAssertEqual(loaded, settings)
+    }
+
+    @MainActor
+    func testStatusBarAndQuotaSettingsViewsRenderCleanly() throws {
+        let store = Store()
+        store.snapshot = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 123_456), contributions: [])
+        )
+        store.quotas = [
+            ProviderQuota(
+                provider: "Z.ai", plan: "GLM",
+                sessionRemainingPercent: 85, sessionResetsAt: nil,
+                weeklyRemainingPercent: 40, weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "Session", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 40, remainingLabel: nil, resetsAt: nil),
+                ]
+            ),
+            ProviderQuota(
+                provider: "Google One", plan: "AI Ultra",
+                sessionRemainingPercent: 60, sessionResetsAt: nil,
+                weeklyRemainingPercent: 20, weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "5h", remainingPercent: 60, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 20, remainingLabel: nil, resetsAt: nil),
+                ]
+            ),
+            ProviderQuota(
+                provider: "Claude", plan: "Max",
+                sessionRemainingPercent: 50, sessionResetsAt: nil,
+                weeklyRemainingPercent: 75, weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "5h", remainingPercent: 50, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "7d", remainingPercent: 75, remainingLabel: nil, resetsAt: nil),
+                ]
+            ),
+            ProviderQuota(
+                provider: "Copilot", plan: "Individual",
+                sessionRemainingPercent: nil, sessionResetsAt: nil,
+                weeklyRemainingPercent: nil, weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil),
+                ]
+            ),
+        ]
+
+        // Render StatusBarView for 1, 2, 3 providers across rings and bars
+        // Width must grow strictly as provider count goes 1 -> 2 -> 3
+        for style in StatusBarQuotaStyle.allCases {
+            var widths: [CGFloat] = []
+            for count in 1...3 {
+                let keys = Array(["z.ai", "google-one", "claude"].prefix(count))
+                store.quotaSettings = QuotaDisplaySettings(
+                    statusBarStyle: style,
+                    statusBarProviderKeys: keys,
+                    todayCardProviderKeys: ["copilot"],
+                    hasCustomized: true
+                )
+                let hosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+                hosting.layoutSubtreeIfNeeded()
+                let fit = hosting.fittingSize
+                XCTAssertGreaterThan(fit.width, 25)
+                XCTAssertGreaterThan(fit.height, 14)
+                widths.append(fit.width)
+            }
+            XCTAssertLessThan(widths[0], widths[1])
+            XCTAssertLessThan(widths[1], widths[2])
+        }
+
+        // Render QuotaSettingsView in Dark & Light across .rings and .bars;
+        // Switching styles must produce zero width or height jump.
+        XCTAssertTrue(L("Rings legend", chinese: true).contains("外环"))
+        XCTAssertTrue(L("Bars legend", chinese: true).contains("左条"))
+        XCTAssertTrue(L("Rings legend", chinese: false).contains("Outer"))
+        XCTAssertTrue(L("Bars legend", chinese: false).contains("Left"))
+
+        for appearanceName in [NSAppearance.Name.darkAqua, NSAppearance.Name.aqua] {
+            var sizes: [CGSize] = []
+            for style in StatusBarQuotaStyle.allCases {
+                store.quotaSettings = QuotaDisplaySettings(
+                    statusBarStyle: style,
+                    statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+                    todayCardProviderKeys: ["copilot"],
+                    hasCustomized: true
+                )
+                let hosting = NSHostingView(
+                    rootView: QuotaSettingsView()
+                        .environmentObject(store)
+                        .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
+                )
+                hosting.appearance = NSAppearance(named: appearanceName)
+                hosting.layoutSubtreeIfNeeded()
+                let fit = hosting.fittingSize
+                XCTAssertGreaterThan(fit.width, 280)
+                XCTAssertGreaterThan(fit.height, 180)
+                sizes.append(fit)
+            }
+            XCTAssertEqual(sizes[0].width, sizes[1].width, accuracy: 0.5)
+            XCTAssertEqual(sizes[0].height, sizes[1].height, accuracy: 0.5)
+        }
+
+        // CapsuleSegmentedToggle must maintain constant width/height across active states
+        for (leftTitle, rightTitle) in [("双环", "竖状血条"), ("Rings", "Bars")] {
+            var toggleSizes: [CGSize] = []
+            for rightSelected in [false, true] {
+                let hosting = NSHostingView(
+                    rootView: CapsuleSegmentedToggle(
+                        leftTitle: leftTitle,
+                        rightTitle: rightTitle,
+                        isRightSelected: .constant(rightSelected)
+                    )
+                )
+                hosting.layoutSubtreeIfNeeded()
+                toggleSizes.append(hosting.fittingSize)
+            }
+            XCTAssertEqual(toggleSizes[0].width, toggleSizes[1].width, accuracy: 0.5)
+            XCTAssertEqual(toggleSizes[0].height, toggleSizes[1].height, accuracy: 0.5)
+        }
+
+        // Distilled Today header + settings panel + bottom Share/Settings footer render cleanly without horizontal overflow
+        let todayKey = localDayString(for: Date())
+        let yesterdayKey = localDayString(for: Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
+        let populatedStore = Store()
+        populatedStore.lastRefresh = Date()
+        populatedStore.snapshot = SnapshotBuilder.build(
+            from: GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: 2_500_000),
+                contributions: [
+                    GraphJSON.Contribution(
+                        date: yesterdayKey,
+                        totals: GraphJSON.Totals(tokens: 1_000_000, messages: 12),
+                        clients: [
+                            GraphJSON.ClientRow(
+                                client: "omp",
+                                modelId: "glm-5.3",
+                                tokens: GraphJSON.TokenBreakdown(input: 400_000, output: 100_000, cacheRead: 500_000, cacheWrite: 0, reasoning: 0)
+                            )
+                        ]
+                    ),
+                    GraphJSON.Contribution(
+                        date: todayKey,
+                        totals: GraphJSON.Totals(tokens: 1_500_000, messages: 18),
+                        clients: [
+                            GraphJSON.ClientRow(
+                                client: "omp",
+                                modelId: "glm-5.3",
+                                tokens: GraphJSON.TokenBreakdown(input: 600_000, output: 150_000, cacheRead: 700_000, cacheWrite: 50_000, reasoning: 0)
+                            )
+                        ]
+                    ),
+                ]
+            )
+        )
+        populatedStore.quotas = store.quotas
+        populatedStore.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: ["copilot"],
+            hasCustomized: true
+        )
+
+        for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (ColorScheme.light, NSAppearance.Name.aqua)] {
+            let hosting = NSHostingView(
+                rootView: DashboardView(showSettingsOverride: true)
+                    .environmentObject(populatedStore)
+                    .environment(\.colorScheme, scheme)
+            )
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 800)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            XCTAssertEqual(fit.width, ZMetrics.popoverWidth, accuracy: 0.5)
+            XCTAssertGreaterThan(fit.height, 300)
+        }
+    }
+
+    @MainActor
+    func testPopoverAnchorStaysFixedAcrossStyleToggles() throws {
+        _ = NSApplication.shared
+        let savedDefaults = UserDefaults.standard.data(forKey: QuotaDisplayPersistence.defaultsKey)
+        defer {
+            if let savedDefaults {
+                UserDefaults.standard.set(savedDefaults, forKey: QuotaDisplayPersistence.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: QuotaDisplayPersistence.defaultsKey)
+            }
+        }
+
+        let sampleQuota = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 85, sessionResetsAt: nil,
+            weeklyRemainingPercent: 40, weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "Session", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
+                QuotaMetricItem(label: "Weekly", remainingPercent: 40, remainingLabel: nil, resetsAt: nil),
+            ]
+        )
+
+        for initialStyle in [StatusBarQuotaStyle.bars, StatusBarQuotaStyle.rings] {
+            let delegate = AppDelegate()
+            delegate.store.snapshot = SnapshotBuilder.build(
+                from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 123_456), contributions: [])
+            )
+            delegate.store.quotas = [sampleQuota]
+            delegate.store.quotaSettings = QuotaDisplaySettings(
+                statusBarStyle: initialStyle,
+                statusBarProviderKeys: ["z.ai"],
+                todayCardProviderKeys: [],
+                hasCustomized: true
+            )
+            delegate.store.onUpdate = { [weak delegate] in
+                delegate?.updateTitle()
+            }
+            delegate.setupStatusItem()
+            delegate.setupPopover()
+            delegate.popover.animates = false
+            delegate.popover.behavior = .applicationDefined
+
+            defer {
+                delegate.popover.performClose(nil)
+                if let item = delegate.statusItem {
+                    NSStatusBar.system.removeStatusItem(item)
+                    delegate.statusItem = nil
+                }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+
+            let button = try XCTUnwrap(delegate.statusItem?.button)
+            XCTAssertNotNil(button.window)
+            delegate.presentPopover(relativeTo: button)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+
+            XCTAssertTrue(delegate.popover.isShown)
+            let contentView = try XCTUnwrap(delegate.popover.contentViewController?.view)
+            let popoverWindow = try XCTUnwrap(contentView.window)
+            let contentAppearance = contentView.effectiveAppearance
+            XCTAssertTrue(contentAppearance.name == .darkAqua || contentAppearance.name == .aqua)
+            var resolvedSecondaryAlpha: CGFloat = 1
+            contentAppearance.performAsCurrentDrawingAppearance {
+                resolvedSecondaryAlpha = NSColor.secondaryLabelColor.usingColorSpace(.sRGB)?.alphaComponent ?? 1
+            }
+            XCTAssertLessThan(resolvedSecondaryAlpha, 0.9)
+            let baselineOrigin = popoverWindow.frame.origin
+
+            var widthByStyle: [StatusBarQuotaStyle: CGFloat] = [
+                initialStyle: try XCTUnwrap(delegate.statusItem?.length),
+            ]
+            let otherStyle: StatusBarQuotaStyle = (initialStyle == .bars) ? .rings : .bars
+
+            for style in [otherStyle, initialStyle, otherStyle] {
+                delegate.store.setStatusBarStyle(style)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+
+                XCTAssertTrue(delegate.popover.isShown)
+                let currentOrigin = popoverWindow.frame.origin
+                XCTAssertEqual(currentOrigin.x, baselineOrigin.x, accuracy: 0.5)
+                XCTAssertEqual(currentOrigin.y, baselineOrigin.y, accuracy: 0.5)
+                widthByStyle[style] = try XCTUnwrap(delegate.statusItem?.length)
+            }
+
+            let barsWidth = try XCTUnwrap(widthByStyle[.bars])
+            let ringsWidth = try XCTUnwrap(widthByStyle[.rings])
+            XCTAssertLessThan(barsWidth, ringsWidth)
+        }
+    }
+
+    func testPeriodSnapshotDerivedStatsAndPerAgentMetrics() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        fmt.timeZone = calendar.timeZone
+        let now = Date(timeIntervalSince1970: 1_765_584_000) // 2025-12-13 UTC
+        let day1 = fmt.string(from: calendar.date(byAdding: .day, value: -3, to: now)!)
+        let day2 = fmt.string(from: calendar.date(byAdding: .day, value: -1, to: now)!)
+        let day3 = fmt.string(from: now)
+
+        func row(_ client: String, _ model: String, inTok: Int, outTok: Int, cacheR: Int, cacheW: Int = 0, reason: Int = 0) -> GraphJSON.ClientRow {
+            GraphJSON.ClientRow(
+                client: client,
+                modelId: model,
+                tokens: GraphJSON.TokenBreakdown(
+                    input: inTok,
+                    output: outTok,
+                    cacheRead: cacheR,
+                    cacheWrite: cacheW,
+                    reasoning: reason
+                )
+            )
+        }
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 1600),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: day1,
+                    totals: GraphJSON.Totals(tokens: 500, messages: 10),
+                    clients: [
+                        row("claude", "claude-opus-4-6", inTok: 100, outTok: 50, cacheR: 300, cacheW: 50),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: day2,
+                    totals: GraphJSON.Totals(tokens: 600, messages: 12),
+                    clients: [
+                        row("claude", "claude-opus-4-6", inTok: 50, outTok: 50, cacheR: 200),
+                        row("omp", "gemini-4-neon", inTok: 100, outTok: 50, cacheR: 100, cacheW: 30, reason: 20),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: day3,
+                    totals: GraphJSON.Totals(tokens: 500, messages: 8),
+                    clients: [
+                        row("omp", "gemini-4-neon", inTok: 100, outTok: 100, cacheR: 250, reason: 50),
+                    ]
+                ),
+            ]
+        )
+
+        let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
+        let recent = snapshot.period(.month)
+
+        XCTAssertEqual(recent.activeDays, 3)
+        XCTAssertEqual(recent.cacheWriteTokens, 80)
+        XCTAssertEqual(recent.dailyAverageTokens, 1600 / 3)
+        XCTAssertEqual(recent.peakDay, MaxDayInfo(date: day2, tokens: 600))
+
+        let claudeSeg = try XCTUnwrap(recent.agentSegment(for: "claude"))
+        XCTAssertEqual(claudeSeg.tokens, 800)
+        XCTAssertEqual(claudeSeg.cacheWrite, 50)
+        XCTAssertEqual(recent.activeDays(forAgent: "claude"), 2)
+        XCTAssertEqual(recent.dailyAverageTokens(forAgent: "claude"), 400)
+        XCTAssertEqual(recent.peakDay(forAgent: "claude"), MaxDayInfo(date: day1, tokens: 500))
+
+        // Tie on omp days (300 on day2 vs 500 on day3 -> day3 wins; verify tie-break prefers later date too)
+        XCTAssertEqual(recent.activeDays(forAgent: "omp"), 2)
+        XCTAssertEqual(recent.peakDay(forAgent: "omp"), MaxDayInfo(date: day3, tokens: 500))
+        XCTAssertNil(recent.agentSegment(for: "nonexistent"))
+        XCTAssertEqual(recent.dailyAverageTokens(forAgent: "nonexistent"), 0)
+        XCTAssertNil(recent.peakDay(forAgent: "nonexistent"))
+    }
+
+    func testSubscriptionHasPositiveNetCost() {
+        let paid = [AgentSubscription(amount: 200, currency: .cny, cycle: .monthly)]
+        XCTAssertTrue(SubscriptionFmt.hasPositiveNetCost(for: paid))
+
+        let incomeOnly = [AgentSubscription(amount: -150, currency: .cny, cycle: .monthly)]
+        XCTAssertFalse(SubscriptionFmt.hasPositiveNetCost(for: incomeOnly))
+
+        let mixedNetPositive = [
+            AgentSubscription(amount: 200, currency: .cny, cycle: .monthly),
+            AgentSubscription(amount: -120, currency: .cny, cycle: .monthly),
+        ]
+        XCTAssertTrue(SubscriptionFmt.hasPositiveNetCost(for: mixedNetPositive))
+
+        let mixedNetNegative = [
+            AgentSubscription(amount: 100, currency: .cny, cycle: .monthly),
+            AgentSubscription(amount: -120, currency: .cny, cycle: .monthly),
+        ]
+        XCTAssertFalse(SubscriptionFmt.hasPositiveNetCost(for: mixedNetNegative))
+
+        let multiCurrencyWithOnePaid = [
+            AgentSubscription(amount: -50, currency: .cny, cycle: .monthly),
+            AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
+        ]
+        XCTAssertTrue(SubscriptionFmt.hasPositiveNetCost(for: multiCurrencyWithOnePaid))
+    }
+
+    @MainActor
+    func testDashboardCardInfoHelpersAndLocalization() {
+        let enTip = DashboardView.formatTokenBreakdownTooltip(
+            total: 1000,
+            input: 100,
+            output: 50,
+            cacheRead: 800,
+            cacheWrite: 30,
+            reasoning: 20,
+            chinese: false
+        )
+        XCTAssertTrue(enTip.contains("1.0K tok"))
+        XCTAssertTrue(enTip.contains("cache 800 (80%)"))
+        XCTAssertTrue(enTip.contains("in 100 (10%)"))
+        XCTAssertTrue(enTip.contains("reasoning 20 (2%)"))
+        XCTAssertTrue(enTip.contains("out 50 (5%)"))
+        XCTAssertTrue(enTip.contains("cache write 30 (3%)"))
+        if let cIdx = enTip.range(of: "cache 800")?.lowerBound,
+           let iIdx = enTip.range(of: "in 100")?.lowerBound,
+           let rIdx = enTip.range(of: "reasoning 20")?.lowerBound,
+           let oIdx = enTip.range(of: "out 50")?.lowerBound {
+            XCTAssertLessThan(cIdx, iIdx)
+            XCTAssertLessThan(iIdx, rIdx)
+            XCTAssertLessThan(rIdx, oIdx)
+        } else {
+            XCTFail("Expected cache, in, reasoning, and out ranges in token breakdown tooltip")
+        }
+
+        let zhTip = DashboardView.formatTokenBreakdownTooltip(
+            total: 1000,
+            input: 200,
+            output: 100,
+            cacheRead: 700,
+            cacheWrite: 0,
+            reasoning: 0,
+            chinese: true
+        )
+        XCTAssertTrue(zhTip.contains("1.0K token"))
+        XCTAssertTrue(zhTip.contains("输入 200 (20%)"))
+        XCTAssertFalse(zhTip.contains("缓存写"))
+        XCTAssertFalse(zhTip.contains("推理"))
+
+        let now = Date()
+        XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: true), "刚刚")
+        XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: false), "now")
+        XCTAssertEqual(DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: true), "3m前")
+        XCTAssertEqual(DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: false), "3m ago")
+
+        let tailBounds = CGRect(x: 0, y: 0, width: 316, height: 140)
+        let tailItems = [
+            TreemapItem(id: "a", label: "Alpha", tokens: 9700, color: .blue),
+            TreemapItem(id: "b", label: "Beta", tokens: 150, color: .green),
+            TreemapItem(id: "c", label: "Gamma", tokens: 150, color: .orange),
+        ]
+        let tiles = TreemapGrid.layoutReadable(tailItems, in: tailBounds, maxNamed: 1, minShare: 0.05)
+        let tail = tiles.last
+        XCTAssertEqual(tail?.item.isTail, true)
+        XCTAssertNotNil(tail?.item.detail)
+
+        XCTAssertEqual(L("No usage today", chinese: true), "今日暂无用量")
+        XCTAssertEqual(L("Daily avg", chinese: true), "日均")
+        XCTAssertEqual(L("Peak", chinese: true), "峰值")
+        XCTAssertEqual(L("Cache share", chinese: true), "缓存占比")
+        XCTAssertEqual(L("Output share", chinese: true), "输出占比")
+        XCTAssertEqual(L("unused", chinese: true), "未使用")
+        XCTAssertEqual(L("Last refreshed", chinese: true), "上次刷新")
+        XCTAssertEqual(L("Click to inspect in By Agent", chinese: true), "点击在按智能体中查看")
+        XCTAssertEqual(L("No usage this month", chinese: true), "本月暂无用量")
+    }
+
+    @MainActor
+    func testDashboardOptimizedCardsRenderAcrossStates() {
+        let now = Date()
+        let today = localDayString(for: now)
+        let yest = localDayString(for: Calendar.current.date(byAdding: .day, value: -1, to: now)!)
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 2_500_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: yest,
+                    totals: GraphJSON.Totals(tokens: 1_500_000, messages: 42),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-opus-4-6",
+                            tokens: GraphJSON.TokenBreakdown(input: 100_000, output: 50_000, cacheRead: 1_200_000, cacheWrite: 100_000, reasoning: 50_000)
+                        ),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: today,
+                    totals: GraphJSON.Totals(tokens: 1_000_000, messages: 28),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "antigravity",
+                            modelId: "gemini-4-neon",
+                            tokens: GraphJSON.TokenBreakdown(input: 80_000, output: 40_000, cacheRead: 880_000, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+            ]
+        )
+        let store = Store()
+        store.snapshot = SnapshotBuilder.build(from: json, now: now)
+        store.lastRefresh = now
+        store.subscriptions = [
+            "claude": [AgentSubscription(amount: 200, currency: .cny, cycle: .monthly)],
+            "codex": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly)],
+            "autoclaw": [AgentSubscription(amount: -100, currency: .cny, cycle: .monthly)],
+        ]
+
+        let live = [
+            LiveAgent(
+                id: "antigravity",
+                hour: LiveAgent.HourStat(tokens: 240_000, messages: 6),
+                lastActivity: now.addingTimeInterval(-120),
+                today: store.snapshot!.agentByID["antigravity"]!.today,
+                models: ["gemini-4-neon"]
+            ),
+        ]
+
+        let variants: [(String, DashboardView)] = [
+            ("live", DashboardView(unclipped: true, isSnapshot: true, overrideLiveAgents: live)),
+            ("idle", DashboardView(unclipped: true, isSnapshot: true, overrideLiveAgents: [])),
+            ("drilldown", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialSelectedAgent: "claude")),
+            ("day-drilldown", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .day, initialSelectedAgent: "antigravity")),
+        ]
+
+        for (label, view) in variants {
+            for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
+                let hosting = NSHostingView(
+                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                )
+                hosting.appearance = NSAppearance(named: appearanceName)
+                hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 1000)
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                hosting.layoutSubtreeIfNeeded()
+                let fit = hosting.fittingSize
+                XCTAssertEqual(fit.width, ZMetrics.popoverWidth, accuracy: 0.5, "Width drifted for \(label)")
+                XCTAssertGreaterThan(fit.height, 400, "Height unexpectedly small for \(label)")
+            }
+        }
+    }
+
+    @MainActor
+    func testStatusTooltipHidesUnusedAndUninstalledAgents() {
+        let now = Date()
+        let calendar = Calendar.current
+        let todayKey = localDayString(for: now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
+        let yesterdayKey = localDayString(for: yesterday)
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 132_000_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 122_000_000, messages: 12),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "antigravity-cli",
+                            modelId: "gemini-4-neon",
+                            tokens: GraphJSON.TokenBreakdown(input: 100_000_000, output: 20_000_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "pi",
+                            modelId: "glm-5.3-flash",
+                            tokens: GraphJSON.TokenBreakdown(input: 1_000_000, output: 500_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-opus-5-5",
+                            tokens: GraphJSON.TokenBreakdown(input: 400_000, output: 100_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: yesterdayKey,
+                    totals: GraphJSON.Totals(tokens: 10_000_000, messages: 3),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "omp",
+                            modelId: "glm-5.3-flash",
+                            tokens: GraphJSON.TokenBreakdown(input: 8_000_000, output: 2_000_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
+        let inventory = InstalledAgentInventory(
+            installedKnownIDs: ["antigravity-cli", "pi", "omp"],
+            checkedDynamicIDs: [:],
+            installedAppNames: [],
+            applicationsDirectoryMtimes: [:],
+            scannedAt: now
+        )
+        let quota = ProviderQuota(
+            provider: "Google One",
+            plan: "",
+            sessionRemainingPercent: 88,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 89,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 88, remainingLabel: nil, resetsAt: nil),
+            ]
+        )
+
+        let tooltip = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: inventory,
+            statusBarQuotas: [quota],
+            activeQuotas: [quota],
+            statusBarStyle: .rings,
+            errorMessage: nil,
+            chinese: true,
+            calendar: calendar
+        )
+        XCTAssertTrue(tooltip.contains("Antigravity CLI: 120M"))
+        XCTAssertTrue(tooltip.contains("Pi: 1.5M"))
+        XCTAssertFalse(tooltip.contains("Oh My Pi"))
+        XCTAssertFalse(tooltip.contains("Claude Code"))
+        XCTAssertTrue(tooltip.contains(L("Week", chinese: true)))
+        XCTAssertTrue(tooltip.contains(L("Rings legend", chinese: true)))
+        XCTAssertTrue(tooltip.contains("Google One"))
+
+        let noneInstalledInventory = InstalledAgentInventory(
+            installedKnownIDs: ["omp"],
+            checkedDynamicIDs: [:],
+            installedAppNames: [],
+            applicationsDirectoryMtimes: [:],
+            scannedAt: now
+        )
+        let emptyTodayEN = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: noneInstalledInventory,
+            statusBarQuotas: [],
+            activeQuotas: [],
+            statusBarStyle: .rings,
+            errorMessage: nil,
+            chinese: false,
+            calendar: calendar
+        )
+        XCTAssertTrue(emptyTodayEN.hasPrefix("No usage today\n"))
+        XCTAssertTrue(emptyTodayEN.contains("Week "))
+    }
+
+    func testInstalledAgentDetectorAppsCLIsExtensionsAndWordBoundaries() throws {
+        let root = try makeTempDir()
+        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
+        let binDir = root.appendingPathComponent("bin", isDirectory: true)
+        let extDir = root.appendingPathComponent("extensions", isDirectory: true)
+        let trashDir = root.appendingPathComponent(".Trash", isDirectory: true)
+        let zedDir = root.appendingPathComponent("OtherApps", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: appsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: extDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: zedDir, withIntermediateDirectories: true)
+
+        func makeApp(_ dir: URL, name: String, bundleID: String?) throws -> URL {
+            let appURL = dir.appendingPathComponent("\(name).app", isDirectory: true)
+            let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+            try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+            if let bundleID {
+                let plist = ["CFBundleIdentifier": bundleID]
+                let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                try data.write(to: contents.appendingPathComponent("Info.plist"))
+            }
+            return appURL
+        }
+
+        _ = try makeApp(appsDir, name: "AutoClaw2", bundleID: "com.zhipuai.autoclaw2")
+        _ = try makeApp(appsDir, name: "CodeBuddy CN", bundleID: nil)
+        _ = try makeApp(appsDir, name: "DevEco-Studio", bundleID: nil)
+        _ = try makeApp(appsDir, name: "Gemini", bundleID: "com.google.GeminiMacOS")
+        _ = try makeApp(appsDir, name: "Pixelmator", bundleID: "com.pixelmatorteam.pixelmator")
+        _ = try makeApp(appsDir, name: "CustomTool", bundleID: nil)
+
+        let trashedClaude = try makeApp(trashDir, name: "Claude", bundleID: "com.anthropic.claudefordesktop")
+        let validZed = try makeApp(zedDir, name: "Zed", bundleID: "dev.zed.Zed")
+
+        let agyBin = binDir.appendingPathComponent("agy")
+        try Data("#!/bin/sh\n".utf8).write(to: agyBin)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agyBin.path)
+
+        // Directory named "pi" must not satisfy CLI binary detection.
+        try fm.createDirectory(at: binDir.appendingPathComponent("pi"), withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binDir.appendingPathComponent("pi").path)
+
+        // Non-executable file named "codex" must not satisfy CLI binary detection.
+        let nonExecCodex = binDir.appendingPathComponent("codex")
+        try Data("not executable".utf8).write(to: nonExecCodex)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecCodex.path)
+
+        try fm.createDirectory(at: extDir.appendingPathComponent("saoudrizwan.claude-dev-3.0.0"), withIntermediateDirectories: true)
+
+        let detector = InstalledAgentDetector(
+            appDirs: [appsDir],
+            extraPathDirs: [binDir.path],
+            extensionDirs: [extDir],
+            useLoginShellPATH: false,
+            useLaunchServices: false,
+            launchServicesResolver: { bundleID in
+                switch bundleID {
+                case "com.anthropic.claudefordesktop": return trashedClaude
+                case "dev.zed.Zed": return validZed
+                default: return nil
+                }
+            }
+        )
+
+        let inventory = detector.scanSync(additionalClientIDs: ["customtool", "missingtool"])
+        XCTAssertTrue(inventory.isInstalled("autoclaw"))
+        XCTAssertTrue(inventory.isInstalled("codebuddy"))
+        XCTAssertTrue(inventory.isInstalled("deveco"))
+        XCTAssertTrue(inventory.isInstalled("antigravity-cli"))
+        XCTAssertTrue(inventory.isInstalled("cline"))
+        XCTAssertTrue(inventory.isInstalled("zed"))
+        XCTAssertTrue(inventory.isInstalled("customtool"))
+
+        XCTAssertFalse(inventory.isInstalled("gemini"))
+        XCTAssertFalse(inventory.isInstalled("pi"))
+        XCTAssertFalse(inventory.isInstalled("codex"))
+        XCTAssertFalse(inventory.isInstalled("claude"))
+        XCTAssertFalse(inventory.isInstalled("missingtool"))
+        XCTAssertFalse(detector.applicationsDirectoryChanged(since: inventory))
+
+        _ = try makeApp(appsDir, name: "Hermes", bundleID: "com.nousresearch.hermes")
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: appsDir.path)
+        XCTAssertTrue(detector.applicationsDirectoryChanged(since: inventory))
+
+        let rescanned = detector.scanSync(additionalClientIDs: ["customtool", "missingtool"])
+        XCTAssertTrue(rescanned.isInstalled("hermes"))
+    }
+
+    func testSubscriptionSuggestionsFilterUninstalledAgents() {
+        let inventory = InstalledAgentInventory(
+            installedKnownIDs: ["antigravity", "pi", "cline"],
+            checkedDynamicIDs: [:],
+            installedAppNames: [],
+            applicationsDirectoryMtimes: [:],
+            scannedAt: Date()
+        )
+        let filtered = SubscriptionSectionView.extraAgentSuggestions(
+            excluding: ["antigravity"],
+            inventory: inventory
+        )
+        XCTAssertEqual(filtered, ["cline", "pi"])
+
+        let fallback = SubscriptionSectionView.extraAgentSuggestions(
+            excluding: ["antigravity"],
+            inventory: nil
+        )
+        XCTAssertTrue(fallback.contains("claude"))
+        XCTAssertFalse(fallback.contains("antigravity"))
+    }
+
+    func testTreemapTailAggregatesTokenBreakdown() {
+        var items: [TreemapItem] = [
+            TreemapItem(
+                id: "m-top",
+                label: "m-top",
+                tokens: 5_000,
+                color: .blue,
+                breakdown: TreemapTokenBreakdown(input: 1_000, output: 500, cacheRead: 3_400, cacheWrite: 50, reasoning: 50)
+            )
+        ]
+        // 12 additional items so maxNamed: 10 folds items #11-#13 into __tail__.
+        for idx in 1...12 {
+            let base = 400 - idx * 20
+            items.append(
+                TreemapItem(
+                    id: "m-\(idx)",
+                    label: "m-\(idx)",
+                    tokens: base,
+                    color: .green,
+                    breakdown: TreemapTokenBreakdown(
+                        input: base / 4,
+                        output: base / 10,
+                        cacheRead: base / 2,
+                        cacheWrite: idx * 3,
+                        reasoning: idx * 2
+                    )
+                )
+            )
+        }
+
+        let prepared = TreemapGrid.prepareItems(items, maxNamed: 10, minShare: 0.01, otherLabel: "Other")
+        XCTAssertEqual(prepared.count, 11)
+        let tail = prepared.last
+        XCTAssertEqual(tail?.id, TreemapGrid.tailID)
+
+        // Smallest 3 items (idx 10, 11, 12) were folded into tail.
+        let folded = (10...12).map { idx -> TreemapTokenBreakdown in
+            let base = 400 - idx * 20
+            return TreemapTokenBreakdown(
+                input: base / 4,
+                output: base / 10,
+                cacheRead: base / 2,
+                cacheWrite: idx * 3,
+                reasoning: idx * 2
+            )
+        }
+        let expected = TreemapTokenBreakdown.sum(folded)
+        XCTAssertEqual(tail?.breakdown, expected)
+    }
+
+    @MainActor
+    func testTimeIdleFooterMetricsAndHoverBreakdown() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 12))!
+        let fmt = DateFormatter()
+        fmt.calendar = cal
+        fmt.timeZone = cal.timeZone
+        fmt.dateFormat = "yyyy-MM-dd"
+        let shortDay: (String) -> String = { key in
+            guard let date = fmt.date(from: key) else { return key }
+            let out = DateFormatter()
+            out.calendar = cal
+            out.timeZone = cal.timeZone
+            out.dateFormat = "M/d"
+            return out.string(from: date)
+        }
+
+        let dayWithPrevAnd30D = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 25_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-01",
+                    totals: GraphJSON.Totals(tokens: 10_000, messages: 5),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "omp",
+                            modelId: "glm-5.3-flash",
+                            tokens: GraphJSON.TokenBreakdown(input: 2_000, output: 1_000, cacheRead: 7_000, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-12",
+                    totals: GraphJSON.Totals(tokens: 5_000, messages: 4),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "pi",
+                            modelId: "glm-5.3-flash",
+                            tokens: GraphJSON.TokenBreakdown(input: 1_000, output: 500, cacheRead: 3_500, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-13",
+                    totals: GraphJSON.Totals(tokens: 10_000, messages: 8),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "antigravity-cli",
+                            modelId: "gemini-4-neon",
+                            tokens: GraphJSON.TokenBreakdown(input: 3_000, output: 1_200, cacheRead: 5_500, cacheWrite: 200, reasoning: 100)
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "pi",
+                            modelId: "claude-opus-5",
+                            tokens: GraphJSON.TokenBreakdown(input: 800, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+            ]
+        )
+        let snap1 = SnapshotBuilder.build(from: dayWithPrevAnd30D, now: now, calendar: cal)
+
+        let dayEn = DashboardView.timeIdleFooterMetrics(
+            period: snap1.period(.day),
+            snapshot: snap1,
+            shortDay: shortDay,
+            chinese: false
+        )
+        XCTAssertEqual(dayEn.leading.label, "Yesterday")
+        XCTAssertEqual(dayEn.trailing?.label, "30D avg")
+        XCTAssertFalse(dayEn.leading.label.contains("Cache"))
+        XCTAssertFalse(dayEn.trailing?.label.contains("Output") == true)
+
+        let dayZh = DashboardView.timeIdleFooterMetrics(
+            period: snap1.period(.day),
+            snapshot: snap1,
+            shortDay: shortDay,
+            chinese: true
+        )
+        XCTAssertEqual(dayZh.leading.label, "昨日")
+        XCTAssertEqual(dayZh.trailing?.label, "30天日均")
+
+        // .day with previousTokens == 0 falls back to 30D avg + 30D peak when older 30D data exists.
+        let noPrevJson = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 18_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-01",
+                    totals: GraphJSON.Totals(tokens: 12_000, messages: 6),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "omp",
+                            modelId: "glm-5.3-flash",
+                            tokens: GraphJSON.TokenBreakdown(input: 4_000, output: 1_000, cacheRead: 7_000, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-13",
+                    totals: GraphJSON.Totals(tokens: 6_000, messages: 3),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "pi",
+                            modelId: "glm-5.3-flash",
+                            tokens: GraphJSON.TokenBreakdown(input: 2_000, output: 1_000, cacheRead: 3_000, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+            ]
+        )
+        let noPrevSnap = SnapshotBuilder.build(from: noPrevJson, now: now, calendar: cal)
+        let noPrevMetrics = DashboardView.timeIdleFooterMetrics(
+            period: noPrevSnap.period(.day),
+            snapshot: noPrevSnap,
+            shortDay: shortDay,
+            chinese: false
+        )
+        XCTAssertEqual(noPrevMetrics.leading.label, "30D avg")
+        XCTAssertEqual(noPrevMetrics.trailing?.label, "30D peak")
+        XCTAssertTrue(noPrevMetrics.trailing?.value.contains("12/1") == true)
+
+        // Multi-day periods show Daily avg, Peak, and formatted message count in secondaryTrailing.
+        let monthEn = DashboardView.timeIdleFooterMetrics(
+            period: snap1.period(.month),
+            snapshot: snap1,
+            shortDay: shortDay,
+            chinese: false
+        )
+        XCTAssertEqual(monthEn.leading.label, "Daily avg")
+        XCTAssertEqual(monthEn.trailing?.label, "Peak")
+        XCTAssertEqual(monthEn.secondaryTrailing, "17 msgs")
+
+        let monthZh = DashboardView.timeIdleFooterMetrics(
+            period: snap1.period(.month),
+            snapshot: snap1,
+            shortDay: shortDay,
+            chinese: true
+        )
+        XCTAssertEqual(monthZh.leading.label, "日均")
+        XCTAssertEqual(monthZh.trailing?.label, "峰值")
+        XCTAssertEqual(monthZh.secondaryTrailing, "17 条消息")
+
+        // modelClientDetail checks
+        XCTAssertNil(DashboardView.modelClientDetail(clients: [], chinese: false))
+        XCTAssertEqual(DashboardView.modelClientDetail(clients: ["antigravity-cli"], chinese: false), "AG CLI")
+        XCTAssertEqual(DashboardView.modelClientDetail(clients: ["pi", "omp"], chinese: false), "2 agents")
+        XCTAssertEqual(DashboardView.modelClientDetail(clients: ["pi", "omp"], chinese: true), "2 Agent")
+
+        // resolvedBreakdown checks for named tile (live lookup from period.modelTotals) vs tail tile
+        let dayPeriod = snap1.period(.day)
+        let namedTile = TreemapTile(
+            item: TreemapItem(
+                id: "gemini-4-neon",
+                label: "gemini-4-neon",
+                tokens: 9_900,
+                color: .blue,
+                breakdown: .zero // Should prefer live segment from dayPeriod.modelTotals
+            ),
+            rect: .zero,
+            share: 0.9
+        )
+        let namedResolved = DashboardView.resolvedBreakdown(for: namedTile, in: dayPeriod)
+        XCTAssertEqual(namedResolved, TreemapTokenBreakdown(input: 3_000, output: 1_200, cacheRead: 5_500, cacheWrite: 200, reasoning: 100))
+
+        let tailBreakdown = TreemapTokenBreakdown(input: 120, output: 30, cacheRead: 50, cacheWrite: 5, reasoning: 10)
+        let tailTile = TreemapTile(
+            item: TreemapItem(
+                id: TreemapGrid.tailID,
+                label: "Other",
+                tokens: 200,
+                color: .gray,
+                isTail: true,
+                breakdown: tailBreakdown
+            ),
+            rect: .zero,
+            share: 0.1
+        )
+        XCTAssertEqual(DashboardView.resolvedBreakdown(for: tailTile, in: dayPeriod), tailBreakdown)
+
+        // Note: .day with previousTokens == 0 and avg30d == 0 falls back to Top model when modelTotals is non-empty.
+        // Here we construct an empty-30d case by building a zero-day PeriodSnapshot for .day with a stubbed single model in another check:
+        let topModelPeriod = PeriodSnapshot(
+            period: .day,
+            granularity: .singleDay,
+            startKey: "2026-12-13",
+            endKey: "2026-12-13",
+            spanDays: 1,
+            activeDays: 1,
+            bucket: Bucket(tokens: 1_000, messages: 1, input: 600, output: 400, cacheRead: 0),
+            previousTokens: 0,
+            previousStartKey: "2026-12-12",
+            previousEndKey: "2026-12-12",
+            modelBars: [],
+            agentBars: [],
+            agentModelBars: [:],
+            modelTotals: [ModelSegment(model: "gpt-test", tokens: 1_000, input: 600, output: 400, cacheRead: 0, cacheWrite: 0, reasoning: 0)],
+            modelClients: [:],
+            agentTotals: [],
+            modelsByAgent: [:],
+            subscriptionUsage: [:],
+            trackedSubscriptionTokens: 0
+        )
+        let zeroSnap = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
+            now: now,
+            calendar: cal
+        )
+        let topModelFallback = DashboardView.timeIdleFooterMetrics(
+            period: topModelPeriod,
+            snapshot: zeroSnap,
+            shortDay: shortDay,
+            chinese: false
+        )
+        XCTAssertEqual(topModelFallback.leading.label, "Top model")
+        XCTAssertEqual(topModelFallback.leading.value, "gpt-test (100%)")
+        XCTAssertNil(topModelFallback.trailing)
+    }
+
+    func testHistoricalPeriodOffsetsAcrossDayWeekMonthYear() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2 // Monday
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10))!
+
+        func contrib(_ date: String, _ tokens: Int) -> GraphJSON.Contribution {
+            GraphJSON.Contribution(
+                date: date,
+                totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                clients: [
+                    GraphJSON.ClientRow(
+                        client: "omp",
+                        modelId: "glm-5.3",
+                        tokens: GraphJSON.TokenBreakdown(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                    )
+                ]
+            )
+        }
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 10_000),
+            contributions: [
+                contrib("2025-11-10", 500),
+                contrib("2025-12-20", 700),
+                contrib("2026-11-15", 400),
+                contrib("2026-12-06", 200),
+                contrib("2026-12-08", 300),
+                contrib("2026-12-13", 150),
+                contrib("2026-12-14", 250),
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: cal)
+
+        let prevDay = snapshot.period(.day, offset: -1)
+        XCTAssertEqual(prevDay.startKey, "2026-12-13")
+        XCTAssertEqual(prevDay.bucket.tokens, 150)
+        XCTAssertEqual(prevDay.previousStartKey, "2026-12-12")
+        XCTAssertEqual(prevDay.previousTokens, 0)
+
+        let twoDaysAgo = snapshot.period(.day, offset: -6)
+        XCTAssertEqual(twoDaysAgo.startKey, "2026-12-08")
+        XCTAssertEqual(twoDaysAgo.bucket.tokens, 300)
+
+        let prevWeek = snapshot.period(.week, offset: -1)
+        XCTAssertEqual(prevWeek.startKey, "2026-12-07")
+        XCTAssertEqual(prevWeek.endKey, "2026-12-13")
+        XCTAssertEqual(prevWeek.spanDays, 7)
+        XCTAssertEqual(prevWeek.bucket.tokens, 450) // 12-08 (300) + 12-13 (150)
+        XCTAssertEqual(prevWeek.previousStartKey, "2026-11-30")
+        XCTAssertEqual(prevWeek.previousEndKey, "2026-12-06")
+        XCTAssertEqual(prevWeek.previousTokens, 200)
+
+        let prevMonth = snapshot.period(.month, offset: -1)
+        XCTAssertEqual(prevMonth.startKey, "2026-11-01")
+        XCTAssertEqual(prevMonth.endKey, "2026-11-30")
+        XCTAssertEqual(prevMonth.spanDays, 30)
+        XCTAssertEqual(prevMonth.bucket.tokens, 400)
+
+        let curYear = snapshot.period(.year, offset: 0)
+        XCTAssertEqual(curYear.startKey, "2026-01-01")
+        XCTAssertEqual(curYear.endKey, "2026-12-14")
+        XCTAssertEqual(curYear.bucket.tokens, 1300) // 400 + 200 + 300 + 150 + 250
+        XCTAssertEqual(curYear.previousStartKey, "2025-01-01")
+        XCTAssertEqual(curYear.previousEndKey, "2025-12-14")
+        XCTAssertEqual(curYear.previousTokens, 500) // excludes 2025-12-20
+
+        let prevYear = snapshot.period(.year, offset: -1)
+        XCTAssertEqual(prevYear.startKey, "2025-01-01")
+        XCTAssertEqual(prevYear.endKey, "2025-12-31")
+        XCTAssertEqual(prevYear.spanDays, 365)
+        XCTAssertEqual(prevYear.bucket.tokens, 1200) // 500 + 700
+    }
+
+    func testDatedSubscriptionsProrationAndFiltering() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        XCTAssertEqual(SubscriptionFmt.parseDateKey("2026/12/5", calendar: cal), "2026-12-05")
+        XCTAssertEqual(SubscriptionFmt.parseDateKey("2026.02.28", calendar: cal), "2026-02-28")
+        XCTAssertNil(SubscriptionFmt.parseDateKey("2026-02-30", calendar: cal))
+        XCTAssertNil(SubscriptionFmt.parseDateKey("not-a-date", calendar: cal))
+
+        let decNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9))!
+        let emptyJSON = GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: [])
+        let snapshot = SnapshotBuilder.build(from: emptyJSON, now: decNow, calendar: cal)
+
+        let jan2027Now = cal.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9))!
+        let jan2027Snap = SnapshotBuilder.build(from: emptyJSON, now: jan2027Now, calendar: cal)
+
+        let nov24 = snapshot.period(.day, offset: -20)
+        let nov25 = snapshot.period(.day, offset: -19)
+        let nov26 = snapshot.period(.day, offset: -18)
+        let dec01 = snapshot.period(.day, offset: -13)
+        let dec13 = snapshot.period(.day, offset: -1)
+        let dec14 = snapshot.period(.day, offset: 0)
+
+        let weekNov23 = snapshot.period(.week, offset: -3) // 2026-11-23 .. 2026-11-29
+        let weekNov30 = snapshot.period(.week, offset: -2) // 2026-11-30 .. 2026-12-06
+        let weekDec07 = snapshot.period(.week, offset: -1) // 2026-12-07 .. 2026-12-13
+        let weekDec14 = snapshot.period(.week, offset: 0)  // 2026-12-14 .. 2026-12-20
+
+        let novPeriod = snapshot.period(.month, offset: -1)
+        let decPeriod = snapshot.period(.month, offset: 0)
+        let jan2027Period = jan2027Snap.period(.month, offset: 0)
+
+        let year2025 = snapshot.period(.year, offset: -1)
+        let year2026 = snapshot.period(.year, offset: 0)
+        let year2027 = jan2027Snap.period(.year, offset: 0)
+
+        // 1. Daily entry on 2026-11-24: belongs strictly to 11/24, week 11/23-29, Nov 2026, Year 2026.
+        let dailyNov = AgentSubscription(amount: -36.78, currency: .cny, cycle: .daily, startDate: "2026-11-24")
+        XCTAssertEqual(dailyNov.allocatedAmount(for: nov24, calendar: cal) ?? 0, -36.78, accuracy: 0.001)
+        XCTAssertNil(dailyNov.allocatedAmount(for: nov25, calendar: cal))
+        XCTAssertEqual(dailyNov.allocatedAmount(for: weekNov23, calendar: cal) ?? 0, -36.78, accuracy: 0.001)
+        XCTAssertEqual(dailyNov.allocatedAmount(for: novPeriod, calendar: cal) ?? 0, -36.78, accuracy: 0.001)
+        XCTAssertNil(dailyNov.allocatedAmount(for: decPeriod, calendar: cal))
+        XCTAssertEqual(dailyNov.allocatedAmount(for: year2026, calendar: cal) ?? 0, -36.78, accuracy: 0.001)
+        XCTAssertNil(dailyNov.allocatedAmount(for: year2025, calendar: cal))
+
+        // 2. Weekly entry on 2026-11-26 (Thu): belongs strictly to week 11/23-29 and Nov 2026 (no Dec leak).
+        let weeklyNov = AgentSubscription(amount: -249.1, currency: .cny, cycle: .weekly, startDate: "2026-11-26")
+        XCTAssertEqual(weeklyNov.allocatedAmount(for: weekNov23, calendar: cal) ?? 0, -249.1, accuracy: 0.01)
+        XCTAssertNil(weeklyNov.allocatedAmount(for: weekNov30, calendar: cal))
+        XCTAssertEqual(weeklyNov.allocatedAmount(for: novPeriod, calendar: cal) ?? 0, -249.1, accuracy: 0.01)
+        XCTAssertNil(weeklyNov.allocatedAmount(for: decPeriod, calendar: cal))
+        XCTAssertEqual(weeklyNov.allocatedAmount(for: nov26, calendar: cal) ?? 0, -249.1 / 7.0, accuracy: 0.01)
+        XCTAssertNil(weeklyNov.allocatedAmount(for: dec01, calendar: cal))
+
+        // 3. Cross-month weekly entry on 2026-11-30 (Mon): week 11/30-12/06 belongs to Nov 2026, not Dec 2026;
+        //    day view on 12/01 still receives 1/7 downward proration.
+        let weeklyCross = AgentSubscription(amount: -140, currency: .cny, cycle: .weekly, startDate: "2026-11-30")
+        XCTAssertEqual(weeklyCross.allocatedAmount(for: weekNov30, calendar: cal) ?? 0, -140.0, accuracy: 0.01)
+        XCTAssertEqual(weeklyCross.allocatedAmount(for: novPeriod, calendar: cal) ?? 0, -140.0, accuracy: 0.01)
+        XCTAssertNil(weeklyCross.allocatedAmount(for: decPeriod, calendar: cal))
+        XCTAssertEqual(weeklyCross.allocatedAmount(for: dec01, calendar: cal) ?? 0, -20.0, accuracy: 0.01)
+
+        // 4. Last-week weekly entry on 2026-12-08: full in week 12/07-13 and Dec 2026, nil in 12/14 & week 12/14-20.
+        let weeklyDec = AgentSubscription(amount: -135, currency: .cny, cycle: .weekly, startDate: "2026-12-08")
+        XCTAssertEqual(weeklyDec.allocatedAmount(for: weekDec07, calendar: cal) ?? 0, -135.0, accuracy: 0.01)
+        XCTAssertEqual(weeklyDec.allocatedAmount(for: decPeriod, calendar: cal) ?? 0, -135.0, accuracy: 0.01)
+        XCTAssertNil(weeklyDec.allocatedAmount(for: dec14, calendar: cal))
+        XCTAssertNil(weeklyDec.allocatedAmount(for: weekDec14, calendar: cal))
+
+        // 5. Monthly entry on 2026-12-15: full 310 in Dec 2026 & Year 2026; nil in Nov 2026 & Jan 2027;
+        //    amortizes downward over Dec's 31 days for day (10) & week (70 full week / 60 cross-month week).
+        let monthlyDec = AgentSubscription(amount: 310, currency: .cny, cycle: .monthly, startDate: "2026-12-15")
+        XCTAssertEqual(monthlyDec.allocatedAmount(for: decPeriod, calendar: cal) ?? -1, 310.0, accuracy: 0.01)
+        XCTAssertEqual(monthlyDec.allocatedAmount(for: year2026, calendar: cal) ?? -1, 310.0, accuracy: 0.01)
+        XCTAssertNil(monthlyDec.allocatedAmount(for: novPeriod, calendar: cal))
+        XCTAssertNil(monthlyDec.allocatedAmount(for: jan2027Period, calendar: cal))
+        XCTAssertEqual(monthlyDec.allocatedAmount(for: dec14, calendar: cal) ?? 0, 10.0, accuracy: 0.01)
+        XCTAssertEqual(monthlyDec.allocatedAmount(for: weekDec14, calendar: cal) ?? 0, 70.0, accuracy: 0.01)
+        XCTAssertEqual(monthlyDec.allocatedAmount(for: weekNov30, calendar: cal) ?? 0, 60.0, accuracy: 0.01)
+
+        // 6. Yearly entry on 2026-07-28: full 4502.4 in Year 2026, nil in 2025/2027;
+        //    monthly downward allocation is amount / 12 (375.2) across all months of 2026, nil in Jan 2027;
+        //    daily downward allocation is amount / 365.
+        let yearly2026 = AgentSubscription(amount: 4502.4, currency: .cny, cycle: .yearly, startDate: "2026-07-28")
+        XCTAssertEqual(yearly2026.allocatedAmount(for: year2026, calendar: cal) ?? 0, 4502.4, accuracy: 0.01)
+        XCTAssertNil(yearly2026.allocatedAmount(for: year2025, calendar: cal))
+        XCTAssertNil(yearly2026.allocatedAmount(for: year2027, calendar: cal))
+        XCTAssertEqual(yearly2026.allocatedAmount(for: novPeriod, calendar: cal) ?? 0, 375.2, accuracy: 0.01)
+        XCTAssertEqual(yearly2026.allocatedAmount(for: decPeriod, calendar: cal) ?? 0, 375.2, accuracy: 0.01)
+        XCTAssertNil(yearly2026.allocatedAmount(for: jan2027Period, calendar: cal))
+        XCTAssertEqual(yearly2026.allocatedAmount(for: dec14, calendar: cal) ?? 0, 4502.4 / 365.0, accuracy: 0.01)
+
+        // 7. Daily USD entry on Dec 14 only shows on Dec 14, not Dec 13.
+        let dailyPass = AgentSubscription(amount: 20, currency: .usd, cycle: .daily, startDate: "2026-12-14")
+        XCTAssertEqual(dailyPass.allocatedAmount(for: dec14, calendar: cal) ?? 0, 20.0, accuracy: 0.001)
+        XCTAssertNil(dailyPass.allocatedAmount(for: dec13, calendar: cal))
+
+        let subs: [String: [AgentSubscription]] = [
+            "zcode": [yearly2026, dailyNov, weeklyNov, weeklyCross, weeklyDec],
+            "antigravity": [monthlyDec],
+            "codex": [dailyPass],
+        ]
+        // Dec 2026: -135 + 310 + 375.2 = 550.2 CNY, plus $20 USD
+        let decTotal = SubscriptionFmt.periodTotal(subs, in: decPeriod, calendar: cal)
+        XCTAssertTrue(decTotal == "¥550.2 + $20" || decTotal == "$20 + ¥550.2", "Unexpected Dec total: \(decTotal ?? "nil")")
+        // Nov 2026: -36.78 - 249.1 - 140 + 375.2 = -50.68 CNY (no Dec entries leak into Nov)
+        XCTAssertEqual(SubscriptionFmt.periodTotal(subs, in: novPeriod, calendar: cal), "-¥50.68")
+        XCTAssertNil(SubscriptionFmt.periodTotal(subs, in: jan2027Period, calendar: cal))
+    }
+
+    @MainActor
+    func testReportCSVFiltersDatedSubscriptionsPerMonth() {
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 200),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-11-15",
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        )
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-10",
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        )
+                    ]
+                ),
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: base)
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: -249.1, currency: .cny, cycle: .weekly, startDate: "2026-11-26"),
+                AgentSubscription(amount: 480, currency: .cny, cycle: .monthly, startDate: "2026-12-02"),
+            ]
+        ]
+        let csv = String(decoding: ReportExporter.csvData(for: snapshot.months, subscriptions: subs), as: UTF8.self)
+        let rows = csv.components(separatedBy: "\r\n")
+        let novRow = rows.first { $0.hasPrefix("2026-11,Claude Code,") }
+        let decRow = rows.first { $0.hasPrefix("2026-12,Claude Code,") }
+        XCTAssertNotNil(novRow)
+        XCTAssertNotNil(decRow)
+        XCTAssertTrue(novRow?.contains("-¥249.1") == true)
+        XCTAssertFalse(novRow?.contains("¥480") == true)
+        XCTAssertTrue(decRow?.contains("¥480") == true)
+        XCTAssertFalse(decRow?.contains("-¥249.1") == true)
+    }
+
+    @MainActor
+    func testDashboardUnifiedPeriodAndBottomDockRender() {
+        let now = Date()
+        let today = localDayString(for: now)
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 500_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: today,
+                    totals: GraphJSON.Totals(tokens: 500_000, messages: 10),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "antigravity",
+                            modelId: "gemini-4-neon",
+                            tokens: GraphJSON.TokenBreakdown(input: 100_000, output: 50_000, cacheRead: 350_000, cacheWrite: 0, reasoning: 0)
+                        )
+                    ]
+                )
+            ]
+        )
+        let store = Store()
+        store.snapshot = SnapshotBuilder.build(from: json, now: now)
+        store.lastRefresh = now
+        store.subscriptions = [
+            "antigravity": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today),
+            ],
+            "claude": [
+                AgentSubscription(amount: -80, currency: .cny, cycle: .daily, startDate: today),
+            ],
+        ]
+
+        let live = [
+            LiveAgent(
+                id: "antigravity",
+                hour: LiveAgent.HourStat(tokens: 50_000, messages: 2),
+                lastActivity: now,
+                today: store.snapshot!.agentByID["antigravity"]!.today,
+                models: ["gemini-4-neon"]
+            )
+        ]
+
+        let views: [(String, DashboardView)] = [
+            ("year-live", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .year, overrideLiveAgents: live)),
+            ("prev-month-idle", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialPeriodOffset: -1, overrideLiveAgents: [])),
+            ("subs-edit", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialEditingSubs: true)),
+        ]
+
+        for (label, view) in views {
+            for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
+                let hosting = NSHostingView(
+                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                )
+                hosting.appearance = NSAppearance(named: appearanceName)
+                hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                hosting.layoutSubtreeIfNeeded()
+                let fit = hosting.fittingSize
+                XCTAssertEqual(fit.width, ZMetrics.popoverWidth, accuracy: 0.5, "Width drifted for \(label)")
+                XCTAssertGreaterThan(fit.height, 360, "Height unexpectedly small for \(label)")
+            }
+        }
+    }
+
+    @MainActor
+    func testSubscriptionQuickAddComposerIconAndWidthConstraint() {
+        let now = Date()
+        let today = localDayString(for: now)
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 100_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: today,
+                    totals: GraphJSON.Totals(tokens: 100_000, messages: 2),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "antigravity-cli",
+                            modelId: "gemini-4-neon",
+                            tokens: GraphJSON.TokenBreakdown(input: 50_000, output: 50_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        )
+                    ]
+                )
+            ]
+        )
+        let store = Store()
+        let snapshot = SnapshotBuilder.build(from: json, now: now)
+        store.snapshot = snapshot
+        store.subscriptions = [
+            "antigravity-cli": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today),
+            ],
+        ]
+
+        let card = SubscriptionSectionView(
+            snapshot: snapshot,
+            period: snapshot.period(.month),
+            initialEditing: false,
+            initialQuickAdd: true,
+            initialDraftAgentID: "antigravity-cli"
+        )
+        .padding(ZMetrics.contentPadding)
+        .frame(width: ZMetrics.popoverWidth)
+
+        for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
+            let hosting = NSHostingView(
+                rootView: card.environmentObject(store).environment(\.colorScheme, scheme)
+            )
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            XCTAssertLessThanOrEqual(fit.width, ZMetrics.popoverWidth + 0.5)
+            XCTAssertLessThan(fit.height, 420)
+        }
+    }
+
+    func testSubscriptionHeatmapYearAlignmentAndRedGreenTotals() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-01-01"),
+                AgentSubscription(amount: -220, currency: .cny, cycle: .monthly, startDate: "2026-12-14"),
+                AgentSubscription(amount: 50, currency: .cny, cycle: .daily), // undated
+            ],
+            "antigravity": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-10"),
+                AgentSubscription(amount: -100, currency: .cny, cycle: .weekly, startDate: "2026-12-10"),
+            ],
+            "codex": [
+                AgentSubscription(amount: 30, currency: .cny, cycle: .daily, startDate: "2025-11-11"),
+            ],
+        ]
+
+        let model = SubscriptionLedgerBuilder.buildYear(2026, from: subs, calendar: cal)
+        XCTAssertEqual(model.year, 2026)
+        XCTAssertEqual(model.monthLabels.count, 12)
+
+        // 2026-01-01 is Thursday -> Monday-first row index 3; rows 0..2 in column 0 must be nil.
+        XCTAssertNil(model.weeks[0][0])
+        XCTAssertNil(model.weeks[0][1])
+        XCTAssertNil(model.weeks[0][2])
+        XCTAssertEqual(model.weeks[0][3]?.dateKey, "2026-01-01")
+        XCTAssertEqual(model.weeks[0][4]?.dateKey, "2026-01-02")
+
+        // 2026-12-31 is Thursday -> last column row 3 is 2026-12-31, rows 4..6 nil.
+        let lastCol = model.weeks.last!
+        XCTAssertEqual(lastCol[3]?.dateKey, "2026-12-31")
+        XCTAssertNil(lastCol[4])
+        XCTAssertNil(lastCol[6])
+
+        // Red (expense), Green (rental), Split (mixed), Empty checks.
+        if case .expense = model.dayByKey["2026-01-01"]?.kind {} else {
+            XCTFail("Expected expense kind on 2026-01-01")
+        }
+        if case .rental = model.dayByKey["2026-12-14"]?.kind {} else {
+            XCTFail("Expected rental kind on 2026-12-14")
+        }
+        if case .mixed = model.dayByKey["2026-12-10"]?.kind {} else {
+            XCTFail("Expected mixed kind on 2026-12-10")
+        }
+        XCTAssertEqual(model.dayByKey["2026-06-01"]?.kind, .empty)
+
+        // Totals must scope to 2026 dated entries (exclude 2025 & undated).
+        XCTAssertEqual(model.expenseCount, 2)
+        XCTAssertEqual(model.rentalCount, 2)
+        XCTAssertEqual(model.undatedEntries.count, 1)
+        XCTAssertTrue(model.expenseTotal?.contains("¥140") == true)
+        XCTAssertTrue(model.expenseTotal?.contains("$20") == true)
+        XCTAssertEqual(model.rentalTotal, "¥320")
+        XCTAssertTrue(model.netTotal?.contains("-¥180") == true)
+        XCTAssertTrue(model.netTotal?.contains("$20") == true)
+        XCTAssertFalse(model.isNetIncome)
+
+        let years = SubscriptionLedgerBuilder.availableYears(
+            from: subs,
+            referenceDate: cal.date(from: DateComponents(year: 2026, month: 12, day: 14))!,
+            calendar: cal
+        )
+        XCTAssertEqual(years, [2025, 2026])
+    }
+
+    @MainActor
+    func testSubscriptionLedgerCSVAndPNGExport() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01"),
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly, startDate: "2026-12-14"),
+            ],
+            "custom,agent": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2025-10-05"),
+            ],
+        ]
+
+        let csv2026Data = SubscriptionLedgerExporter.csvData(year: 2026, subscriptions: subs, calendar: cal)
+        XCTAssertTrue(csv2026Data.starts(with: [0xEF, 0xBB, 0xBF])) // UTF-8 BOM
+        let csv2026 = String(decoding: csv2026Data, as: UTF8.self)
+        XCTAssertTrue(csv2026.contains("\r\n"))
+        XCTAssertTrue(csv2026.contains("2026,CNY,140,200,-60,1,1"))
+        XCTAssertFalse(csv2026.contains("2025-10-05"))
+
+        let csvAll = String(decoding: SubscriptionLedgerExporter.csvData(year: nil, subscriptions: subs, calendar: cal), as: UTF8.self)
+        XCTAssertTrue(csvAll.contains("2025-10-05"))
+        XCTAssertTrue(csvAll.contains("\"Custom,agent\""))
+
+        let pngData = SubscriptionLedgerExporter.imageData(year: 2026, subscriptions: subs, calendar: cal)
+        XCTAssertNotNil(pngData)
+        if let pngData {
+            XCTAssertGreaterThan(pngData.count, 1000)
+            XCTAssertEqual(Array(pngData.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+        }
+    }
+
+    @MainActor
+    func testStoreSubscriptionCRUDHelpers() {
+        let suiteKey = SubscriptionPersistence.defaultsKey
+        let backup = UserDefaults.standard.data(forKey: suiteKey)
+        defer {
+            if let backup {
+                UserDefaults.standard.set(backup, forKey: suiteKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: suiteKey)
+            }
+        }
+
+        let store = Store()
+        store.subscriptions = [:]
+        let item1 = AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01")
+        store.addSubscription(item1, for: "claude")
+        XCTAssertEqual(store.subscriptions["claude"]?.count, 1)
+
+        let updated = AgentSubscription(id: item1.id, amount: -200, currency: .cny, cycle: .monthly, startDate: "2026-12-02")
+        store.updateSubscription(updated, fromAgentID: "claude", toAgentID: "codex")
+        XCTAssertNil(store.subscriptions["claude"])
+        XCTAssertEqual(store.subscriptions["codex"]?.first?.amount, -200)
+        XCTAssertEqual(store.subscriptions["codex"]?.first?.startDate, "2026-12-02")
+
+        store.removeSubscription(id: item1.id, for: "codex")
+        XCTAssertNil(store.subscriptions["codex"])
+    }
+
+    @MainActor
+    func testPeriodRangeLabelDeltaPrefixAndCaches() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let jan1 = cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 9))!
+        let jan1Snap = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
+            now: jan1,
+            calendar: cal
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.month, offset: 0), referenceDate: jan1, calendar: cal, chinese: true),
+            "1/1"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.year, offset: 0), referenceDate: jan1, calendar: cal, chinese: false),
+            "1/1"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.week, offset: 0), referenceDate: jan1, calendar: cal, chinese: false),
+            "2025/12/29 – 1/4"
+        )
+        let jan2027 = cal.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9))!
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.week, offset: 0), referenceDate: jan2027, calendar: cal, chinese: false),
+            "2025/12/29 – 2026/1/4"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.week, offset: -1), referenceDate: jan1, calendar: cal, chinese: false),
+            "2025/12/22 – 12/28"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.day, offset: -1), referenceDate: jan1, calendar: cal, chinese: false),
+            "2025/12/31"
+        )
+
+        let dec14 = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10))!
+        let dec14Snap = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
+            now: dec14,
+            calendar: cal
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.day, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            "12/14"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.week, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            "12/14 – 12/20"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.month, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            "12/1 – 12/14"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.month, offset: -1), referenceDate: dec14, calendar: cal, chinese: true),
+            "2026年11月"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.month, offset: -1), referenceDate: dec14, calendar: cal, chinese: false),
+            "Nov 2026"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.year, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            "1/1 – 12/14"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.year, offset: -1), referenceDate: dec14, calendar: cal, chinese: true),
+            "2025年"
+        )
+        XCTAssertEqual(
+            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.year, offset: -1), referenceDate: dec14, calendar: cal, chinese: false),
+            "2025"
+        )
+
+        // Delta prefixes differentiate current vs historical day in both locales
+        XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: 0), chinese: true), "较昨日")
+        XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: -1), chinese: true), "较前日")
+        XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: 0), chinese: false), "vs yest")
+        XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: -1), chinese: false), "vs prev day")
+        XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.month, offset: 0), chinese: true), "较上月")
+        XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.month, offset: -1), chinese: true), "较前月")
+
+        // Repeated historical period lookups return consistent cached snapshots
+        let firstHist = dec14Snap.period(.month, offset: -1)
+        let secondHist = dec14Snap.period(.month, offset: -1)
+        XCTAssertEqual(firstHist.startKey, secondHist.startKey)
+        XCTAssertEqual(firstHist.endKey, secondHist.endKey)
+        XCTAssertEqual(firstHist.bucket.tokens, secondHist.bucket.tokens)
+
+        // Fast calendar-based SubscriptionFmt.date & dateKey validation (including leap-year rules)
+        let leap = SubscriptionFmt.date(from: "2024-02-29", calendar: cal)
+        XCTAssertNotNil(leap)
+        XCTAssertEqual(leap.map { SubscriptionFmt.dateKey(from: $0, calendar: cal) }, "2024-02-29")
+        XCTAssertNil(SubscriptionFmt.date(from: "2026-02-29", calendar: cal))
+        XCTAssertNil(SubscriptionFmt.date(from: "2026-02-30", calendar: cal))
+        XCTAssertNil(SubscriptionFmt.date(from: "2026-13-01", calendar: cal))
+    }
+
+    @MainActor
+    func testAgentIconFullBleedAndCutoutClassification() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let repoRoot = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let iconsDir = repoRoot.appendingPathComponent("Resources/icons", isDirectory: true)
+
+        let fullBleedAssets = [
+            "pi.svg", "cursor.png", "droid.svg", "kiro.svg", "kilocode.svg",
+            "t3.png", "openchamber.png", "dsh.png", "kimi.png", "codex.svg",
+        ]
+        for file in fullBleedAssets {
+            let url = iconsDir.appendingPathComponent(file)
+            let raw = try XCTUnwrap(NSImage(contentsOf: url), "Missing icon \(file)")
+            let trimmed = try XCTUnwrap(AgentIcon.alphaTrimmed(raw), "Failed alphaTrimmed for \(file)")
+            XCTAssertTrue(trimmed.isFullBleed, "Expected full-bleed classification for \(file)")
+            XCTAssertEqual(trimmed.fit, 1.0, accuracy: 0.001, "Expected fit == 1.0 for full-bleed \(file)")
+        }
+
+        let cutoutAssets = [
+            "antigravity.png", "omp.svg", "deveco.png", "hermes.png",
+            "cline.png", "amp.svg", "openclaw.svg",
+        ]
+        for file in cutoutAssets {
+            let url = iconsDir.appendingPathComponent(file)
+            let raw = try XCTUnwrap(NSImage(contentsOf: url), "Missing icon \(file)")
+            let trimmed = try XCTUnwrap(AgentIcon.alphaTrimmed(raw), "Failed alphaTrimmed for \(file)")
+            XCTAssertFalse(trimmed.isFullBleed, "Expected cut-out classification for \(file)")
+            XCTAssertGreaterThan(trimmed.fit, 0.5, "Unexpectedly tiny fit for \(file)")
+            XCTAssertLessThanOrEqual(trimmed.fit, 1.0, "Fit exceeded 1.0 for \(file)")
+        }
+    }
+
+    @MainActor
+    func testBottomDockBarMultipleAgentCountsAndSelectionRender() {
+        let now = Date()
+        let today = localDayString(for: now)
+        let agentIDs = [
+            "antigravity", "antigravity-cli", "pi", "claude", "codex",
+            "omp", "zcode", "hermes", "deveco",
+        ]
+        let rows = agentIDs.enumerated().map { idx, id in
+            GraphJSON.ClientRow(
+                client: id,
+                modelId: "gemini-4-neon",
+                tokens: GraphJSON.TokenBreakdown(
+                    input: 10_000 * (9 - idx),
+                    output: 5_000 * (9 - idx),
+                    cacheRead: 30_000 * (9 - idx),
+                    cacheWrite: 0,
+                    reasoning: 0
+                )
+            )
+        }
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 2_025_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: today,
+                    totals: GraphJSON.Totals(tokens: 2_025_000, messages: 25),
+                    clients: rows
+                )
+            ]
+        )
+        let store = Store()
+        store.snapshot = SnapshotBuilder.build(from: json, now: now)
+        store.lastRefresh = now
+
+        func makeLive(_ count: Int) -> [LiveAgent] {
+            agentIDs.prefix(count).enumerated().map { idx, id in
+                LiveAgent(
+                    id: id,
+                    hour: idx == 0 ? LiveAgent.HourStat(tokens: 45_000, messages: 2) : nil,
+                    lastActivity: now.addingTimeInterval(Double(-idx * 60)),
+                    today: store.snapshot?.agentByID[id]?.today ?? Bucket(),
+                    models: ["gemini-4-neon"]
+                )
+            }
+        }
+
+        let scenarios: [(String, DashboardView)] = [
+            ("live-1-selected", DashboardView(unclipped: true, isSnapshot: true, initialSelectedAgent: "antigravity", overrideLiveAgents: makeLive(1))),
+            ("live-3-selected", DashboardView(unclipped: true, isSnapshot: true, initialSelectedAgent: "pi", overrideLiveAgents: makeLive(3))),
+            ("live-9-overflow", DashboardView(unclipped: true, isSnapshot: true, initialSelectedAgent: "deveco", overrideLiveAgents: makeLive(9))),
+        ]
+
+        for (label, view) in scenarios {
+            for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
+                let hosting = NSHostingView(
+                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                )
+                hosting.appearance = NSAppearance(named: appearanceName)
+                hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                hosting.layoutSubtreeIfNeeded()
+                let fit = hosting.fittingSize
+                XCTAssertEqual(fit.width, ZMetrics.popoverWidth, accuracy: 0.5, "Width drifted for \(label) (\(scheme))")
+                XCTAssertGreaterThan(fit.height, 360, "Height unexpectedly small for \(label) (\(scheme))")
+            }
+        }
+    }
+
+    func testDockCostPeriodTagsAndSummaries() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+        let refDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12))!
+        let dayKey = SubscriptionFmt.dateKey(from: refDate, calendar: cal)
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 100_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: dayKey,
+                    totals: GraphJSON.Totals(tokens: 100_000, messages: 4),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(input: 60_000, output: 40_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        )
+                    ]
+                )
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: json, now: refDate, calendar: cal)
+
+        let dayCurrent = snapshot.period(.day, offset: 0)
+        let weekCurrent = snapshot.period(.week, offset: 0)
+        let monthCurrent = snapshot.period(.month, offset: 0)
+        let yearCurrent = snapshot.period(.year, offset: 0)
+
+        let dayPrev = snapshot.period(.day, offset: -1)
+        let weekPrev = snapshot.period(.week, offset: -1)
+        let monthPrev = snapshot.period(.month, offset: -1)
+        let yearPrev = snapshot.period(.year, offset: -1)
+
+        // Current period tags (ZH & EN)
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: dayCurrent, calendar: cal, chinese: true), "今日")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: weekCurrent, calendar: cal, chinese: true), "本周")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: monthCurrent, calendar: cal, chinese: true), "本月")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: yearCurrent, calendar: cal, chinese: true), "今年")
+
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: dayCurrent, calendar: cal, chinese: false), "Today")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: weekCurrent, calendar: cal, chinese: false), "Wk")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: monthCurrent, calendar: cal, chinese: false), "Mo")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: yearCurrent, calendar: cal, chinese: false), "Yr")
+
+        // Historical period tags (ZH & EN)
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: dayPrev, calendar: cal, chinese: true), "12/13")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: weekPrev, calendar: cal, chinese: true), "当周")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: monthPrev, calendar: cal, chinese: true), "11月")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: yearPrev, calendar: cal, chinese: true), "2025")
+
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: dayPrev, calendar: cal, chinese: false), "12/13")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: weekPrev, calendar: cal, chinese: false), "Wk")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: monthPrev, calendar: cal, chinese: false), "Nov")
+        XCTAssertEqual(DashboardView.dockCostPeriodTag(for: yearPrev, calendar: cal, chinese: false), "2025")
+
+        // Summary matching SubscriptionFmt.periodTotal + net income detection + zero fallback
+        let paidSubs: [String: [AgentSubscription]] = [
+            "claude": [AgentSubscription(amount: 310, currency: .cny, cycle: .monthly, startDate: "2026-12-01")]
+        ]
+        for period in [dayCurrent, weekCurrent, monthCurrent, yearCurrent, monthPrev] {
+            let summary = DashboardView.dockPeriodCostSummary(paidSubs, in: period, calendar: cal, chinese: true)
+            let expected = SubscriptionFmt.periodTotal(paidSubs, in: period, calendar: cal)
+            if let expected {
+                XCTAssertEqual(summary.amount, expected)
+                XCTAssertFalse(summary.isZero)
+                XCTAssertFalse(summary.isNetIncome)
+            } else {
+                XCTAssertTrue(summary.isZero)
+                XCTAssertEqual(summary.amount, "¥0")
+            }
+        }
+
+        // Single USD currency fallback when period has no active entries
+        let usdOnlySubs: [String: [AgentSubscription]] = [
+            "codex": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-01")]
+        ]
+        let usdPrevMonth = DashboardView.dockPeriodCostSummary(usdOnlySubs, in: monthPrev, calendar: cal, chinese: true)
+        XCTAssertTrue(usdPrevMonth.isZero)
+        XCTAssertEqual(usdPrevMonth.amount, "$0")
+
+        // Mixed currencies fallback uses locale default
+        let mixedSubs: [String: [AgentSubscription]] = [
+            "codex": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-01")],
+            "claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01")],
+        ]
+        let mixedPrevMonth = DashboardView.dockPeriodCostSummary(mixedSubs, in: monthPrev, calendar: cal, chinese: true)
+        XCTAssertTrue(mixedPrevMonth.isZero)
+        XCTAssertEqual(
+            mixedPrevMonth.amount,
+            SubscriptionFmt.amount(0, currency: SubscriptionCurrency.defaultForLocale)
+        )
+
+        // Net income detection
+        let rentalSubs: [String: [AgentSubscription]] = [
+            "claude": [AgentSubscription(amount: -120, currency: .cny, cycle: .monthly, startDate: "2026-12-01")]
+        ]
+        let rentalMonth = DashboardView.dockPeriodCostSummary(rentalSubs, in: monthCurrent, calendar: cal, chinese: true)
+        XCTAssertFalse(rentalMonth.isZero)
+        XCTAssertTrue(rentalMonth.isNetIncome)
+        XCTAssertEqual(rentalMonth.amount, "-¥120")
+        XCTAssertNotNil(rentalMonth.dailyAvg)
+
+        let daySummary = DashboardView.dockPeriodCostSummary(paidSubs, in: dayCurrent, calendar: cal, chinese: true)
+        XCTAssertNil(daySummary.dailyAvg)
+    }
+
+    @MainActor
+    func testBottomDockCostPillPreservesPopoverWidthAcrossLiveAgentsAndCurrencies() {
+        let now = Date()
+        let today = localDayString(for: now)
+        let agentIDs = [
+            "antigravity", "antigravity-cli", "pi", "claude", "codex",
+            "omp", "zcode", "hermes", "deveco",
+        ]
+        let rows = agentIDs.enumerated().map { idx, id in
+            GraphJSON.ClientRow(
+                client: id,
+                modelId: "gemini-4-neon",
+                tokens: GraphJSON.TokenBreakdown(
+                    input: 10_000 * (9 - idx),
+                    output: 5_000 * (9 - idx),
+                    cacheRead: 30_000 * (9 - idx),
+                    cacheWrite: 0,
+                    reasoning: 0
+                )
+            )
+        }
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 2_025_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: today,
+                    totals: GraphJSON.Totals(tokens: 2_025_000, messages: 25),
+                    clients: rows
+                )
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: json, now: now)
+
+        func makeLive(_ count: Int) -> [LiveAgent] {
+            agentIDs.prefix(count).enumerated().map { idx, id in
+                LiveAgent(
+                    id: id,
+                    hour: idx == 0 ? LiveAgent.HourStat(tokens: 45_000, messages: 2) : nil,
+                    lastActivity: now.addingTimeInterval(Double(-idx * 60)),
+                    today: snapshot.agentByID[id]?.today ?? Bucket(),
+                    models: ["gemini-4-neon"]
+                )
+            }
+        }
+
+        let subConfigs: [(String, [String: [AgentSubscription]])] = [
+            ("empty", [:]),
+            ("single-cny", ["claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today)]]),
+            ("multi-currency", [
+                "claude": [AgentSubscription(amount: 1480.5, currency: .cny, cycle: .monthly, startDate: today)],
+                "codex": [AgentSubscription(amount: 200, currency: .usd, cycle: .monthly, startDate: today)],
+            ]),
+            ("net-income", ["claude": [AgentSubscription(amount: -320, currency: .cny, cycle: .monthly, startDate: today)]]),
+        ]
+
+        for (subLabel, subs) in subConfigs {
+            let store = Store()
+            store.snapshot = snapshot
+            store.lastRefresh = now
+            store.subscriptions = subs
+
+            for liveCount in [0, 1, 5, 9] {
+                let view = DashboardView(
+                    unclipped: true,
+                    isSnapshot: true,
+                    initialPeriod: .month,
+                    overrideLiveAgents: makeLive(liveCount)
+                )
+                for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
+                    let hosting = NSHostingView(
+                        rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                    )
+                    hosting.appearance = NSAppearance(named: appearanceName)
+                    hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
+                    hosting.layoutSubtreeIfNeeded()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+                    hosting.layoutSubtreeIfNeeded()
+                    let fit = hosting.fittingSize
+                    XCTAssertEqual(
+                        fit.width,
+                        ZMetrics.popoverWidth,
+                        accuracy: 0.5,
+                        "Width overflowed for \(subLabel) live=\(liveCount) (\(scheme))"
+                    )
+                }
+            }
+        }
+    }
+}

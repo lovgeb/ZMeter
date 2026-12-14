@@ -19,18 +19,37 @@ extension TokscaleError: LocalizedError {
     }
 }
 
-/// Runs the tokscale CLI and converts its JSON into a UsageSnapshot.
-/// GUI apps get a minimal PATH, so the binary is resolved through a login
-/// shell and cached in UserDefaults for subsequent launches.
+struct QuotaFetchResult {
+    let quotas: [ProviderQuota]
+    /// Display names for OAuth accounts detected by `omp` with no live quota data (no PII).
+    let unavailableProviders: [String]
+}
+
+/// Runs the tokscale CLI (and optionally `omp usage` / `agy usage`) and converts JSON into app models.
+/// GUI apps get a minimal PATH, so binaries are resolved via common install
+/// locations first and otherwise through a login shell, then cached in UserDefaults.
 final class TokscaleService {
     private static let defaultsKey = "tokscalePath"
+    private static let ompDefaultsKey = "ompPath"
+    private static let agyDefaultsKey = "agyPath"
 
-    private let queue = DispatchQueue(label: "zmeter.tokscale", qos: .utility)
+    private let graphQueue = DispatchQueue(label: "zmeter.tokscale.graph", qos: .utility)
+    private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
+    private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
+    private let pathLock = NSLock()
     private var cachedBinary: String?
     private var cachedNpx: (node: String, cli: String)?
+    private var cachedOmpBinary: String?
+    private var cachedAgyBinary: String?
+
+    private let hourKeyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:00"
+        return formatter
+    }()
 
     func fetchGraph(completion: @escaping (Result<GraphJSON, Error>) -> Void) {
-        queue.async { [self] in
+        graphQueue.async { [self] in
             do {
                 let output = try run(["graph", "--no-spinner"])
                 let trimmed = trimmingLeadingNoise(output)
@@ -44,46 +63,135 @@ final class TokscaleService {
         }
     }
 
-    func fetchQuota(completion: @escaping (Result<ProviderQuota?, Error>) -> Void) {
-        queue.async { [self] in
-            guard let apiKey = resolveAPIKey() else {
-                completion(.success(nil))
-                return
+    func fetchQuota(completion: @escaping (Result<QuotaFetchResult, Error>) -> Void) {
+        quotaQueue.async { [self] in
+            var extraEnv: [String: String] = [:]
+            if let apiKey = resolveAPIKey() {
+                extraEnv["GLM_API_KEY"] = apiKey
             }
-            do {
-                let output = try run(["usage", "--json"], extraEnvironment: ["GLM_API_KEY": apiKey])
-                let trimmed = trimmingLeadingNoise(output)
-                guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
-                    throw TokscaleError.invalidOutput
+
+            let group = DispatchGroup()
+            let concurrent = DispatchQueue.global(qos: .utility)
+
+            var tokscaleResult: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
+            var ompResult: OmpUsageParser.ParsedResult?
+            var agyQuota: ProviderQuota?
+
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                do {
+                    let output = try run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15)
+                    let trimmed = trimmingLeadingNoise(output)
+                    guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
+                        throw TokscaleError.invalidOutput
+                    }
+                    tokscaleResult = .success(QuotaParser.buildAll(from: entries))
+                } catch {
+                    tokscaleResult = .failure(error)
                 }
-                completion(.success(QuotaParser.build(from: entries)))
-            } catch {
-                completion(.failure(error))
+            }
+
+            if let ompBinary = resolveOmp() {
+                group.enter()
+                concurrent.async { [self] in
+                    defer { group.leave() }
+                    ompResult = fetchOmpQuota(binary: ompBinary)
+                }
+            }
+
+            if let agyBinary = resolveAgy() {
+                group.enter()
+                concurrent.async { [self] in
+                    defer { group.leave() }
+                    agyQuota = fetchAgyQuota(binary: agyBinary)
+                }
+            }
+
+            group.wait()
+
+            let ompQuotas = ompResult?.quotas ?? []
+            let ompUnavailable = ompResult?.unavailableProviders ?? []
+            let agyQuotas = agyQuota.map { [$0] } ?? []
+
+            switch tokscaleResult {
+            case .success(let tokQuotas):
+                let merged = QuotaParser.merge(tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas)
+                let liveKeys = Set(merged.map(\.canonicalKey))
+                let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
+                completion(.success(QuotaFetchResult(quotas: merged, unavailableProviders: unavailable)))
+            case .failure(let error):
+                if !ompQuotas.isEmpty || !agyQuotas.isEmpty || !ompUnavailable.isEmpty {
+                    let merged = QuotaParser.merge(tokscale: [], omp: ompQuotas, agy: agyQuotas)
+                    let liveKeys = Set(merged.map(\.canonicalKey))
+                    let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
+                    completion(.success(QuotaFetchResult(quotas: merged, unavailableProviders: unavailable)))
+                } else {
+                    completion(.failure(error))
+                }
             }
         }
     }
 
-    /// Antigravity IDE usage is captured only while the IDE's language
-    /// server is running, via this sync into tokscale's cache. Cheap when
-    /// the IDE is closed (no connections found). Queue-ordered before any
-    /// graph call so the next refresh sees fresh data.
-    func syncAntigravity() {
-        queue.async { [self] in
-            _ = try? run(["antigravity", "sync"])
+    private func fetchOmpQuota(binary: String) -> OmpUsageParser.ParsedResult? {
+        do {
+            let output = try runCommand(
+                argv: [binary, "usage", "--json"],
+                extraEnvironment: [:],
+                timeout: 12,
+                toolLabel: "omp"
+            )
+            let trimmed = trimmingLeadingNoise(output)
+            return try? OmpUsageParser.parse(data: trimmed)
+        } catch {
+            if let retryBinary = refreshOmpBinaryAfterFailure() {
+                guard let output = try? runCommand(
+                    argv: [retryBinary, "usage", "--json"],
+                    extraEnvironment: [:],
+                    timeout: 12,
+                    toolLabel: "omp"
+                ) else { return nil }
+                let trimmed = trimmingLeadingNoise(output)
+                return try? OmpUsageParser.parse(data: trimmed)
+            }
+            return nil
+        }
+    }
+
+    private func fetchAgyQuota(binary: String) -> ProviderQuota? {
+        do {
+            let output = try runCommand(
+                argv: [binary, "usage", "--json"],
+                extraEnvironment: [:],
+                timeout: 12,
+                toolLabel: "agy"
+            )
+            let trimmed = trimmingLeadingNoise(output)
+            return try? AgyUsageParser.parse(data: trimmed)
+        } catch {
+            if let retryBinary = refreshAgyBinaryAfterFailure() {
+                guard let output = try? runCommand(
+                    argv: [retryBinary, "usage", "--json"],
+                    extraEnvironment: [:],
+                    timeout: 12,
+                    toolLabel: "agy"
+                ) else { return nil }
+                let trimmed = trimmingLeadingNoise(output)
+                return try? AgyUsageParser.parse(data: trimmed)
+            }
+            return nil
         }
     }
 
     /// Current-hour activity entries ("working now" signal for
     /// tokscale-scanned agents). An hour shared by several clients is
-    /// re-queried per client (`hourly -c <id>`) so the working-now card
-    /// can show each agent's own numbers; empty when the hour has no
-    /// tokens yet.
+    /// re-queried with bounded concurrency per client (`hourly -c <id>`) so the
+    /// working-now card can show each agent's own numbers; empty when the
+    /// hour has no tokens yet.
     func fetchCurrentHour(completion: @escaping ([HourlyJSON.Entry]) -> Void) {
-        queue.async { [self] in
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd HH:00"
-            formatter.timeZone = .current
-            let hourKey = formatter.string(from: Date())
+        hourlyQueue.async { [self] in
+            hourKeyFormatter.timeZone = .current
+            let hourKey = hourKeyFormatter.string(from: Date())
 
             guard let combined = currentHourEntry(hourKey, clientFilter: nil) else {
                 completion([])
@@ -93,12 +201,31 @@ final class TokscaleService {
                 completion(combined.clients.isEmpty ? [] : [combined])
                 return
             }
-            var split: [HourlyJSON.Entry] = []
-            for client in combined.clients {
-                if let entry = currentHourEntry(hourKey, clientFilter: client) {
-                    split.append(entry)
+
+            let clients = combined.clients
+            var slots = Array<HourlyJSON.Entry?>(repeating: nil, count: clients.count)
+            let slotLock = NSLock()
+            let semaphore = DispatchSemaphore(value: 3)
+            let group = DispatchGroup()
+            let concurrent = DispatchQueue.global(qos: .utility)
+
+            for (index, client) in clients.enumerated() {
+                group.enter()
+                concurrent.async { [self] in
+                    semaphore.wait()
+                    defer {
+                        semaphore.signal()
+                        group.leave()
+                    }
+                    let entry = currentHourEntry(hourKey, clientFilter: client)
+                    slotLock.lock()
+                    slots[index] = entry
+                    slotLock.unlock()
                 }
             }
+            group.wait()
+
+            let split = slots.compactMap { $0 }
             completion(split.isEmpty ? [combined] : split)
         }
     }
@@ -114,11 +241,14 @@ final class TokscaleService {
         return json.entries.first { $0.hour == hourKey && $0.tokens > 0 }
     }
 
-    /// GLM_API_KEY from the environment, else the key zcode itself uses
-    /// (~/.zcode/cli/config.json), so no manual setup is required.
+    /// GLM_API_KEY / ZAI_API_KEY from the environment, else the key zcode itself
+    /// uses (~/.zcode/cli/config.json), so no manual setup is required.
     private func resolveAPIKey() -> String? {
-        if let fromEnv = ProcessInfo.processInfo.environment["GLM_API_KEY"], !fromEnv.isEmpty {
-            return fromEnv
+        let env = ProcessInfo.processInfo.environment
+        for key in ["GLM_API_KEY", "ZAI_API_KEY"] {
+            if let value = env[key], !value.isEmpty {
+                return value
+            }
         }
         let configURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".zcode/cli/config.json")
@@ -134,9 +264,11 @@ final class TokscaleService {
 
     // MARK: - Process plumbing
 
-    private func run(_ arguments: [String], extraEnvironment: [String: String] = [:]) throws -> Data {
-        let argv = try launchArguments(for: arguments)
-        let process = Process()
+    private func configureProcess(
+        _ process: Process,
+        argv: [String],
+        extraEnvironment: [String: String]
+    ) {
         process.executableURL = URL(fileURLWithPath: argv[0])
         process.arguments = Array(argv.dropFirst())
         // A login-item launch gets PATH=/usr/bin:/bin:/usr/sbin:/sbin; tokscale
@@ -152,28 +284,102 @@ final class TokscaleService {
             environment[key] = value
         }
         process.environment = environment
+    }
+
+    private func run(
+        _ arguments: [String],
+        extraEnvironment: [String: String] = [:],
+        timeout: TimeInterval = 30
+    ) throws -> Data {
+        let argv = try launchArguments(for: arguments)
+        do {
+            return try runCommand(
+                argv: argv,
+                extraEnvironment: extraEnvironment,
+                timeout: timeout,
+                toolLabel: "tokscale"
+            )
+        } catch let error as TokscaleError {
+            throw error
+        } catch {
+            // Cached path can go stale (e.g. node version bump); invalidate both caches and retry once.
+            pathLock.lock()
+            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+            cachedBinary = nil
+            cachedNpx = nil
+            pathLock.unlock()
+
+            let retry = try launchArguments(for: arguments)
+            return try runCommand(
+                argv: retry,
+                extraEnvironment: extraEnvironment,
+                timeout: timeout,
+                toolLabel: "tokscale"
+            )
+        }
+    }
+
+    private func runCommand(
+        argv: [String],
+        extraEnvironment: [String: String],
+        timeout: TimeInterval,
+        toolLabel: String
+    ) throws -> Data {
+        let process = Process()
+        configureProcess(process, argv: argv, extraEnvironment: extraEnvironment)
+
         let stdout = Pipe()
         let stderr = Pipe()
         process.standardOutput = stdout
         process.standardError = stderr
-        do {
-            try process.run()
-        } catch {
-            // Cached path can go stale (e.g. node version bump); retry resolution once.
-            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
-            cachedBinary = nil
-            let retry = try launchArguments(for: arguments)
-            process.executableURL = URL(fileURLWithPath: retry[0])
-            process.arguments = Array(retry.dropFirst())
-            try process.run()
+        try process.run()
+
+        let timeoutLock = NSLock()
+        var timedOut = false
+        let pid = process.processIdentifier
+        let killItem = DispatchWorkItem {
+            if process.isRunning {
+                kill(pid, SIGKILL)
+            }
         }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + timeout)
+        timer.setEventHandler {
+            timeoutLock.lock()
+            timedOut = true
+            timeoutLock.unlock()
+            if process.isRunning {
+                process.terminate()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: killItem)
+            }
+        }
+        timer.resume()
+
+        var errData = Data()
+        let errGroup = DispatchGroup()
+        errGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            errData = stderr.fileHandleForReading.readDataToEndOfFile()
+            errGroup.leave()
+        }
+
         let out = stdout.fileHandleForReading.readDataToEndOfFile()
-        let err = stderr.fileHandleForReading.readDataToEndOfFile()
+        errGroup.wait()
         process.waitUntilExit()
+        timer.cancel()
+        killItem.cancel()
+
+        timeoutLock.lock()
+        let didTimeOut = timedOut
+        timeoutLock.unlock()
+
+        if didTimeOut {
+            throw TokscaleError.executionFailed(exitCode: -1, message: "\(toolLabel) timed out after \(Int(timeout))s")
+        }
         guard process.terminationStatus == 0 else {
             throw TokscaleError.executionFailed(
                 exitCode: process.terminationStatus,
-                message: String(decoding: err, as: UTF8.self)
+                message: String(decoding: errData, as: UTF8.self)
             )
         }
         return out
@@ -186,25 +392,127 @@ final class TokscaleService {
     }
 
     private func resolveTokscale() -> String? {
+        pathLock.lock()
         if let cached = cachedBinary, FileManager.default.isExecutableFile(atPath: cached) {
+            pathLock.unlock()
             return cached
         }
         if let saved = UserDefaults.standard.string(forKey: Self.defaultsKey),
            FileManager.default.isExecutableFile(atPath: saved) {
             cachedBinary = saved
+            pathLock.unlock()
             return saved
         }
-        guard let found = shellWhich("tokscale") else { return nil }
+        pathLock.unlock()
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let standardCandidates = [
+            "/opt/homebrew/bin/tokscale",
+            "/usr/local/bin/tokscale",
+            home + "/.npm-global/bin/tokscale",
+            home + "/.volta/bin/tokscale",
+        ]
+        let found = standardCandidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+            ?? shellWhich("tokscale")
+        guard let found else { return nil }
+
+        pathLock.lock()
         cachedBinary = found
         UserDefaults.standard.set(found, forKey: Self.defaultsKey)
+        pathLock.unlock()
         return found
+    }
+
+    private func resolveOmp() -> String? {
+        pathLock.lock()
+        if let cached = cachedOmpBinary, FileManager.default.isExecutableFile(atPath: cached) {
+            pathLock.unlock()
+            return cached
+        }
+        if let saved = UserDefaults.standard.string(forKey: Self.ompDefaultsKey),
+           FileManager.default.isExecutableFile(atPath: saved) {
+            cachedOmpBinary = saved
+            pathLock.unlock()
+            return saved
+        }
+        pathLock.unlock()
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let candidates = [
+            "/opt/homebrew/bin/omp",
+            "/usr/local/bin/omp",
+            home + "/bin/omp",
+            home + "/.local/bin/omp",
+            home + "/.bun/bin/omp",
+        ]
+        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+            ?? shellWhich("omp")
+        guard let found else { return nil }
+
+        pathLock.lock()
+        cachedOmpBinary = found
+        UserDefaults.standard.set(found, forKey: Self.ompDefaultsKey)
+        pathLock.unlock()
+        return found
+    }
+
+    private func refreshOmpBinaryAfterFailure() -> String? {
+        pathLock.lock()
+        UserDefaults.standard.removeObject(forKey: Self.ompDefaultsKey)
+        cachedOmpBinary = nil
+        pathLock.unlock()
+        return resolveOmp()
+    }
+
+    private func resolveAgy() -> String? {
+        pathLock.lock()
+        if let cached = cachedAgyBinary, FileManager.default.isExecutableFile(atPath: cached) {
+            pathLock.unlock()
+            return cached
+        }
+        if let saved = UserDefaults.standard.string(forKey: Self.agyDefaultsKey),
+           FileManager.default.isExecutableFile(atPath: saved) {
+            cachedAgyBinary = saved
+            pathLock.unlock()
+            return saved
+        }
+        pathLock.unlock()
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let candidates = [
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy",
+            home + "/.local/bin/agy",
+            home + "/bin/agy",
+        ]
+        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+            ?? shellWhich("agy")
+        guard let found else { return nil }
+
+        pathLock.lock()
+        cachedAgyBinary = found
+        UserDefaults.standard.set(found, forKey: Self.agyDefaultsKey)
+        pathLock.unlock()
+        return found
+    }
+
+    private func refreshAgyBinaryAfterFailure() -> String? {
+        pathLock.lock()
+        UserDefaults.standard.removeObject(forKey: Self.agyDefaultsKey)
+        cachedAgyBinary = nil
+        pathLock.unlock()
+        return resolveAgy()
     }
 
     /// Last-resort path when the global binary is missing: run via node + npx.
     private func resolveNpxFallback() -> (node: String, cli: String)? {
+        pathLock.lock()
         if let cached = cachedNpx, FileManager.default.isExecutableFile(atPath: cached.node) {
+            pathLock.unlock()
             return cached
         }
+        pathLock.unlock()
+
         guard let node = shellWhich("node"), let npx = shellWhich("npx") else { return nil }
         let cli = URL(fileURLWithPath: npx)
             .deletingLastPathComponent()
@@ -212,7 +520,10 @@ final class TokscaleService {
             .appendingPathComponent("lib/node_modules/npm/bin/npx-cli.js")
             .path
         guard FileManager.default.fileExists(atPath: cli) else { return nil }
+
+        pathLock.lock()
         cachedNpx = (node, cli)
+        pathLock.unlock()
         return (node, cli)
     }
 
@@ -228,8 +539,26 @@ final class TokscaleService {
         } catch {
             return nil
         }
+
+        let pid = process.processIdentifier
+        let killItem = DispatchWorkItem {
+            if process.isRunning {
+                kill(pid, SIGKILL)
+            }
+        }
+        let timeoutItem = DispatchWorkItem {
+            if process.isRunning {
+                process.terminate()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: killItem)
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8, execute: timeoutItem)
+
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        timeoutItem.cancel()
+        killItem.cancel()
+
         guard process.terminationStatus == 0 else { return nil }
         let lines = String(decoding: data, as: UTF8.self)
             .split(separator: "\n")

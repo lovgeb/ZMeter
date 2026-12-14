@@ -8,6 +8,11 @@ let package = Package(
         .executableTarget(
             name: "ZMeter",
             path: "Sources/ZMeter"
-        )
+        ),
+        .testTarget(
+            name: "ZMeterTests",
+            dependencies: ["ZMeter"],
+            path: "Tests/ZMeterTests"
+        ),
     ]
 )

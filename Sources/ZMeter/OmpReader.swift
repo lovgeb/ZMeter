@@ -21,8 +21,22 @@ final class OmpReader {
 
     private typealias LatestReply = (date: Date, model: String)
 
+    private static let usageNeedle = Data("\"usage\"".utf8)
+
     private let queue = DispatchQueue(label: "zmeter.omp", qos: .utility)
     private var cache: [String: (mtime: Date, size: Int, latest: LatestReply?)] = [:]
+
+    private let iso: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private let isoWithoutFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
 
     private var sessionRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -48,25 +62,40 @@ final class OmpReader {
             options: .skipsHiddenFiles
         ) else { return merged }
 
-        var latestReplies: [LatestReply] = []
+        var candidates: [(url: URL, mtime: Date, size: Int)] = []
+        var activeKeys = Set<String>()
         for case let file as URL in enumerator where file.pathExtension == "jsonl" {
             let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             let mtime = values?.contentModificationDate ?? .distantPast
             guard mtime >= cutoff else { continue }
             let size = values?.fileSize ?? 0
-            let key = file.path
-            if let cached = cache[key], cached.mtime == mtime, cached.size == size {
-                if let latest = cached.latest {
-                    latestReplies.append(latest)
-                }
+            activeKeys.insert(file.path)
+            candidates.append((file, mtime, size))
+        }
+        candidates.sort { $0.mtime > $1.mtime }
+
+        var latestReplies: [LatestReply] = []
+        var newestReplyDate: Date?
+        for item in candidates {
+            if let anchor = newestReplyDate, item.mtime < anchor.addingTimeInterval(-Self.liveWindow) {
+                break
+            }
+            let key = item.url.path
+            let latest: LatestReply?
+            if let cached = cache[key], cached.mtime == item.mtime, cached.size == item.size {
+                latest = cached.latest
             } else {
-                let latest = parse(file)
-                cache[key] = (mtime, size, latest)
-                if let latest {
-                    latestReplies.append(latest)
+                latest = parse(item.url, iso: iso, isoWithoutFraction: isoWithoutFraction)
+                cache[key] = (item.mtime, item.size, latest)
+            }
+            if let latest {
+                latestReplies.append(latest)
+                if newestReplyDate == nil || latest.date > newestReplyDate! {
+                    newestReplyDate = latest.date
                 }
             }
         }
+        cache = cache.filter { activeKeys.contains($0.key) && $0.value.mtime >= cutoff }
 
         if let newest = latestReplies.map({ $0.date }).max() {
             var seen = Set<String>()
@@ -79,37 +108,33 @@ final class OmpReader {
         return merged
     }
 
-    private func parse(_ file: URL) -> LatestReply? {
-        guard let content = try? String(contentsOf: file, encoding: .utf8) else { return nil }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoWithoutFraction = ISO8601DateFormatter()
-
-        // session lines carry a UTC ISO timestamp at the root; the
-        // model/usage pair lives inside the `message` object
-        func decode(_ line: Substring) -> (root: [String: Any], date: Date)? {
-            guard let data = line.data(using: .utf8),
-                  let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let stamp = root["timestamp"] as? String,
-                  let date = iso.date(from: stamp) ?? isoWithoutFraction.date(from: stamp) else { return nil }
-            return (root, date)
-        }
-
-        let lines = content.split(separator: "\n")
+    private func parse(
+        _ file: URL,
+        iso: ISO8601DateFormatter,
+        isoWithoutFraction: ISO8601DateFormatter
+    ) -> LatestReply? {
         // the session's newest reply that spent tokens names the model it
         // runs now; web-search calls log zero-token entries under the
         // search engine's name ("brave", "exa", …), which are not models
-        for line in lines.reversed() where line.contains("\"usage\"") {
-            guard let entry = decode(line),
-                  let message = entry.root["message"] as? [String: Any],
+        var result: LatestReply?
+        JSONLStream.forEachLineReversed(in: file) { lineData in
+            guard lineData.range(of: Self.usageNeedle) != nil,
+                  let root = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
+                  let stamp = root["timestamp"] as? String,
+                  let date = iso.date(from: stamp) ?? isoWithoutFraction.date(from: stamp),
+                  let message = root["message"] as? [String: Any],
                   let model = message["model"] as? String,
-                  let usage = message["usage"] as? [String: Any] else { continue }
+                  let usage = message["usage"] as? [String: Any] else {
+                return false
+            }
             let tokens = ["input", "output", "cacheRead", "cacheWrite"]
                 .reduce(0) { $0 + (usage[$1] as? Int ?? 0) }
             if tokens > 0 {
-                return (entry.date, model)
+                result = (date, model)
+                return true
             }
+            return false
         }
-        return nil
+        return result
     }
 }
