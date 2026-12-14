@@ -353,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusBarQuotas: store.statusBarQuotas,
             activeQuotas: store.activeQuotas,
             statusBarStyle: store.quotaSettings.statusBarStyle,
+            ringStyle: store.quotaSettings.ringStyle,
             errorMessage: store.errorMessage
         )
         fitStatusItem()
@@ -367,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusBarQuotas: [ProviderQuota],
         activeQuotas: [ProviderQuota],
         statusBarStyle: StatusBarQuotaStyle,
+        ringStyle: StatusBarRingStyle = .rainbowSegments,
         errorMessage: String?,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
@@ -389,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
         if !statusBarQuotas.isEmpty {
             lines.append("")
-            lines.append(statusBarStyle == .rings ? L("Rings legend", chinese: chinese) : L("Bars legend", chinese: chinese))
+            lines.append(statusBarStyle == .rings ? ringStyle.legend(chinese: chinese) : L("Bars legend", chinese: chinese))
         }
         for quota in activeQuotas {
             lines.append("")

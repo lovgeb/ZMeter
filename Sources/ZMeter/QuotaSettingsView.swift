@@ -145,10 +145,36 @@ struct QuotaSettingsView: View {
                             }
                         )
                     )
-                    previewWell(shownStatusBar: shownStatusBar, style: settings.statusBarStyle)
+                    previewWell(
+                        shownStatusBar: shownStatusBar,
+                        style: settings.statusBarStyle,
+                        ringStyle: settings.ringStyle
+                    )
                 }
 
-                styleLegendStrip(style: settings.statusBarStyle, shownCount: max(shownStatusBar.count, 1))
+                HStack(alignment: .center, spacing: 8) {
+                    Text(L("Inner ring"))
+                        .font(ZType.rowTitle)
+                        .foregroundColor(settings.statusBarStyle == .rings ? .primary : .secondary)
+                    Spacer(minLength: 4)
+                    CapsuleSegmentedPicker(
+                        options: StatusBarRingStyle.allCases,
+                        title: { $0.shortTitle },
+                        selection: Binding(
+                            get: { store.quotaSettings.ringStyle },
+                            set: { store.setStatusBarRingStyle($0) }
+                        ),
+                        expandEqually: false
+                    )
+                    .disabled(settings.statusBarStyle != .rings)
+                    .opacity(settings.statusBarStyle == .rings ? 1.0 : 0.42)
+                }
+
+                styleLegendStrip(
+                    style: settings.statusBarStyle,
+                    ringStyle: settings.ringStyle,
+                    shownCount: max(shownStatusBar.count, 1)
+                )
 
                 if candidates.isEmpty {
                     Text(L("No 5h/weekly quota detected"))
@@ -221,13 +247,17 @@ struct QuotaSettingsView: View {
         .cardSurface(.elevated)
     }
 
-    private func previewWell(shownStatusBar: [ProviderQuota], style: StatusBarQuotaStyle) -> some View {
+    private func previewWell(
+        shownStatusBar: [ProviderQuota],
+        style: StatusBarQuotaStyle,
+        ringStyle: StatusBarRingStyle
+    ) -> some View {
         let isSample = shownStatusBar.isEmpty
         let previewQuotas = isSample ? Self.samplePreviewQuotas : shownStatusBar
 
         return MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
             ZStack {
-                StatusBarQuotaGauge(mode: .rings(previewQuotas))
+                StatusBarQuotaGauge(mode: .rings(previewQuotas, style: ringStyle))
                     .opacity(style == .rings ? 1 : 0)
                 StatusBarQuotaGauge(mode: .bars(previewQuotas))
                     .opacity(style == .bars ? 1 : 0)
@@ -235,27 +265,34 @@ struct QuotaSettingsView: View {
             .frame(width: 56, height: 18, alignment: .center)
             .opacity(isSample ? 0.5 : 1.0)
             .animation(ZMotion.micro(reduceMotion: reduceMotion), value: style)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: ringStyle)
         }
         .fixedSize()
-        .help(styleTooltip(style: style, shown: shownStatusBar))
+        .help(styleTooltip(style: style, ringStyle: ringStyle, shown: shownStatusBar))
     }
 
-    private func styleLegendStrip(style: StatusBarQuotaStyle, shownCount: Int) -> some View {
+    private func styleLegendStrip(
+        style: StatusBarQuotaStyle,
+        ringStyle: StatusBarRingStyle,
+        shownCount: Int
+    ) -> some View {
         let orderSuffix: String = shownCount > 1
             ? (prefersChinese ? " · 按下方顺序" : " · in list order")
             : ""
         return ZStack(alignment: .leading) {
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: "circle.circle")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .frame(width: 11, alignment: .center)
-                Text(L("Rings legend") + orderSuffix)
-                    .font(ZType.micro)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
+            ForEach(StatusBarRingStyle.allCases) { candidate in
+                HStack(alignment: .center, spacing: 5) {
+                    Image(systemName: "circle.circle")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .frame(width: 11, alignment: .center)
+                    Text(candidate.legend() + orderSuffix)
+                        .font(ZType.micro)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                .opacity(style == .rings && ringStyle == candidate ? 1 : 0)
             }
-            .opacity(style == .rings ? 1 : 0)
 
             HStack(alignment: .center, spacing: 5) {
                 HStack(alignment: .bottom, spacing: 1.5) {
@@ -276,10 +313,15 @@ struct QuotaSettingsView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .leading)
         .animation(ZMotion.micro(reduceMotion: reduceMotion), value: style)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: ringStyle)
     }
 
-    private func styleTooltip(style: StatusBarQuotaStyle, shown: [ProviderQuota]) -> String {
-        let legend = style == .rings ? L("Rings legend") : L("Bars legend")
+    private func styleTooltip(
+        style: StatusBarQuotaStyle,
+        ringStyle: StatusBarRingStyle,
+        shown: [ProviderQuota]
+    ) -> String {
+        let legend = style == .rings ? ringStyle.legend() : L("Bars legend")
         guard shown.count > 1 else { return legend }
         let names = shown.map(\.provider).joined(separator: " → ")
         let orderLabel = prefersChinese ? "从左到右：\(names)" : "Left to right: \(names)"

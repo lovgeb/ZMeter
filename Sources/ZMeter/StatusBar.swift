@@ -1,12 +1,12 @@
 import SwiftUI
 
 enum StatusBarQuotaMode: Equatable {
-    case rings([ProviderQuota])
+    case rings([ProviderQuota], style: StatusBarRingStyle)
     case bars([ProviderQuota])
 
     var displayedQuotas: [ProviderQuota] {
         switch self {
-        case .rings(let list), .bars(let list):
+        case .rings(let list, _), .bars(let list):
             return list
         }
     }
@@ -21,9 +21,27 @@ enum StatusBarQuotaMode: Equatable {
         )
         switch settings.statusBarStyle {
         case .rings:
-            return .rings(selected)
+            return .rings(selected, style: settings.ringStyle)
         case .bars:
             return .bars(selected)
+        }
+    }
+}
+
+extension StatusBarRingStyle {
+    var shortTitle: String {
+        switch self {
+        case .rainbowSegments: return L("7-Day")
+        case .progressiveRainbow: return L("7-Fill")
+        case .monochrome: return L("Classic")
+        }
+    }
+
+    func legend(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .rainbowSegments: return L("Rings rainbow legend", chinese: chinese)
+        case .progressiveRainbow: return L("Rings progressive legend", chinese: chinese)
+        case .monochrome: return L("Rings legend", chinese: chinese)
         }
     }
 }
@@ -35,14 +53,15 @@ struct StatusBarQuotaGauge: View {
 
     var body: some View {
         switch mode {
-        case .rings(let list):
+        case .rings(let list, let style):
             if list.isEmpty {
-                QuotaRings(session: nil, weekly: nil)
+                QuotaRings(session: nil, weekly: nil, ringStyle: style)
                     .frame(width: 17, height: 17)
             } else if list.count == 1, let single = list.first {
                 QuotaRings(
                     session: single.sessionRemainingPercent,
-                    weekly: single.weeklyRemainingPercent
+                    weekly: single.weeklyRemainingPercent,
+                    ringStyle: style
                 )
                 .frame(width: 17, height: 17)
             } else {
@@ -51,6 +70,7 @@ struct StatusBarQuotaGauge: View {
                         QuotaRings(
                             session: quota.sessionRemainingPercent,
                             weekly: quota.weeklyRemainingPercent,
+                            ringStyle: style,
                             compact: true
                         )
                         .frame(width: 16, height: 16)
@@ -81,6 +101,7 @@ struct StatusBarView: View {
         .padding(.horizontal, 4)
         .frame(maxHeight: .infinity, alignment: .center)
         .animation(nil, value: store.quotaSettings.statusBarStyle)
+        .animation(nil, value: store.quotaSettings.ringStyle)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText(for: mode))
     }
@@ -104,20 +125,245 @@ struct StatusBarView: View {
     }
 }
 
+enum QuotaRingPalette {
+    /// Seven ROYGBIV spectrum stops (index 0 = Red ... 6 = Violet),
+    /// tuned for legibility on both Dark and Light menu bars.
+    static func color(at index: Int, colorScheme: ColorScheme) -> Color {
+        let clamped = ((index % 7) + 7) % 7
+        let darkStops: [(Double, Double, Double)] = [
+            (1.00, 0.27, 0.27), // Red
+            (1.00, 0.60, 0.10), // Orange
+            (1.00, 0.87, 0.12), // Yellow
+            (0.20, 0.86, 0.42), // Green
+            (0.18, 0.82, 0.96), // Cyan
+            (0.26, 0.54, 1.00), // Blue
+            (0.74, 0.38, 1.00), // Violet
+        ]
+        let lightStops: [(Double, Double, Double)] = [
+            (0.90, 0.18, 0.20), // Red
+            (0.94, 0.47, 0.04), // Orange
+            (0.86, 0.68, 0.00), // Yellow
+            (0.10, 0.68, 0.32), // Green
+            (0.00, 0.62, 0.76), // Cyan
+            (0.13, 0.42, 0.94), // Blue
+            (0.58, 0.25, 0.92), // Violet
+        ]
+        let rgb = (colorScheme == .dark ? darkStops : lightStops)[clamped]
+        return Color(red: rgb.0, green: rgb.1, blue: rgb.2)
+    }
+
+    static func dimmedOpacity(for colorScheme: ColorScheme) -> Double {
+        colorScheme == .dark ? 0.24 : 0.20
+    }
+
+    static func progressiveUnusedBase(for colorScheme: ColorScheme) -> Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.34 : 0.28)
+    }
+}
+
 /// Concentric remaining-quota rings in the menu-bar battery's idiom:
-/// black (label-color) fill arcs on gray tracks. Outer = 5h session,
-/// inner = weekly; both show remaining fraction.
+/// outer = 5h session (label-color arc on gray track, unchanged),
+/// inner = weekly quota rendered as 7-day rainbow segments, progressive
+/// 7-color consumption fill, or classic monochrome arc.
 struct QuotaRings: View {
+    struct QuotaRingSegmentSpec: Equatable {
+        let index: Int
+        let colorIndex: Int
+        let start: Double
+        let end: Double
+        let activeFraction: Double
+    }
+
+    struct ProgressiveRingSpec: Equatable {
+        let unusedEnd: Double
+        let segments: [QuotaRingSegmentSpec]
+    }
+
+    static let dayCount = 7
+
     let session: Double?
     let weekly: Double?
+    var ringStyle: StatusBarRingStyle = .rainbowSegments
     var compact: Bool = false
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func rainbowSegmentSpecs(weeklyPercent: Double?, gap: Double = 0.018) -> [QuotaRingSegmentSpec] {
+        let epsilon = 1e-6
+        let slot = 1.0 / Double(dayCount)
+        let halfGap = min(max(gap, 0), slot * 0.45) / 2.0
+
+        let remainingDays: Double? = {
+            guard let weeklyPercent, weeklyPercent.isFinite else { return nil }
+            let clamped = min(max(weeklyPercent / 100.0, 0), 1)
+            var days = clamped * Double(dayCount)
+            if days < epsilon { days = 0 }
+            else if days > Double(dayCount) - epsilon { days = Double(dayCount) }
+            return days
+        }()
+
+        return (0..<dayCount).map { i in
+            let start = Double(i) * slot + halfGap
+            let end = Double(i + 1) * slot - halfGap
+            guard let remainingDays else {
+                return QuotaRingSegmentSpec(
+                    index: i,
+                    colorIndex: i,
+                    start: start,
+                    end: end,
+                    activeFraction: 0
+                )
+            }
+            var active = min(max(remainingDays - Double(i), 0), 1)
+            if active < epsilon { active = 0 }
+            else if active > 1.0 - epsilon { active = 1.0 }
+            if i == 0 && remainingDays > epsilon && active < 0.18 {
+                active = 0.18
+            }
+            return QuotaRingSegmentSpec(
+                index: i,
+                colorIndex: i,
+                start: start,
+                end: end,
+                activeFraction: active
+            )
+        }
+    }
+
+    static func progressiveUsedSpecs(weeklyPercent: Double?) -> ProgressiveRingSpec {
+        let epsilon = 1e-6
+        guard let weeklyPercent, weeklyPercent.isFinite else {
+            return ProgressiveRingSpec(unusedEnd: 1.0, segments: [])
+        }
+        var remaining = min(max(weeklyPercent / 100.0, 0), 1)
+        if remaining < epsilon { remaining = 0 }
+        else if remaining > 1.0 - epsilon { remaining = 1.0 }
+
+        var used = 1.0 - remaining
+        if used < epsilon { used = 0 }
+        else if used > 1.0 - epsilon { used = 1.0 }
+        let unusedEnd = 1.0 - used
+
+        let slot = 1.0 / Double(dayCount)
+        let usedDays = used * Double(dayCount)
+        var specs: [QuotaRingSegmentSpec] = []
+        for i in 0..<dayCount {
+            var segUsed = min(max(usedDays - Double(i), 0), 1)
+            if segUsed < epsilon { segUsed = 0 }
+            else if segUsed > 1.0 - epsilon { segUsed = 1.0 }
+            if segUsed > epsilon {
+                let slotEnd = (i == 0) ? 1.0 : Double(dayCount - i) * slot
+                let start = (i == dayCount - 1 && segUsed >= 1.0)
+                    ? 0.0
+                    : max(0.0, slotEnd - segUsed * slot)
+                specs.append(
+                    QuotaRingSegmentSpec(
+                        index: i,
+                        colorIndex: (dayCount - 1) - i,
+                        start: start,
+                        end: slotEnd,
+                        activeFraction: segUsed
+                    )
+                )
+            }
+        }
+        return ProgressiveRingSpec(unusedEnd: unusedEnd, segments: specs)
+    }
 
     var body: some View {
         ZStack {
             ring(inset: 0.5, lineWidth: compact ? 1.5 : 1.6, percent: session)
+            innerWeeklyRing
+        }
+    }
+
+    @ViewBuilder
+    private var innerWeeklyRing: some View {
+        switch ringStyle {
+        case .monochrome:
             ring(inset: compact ? 3.1 : 3.2, lineWidth: compact ? 1.3 : 1.4, percent: weekly)
+        case .rainbowSegments:
+            rainbowSegmentsRing
+        case .progressiveRainbow:
+            progressiveRainbowRing
+        }
+    }
+
+    @ViewBuilder
+    private var rainbowSegmentsRing: some View {
+        let inset: CGFloat = compact ? 3.05 : 3.15
+        let lineWidth: CGFloat = compact ? 1.45 : 1.6
+        let gap: Double = compact ? 0.022 : 0.018
+        let specs = Self.rainbowSegmentSpecs(weeklyPercent: weekly, gap: gap)
+        let hasQuota = weekly != nil
+        let dimAlpha = QuotaRingPalette.dimmedOpacity(for: colorScheme)
+
+        ZStack {
+            ForEach(specs, id: \.index) { spec in
+                let segmentColor = hasQuota
+                    ? QuotaRingPalette.color(at: spec.colorIndex, colorScheme: colorScheme)
+                    : Color.secondary
+                let trackOpacity = hasQuota ? dimAlpha : 0.22
+                Circle()
+                    .trim(from: spec.start, to: spec.end)
+                    .stroke(
+                        segmentColor.opacity(trackOpacity),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
+                    )
+                    .rotationEffect(.degrees(-90))
+                if hasQuota && spec.activeFraction > 0 {
+                    let activeEnd = spec.start + (spec.end - spec.start) * spec.activeFraction
+                    Circle()
+                        .trim(from: spec.start, to: activeEnd)
+                        .stroke(
+                            segmentColor,
+                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
+                        )
+                        .rotationEffect(.degrees(-90))
+                }
+            }
+        }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: weekly)
+        .padding(inset)
+    }
+
+    @ViewBuilder
+    private var progressiveRainbowRing: some View {
+        let inset: CGFloat = compact ? 3.05 : 3.15
+        let lineWidth: CGFloat = compact ? 1.45 : 1.6
+        if let weekly, weekly.isFinite {
+            let state = Self.progressiveUsedSpecs(weeklyPercent: weekly)
+            let baseColor = QuotaRingPalette.progressiveUnusedBase(for: colorScheme)
+            ZStack {
+                if state.unusedEnd >= 1.0 {
+                    Circle()
+                        .stroke(baseColor, lineWidth: lineWidth)
+                } else {
+                    if state.unusedEnd > 0 {
+                        Circle()
+                            .trim(from: 0, to: state.unusedEnd)
+                            .stroke(baseColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    ForEach(Array(state.segments.enumerated()), id: \.element.index) { offset, spec in
+                        let drawEnd = (offset > 0) ? min(1.0, spec.end + 0.002) : spec.end
+                        Circle()
+                            .trim(from: spec.start, to: drawEnd)
+                            .stroke(
+                                QuotaRingPalette.color(at: spec.colorIndex, colorScheme: colorScheme),
+                                style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
+                            )
+                            .rotationEffect(.degrees(-90))
+                    }
+                }
+            }
+            .animation(ZMotion.state(reduceMotion: reduceMotion), value: weekly)
+            .padding(inset)
+        } else {
+            Circle()
+                .stroke(Color.secondary.opacity(0.22), lineWidth: lineWidth)
+                .padding(inset)
         }
     }
 

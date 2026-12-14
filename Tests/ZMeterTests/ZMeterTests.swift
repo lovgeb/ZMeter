@@ -1114,11 +1114,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(codex.sessionRemainingPercent, 60.0)
         XCTAssertEqual(codex.weeklyRemainingPercent, 50.0)
 
-        XCTAssertEqual(StatusBarQuotaMode.resolve(from: []), .rings([]))
-        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [copilot]), .rings([]))
-        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, copilot]), .rings([zai]))
-        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, claude]), .rings([zai]))
-        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [claude, codex]), .rings([claude]))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: []), .rings([], style: .rainbowSegments))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [copilot]), .rings([], style: .rainbowSegments))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, copilot]), .rings([zai], style: .rainbowSegments))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, claude]), .rings([zai], style: .rainbowSegments))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [claude, codex]), .rings([claude], style: .rainbowSegments))
 
         let threeCustom = QuotaDisplaySettings(
             statusBarStyle: .bars,
@@ -1133,13 +1133,26 @@ final class ZMeterTests: XCTestCase {
 
         let ringsMulti = QuotaDisplaySettings(
             statusBarStyle: .rings,
+            ringStyle: .progressiveRainbow,
             statusBarProviderKeys: ["claude", "z.ai"],
             todayCardProviderKeys: [],
             hasCustomized: true
         )
         XCTAssertEqual(
             StatusBarQuotaMode.resolve(from: [zai, claude, codex], settings: ringsMulti),
-            .rings([claude, zai])
+            .rings([claude, zai], style: .progressiveRainbow)
+        )
+
+        let ringsClassic = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .monochrome,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+        XCTAssertEqual(
+            StatusBarQuotaMode.resolve(from: [zai, claude], settings: ringsClassic),
+            .rings([zai], style: .monochrome)
         )
 
         XCTAssertEqual(QuotaBars.fillHeight(percent: nil, totalHeight: 15), 0)
@@ -2288,9 +2301,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "google-one"])
         XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected), [])
 
-        // Changing style alone does not freeze the provider list, so newly arriving google-one auto-joins
+        // Changing style or ringStyle alone does not freeze the provider list, so newly arriving google-one auto-joins
         settings.setStyle(.bars, detected: [zai, copilot])
+        settings.setRingStyle(.progressiveRainbow)
         XCTAssertFalse(settings.hasCustomized)
+        XCTAssertEqual(settings.ringStyle, .progressiveRainbow)
         XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "google-one"])
 
         // Fallback when preferred providers are absent: picks first window provider
@@ -2329,14 +2344,24 @@ final class ZMeterTests: XCTestCase {
         settings.toggleStatusBarProvider("z.ai", detected: detected)
         XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai"])
 
-        // 6. Persistence round-trip
+        // 6. Persistence round-trip + legacy v1 JSON compatibility without ringStyle
         settings.setStyle(.bars, detected: detected)
+        settings.setRingStyle(.progressiveRainbow)
         let suiteName = "ZMeterQuotaTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         QuotaDisplayPersistence.save(settings, to: defaults)
         let loaded = QuotaDisplayPersistence.load(from: defaults)
         XCTAssertEqual(loaded, settings)
+        XCTAssertEqual(loaded.ringStyle, .progressiveRainbow)
+
+        let legacyJSON = """
+        {"statusBarStyle":"rings","statusBarProviderKeys":["z.ai"],"todayCardProviderKeys":[],"hasCustomized":true}
+        """
+        let legacyDecoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded?.ringStyle, .rainbowSegments)
+        XCTAssertEqual(legacyDecoded?.statusBarStyle, .rings)
+        XCTAssertEqual(legacyDecoded?.statusBarProviderKeys, ["z.ai"])
     }
 
     @MainActor
@@ -2383,14 +2408,15 @@ final class ZMeterTests: XCTestCase {
             ),
         ]
 
-        // Render StatusBarView for 1, 2, 3 providers across rings and bars
+        // Render StatusBarView for 1, 2, 3 providers across all ring styles and bars
         // Width must grow strictly as provider count goes 1 -> 2 -> 3
-        for style in StatusBarQuotaStyle.allCases {
+        for ringStyle in StatusBarRingStyle.allCases {
             var widths: [CGFloat] = []
             for count in 1...3 {
                 let keys = Array(["z.ai", "google-one", "claude"].prefix(count))
                 store.quotaSettings = QuotaDisplaySettings(
-                    statusBarStyle: style,
+                    statusBarStyle: .rings,
+                    ringStyle: ringStyle,
                     statusBarProviderKeys: keys,
                     todayCardProviderKeys: ["copilot"],
                     hasCustomized: true
@@ -2406,18 +2432,45 @@ final class ZMeterTests: XCTestCase {
             XCTAssertLessThan(widths[1], widths[2])
         }
 
-        // Render QuotaSettingsView in Dark & Light across .rings and .bars;
-        // Switching styles must produce zero width or height jump.
+        var barWidths: [CGFloat] = []
+        for count in 1...3 {
+            let keys = Array(["z.ai", "google-one", "claude"].prefix(count))
+            store.quotaSettings = QuotaDisplaySettings(
+                statusBarStyle: .bars,
+                statusBarProviderKeys: keys,
+                todayCardProviderKeys: ["copilot"],
+                hasCustomized: true
+            )
+            let hosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            XCTAssertGreaterThan(fit.width, 25)
+            XCTAssertGreaterThan(fit.height, 14)
+            barWidths.append(fit.width)
+        }
+        XCTAssertLessThan(barWidths[0], barWidths[1])
+        XCTAssertLessThan(barWidths[1], barWidths[2])
+
+        // Render QuotaSettingsView in Dark & Light across all 4 style combinations
+        // (.rings x 3 ring styles + .bars); switching styles must produce zero width or height jump.
         XCTAssertTrue(L("Rings legend", chinese: true).contains("外环"))
+        XCTAssertTrue(L("Rings rainbow legend", chinese: true).contains("彩虹七段"))
+        XCTAssertTrue(L("Rings progressive legend", chinese: true).contains("每用 1/7"))
         XCTAssertTrue(L("Bars legend", chinese: true).contains("左条"))
         XCTAssertTrue(L("Rings legend", chinese: false).contains("Outer"))
+        XCTAssertTrue(L("Rings rainbow legend", chinese: false).contains("7-day rainbow"))
+        XCTAssertTrue(L("Rings progressive legend", chinese: false).contains("1/7 used"))
         XCTAssertTrue(L("Bars legend", chinese: false).contains("Left"))
+
+        let styleConfigs: [(StatusBarQuotaStyle, StatusBarRingStyle)] =
+            StatusBarRingStyle.allCases.map { (.rings, $0) } + [(.bars, .rainbowSegments)]
 
         for appearanceName in [NSAppearance.Name.darkAqua, NSAppearance.Name.aqua] {
             var sizes: [CGSize] = []
-            for style in StatusBarQuotaStyle.allCases {
+            for (style, ringStyle) in styleConfigs {
                 store.quotaSettings = QuotaDisplaySettings(
                     statusBarStyle: style,
+                    ringStyle: ringStyle,
                     statusBarProviderKeys: ["z.ai", "google-one", "claude"],
                     todayCardProviderKeys: ["copilot"],
                     hasCustomized: true
@@ -2434,8 +2487,34 @@ final class ZMeterTests: XCTestCase {
                 XCTAssertGreaterThan(fit.height, 180)
                 sizes.append(fit)
             }
-            XCTAssertEqual(sizes[0].width, sizes[1].width, accuracy: 0.5)
-            XCTAssertEqual(sizes[0].height, sizes[1].height, accuracy: 0.5)
+            for size in sizes.dropFirst() {
+                XCTAssertEqual(sizes[0].width, size.width, accuracy: 0.5)
+                XCTAssertEqual(sizes[0].height, size.height, accuracy: 0.5)
+            }
+        }
+
+        // CapsuleSegmentedPicker with expandEqually=false must maintain constant width/height across active states
+        for titles in [["彩虹七段", "七色累加", "单色"], ["7-Day", "7-Fill", "Classic"]] {
+            var pickerSizes: [CGSize] = []
+            for idx in 0..<titles.count {
+                let hosting = NSHostingView(
+                    rootView: CapsuleSegmentedPicker(
+                        options: StatusBarRingStyle.allCases,
+                        title: { option in
+                            let i = StatusBarRingStyle.allCases.firstIndex(of: option) ?? 0
+                            return titles[i]
+                        },
+                        selection: .constant(StatusBarRingStyle.allCases[idx]),
+                        expandEqually: false
+                    )
+                )
+                hosting.layoutSubtreeIfNeeded()
+                pickerSizes.append(hosting.fittingSize)
+            }
+            for size in pickerSizes.dropFirst() {
+                XCTAssertEqual(pickerSizes[0].width, size.width, accuracy: 0.5)
+                XCTAssertEqual(pickerSizes[0].height, size.height, accuracy: 0.5)
+            }
         }
 
         // CapsuleSegmentedToggle must maintain constant width/height across active states
@@ -2925,6 +3004,7 @@ final class ZMeterTests: XCTestCase {
             statusBarQuotas: [quota],
             activeQuotas: [quota],
             statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
             errorMessage: nil,
             chinese: true,
             calendar: calendar
@@ -2934,8 +3014,47 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(tooltip.contains("Oh My Pi"))
         XCTAssertFalse(tooltip.contains("Claude Code"))
         XCTAssertTrue(tooltip.contains(L("Week", chinese: true)))
-        XCTAssertTrue(tooltip.contains(L("Rings legend", chinese: true)))
+        XCTAssertTrue(tooltip.contains(L("Rings rainbow legend", chinese: true)))
         XCTAssertTrue(tooltip.contains("Google One"))
+
+        let progressiveTooltip = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: inventory,
+            statusBarQuotas: [quota],
+            activeQuotas: [quota],
+            statusBarStyle: .rings,
+            ringStyle: .progressiveRainbow,
+            errorMessage: nil,
+            chinese: false,
+            calendar: calendar
+        )
+        XCTAssertTrue(progressiveTooltip.contains(L("Rings progressive legend", chinese: false)))
+
+        let classicTooltip = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: inventory,
+            statusBarQuotas: [quota],
+            activeQuotas: [quota],
+            statusBarStyle: .rings,
+            ringStyle: .monochrome,
+            errorMessage: nil,
+            chinese: true,
+            calendar: calendar
+        )
+        XCTAssertTrue(classicTooltip.contains(L("Rings legend", chinese: true)))
+
+        let barsTooltip = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: inventory,
+            statusBarQuotas: [quota],
+            activeQuotas: [quota],
+            statusBarStyle: .bars,
+            ringStyle: .rainbowSegments,
+            errorMessage: nil,
+            chinese: false,
+            calendar: calendar
+        )
+        XCTAssertTrue(barsTooltip.contains(L("Bars legend", chinese: false)))
 
         let noneInstalledInventory = InstalledAgentInventory(
             installedKnownIDs: ["omp"],
@@ -4219,6 +4338,318 @@ final class ZMeterTests: XCTestCase {
                     )
                 }
             }
+        }
+    }
+
+    func testQuotaRingsRainbowSegmentsAndProgressiveUsedSpecs() {
+        let gap = 0.018
+        let slot = 1.0 / 7.0
+
+        // nil / invalid inputs for Scheme A always return 7 dimmed slots (activeFraction == 0)
+        for invalid in [nil, Double.nan, Double.infinity, -Double.infinity] as [Double?] {
+            let specs = QuotaRings.rainbowSegmentSpecs(weeklyPercent: invalid, gap: gap)
+            XCTAssertEqual(specs.count, 7)
+            XCTAssertEqual(specs.map(\.index), Array(0..<7))
+            XCTAssertEqual(specs.map(\.colorIndex), Array(0..<7))
+            XCTAssertTrue(specs.allSatisfy { $0.activeFraction == 0 })
+            for i in 0..<6 {
+                XCTAssertEqual(specs[i + 1].start - specs[i].end, gap, accuracy: 1e-6)
+            }
+        }
+
+        // Clamped negative & >100 inputs for Scheme A
+        let negativeA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: -15, gap: gap)
+        XCTAssertTrue(negativeA.allSatisfy { $0.activeFraction == 0 })
+        let overA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 150, gap: gap)
+        XCTAssertTrue(overA.allSatisfy { $0.activeFraction == 1.0 })
+
+        // 0% remaining: all 7 segments dimmed
+        let zeroA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 0, gap: gap)
+        XCTAssertTrue(zeroA.allSatisfy { $0.activeFraction == 0 })
+
+        // 1% remaining: keeps at least 0.18 red spark on segment 0
+        let onePctA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 1, gap: gap)
+        XCTAssertEqual(onePctA[0].activeFraction, 0.18, accuracy: 1e-6)
+        XCTAssertTrue(onePctA.dropFirst().allSatisfy { $0.activeFraction == 0 })
+
+        // Exact k/7 boundaries (IEEE 754 precision checks)
+        let oneSeventhA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 100.0 / 7.0, gap: gap)
+        XCTAssertEqual(oneSeventhA[0].activeFraction, 1.0, accuracy: 1e-6)
+        XCTAssertTrue(oneSeventhA.dropFirst().allSatisfy { $0.activeFraction == 0 })
+
+        let twoSeventhsA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 200.0 / 7.0, gap: gap)
+        XCTAssertEqual(twoSeventhsA[0].activeFraction, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(twoSeventhsA[1].activeFraction, 1.0, accuracy: 1e-6)
+        XCTAssertTrue(twoSeventhsA.dropFirst(2).allSatisfy { $0.activeFraction == 0 })
+
+        // 50% = 3.5 days: segments 0,1,2 full (1.0), segment 3 half (0.5), segments 4,5,6 zero
+        let halfA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 50, gap: gap)
+        XCTAssertEqual(halfA[0].activeFraction, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(halfA[1].activeFraction, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(halfA[2].activeFraction, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(halfA[3].activeFraction, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(halfA[4].activeFraction, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(halfA[5].activeFraction, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(halfA[6].activeFraction, 0.0, accuracy: 1e-6)
+
+        let fiveSeventhsA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 500.0 / 7.0, gap: gap)
+        XCTAssertEqual(fiveSeventhsA.prefix(5).map(\.activeFraction), [1, 1, 1, 1, 1])
+        XCTAssertEqual(fiveSeventhsA.suffix(2).map(\.activeFraction), [0, 0])
+
+        let sixSeventhsA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 600.0 / 7.0, gap: gap)
+        XCTAssertEqual(sixSeventhsA.prefix(6).map(\.activeFraction), [1, 1, 1, 1, 1, 1])
+        XCTAssertEqual(sixSeventhsA[6].activeFraction, 0)
+
+        let fullA = QuotaRings.rainbowSegmentSpecs(weeklyPercent: 100, gap: gap)
+        XCTAssertTrue(fullA.allSatisfy { $0.activeFraction == 1.0 })
+
+        // Scheme B (progressiveUsedSpecs — counter-clockwise from 12 o'clock):
+        // nil / invalid inputs -> unusedEnd == 1.0, no segments
+        for invalid in [nil, Double.nan, Double.infinity, -Double.infinity] as [Double?] {
+            let state = QuotaRings.progressiveUsedSpecs(weeklyPercent: invalid)
+            XCTAssertEqual(state.unusedEnd, 1.0)
+            XCTAssertTrue(state.segments.isEmpty)
+        }
+
+        // 100% and >100% remaining -> 0% used, single base circle
+        for fullPct in [100.0, 150.0] {
+            let state = QuotaRings.progressiveUsedSpecs(weeklyPercent: fullPct)
+            XCTAssertEqual(state.unusedEnd, 1.0, accuracy: 1e-6)
+            XCTAssertTrue(state.segments.isEmpty)
+        }
+
+        // 600/7 % remaining (1/7 used) -> IEEE 754 stability: strictly 1 segment (Violet, colorIndex 6) at [6/7, 1.0]
+        let usedOneSeventh = QuotaRings.progressiveUsedSpecs(weeklyPercent: 600.0 / 7.0)
+        XCTAssertEqual(usedOneSeventh.unusedEnd, 6 * slot, accuracy: 1e-6)
+        XCTAssertEqual(usedOneSeventh.segments.count, 1)
+        XCTAssertEqual(usedOneSeventh.segments[0].index, 0)
+        XCTAssertEqual(usedOneSeventh.segments[0].colorIndex, 6)
+        XCTAssertEqual(usedOneSeventh.segments[0].start, 6 * slot, accuracy: 1e-6)
+        XCTAssertEqual(usedOneSeventh.segments[0].end, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(usedOneSeventh.segments[0].activeFraction, 1.0, accuracy: 1e-6)
+
+        // 500/7 % remaining (2/7 used) -> Violet [6/7, 1.0] + Blue [5/7, 6/7]
+        let usedTwoSevenths = QuotaRings.progressiveUsedSpecs(weeklyPercent: 500.0 / 7.0)
+        XCTAssertEqual(usedTwoSevenths.unusedEnd, 5 * slot, accuracy: 1e-6)
+        XCTAssertEqual(usedTwoSevenths.segments.map(\.colorIndex), [6, 5])
+        XCTAssertEqual(usedTwoSevenths.segments[1].start, 5 * slot, accuracy: 1e-6)
+        XCTAssertEqual(usedTwoSevenths.segments[1].end, 6 * slot, accuracy: 1e-6)
+
+        // 50% remaining -> 3.5/7 used -> Violet, Blue, Cyan full + half Green [0.5, 4/7]
+        let usedHalf = QuotaRings.progressiveUsedSpecs(weeklyPercent: 50)
+        XCTAssertEqual(usedHalf.unusedEnd, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(usedHalf.segments.count, 4)
+        XCTAssertEqual(usedHalf.segments.map(\.colorIndex), [6, 5, 4, 3])
+        XCTAssertEqual(usedHalf.segments[3].activeFraction, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(usedHalf.segments[3].start, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(usedHalf.segments[3].end, 4 * slot, accuracy: 1e-6)
+
+        // 200/7 % remaining (5/7 used) -> 5 segments
+        let usedFiveSevenths = QuotaRings.progressiveUsedSpecs(weeklyPercent: 200.0 / 7.0)
+        XCTAssertEqual(usedFiveSevenths.segments.map(\.colorIndex), [6, 5, 4, 3, 2])
+        XCTAssertTrue(usedFiveSevenths.segments.allSatisfy { abs($0.activeFraction - 1.0) < 1e-6 })
+
+        // 100/7 % remaining (6/7 used) -> 6 segments
+        let usedSixSevenths = QuotaRings.progressiveUsedSpecs(weeklyPercent: 100.0 / 7.0)
+        XCTAssertEqual(usedSixSevenths.segments.map(\.colorIndex), [6, 5, 4, 3, 2, 1])
+        XCTAssertTrue(usedSixSevenths.segments.allSatisfy { abs($0.activeFraction - 1.0) < 1e-6 })
+
+        // 1% remaining (99% used) -> all 7 segments, last is 0.93 of Red ending at 1/7
+        let usedNinetyNine = QuotaRings.progressiveUsedSpecs(weeklyPercent: 1)
+        XCTAssertEqual(usedNinetyNine.segments.count, 7)
+        XCTAssertEqual(usedNinetyNine.segments.map(\.colorIndex), [6, 5, 4, 3, 2, 1, 0])
+        XCTAssertEqual(usedNinetyNine.segments[6].activeFraction, 0.93, accuracy: 1e-5)
+        XCTAssertEqual(usedNinetyNine.segments[6].end, slot, accuracy: 1e-6)
+
+        // 0% and negative -> all 7 segments full (Violet..Red), ending with Red at [0, 1/7]
+        for exhausted in [0.0, -10.0] {
+            let state = QuotaRings.progressiveUsedSpecs(weeklyPercent: exhausted)
+            XCTAssertEqual(state.unusedEnd, 0.0, accuracy: 1e-6)
+            XCTAssertEqual(state.segments.count, 7)
+            XCTAssertEqual(state.segments.map(\.colorIndex), [6, 5, 4, 3, 2, 1, 0])
+            XCTAssertTrue(state.segments.allSatisfy { abs($0.activeFraction - 1.0) < 1e-6 })
+            XCTAssertEqual(state.segments.last?.start ?? -1, 0.0, accuracy: 1e-6)
+            XCTAssertEqual(state.segments.last?.end ?? -1, slot, accuracy: 1e-6)
+        }
+    }
+
+    @MainActor
+    func testStatusBarRainbowRingsVisualAudit() throws {
+        let auditDir = ProcessInfo.processInfo.environment["ZMETER_RING_AUDIT_DIR"]
+        let quotas = [
+            ProviderQuota(
+                provider: "Z.ai", plan: "GLM Coding Max",
+                sessionRemainingPercent: 85, sessionResetsAt: nil,
+                weeklyRemainingPercent: 58, weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "Session", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 58, remainingLabel: nil, resetsAt: nil),
+                ]
+            ),
+            ProviderQuota(
+                provider: "Google One", plan: "AI Ultra",
+                sessionRemainingPercent: 60, sessionResetsAt: nil,
+                weeklyRemainingPercent: 25, weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "5h", remainingPercent: 60, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 25, remainingLabel: nil, resetsAt: nil),
+                ]
+            ),
+            ProviderQuota(
+                provider: "Claude", plan: "Max",
+                sessionRemainingPercent: 45, sessionResetsAt: nil,
+                weeklyRemainingPercent: 85, weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "5h", remainingPercent: 45, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "7d", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
+                ]
+            ),
+        ]
+
+        let milestones: [(label: String, pct: Double?)] = [
+            ("100%", 100),
+            ("6/7", 600.0 / 7.0),
+            ("5/7", 500.0 / 7.0),
+            ("4/7", 400.0 / 7.0),
+            ("3/7", 300.0 / 7.0),
+            ("2/7", 200.0 / 7.0),
+            ("1/7", 100.0 / 7.0),
+            ("0%", 0),
+            ("nil", nil),
+        ]
+
+        let storeA = Store()
+        storeA.snapshot = SnapshotBuilder.build(from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 1_234_567), contributions: []))
+        storeA.quotas = quotas
+        storeA.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+
+        let storeB = Store()
+        storeB.snapshot = storeA.snapshot
+        storeB.quotas = quotas
+        storeB.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .progressiveRainbow,
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+
+        let auditSheet = VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Weekly 7-Day Progression (17pt & 34pt)")
+                    .font(ZType.section)
+                    .foregroundColor(.secondary)
+                ForEach([StatusBarRingStyle.rainbowSegments, .progressiveRainbow], id: \.self) { style in
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(style == .rainbowSegments ? "Scheme A" : "Scheme B")
+                            .font(ZType.rowTitleBold)
+                            .frame(width: 68, alignment: .leading)
+                        ForEach(Array(milestones.enumerated()), id: \.offset) { _, step in
+                            VStack(spacing: 4) {
+                                QuotaRings(session: 75, weekly: step.pct, ringStyle: style)
+                                    .frame(width: 17, height: 17)
+                                QuotaRings(session: 75, weekly: step.pct, ringStyle: style)
+                                    .frame(width: 17, height: 17)
+                                    .scaleEffect(2)
+                                    .frame(width: 34, height: 34)
+                                Text(step.label)
+                                    .font(ZType.micro.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                            }
+                            .frame(width: 36)
+                        }
+                    }
+                }
+            }
+            .cardSurface(.standard)
+
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Settings · Scheme A")
+                        .font(ZType.microSemibold)
+                        .foregroundColor(.secondary)
+                    QuotaSettingsView()
+                        .environmentObject(storeA)
+                        .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Settings · Scheme B")
+                        .font(ZType.microSemibold)
+                        .foregroundColor(.secondary)
+                    QuotaSettingsView()
+                        .environmentObject(storeB)
+                        .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
+                }
+            }
+        }
+        .padding(16)
+
+        for (name, scheme, appearanceName) in [
+            ("ring-audit-dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
+            ("ring-audit-light", ColorScheme.light, NSAppearance.Name.aqua),
+        ] {
+            let appearance = NSAppearance(named: appearanceName)
+            let wrapped = auditSheet
+                .environment(\.colorScheme, scheme)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let hosting = NSHostingView(rootView: wrapped)
+            hosting.appearance = appearance
+            hosting.wantsLayer = true
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            let width = max(ceil(fit.width), 320)
+            let height = max(ceil(fit.height), 200)
+            let frame = NSRect(x: 0, y: 0, width: width, height: height)
+
+            let window = NSWindow(
+                contentRect: frame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            window.isOpaque = true
+            window.backgroundColor = NSColor.windowBackgroundColor
+            window.contentView = hosting
+            hosting.frame = frame
+            window.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            hosting.layoutSubtreeIfNeeded()
+
+            let scale: CGFloat = 2.0
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(width * scale),
+                pixelsHigh: Int(height * scale),
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ))
+            rep.size = NSSize(width: width, height: height)
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+
+            XCTAssertGreaterThan(rep.pixelsWide, 400)
+            XCTAssertGreaterThan(rep.pixelsHigh, 400)
+
+            if let auditDir, !auditDir.isEmpty,
+               let png = rep.representation(using: .png, properties: [:]) {
+                let dir = URL(fileURLWithPath: auditDir)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? png.write(to: dir.appendingPathComponent("\(name).png"))
+            }
+            window.close()
         }
     }
 }

@@ -314,7 +314,8 @@ enum DebugSnapshot {
         ]
         previewStore.unavailableQuotaProviders = []
         previewStore.quotaSettings = QuotaDisplaySettings(
-            statusBarStyle: .bars,
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
             statusBarProviderKeys: ["z.ai", "google-one"],
             todayCardProviderKeys: [],
             hasCustomized: true
@@ -328,29 +329,74 @@ enum DebugSnapshot {
             ProviderQuota(provider: "Google One", plan: "", sessionRemainingPercent: 72, sessionResetsAt: nil, weeklyRemainingPercent: 25, weeklyResetsAt: nil, metrics: []),
             ProviderQuota(provider: "Claude", plan: "", sessionRemainingPercent: 54, sessionResetsAt: nil, weeklyRemainingPercent: 80, weeklyResetsAt: nil, metrics: []),
         ]
-        return VStack(alignment: .leading, spacing: 10) {
-            ForEach(1...3, id: \.self) { count in
-                let slice = Array(samples.prefix(count))
-                HStack(spacing: 14) {
-                    Text("\(count) provider\(count > 1 ? "s" : "")")
-                        .font(ZType.captionMedium)
-                        .frame(width: 80, alignment: .leading)
-                    MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
-                        HStack(spacing: 6) {
-                            StatusBarQuotaGauge(mode: .rings(slice))
-                            Text("1.2M")
-                                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                                .lineLimit(1)
-                                .fixedSize()
+        let milestones: [(label: String, pct: Double?)] = [
+            ("100%", 100),
+            ("6/7", 600.0 / 7.0),
+            ("5/7", 500.0 / 7.0),
+            ("4/7", 400.0 / 7.0),
+            ("3/7", 300.0 / 7.0),
+            ("2/7", 200.0 / 7.0),
+            ("1/7", 100.0 / 7.0),
+            ("0%", 0),
+            ("nil", nil),
+        ]
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Providers (1–3) · All Styles")
+                    .font(ZType.captionSemibold)
+                    .foregroundColor(.secondary)
+                ForEach(1...3, id: \.self) { count in
+                    let slice = Array(samples.prefix(count))
+                    HStack(spacing: 10) {
+                        Text("\(count) provider\(count > 1 ? "s" : "")")
+                            .font(ZType.captionMedium)
+                            .frame(width: 72, alignment: .leading)
+                        ForEach(StatusBarRingStyle.allCases) { ringStyle in
+                            MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
+                                HStack(spacing: 6) {
+                                    StatusBarQuotaGauge(mode: .rings(slice, style: ringStyle))
+                                    Text("1.2M")
+                                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
+                        }
+                        MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
+                            HStack(spacing: 6) {
+                                StatusBarQuotaGauge(mode: .bars(slice))
+                                Text("1.2M")
+                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
                         }
                     }
-                    MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
-                        HStack(spacing: 6) {
-                            StatusBarQuotaGauge(mode: .bars(slice))
-                            Text("1.2M")
-                                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                                .lineLimit(1)
-                                .fixedSize()
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("7-Day Weekly Progression (17pt & 34pt)")
+                    .font(ZType.captionSemibold)
+                    .foregroundColor(.secondary)
+                ForEach([StatusBarRingStyle.rainbowSegments, .progressiveRainbow], id: \.self) { style in
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(style == .rainbowSegments ? "Scheme A" : "Scheme B")
+                            .font(ZType.captionMedium)
+                            .frame(width: 72, alignment: .leading)
+                        ForEach(Array(milestones.enumerated()), id: \.offset) { _, step in
+                            VStack(spacing: 4) {
+                                QuotaRings(session: 75, weekly: step.pct, ringStyle: style)
+                                    .frame(width: 17, height: 17)
+                                QuotaRings(session: 75, weekly: step.pct, ringStyle: style)
+                                    .frame(width: 17, height: 17)
+                                    .scaleEffect(2)
+                                    .frame(width: 34, height: 34)
+                                Text(step.label)
+                                    .font(ZType.micro.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                            }
+                            .frame(width: 38)
                         }
                     }
                 }

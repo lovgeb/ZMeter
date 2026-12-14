@@ -361,6 +361,12 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func setStatusBarRingStyle(_ style: StatusBarRingStyle) {
+        var next = quotaSettings
+        next.setRingStyle(style)
+        applyQuotaSettings(next)
+    }
+
     func toggleStatusBarProvider(_ canonicalKey: String) {
         var next = quotaSettings
         next.toggleStatusBarProvider(canonicalKey, detected: quotas)

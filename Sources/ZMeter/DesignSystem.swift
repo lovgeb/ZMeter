@@ -573,11 +573,16 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
         Button {
             select(option)
         } label: {
-            Text(title(option))
-                .font(active ? ZType.microSemibold : ZType.microMedium)
-                .foregroundColor(active ? .primary : (isHovered ? .primary.opacity(0.84) : .secondary))
-                .lineLimit(1)
-                .padding(.horizontal, expandEqually ? 4 : 9)
+            ZStack {
+                Text(title(option))
+                    .font(ZType.microSemibold)
+                    .hidden()
+                Text(title(option))
+                    .font(active ? ZType.microSemibold : ZType.microMedium)
+                    .foregroundColor(active ? .primary : (isHovered ? .primary.opacity(0.84) : .secondary))
+            }
+            .lineLimit(1)
+            .padding(.horizontal, expandEqually ? 4 : 9)
                 .frame(maxWidth: expandEqually ? .infinity : nil, minHeight: 21, maxHeight: 21, alignment: .center)
                 .background {
                     if active {
