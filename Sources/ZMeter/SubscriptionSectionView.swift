@@ -143,9 +143,6 @@ struct SubscriptionSectionView: View {
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
-            if !store.subscriptions.isEmpty {
-                cardExportMenu(year: editingSubscriptions ? heatmapYear : activePeriodYear)
-            }
             if editingSubscriptions {
                 Button {
                     let finish = { exitEditing() }
@@ -182,49 +179,6 @@ struct SubscriptionSectionView: View {
                 .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 2.5, cornerRadius: 5, baseOpacity: 0.045))
             }
         }
-    }
-
-    private func cardExportMenu(year: Int) -> some View {
-        Menu {
-            Button(prefersChinese ? "导出 \(year) 年热力图 (PNG)" : "Export \(year) heatmap image (PNG)") {
-                if let url = SubscriptionLedgerExporter.saveImage(
-                    year: year,
-                    subscriptions: store.subscriptions,
-                    calendar: snapshot.calendar
-                ) {
-                    store.notifyExported(url: url)
-                }
-            }
-            Button(prefersChinese ? "导出 \(year) 年费用表格 (CSV)" : "Export \(year) cost table (CSV)") {
-                if let url = SubscriptionLedgerExporter.saveCSV(
-                    year: year,
-                    subscriptions: store.subscriptions,
-                    calendar: snapshot.calendar
-                ) {
-                    store.notifyExported(url: url)
-                }
-            }
-            Button(L("Export all cost table (CSV)")) {
-                if let url = SubscriptionLedgerExporter.saveCSV(
-                    year: nil,
-                    subscriptions: store.subscriptions,
-                    calendar: snapshot.calendar
-                ) {
-                    store.notifyExported(url: url)
-                }
-            }
-        } label: {
-            Image(systemName: "arrow.down.to.line")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundColor(.secondary)
-                .frame(width: 20, height: 18)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(L("Export cost data"))
-        .accessibilityLabel(L("Export cost data"))
     }
 
     // MARK: - Display Mode + Bottom Quick-Add
