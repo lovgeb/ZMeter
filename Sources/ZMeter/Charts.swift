@@ -958,12 +958,11 @@ struct StackedBars: View {
                         : 0
                     let slices = Self.layoutSegments(day.segments, totalBarHeight: barHeight)
                     let isHovered = hoveredDayDate == day.date
-                    let isDayDimmed = hoveredDayDate != nil && !isHovered
 
                     ZStack(alignment: .bottom) {
                         if isHovered {
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07))
+                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.85 : 0.70), lineWidth: 1.25)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         VStack(spacing: 1) {
@@ -985,7 +984,6 @@ struct StackedBars: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .opacity(isDayDimmed ? 0.72 : 1.0)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .transaction { $0.animation = nil }
@@ -1757,14 +1755,13 @@ struct TreemapGrid: View {
     @ViewBuilder
     private func tileView(_ tile: TreemapTile, activeHighlight: String?) -> some View {
         let isDirectlyHovered = activeHighlight != nil && activeHighlight == tile.id
-        let isDimmed = activeHighlight != nil && !isDirectlyHovered
         let pct = tile.share * 100
         let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
         let appearance = TreemapTileAppearance.resolve(
             color: tile.item.color,
             isTail: tile.item.isTail,
             colorScheme: colorScheme,
-            isHovered: isDirectlyHovered,
+            isHovered: false,
             increasedContrast: contrast == .increased
         )
         let tappable = onTapTile != nil && !tile.item.isTail
@@ -1884,8 +1881,6 @@ struct TreemapGrid: View {
         }
         .frame(width: w, height: h)
         .clipShape(shape)
-        .shadow(color: appearance.glowColor, radius: 5, y: 1.5)
-        .opacity(isDimmed ? (colorScheme == .dark ? 0.66 : 0.72) : 1.0)
         .zIndex(isDirectlyHovered ? 2 : 0)
         .animation(ZMotion.micro(reduceMotion: reduceMotion), value: activeHighlight)
         .contentShape(shape)
@@ -1950,8 +1945,15 @@ struct TreemapGrid: View {
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: isDirectlyHovered ? 1.25 : 0.7
+                    lineWidth: 0.7
                 )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.92 : 0.80),
+                    lineWidth: 1.75
+                )
+                .opacity(isDirectlyHovered ? 1 : 0)
             )
     }
 
