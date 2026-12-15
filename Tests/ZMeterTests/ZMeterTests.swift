@@ -4473,6 +4473,34 @@ final class ZMeterTests: XCTestCase {
         }
     }
 
+    func testQuotaRingsRainbowSegmentThicknessAndHollowGeometry() {
+        let slot = 1.0 / Double(QuotaRings.dayCount)
+        let cases: [(compact: Bool, diameter: CGFloat, expectedLineWidth: CGFloat, expectedHollowRadius: CGFloat)] = [
+            (compact: false, diameter: 17.0, expectedLineWidth: 3.20, expectedHollowRadius: 3.00),
+            (compact: true, diameter: 16.0, expectedLineWidth: 2.90, expectedHollowRadius: 2.85),
+        ]
+
+        for entry in cases {
+            let metrics = QuotaRings.rainbowRingMetrics(compact: entry.compact)
+            XCTAssertEqual(metrics.innerLineWidth, entry.expectedLineWidth, accuracy: 1e-6)
+
+            let interRingGap = metrics.interRingGap(diameter: entry.diameter)
+            XCTAssertEqual(interRingGap, 1.0, accuracy: 1e-6)
+            XCTAssertGreaterThanOrEqual(interRingGap, 0.9)
+
+            let hollowRadius = metrics.hollowCenterRadius(diameter: entry.diameter)
+            XCTAssertEqual(hollowRadius, entry.expectedHollowRadius, accuracy: 1e-6)
+            XCTAssertGreaterThanOrEqual(hollowRadius, 2.5)
+            XCTAssertGreaterThanOrEqual(hollowRadius * 2.0, 5.5)
+
+            let innerEdgePhysicalGap = hollowRadius * 2.0 * .pi * CGFloat(metrics.segmentGap)
+            XCTAssertGreaterThanOrEqual(innerEdgePhysicalGap, 0.4)
+
+            let slotFillRatio = (slot - metrics.segmentGap) / slot
+            XCTAssertGreaterThan(slotFillRatio, 0.8)
+        }
+    }
+
     @MainActor
     func testStatusBarRainbowRingsVisualAudit() throws {
         let auditDir = ProcessInfo.processInfo.environment["ZMETER_RING_AUDIT_DIR"]

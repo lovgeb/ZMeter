@@ -155,10 +155,6 @@ enum QuotaRingPalette {
     static func dimmedOpacity(for colorScheme: ColorScheme) -> Double {
         colorScheme == .dark ? 0.24 : 0.20
     }
-
-    static func progressiveUnusedBase(for colorScheme: ColorScheme) -> Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.34 : 0.28)
-    }
 }
 
 /// Concentric remaining-quota rings in the menu-bar battery's idiom:
@@ -179,7 +175,50 @@ struct QuotaRings: View {
         let segments: [QuotaRingSegmentSpec]
     }
 
+    struct RainbowRingMetrics: Equatable {
+        let outerInset: CGFloat
+        let outerLineWidth: CGFloat
+        let innerInset: CGFloat
+        let innerLineWidth: CGFloat
+        let segmentGap: Double
+
+        func outerInnerEdgeRadius(diameter: CGFloat) -> CGFloat {
+            diameter / 2 - outerInset - outerLineWidth / 2
+        }
+
+        func innerOuterEdgeRadius(diameter: CGFloat) -> CGFloat {
+            diameter / 2 - innerInset + innerLineWidth / 2
+        }
+
+        func hollowCenterRadius(diameter: CGFloat) -> CGFloat {
+            diameter / 2 - innerInset - innerLineWidth / 2
+        }
+
+        func interRingGap(diameter: CGFloat) -> CGFloat {
+            outerInnerEdgeRadius(diameter: diameter) - innerOuterEdgeRadius(diameter: diameter)
+        }
+    }
+
     static let dayCount = 7
+
+    static func rainbowRingMetrics(compact: Bool) -> RainbowRingMetrics {
+        if compact {
+            return RainbowRingMetrics(
+                outerInset: 0.5,
+                outerLineWidth: 1.5,
+                innerInset: 3.70,
+                innerLineWidth: 2.90,
+                segmentGap: 0.026
+            )
+        }
+        return RainbowRingMetrics(
+            outerInset: 0.5,
+            outerLineWidth: 1.6,
+            innerInset: 3.90,
+            innerLineWidth: 3.20,
+            segmentGap: 0.024
+        )
+    }
 
     let session: Double?
     let weekly: Double?
@@ -272,8 +311,9 @@ struct QuotaRings: View {
     }
 
     var body: some View {
+        let metrics = Self.rainbowRingMetrics(compact: compact)
         ZStack {
-            ring(inset: 0.5, lineWidth: compact ? 1.5 : 1.6, percent: session)
+            ring(inset: metrics.outerInset, lineWidth: metrics.outerLineWidth, percent: session)
             innerWeeklyRing
         }
     }
@@ -292,9 +332,10 @@ struct QuotaRings: View {
 
     @ViewBuilder
     private var rainbowSegmentsRing: some View {
-        let inset: CGFloat = compact ? 3.05 : 3.15
-        let lineWidth: CGFloat = compact ? 1.45 : 1.6
-        let gap: Double = compact ? 0.022 : 0.018
+        let metrics = Self.rainbowRingMetrics(compact: compact)
+        let inset = metrics.innerInset
+        let lineWidth = metrics.innerLineWidth
+        let gap = metrics.segmentGap
         let specs = Self.rainbowSegmentSpecs(weeklyPercent: weekly, gap: gap)
         let hasQuota = weekly != nil
         let dimAlpha = QuotaRingPalette.dimmedOpacity(for: colorScheme)
@@ -330,41 +371,25 @@ struct QuotaRings: View {
 
     @ViewBuilder
     private var progressiveRainbowRing: some View {
-        let inset: CGFloat = compact ? 3.05 : 3.15
-        let lineWidth: CGFloat = compact ? 1.45 : 1.6
-        if let weekly, weekly.isFinite {
-            let state = Self.progressiveUsedSpecs(weeklyPercent: weekly)
-            let baseColor = QuotaRingPalette.progressiveUnusedBase(for: colorScheme)
-            ZStack {
-                if state.unusedEnd >= 1.0 {
-                    Circle()
-                        .stroke(baseColor, lineWidth: lineWidth)
-                } else {
-                    if state.unusedEnd > 0 {
-                        Circle()
-                            .trim(from: 0, to: state.unusedEnd)
-                            .stroke(baseColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    ForEach(Array(state.segments.enumerated()), id: \.element.index) { offset, spec in
-                        let drawEnd = (offset > 0) ? min(1.0, spec.end + 0.002) : spec.end
-                        Circle()
-                            .trim(from: spec.start, to: drawEnd)
-                            .stroke(
-                                QuotaRingPalette.color(at: spec.colorIndex, colorScheme: colorScheme),
-                                style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
-                            )
-                            .rotationEffect(.degrees(-90))
-                    }
-                }
+        let metrics = Self.rainbowRingMetrics(compact: compact)
+        let inset = metrics.innerInset
+        let lineWidth = metrics.innerLineWidth
+        let segments = Self.progressiveUsedSpecs(weeklyPercent: weekly).segments
+        ZStack {
+            Color.clear
+            ForEach(Array(segments.enumerated()), id: \.element.index) { offset, spec in
+                let drawEnd = (offset > 0) ? min(1.0, spec.end + 0.002) : spec.end
+                Circle()
+                    .trim(from: spec.start, to: drawEnd)
+                    .stroke(
+                        QuotaRingPalette.color(at: spec.colorIndex, colorScheme: colorScheme),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
+                    )
+                    .rotationEffect(.degrees(-90))
             }
-            .animation(ZMotion.state(reduceMotion: reduceMotion), value: weekly)
-            .padding(inset)
-        } else {
-            Circle()
-                .stroke(Color.secondary.opacity(0.22), lineWidth: lineWidth)
-                .padding(inset)
         }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: weekly)
+        .padding(inset)
     }
 
     @ViewBuilder
