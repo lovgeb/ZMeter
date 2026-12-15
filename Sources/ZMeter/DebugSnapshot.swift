@@ -201,6 +201,32 @@ enum DebugSnapshot {
         ).environmentObject(settingsStore)
         render(settingsLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_settings_light.png"))
 
+        let mixedSettingsStore = makeSampleSettingsStore(from: store)
+        mixedSettingsStore.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: [
+                "google-one": .bars,
+                "claude": .progressiveRings,
+            ],
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+        let settingsMixedDark = DashboardView(
+            unclipped: true,
+            isSnapshot: true,
+            showSettingsOverride: true
+        ).environmentObject(mixedSettingsStore)
+        render(settingsMixedDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_settings_mixed_dark.png"))
+
+        let settingsMixedLight = DashboardView(
+            unclipped: true,
+            isSnapshot: true,
+            showSettingsOverride: true
+        ).environmentObject(mixedSettingsStore)
+        render(settingsMixedLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_settings_mixed_light.png"))
+
         let statusBarGrid = statusBarPreviewGrid()
         render(statusBarGrid, appearance: .darkAqua, to: dir.appendingPathComponent("statusbar_styles_dark.png"))
         render(statusBarGrid, appearance: .aqua, to: dir.appendingPathComponent("statusbar_styles_light.png"))
@@ -370,6 +396,55 @@ enum DebugSnapshot {
                                     .lineLimit(1)
                                     .fixedSize()
                             }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Mixed Per-Provider Styles")
+                    .font(ZType.captionSemibold)
+                    .foregroundColor(.secondary)
+                let mixedCombinations: [(label: String, mode: StatusBarQuotaMode)] = [
+                    (
+                        "7-Day + Bars",
+                        StatusBarQuotaMode(items: [
+                            StatusBarQuotaItem(quota: samples[0], style: .rainbowRings),
+                            StatusBarQuotaItem(quota: samples[1], style: .bars),
+                        ])
+                    ),
+                    (
+                        "7-Day + 7-Fill + Bars",
+                        StatusBarQuotaMode(items: [
+                            StatusBarQuotaItem(quota: samples[0], style: .rainbowRings),
+                            StatusBarQuotaItem(quota: samples[1], style: .progressiveRings),
+                            StatusBarQuotaItem(quota: samples[2], style: .bars),
+                        ])
+                    ),
+                    (
+                        "Bars + Classic + 7-Day",
+                        StatusBarQuotaMode(items: [
+                            StatusBarQuotaItem(quota: samples[0], style: .bars),
+                            StatusBarQuotaItem(quota: samples[1], style: .monochromeRings),
+                            StatusBarQuotaItem(quota: samples[2], style: .rainbowRings),
+                        ])
+                    ),
+                ]
+                HStack(spacing: 10) {
+                    ForEach(mixedCombinations, id: \.label) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
+                                HStack(spacing: 6) {
+                                    StatusBarQuotaGauge(mode: entry.mode)
+                                    Text("1.2M")
+                                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
+                            Text(entry.label)
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary)
                         }
                     }
                 }

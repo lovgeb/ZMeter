@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Inline quota display configuration panel embedded at the top of the popover.
@@ -62,6 +63,18 @@ struct QuotaSettingsView: View {
         let selectedCount = effectiveSelectedKeys.count
         let activeSelectedCount = effectiveSelectedKeys.filter { windowByKey[$0] != nil }.count
         let allDetectedWithMetrics = detected.filter { !$0.metrics.isEmpty }
+        let hasActiveOverrides = settings.hasCustomStyles(for: effectiveSelectedKeys)
+        let previewMode: StatusBarQuotaMode = {
+            if shownStatusBar.isEmpty {
+                return StatusBarQuotaMode(
+                    items: Self.samplePreviewQuotas.map {
+                        StatusBarQuotaItem(quota: $0, style: settings.defaultProviderStyle)
+                    },
+                    placeholderStyle: settings.defaultProviderStyle
+                )
+            }
+            return StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings)
+        }()
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 6) {
@@ -119,6 +132,29 @@ struct QuotaSettingsView: View {
                         .font(ZType.microSemibold)
                         .foregroundColor(.secondary)
                     Spacer()
+                    if hasActiveOverrides {
+                        Button {
+                            let reset = { store.resetStatusBarProviderStyles() }
+                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                                withAnimation(anim, reset)
+                            } else {
+                                reset()
+                            }
+                        } label: {
+                            Text(L("Reset styles"))
+                                .font(ZType.microMedium)
+                                .foregroundColor(.accentColor)
+                        }
+                        .buttonStyle(
+                            HoverPillButtonStyle(
+                                horizontalPadding: 6,
+                                verticalPadding: 1.5,
+                                cornerRadius: 99,
+                                baseOpacity: 0.08
+                            )
+                        )
+                        .help(L("Reset all providers to default style"))
+                    }
                     Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
                         .font(ZType.microMedium.monospacedDigit())
                         .foregroundColor(.secondary)
@@ -128,10 +164,11 @@ struct QuotaSettingsView: View {
                             Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
                         )
                 }
+                .frame(height: 18)
 
-                // Style selector + live gauge preview
+                // Default style selector + live gauge preview
                 HStack(alignment: .center, spacing: 8) {
-                    Text(L("Style"))
+                    Text(L("Default style"))
                         .font(ZType.rowTitle)
                         .foregroundColor(.primary)
                     Spacer(minLength: 4)
@@ -146,9 +183,8 @@ struct QuotaSettingsView: View {
                         )
                     )
                     previewWell(
-                        shownStatusBar: shownStatusBar,
-                        style: settings.statusBarStyle,
-                        ringStyle: settings.ringStyle
+                        mode: previewMode,
+                        isSample: shownStatusBar.isEmpty
                     )
                 }
 
@@ -171,8 +207,8 @@ struct QuotaSettingsView: View {
                 }
 
                 styleLegendStrip(
-                    style: settings.statusBarStyle,
-                    ringStyle: settings.ringStyle,
+                    mode: previewMode,
+                    isSample: shownStatusBar.isEmpty,
                     shownCount: max(shownStatusBar.count, 1)
                 )
 
@@ -186,6 +222,7 @@ struct QuotaSettingsView: View {
                         ForEach(candidates) { item in
                             menuBarRow(
                                 item: item,
+                                settings: settings,
                                 selectedKeys: effectiveSelectedKeys,
                                 selectedCount: selectedCount,
                                 activeSelectedCount: activeSelectedCount
@@ -247,89 +284,123 @@ struct QuotaSettingsView: View {
         .cardSurface(.elevated)
     }
 
-    private func previewWell(
-        shownStatusBar: [ProviderQuota],
-        style: StatusBarQuotaStyle,
-        ringStyle: StatusBarRingStyle
-    ) -> some View {
-        let isSample = shownStatusBar.isEmpty
-        let previewQuotas = isSample ? Self.samplePreviewQuotas : shownStatusBar
+    private enum EffectiveLegendState: Equatable {
+        case uniform(StatusBarProviderStyle)
+        case mixed
+    }
 
-        return MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
-            ZStack {
-                StatusBarQuotaGauge(mode: .rings(previewQuotas, style: ringStyle))
-                    .opacity(style == .rings ? 1 : 0)
-                StatusBarQuotaGauge(mode: .bars(previewQuotas))
-                    .opacity(style == .bars ? 1 : 0)
-            }
-            .frame(width: 56, height: 18, alignment: .center)
-            .opacity(isSample ? 0.5 : 1.0)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: style)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: ringStyle)
+    private func previewWell(
+        mode: StatusBarQuotaMode,
+        isSample: Bool
+    ) -> some View {
+        MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
+            StatusBarQuotaGauge(mode: mode)
+                .frame(width: 56, height: 18, alignment: .center)
+                .opacity(isSample ? 0.5 : 1.0)
+                .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
         }
         .fixedSize()
-        .help(styleTooltip(style: style, ringStyle: ringStyle, shown: shownStatusBar))
+        .help(styleTooltip(mode: mode, isSample: isSample))
     }
 
     private func styleLegendStrip(
-        style: StatusBarQuotaStyle,
-        ringStyle: StatusBarRingStyle,
+        mode: StatusBarQuotaMode,
+        isSample: Bool,
         shownCount: Int
     ) -> some View {
+        let state: EffectiveLegendState = {
+            if isSample || mode.items.isEmpty {
+                return .uniform(mode.placeholderStyle)
+            }
+            if mode.hasMixedStyles {
+                return .mixed
+            }
+            return .uniform(mode.items[0].style)
+        }()
         let orderSuffix: String = shownCount > 1
             ? (prefersChinese ? " · 按下方顺序" : " · in list order")
             : ""
         return ZStack(alignment: .leading) {
-            ForEach(StatusBarRingStyle.allCases) { candidate in
+            ForEach(StatusBarProviderStyle.allCases) { candidate in
                 HStack(alignment: .center, spacing: 5) {
-                    Image(systemName: "circle.circle")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .frame(width: 11, alignment: .center)
+                    if candidate == .bars {
+                        HStack(alignment: .bottom, spacing: 1.5) {
+                            RoundedRectangle(cornerRadius: 0.8)
+                                .fill(Color.secondary)
+                                .frame(width: 2.5, height: 9)
+                            RoundedRectangle(cornerRadius: 0.8)
+                                .fill(Color.secondary.opacity(0.65))
+                                .frame(width: 2.5, height: 6)
+                        }
+                        .frame(width: 11, height: 10, alignment: .center)
+                    } else {
+                        Image(systemName: "circle.circle")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .frame(width: 11, alignment: .center)
+                    }
                     Text(candidate.legend() + orderSuffix)
                         .font(ZType.micro)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                 }
-                .opacity(style == .rings && ringStyle == candidate ? 1 : 0)
+                .opacity(state == .uniform(candidate) ? 1 : 0)
             }
 
             HStack(alignment: .center, spacing: 5) {
-                HStack(alignment: .bottom, spacing: 1.5) {
-                    RoundedRectangle(cornerRadius: 0.8)
-                        .fill(Color.secondary)
-                        .frame(width: 2.5, height: 9)
-                    RoundedRectangle(cornerRadius: 0.8)
-                        .fill(Color.secondary.opacity(0.65))
-                        .frame(width: 2.5, height: 6)
-                }
-                .frame(width: 11, height: 10, alignment: .center)
-                Text(L("Bars legend") + orderSuffix)
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .frame(width: 11, alignment: .center)
+                Text(L("Mixed styles legend") + orderSuffix)
                     .font(ZType.micro)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
-            .opacity(style == .bars ? 1 : 0)
+            .opacity(state == .mixed ? 1 : 0)
         }
         .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .leading)
-        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: style)
-        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: ringStyle)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: state)
     }
 
     private func styleTooltip(
-        style: StatusBarQuotaStyle,
-        ringStyle: StatusBarRingStyle,
-        shown: [ProviderQuota]
+        mode: StatusBarQuotaMode,
+        isSample: Bool
     ) -> String {
-        let legend = style == .rings ? ringStyle.legend() : L("Bars legend")
-        guard shown.count > 1 else { return legend }
-        let names = shown.map(\.provider).joined(separator: " → ")
-        let orderLabel = prefersChinese ? "从左到右：\(names)" : "Left to right: \(names)"
-        return "\(legend)\n\(orderLabel)"
+        if isSample || mode.items.isEmpty {
+            return mode.placeholderStyle.legend()
+        }
+        if let uniform = mode.uniformStyle {
+            let legend = uniform.legend()
+            guard mode.items.count > 1 else { return legend }
+            let names = mode.items.map(\.quota.provider).joined(separator: " → ")
+            let orderLabel = prefersChinese ? "从左到右：\(names)" : "Left to right: \(names)"
+            return "\(legend)\n\(orderLabel)"
+        }
+        let labeledNames = mode.items.map { item in
+            let styleName = item.style.shortTitle
+            return prefersChinese ? "\(item.quota.provider)（\(styleName)）" : "\(item.quota.provider) (\(styleName))"
+        }.joined(separator: " → ")
+        let orderLine = prefersChinese ? "从左到右：\(labeledNames)" : "Left to right: \(labeledNames)"
+
+        var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
+        for item in mode.items {
+            if let idx = groups.firstIndex(where: { $0.style == item.style }) {
+                groups[idx].providers.append(item.quota.provider)
+            } else {
+                groups.append((style: item.style, providers: [item.quota.provider]))
+            }
+        }
+        let sep = prefersChinese ? "：" : ": "
+        let detailLines = groups.map { group in
+            "\(group.providers.joined(separator: " / "))\(sep)\(group.style.legend())"
+        }
+        return ([orderLine] + detailLines).joined(separator: "\n")
     }
 
     private func menuBarRow(
         item: MenuBarCandidate,
+        settings: QuotaDisplaySettings,
         selectedKeys: [String],
         selectedCount: Int,
         activeSelectedCount: Int
@@ -374,6 +445,21 @@ struct QuotaSettingsView: View {
             .buttonStyle(.plain)
             .disabled(cannotDeselect || atCapacity)
             .help(cannotDeselect ? L("Keep 1–3 providers in menu bar") : (atCapacity ? L("Max 3") : ""))
+
+            if item.isSelected {
+                ProviderStyleMenuButton(
+                    providerName: item.displayName,
+                    customStyle: settings.customStyle(forProvider: item.key),
+                    defaultStyle: settings.defaultProviderStyle
+                ) { chosen in
+                    let apply = { store.setStatusBarProviderStyle(chosen, forProvider: item.key) }
+                    if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                        withAnimation(anim, apply)
+                    } else {
+                        apply()
+                    }
+                }
+            }
 
             if atCapacity {
                 Text(L("Max 3"))
@@ -493,4 +579,199 @@ struct QuotaSettingsView: View {
             metrics: []
         ),
     ]
+}
+
+private struct ProviderStyleMenuButton: View {
+    let providerName: String
+    let customStyle: StatusBarProviderStyle?
+    let defaultStyle: StatusBarProviderStyle
+    let onSelect: (StatusBarProviderStyle?) -> Void
+
+    @State private var hovering = false
+    @StateObject private var anchor = MenuAnchorBox()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isCustom = customStyle != nil
+        let effectiveStyle = customStyle ?? defaultStyle
+        let pillTitle = isCustom ? effectiveStyle.shortTitle : L("Default")
+        let defaultOptionTitle = prefersChinese
+            ? "跟随默认（\(defaultStyle.shortTitle)）"
+            : "Default (\(defaultStyle.shortTitle))"
+        let tooltipText: String = {
+            if let customStyle {
+                return prefersChinese
+                    ? "\(providerName)：独立显示为「\(customStyle.menuTitle)」"
+                    : "\(providerName): custom style (\(customStyle.menuTitle))"
+            }
+            return prefersChinese
+                ? "\(providerName)：跟随默认（\(defaultStyle.menuTitle)）"
+                : "\(providerName): following default (\(defaultStyle.menuTitle))"
+        }()
+
+        let fillColor: Color = {
+            if isCustom {
+                return Color.accentColor.opacity(
+                    colorScheme == .dark
+                        ? (hovering ? 0.24 : 0.18)
+                        : (hovering ? 0.17 : 0.12)
+                )
+            }
+            return Color.primary.opacity(
+                colorScheme == .dark
+                    ? (hovering ? 0.13 : 0.08)
+                    : (hovering ? 0.09 : 0.055)
+            )
+        }()
+
+        let borderColor: Color = {
+            if isCustom {
+                return Color.accentColor.opacity(colorScheme == .dark ? 0.42 : 0.32)
+            }
+            return Color.primary.opacity(
+                colorScheme == .dark
+                    ? (hovering ? 0.16 : 0.09)
+                    : (hovering ? 0.12 : 0.07)
+            )
+        }()
+
+        Button {
+            anchor.popUp(
+                defaultTitle: defaultOptionTitle,
+                defaultStyle: defaultStyle,
+                customStyle: customStyle,
+                colorScheme: colorScheme,
+                onSelect: onSelect
+            )
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                StatusBarStyleGlyph(style: effectiveStyle)
+                    .foregroundColor(.primary)
+                Text(pillTitle)
+                    .font(isCustom ? ZType.microSemibold : ZType.microMedium)
+                    .foregroundColor(isCustom ? .accentColor : (hovering ? .primary : .secondary))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 6.5, weight: .semibold))
+                    .foregroundColor(isCustom ? .accentColor.opacity(0.85) : .secondary.opacity(0.75))
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 20, alignment: .center)
+            .background(Capsule().fill(fillColor))
+            .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.5))
+            .background(MenuAnchorRepresentable(box: anchor))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { inside in
+            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                withAnimation(anim) { hovering = inside }
+            } else {
+                hovering = inside
+            }
+        }
+        .help(tooltipText)
+        .accessibilityLabel(tooltipText)
+    }
+}
+
+@MainActor
+private final class MenuActionTarget: NSObject {
+    private let handler: (NSMenuItem) -> Void
+
+    init(handler: @escaping (NSMenuItem) -> Void) {
+        self.handler = handler
+    }
+
+    @objc func select(_ sender: NSMenuItem) {
+        handler(sender)
+    }
+}
+
+@MainActor
+private final class MenuAnchorBox: ObservableObject {
+    weak var view: NSView?
+    private var target: MenuActionTarget?
+
+    func popUp(
+        defaultTitle: String,
+        defaultStyle: StatusBarProviderStyle,
+        customStyle: StatusBarProviderStyle?,
+        colorScheme: ColorScheme,
+        onSelect: @escaping (StatusBarProviderStyle?) -> Void
+    ) {
+        guard let anchor = view else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let target = MenuActionTarget { item in
+            onSelect(item.representedObject as? StatusBarProviderStyle)
+        }
+        self.target = target
+
+        let defaultItem = NSMenuItem(
+            title: defaultTitle,
+            action: #selector(MenuActionTarget.select(_:)),
+            keyEquivalent: ""
+        )
+        defaultItem.target = target
+        defaultItem.representedObject = nil
+        defaultItem.state = customStyle == nil ? .on : .off
+        defaultItem.image = glyphImage(for: defaultStyle, colorScheme: colorScheme)
+        defaultItem.isEnabled = true
+        menu.addItem(defaultItem)
+
+        menu.addItem(.separator())
+
+        for option in StatusBarProviderStyle.allCases {
+            let item = NSMenuItem(
+                title: option.menuTitle,
+                action: #selector(MenuActionTarget.select(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.representedObject = option
+            item.state = customStyle == option ? .on : .off
+            item.image = glyphImage(for: option, colorScheme: colorScheme)
+            item.isEnabled = true
+            menu.addItem(item)
+        }
+
+        let point = NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 4 : -4)
+        menu.popUp(positioning: nil, at: point, in: anchor)
+    }
+
+    private func glyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
+        let renderer = ImageRenderer(
+            content: StatusBarStyleGlyph(style: style)
+                .foregroundColor(.primary)
+                .environment(\.colorScheme, colorScheme)
+        )
+        renderer.scale = 2
+        guard let image = renderer.nsImage else { return nil }
+        image.size = NSSize(width: 12, height: 12)
+        return image
+    }
+}
+
+private final class NonHitTestingAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
+private struct MenuAnchorRepresentable: NSViewRepresentable {
+    let box: MenuAnchorBox
+
+    func makeNSView(context: Context) -> NonHitTestingAnchorView {
+        let view = NonHitTestingAnchorView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NonHitTestingAnchorView, context: Context) {
+        box.view = nsView
+    }
 }

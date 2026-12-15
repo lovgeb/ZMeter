@@ -367,6 +367,18 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func setStatusBarProviderStyle(_ style: StatusBarProviderStyle?, forProvider canonicalKey: String) {
+        var next = quotaSettings
+        next.setProviderStyle(style, forProvider: canonicalKey)
+        applyQuotaSettings(next)
+    }
+
+    func resetStatusBarProviderStyles() {
+        var next = quotaSettings
+        next.clearProviderStyles()
+        applyQuotaSettings(next)
+    }
+
     func toggleStatusBarProvider(_ canonicalKey: String) {
         var next = quotaSettings
         next.toggleStatusBarProvider(canonicalKey, detected: quotas)

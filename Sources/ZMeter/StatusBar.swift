@@ -1,14 +1,54 @@
 import SwiftUI
 
-enum StatusBarQuotaMode: Equatable {
-    case rings([ProviderQuota], style: StatusBarRingStyle)
-    case bars([ProviderQuota])
+struct StatusBarQuotaItem: Equatable, Identifiable {
+    var id: String { quota.canonicalKey }
+    let quota: ProviderQuota
+    let style: StatusBarProviderStyle
+}
+
+struct StatusBarQuotaMode: Equatable {
+    let items: [StatusBarQuotaItem]
+    let placeholderStyle: StatusBarProviderStyle
+
+    init(items: [StatusBarQuotaItem], placeholderStyle: StatusBarProviderStyle = .rainbowRings) {
+        self.items = Array(items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+        self.placeholderStyle = placeholderStyle
+    }
 
     var displayedQuotas: [ProviderQuota] {
-        switch self {
-        case .rings(let list, _), .bars(let list):
-            return list
-        }
+        items.map(\.quota)
+    }
+
+    var hasMixedStyles: Bool {
+        Set(items.map(\.style)).count > 1
+    }
+
+    var uniformStyle: StatusBarProviderStyle? {
+        if items.isEmpty { return placeholderStyle }
+        let styles = Set(items.map(\.style))
+        return styles.count == 1 ? items[0].style : nil
+    }
+
+    static func rings(
+        _ quotas: [ProviderQuota],
+        style: StatusBarRingStyle = .rainbowSegments
+    ) -> StatusBarQuotaMode {
+        let itemStyle = StatusBarProviderStyle(quotaStyle: .rings, ringStyle: style)
+        return StatusBarQuotaMode(
+            items: quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders).map {
+                StatusBarQuotaItem(quota: $0, style: itemStyle)
+            },
+            placeholderStyle: itemStyle
+        )
+    }
+
+    static func bars(_ quotas: [ProviderQuota]) -> StatusBarQuotaMode {
+        StatusBarQuotaMode(
+            items: quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders).map {
+                StatusBarQuotaItem(quota: $0, style: .bars)
+            },
+            placeholderStyle: .bars
+        )
     }
 
     static func resolve(
@@ -19,11 +59,52 @@ enum StatusBarQuotaMode: Equatable {
             settings.resolvedStatusBarQuotas(from: quotas)
                 .prefix(QuotaDisplaySettings.maxStatusBarProviders)
         )
-        switch settings.statusBarStyle {
-        case .rings:
-            return .rings(selected, style: settings.ringStyle)
-        case .bars:
-            return .bars(selected)
+        let items = selected.map { quota in
+            StatusBarQuotaItem(
+                quota: quota,
+                style: settings.resolvedStyle(forProvider: quota.canonicalKey)
+            )
+        }
+        return StatusBarQuotaMode(
+            items: items,
+            placeholderStyle: settings.defaultProviderStyle
+        )
+    }
+}
+
+extension StatusBarProviderStyle {
+    var shortTitle: String {
+        shortTitle(chinese: prefersChinese)
+    }
+
+    func shortTitle(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .rainbowRings: return L("7-Day", chinese: chinese)
+        case .progressiveRings: return L("7-Fill", chinese: chinese)
+        case .monochromeRings: return L("Classic rings short", chinese: chinese)
+        case .bars: return L("Bars", chinese: chinese)
+        }
+    }
+
+    var menuTitle: String {
+        menuTitle(chinese: prefersChinese)
+    }
+
+    func menuTitle(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .rainbowRings: return L("Rings · 7-Day", chinese: chinese)
+        case .progressiveRings: return L("Rings · 7-Fill", chinese: chinese)
+        case .monochromeRings: return L("Rings · Classic", chinese: chinese)
+        case .bars: return L("Bars", chinese: chinese)
+        }
+    }
+
+    func legend(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .rainbowRings: return StatusBarRingStyle.rainbowSegments.legend(chinese: chinese)
+        case .progressiveRings: return StatusBarRingStyle.progressiveRainbow.legend(chinese: chinese)
+        case .monochromeRings: return StatusBarRingStyle.monochrome.legend(chinese: chinese)
+        case .bars: return L("Bars legend", chinese: chinese)
         }
     }
 }
@@ -46,40 +127,118 @@ extension StatusBarRingStyle {
     }
 }
 
-/// Reusable 1–3 provider gauge (concentric rings or tightly paired vertical
-/// bars) shared by the menu bar item and the quota settings live preview.
+/// Reusable 1–3 provider gauge (concentric rings, vertical bars, or mixed
+/// per-provider styles) shared by the menu bar item and the settings preview.
 struct StatusBarQuotaGauge: View {
     let mode: StatusBarQuotaMode
 
+    static func interItemSpacing(
+        from previous: StatusBarProviderStyle,
+        to next: StatusBarProviderStyle
+    ) -> CGFloat {
+        if previous.quotaStyle == .rings && next.quotaStyle == .rings {
+            return 2.5
+        }
+        return 3.5
+    }
+
     var body: some View {
-        switch mode {
-        case .rings(let list, let style):
-            if list.isEmpty {
-                QuotaRings(session: nil, weekly: nil, ringStyle: style)
-                    .frame(width: 17, height: 17)
-            } else if list.count == 1, let single = list.first {
-                QuotaRings(
-                    session: single.sessionRemainingPercent,
-                    weekly: single.weeklyRemainingPercent,
-                    ringStyle: style
-                )
-                .frame(width: 17, height: 17)
-            } else {
-                HStack(alignment: .center, spacing: 2.5) {
-                    ForEach(Array(list.prefix(QuotaDisplaySettings.maxStatusBarProviders))) { quota in
-                        QuotaRings(
-                            session: quota.sessionRemainingPercent,
-                            weekly: quota.weeklyRemainingPercent,
-                            ringStyle: style,
-                            compact: true
-                        )
-                        .frame(width: 16, height: 16)
+        let items = Array(mode.items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+        if items.isEmpty {
+            singleGauge(
+                session: nil,
+                weekly: nil,
+                style: mode.placeholderStyle,
+                compact: false
+            )
+        } else if items.count == 1, let single = items.first {
+            singleGauge(
+                session: single.quota.sessionRemainingPercent,
+                weekly: single.quota.weeklyRemainingPercent,
+                style: single.style,
+                compact: false
+            )
+        } else {
+            HStack(alignment: .center, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 {
+                        Spacer()
+                            .frame(width: Self.interItemSpacing(from: items[index - 1].style, to: item.style))
                     }
+                    singleGauge(
+                        session: item.quota.sessionRemainingPercent,
+                        weekly: item.quota.weeklyRemainingPercent,
+                        style: item.style,
+                        compact: true
+                    )
                 }
             }
-        case .bars(let list):
-            QuotaBars(quotas: list)
         }
+    }
+
+    @ViewBuilder
+    private func singleGauge(
+        session: Double?,
+        weekly: Double?,
+        style: StatusBarProviderStyle,
+        compact: Bool
+    ) -> some View {
+        switch style {
+        case .rainbowRings:
+            QuotaRings(session: session, weekly: weekly, ringStyle: .rainbowSegments, compact: compact)
+                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
+        case .progressiveRings:
+            QuotaRings(session: session, weekly: weekly, ringStyle: .progressiveRainbow, compact: compact)
+                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
+        case .monochromeRings:
+            QuotaRings(session: session, weekly: weekly, ringStyle: .monochrome, compact: compact)
+                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
+        case .bars:
+            QuotaBarPair(session: session, weekly: weekly)
+        }
+    }
+}
+
+/// Compact 12×12 miniature preview of a `StatusBarProviderStyle` used inside
+/// per-provider style selector pills.
+struct StatusBarStyleGlyph: View {
+    let style: StatusBarProviderStyle
+
+    var body: some View {
+        Group {
+            switch style {
+            case .rainbowRings:
+                QuotaRings(session: 75, weekly: 45, ringStyle: .rainbowSegments, compact: true)
+                    .frame(width: 16, height: 16)
+                    .scaleEffect(12.0 / 16.0)
+            case .progressiveRings:
+                QuotaRings(session: 75, weekly: 45, ringStyle: .progressiveRainbow, compact: true)
+                    .frame(width: 16, height: 16)
+                    .scaleEffect(12.0 / 16.0)
+            case .monochromeRings:
+                QuotaRings(session: 75, weekly: 45, ringStyle: .monochrome, compact: true)
+                    .frame(width: 16, height: 16)
+                    .scaleEffect(12.0 / 16.0)
+            case .bars:
+                HStack(alignment: .bottom, spacing: 1.5) {
+                    miniBar(filledHeight: 8.5)
+                    miniBar(filledHeight: 5.5)
+                }
+                .frame(width: 12, height: 11, alignment: .center)
+            }
+        }
+        .frame(width: 12, height: 12, alignment: .center)
+    }
+
+    private func miniBar(filledHeight: CGFloat) -> some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 1.0)
+                .fill(Color.secondary.opacity(0.35))
+            RoundedRectangle(cornerRadius: 1.0)
+                .fill(Color.primary)
+                .frame(height: filledHeight)
+        }
+        .frame(width: 2.5, height: 11, alignment: .bottom)
     }
 }
 
@@ -102,6 +261,7 @@ struct StatusBarView: View {
         .frame(maxHeight: .infinity, alignment: .center)
         .animation(nil, value: store.quotaSettings.statusBarStyle)
         .animation(nil, value: store.quotaSettings.ringStyle)
+        .animation(nil, value: store.quotaSettings.providerStyles)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText(for: mode))
     }
@@ -411,12 +571,40 @@ struct QuotaRings: View {
     }
 }
 
+/// Single tightly paired vertical bar gauge (`[5h | weekly]`) for one provider.
+struct QuotaBarPair: View {
+    let session: Double?
+    let weekly: Double?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 1.5) {
+            verticalBar(percent: session)
+            verticalBar(percent: weekly)
+        }
+        .frame(height: QuotaBars.barHeight, alignment: .bottom)
+    }
+
+    private func verticalBar(percent: Double?) -> some View {
+        let filled = QuotaBars.fillHeight(percent: percent, totalHeight: QuotaBars.barHeight)
+        return ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 1.2)
+                .fill(Color.secondary.opacity(percent != nil ? 0.35 : 0.20))
+            RoundedRectangle(cornerRadius: 1.2)
+                .fill(Color.primary)
+                .frame(height: filled)
+                .opacity(filled > 0 ? 1 : 0)
+                .animation(ZMotion.micro(reduceMotion: reduceMotion), value: filled)
+        }
+        .frame(width: QuotaBars.barWidth, height: QuotaBars.barHeight, alignment: .bottom)
+    }
+}
+
 /// Tightly paired vertical bar gauges when 1–3 providers report 5h/weekly quotas:
 /// each provider renders a `[5h | weekly]` pair side-by-side.
 struct QuotaBars: View {
     let quotas: [ProviderQuota]
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let barWidth: CGFloat = 3
     static let barHeight: CGFloat = 15
@@ -434,10 +622,10 @@ struct QuotaBars: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 3.5) {
             if quotas.isEmpty {
-                pairBars(session: nil, weekly: nil)
+                QuotaBarPair(session: nil, weekly: nil)
             } else {
                 ForEach(Array(quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders))) { quota in
-                    pairBars(
+                    QuotaBarPair(
                         session: quota.sessionRemainingPercent,
                         weekly: quota.weeklyRemainingPercent
                     )
@@ -445,26 +633,5 @@ struct QuotaBars: View {
             }
         }
         .frame(height: Self.barHeight, alignment: .bottom)
-    }
-
-    private func pairBars(session: Double?, weekly: Double?) -> some View {
-        HStack(alignment: .bottom, spacing: 1.5) {
-            verticalBar(percent: session)
-            verticalBar(percent: weekly)
-        }
-    }
-
-    private func verticalBar(percent: Double?) -> some View {
-        let filled = Self.fillHeight(percent: percent, totalHeight: Self.barHeight)
-        return ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 1.2)
-                .fill(Color.secondary.opacity(percent != nil ? 0.35 : 0.20))
-            RoundedRectangle(cornerRadius: 1.2)
-                .fill(Color.primary)
-                .frame(height: filled)
-                .opacity(filled > 0 ? 1 : 0)
-                .animation(ZMotion.micro(reduceMotion: reduceMotion), value: filled)
-        }
-        .frame(width: Self.barWidth, height: Self.barHeight, alignment: .bottom)
     }
 }

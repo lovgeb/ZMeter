@@ -354,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             activeQuotas: store.activeQuotas,
             statusBarStyle: store.quotaSettings.statusBarStyle,
             ringStyle: store.quotaSettings.ringStyle,
+            providerStyles: store.quotaSettings.providerStyles,
             errorMessage: store.errorMessage
         )
         fitStatusItem()
@@ -369,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         activeQuotas: [ProviderQuota],
         statusBarStyle: StatusBarQuotaStyle,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
+        providerStyles: [String: StatusBarProviderStyle] = [:],
         errorMessage: String?,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
@@ -391,7 +393,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
         if !statusBarQuotas.isEmpty {
             lines.append("")
-            lines.append(statusBarStyle == .rings ? ringStyle.legend(chinese: chinese) : L("Bars legend", chinese: chinese))
+            let defaultStyle = StatusBarProviderStyle(quotaStyle: statusBarStyle, ringStyle: ringStyle)
+            var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
+            for quota in statusBarQuotas {
+                let style = providerStyles[quota.canonicalKey] ?? defaultStyle
+                if let idx = groups.firstIndex(where: { $0.style == style }) {
+                    groups[idx].providers.append(quota.provider)
+                } else {
+                    groups.append((style: style, providers: [quota.provider]))
+                }
+            }
+            if groups.count == 1, let only = groups.first {
+                lines.append(only.style.legend(chinese: chinese))
+            } else {
+                let sep = chinese ? "：" : ": "
+                for group in groups {
+                    let names = group.providers.joined(separator: " / ")
+                    lines.append("\(names)\(sep)\(group.style.legend(chinese: chinese))")
+                }
+            }
         }
         for quota in activeQuotas {
             lines.append("")

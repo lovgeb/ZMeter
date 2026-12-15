@@ -2462,15 +2462,22 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(L("Rings progressive legend", chinese: false).contains("1/7 used"))
         XCTAssertTrue(L("Bars legend", chinese: false).contains("Left"))
 
-        let styleConfigs: [(StatusBarQuotaStyle, StatusBarRingStyle)] =
-            StatusBarRingStyle.allCases.map { (.rings, $0) } + [(.bars, .rainbowSegments)]
+        let styleConfigs: [(StatusBarQuotaStyle, StatusBarRingStyle, [String: StatusBarProviderStyle])] =
+            StatusBarRingStyle.allCases.map { (.rings, $0, [:]) }
+            + [(.bars, .rainbowSegments, [:])]
+            + [
+                (.rings, .rainbowSegments, ["google-one": .bars]),
+                (.rings, .rainbowSegments, ["z.ai": .progressiveRings, "google-one": .monochromeRings, "claude": .bars]),
+                (.bars, .rainbowSegments, ["z.ai": .rainbowRings, "claude": .progressiveRings]),
+            ]
 
         for appearanceName in [NSAppearance.Name.darkAqua, NSAppearance.Name.aqua] {
             var sizes: [CGSize] = []
-            for (style, ringStyle) in styleConfigs {
+            for (style, ringStyle, overrides) in styleConfigs {
                 store.quotaSettings = QuotaDisplaySettings(
                     statusBarStyle: style,
                     ringStyle: ringStyle,
+                    providerStyles: overrides,
                     statusBarProviderKeys: ["z.ai", "google-one", "claude"],
                     todayCardProviderKeys: ["copilot"],
                     hasCustomized: true
@@ -2683,6 +2690,14 @@ final class ZMeterTests: XCTestCase {
             let barsWidth = try XCTUnwrap(widthByStyle[.bars])
             let ringsWidth = try XCTUnwrap(widthByStyle[.rings])
             XCTAssertLessThan(barsWidth, ringsWidth)
+
+            delegate.store.setStatusBarStyle(.rings)
+            delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+            XCTAssertTrue(delegate.popover.isShown)
+            XCTAssertEqual(popoverWindow.frame.origin.x, baselineOrigin.x, accuracy: 0.5)
+            XCTAssertEqual(popoverWindow.frame.origin.y, baselineOrigin.y, accuracy: 0.5)
+            XCTAssertEqual(try XCTUnwrap(delegate.statusItem?.length), barsWidth, accuracy: 0.5)
         }
     }
 
@@ -4568,6 +4583,21 @@ final class ZMeterTests: XCTestCase {
             hasCustomized: true
         )
 
+        let storeMixed = Store()
+        storeMixed.snapshot = storeA.snapshot
+        storeMixed.quotas = quotas
+        storeMixed.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: [
+                "google-one": .bars,
+                "claude": .progressiveRings,
+            ],
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+
         let auditSheet = VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Weekly 7-Day Progression (17pt & 34pt)")
@@ -4594,6 +4624,14 @@ final class ZMeterTests: XCTestCase {
                         }
                     }
                 }
+                HStack(alignment: .center, spacing: 10) {
+                    Text("Mixed Bar")
+                        .font(ZType.rowTitleBold)
+                        .frame(width: 68, alignment: .leading)
+                    MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
+                        StatusBarView().environmentObject(storeMixed)
+                    }
+                }
             }
             .cardSurface(.standard)
 
@@ -4612,6 +4650,14 @@ final class ZMeterTests: XCTestCase {
                         .foregroundColor(.secondary)
                     QuotaSettingsView()
                         .environmentObject(storeB)
+                        .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Settings · Mixed Per-Provider")
+                        .font(ZType.microSemibold)
+                        .foregroundColor(.secondary)
+                    QuotaSettingsView()
+                        .environmentObject(storeMixed)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 }
             }
@@ -4679,5 +4725,253 @@ final class ZMeterTests: XCTestCase {
             }
             window.close()
         }
+    }
+
+    func testPerProviderDisplayStyleResolutionPersistenceAndLegacyCompat() throws {
+        var settings = QuotaDisplaySettings.default
+        XCTAssertEqual(settings.defaultProviderStyle, .rainbowRings)
+        XCTAssertNil(settings.customStyle(forProvider: "z.ai"))
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "z.ai"), .rainbowRings)
+        XCTAssertFalse(settings.hasCustomStyles(for: ["z.ai", "google-one"]))
+
+        // Canonicalizes aliases and does not freeze `hasCustomized`
+        settings.setProviderStyle(.bars, forProvider: "Zhipu GLM")
+        XCTAssertFalse(settings.hasCustomized)
+        XCTAssertEqual(settings.customStyle(forProvider: "z.ai"), .bars)
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "z.ai"), .bars)
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .rainbowRings)
+        XCTAssertTrue(settings.hasCustomStyles(for: ["z.ai", "google-one"]))
+
+        // Explicit pin matching the old default survives global default changes, while nil follows default
+        settings.setProviderStyle(.rainbowRings, forProvider: "Google One")
+        settings.setStyle(.bars, detected: [])
+        XCTAssertEqual(settings.defaultProviderStyle, .bars)
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .rainbowRings)
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "claude"), .bars)
+
+        // Revert single provider and clear all
+        settings.setProviderStyle(nil, forProvider: "google-one")
+        XCTAssertNil(settings.customStyle(forProvider: "google-one"))
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .bars)
+
+        settings.setProviderStyle(.progressiveRings, forProvider: "claude")
+        let suiteName = "ZMeterPerProviderTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        QuotaDisplayPersistence.save(settings, to: defaults)
+        let loaded = QuotaDisplayPersistence.load(from: defaults)
+        XCTAssertEqual(loaded, settings)
+        XCTAssertEqual(loaded.resolvedStyle(forProvider: "z.ai"), .bars)
+        XCTAssertEqual(loaded.resolvedStyle(forProvider: "claude"), .progressiveRings)
+        XCTAssertNil(loaded.customStyle(forProvider: "google-one"))
+
+        settings.clearProviderStyles()
+        XCTAssertTrue(settings.providerStyles.isEmpty)
+        XCTAssertFalse(settings.hasCustomStyles(for: ["z.ai", "google-one", "claude"]))
+
+        // Legacy v1 JSON without `providerStyles` decodes cleanly
+        let legacyJSON = """
+        {"statusBarStyle":"rings","ringStyle":"monochrome","statusBarProviderKeys":["z.ai","google-one"],"todayCardProviderKeys":[],"hasCustomized":true}
+        """
+        let legacyDecoded = try JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(legacyDecoded.providerStyles.isEmpty)
+        XCTAssertEqual(legacyDecoded.defaultProviderStyle, .monochromeRings)
+        XCTAssertEqual(legacyDecoded.resolvedStyle(forProvider: "z.ai"), .monochromeRings)
+    }
+
+    @MainActor
+    func testStatusBarMixedProviderModesAndWidths() {
+        let zai = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 85, sessionResetsAt: nil,
+            weeklyRemainingPercent: 40, weeklyResetsAt: nil,
+            metrics: []
+        )
+        let google = ProviderQuota(
+            provider: "Google One", plan: "AI Ultra",
+            sessionRemainingPercent: 60, sessionResetsAt: nil,
+            weeklyRemainingPercent: 20, weeklyResetsAt: nil,
+            metrics: []
+        )
+        let claude = ProviderQuota(
+            provider: "Claude", plan: "Max",
+            sessionRemainingPercent: 50, sessionResetsAt: nil,
+            weeklyRemainingPercent: 75, weeklyResetsAt: nil,
+            metrics: []
+        )
+        let detected = [zai, google, claude]
+
+        var settings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: [
+                "google-one": .bars,
+                "claude": .progressiveRings,
+            ],
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            hasCustomized: true
+        )
+
+        let mode = StatusBarQuotaMode.resolve(from: detected, settings: settings)
+        XCTAssertTrue(mode.hasMixedStyles)
+        XCTAssertNil(mode.uniformStyle)
+        XCTAssertEqual(mode.items.map(\.quota.canonicalKey), ["z.ai", "google-one", "claude"])
+        XCTAssertEqual(mode.items.map(\.style), [.rainbowRings, .bars, .progressiveRings])
+
+        // Reordering moves each provider with its assigned style
+        settings.moveStatusBarProvider("google-one", offset: -1, detected: detected)
+        let reorderedMode = StatusBarQuotaMode.resolve(from: detected, settings: settings)
+        XCTAssertEqual(reorderedMode.items.map(\.quota.canonicalKey), ["google-one", "z.ai", "claude"])
+        XCTAssertEqual(reorderedMode.items.map(\.style), [.bars, .rainbowRings, .progressiveRings])
+
+        XCTAssertEqual(StatusBarQuotaGauge.interItemSpacing(from: .rainbowRings, to: .progressiveRings), 2.5, accuracy: 0.001)
+        XCTAssertEqual(StatusBarQuotaGauge.interItemSpacing(from: .rainbowRings, to: .bars), 3.5, accuracy: 0.001)
+        XCTAssertEqual(StatusBarQuotaGauge.interItemSpacing(from: .bars, to: .rainbowRings), 3.5, accuracy: 0.001)
+        XCTAssertEqual(StatusBarQuotaGauge.interItemSpacing(from: .bars, to: .bars), 3.5, accuracy: 0.001)
+
+        func measuredWidth(for config: QuotaDisplaySettings) -> CGFloat {
+            let store = Store()
+            store.snapshot = SnapshotBuilder.build(
+                from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 123_456), contributions: [])
+            )
+            store.quotas = detected
+            store.quotaSettings = config
+            let hosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize.width
+        }
+
+        let twoBarsWidth = measuredWidth(for: QuotaDisplaySettings(
+            statusBarStyle: .bars,
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            hasCustomized: true
+        ))
+        let twoMixedWidth = measuredWidth(for: QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: ["google-one": .bars],
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            hasCustomized: true
+        ))
+        let twoRingsWidth = measuredWidth(for: QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            hasCustomized: true
+        ))
+        XCTAssertLessThan(twoBarsWidth, twoMixedWidth)
+        XCTAssertLessThan(twoMixedWidth, twoRingsWidth)
+
+        let threeBarsWidth = measuredWidth(for: QuotaDisplaySettings(
+            statusBarStyle: .bars,
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            hasCustomized: true
+        ))
+        let threeOneRingTwoBarsWidth = measuredWidth(for: QuotaDisplaySettings(
+            statusBarStyle: .bars,
+            providerStyles: ["z.ai": .rainbowRings],
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            hasCustomized: true
+        ))
+        let threeTwoRingsOneBarWidth = measuredWidth(for: QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: ["claude": .bars],
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            hasCustomized: true
+        ))
+        let threeRingsWidth = measuredWidth(for: QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            hasCustomized: true
+        ))
+        XCTAssertLessThan(threeBarsWidth, threeOneRingTwoBarsWidth)
+        XCTAssertLessThan(threeOneRingTwoBarsWidth, threeTwoRingsOneBarWidth)
+        XCTAssertLessThan(threeTwoRingsOneBarWidth, threeRingsWidth)
+    }
+
+    @MainActor
+    func testStatusTooltipMixedPerProviderLegends() {
+        let now = Date()
+        let calendar = Calendar.current
+        let snapshot = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 500_000), contributions: []),
+            now: now,
+            calendar: calendar
+        )
+        let inventory = InstalledAgentInventory(
+            installedKnownIDs: [],
+            checkedDynamicIDs: [:],
+            installedAppNames: [],
+            applicationsDirectoryMtimes: [:],
+            scannedAt: now
+        )
+        let zai = ProviderQuota(
+            provider: "Z.ai", plan: "",
+            sessionRemainingPercent: 80, sessionResetsAt: nil,
+            weeklyRemainingPercent: 40, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "Session", remainingPercent: 80, remainingLabel: nil, resetsAt: nil)]
+        )
+        let google = ProviderQuota(
+            provider: "Google One", plan: "",
+            sessionRemainingPercent: 70, sessionResetsAt: nil,
+            weeklyRemainingPercent: 30, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "5h", remainingPercent: 70, remainingLabel: nil, resetsAt: nil)]
+        )
+        let claude = ProviderQuota(
+            provider: "Claude", plan: "",
+            sessionRemainingPercent: 60, sessionResetsAt: nil,
+            weeklyRemainingPercent: 50, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "5h", remainingPercent: 60, remainingLabel: nil, resetsAt: nil)]
+        )
+
+        // Single provider overridden to bars prints bars legend cleanly
+        let uniformOverrideTooltip = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: inventory,
+            statusBarQuotas: [zai],
+            activeQuotas: [zai],
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: ["z.ai": .bars],
+            errorMessage: nil,
+            chinese: false,
+            calendar: calendar
+        )
+        XCTAssertTrue(uniformOverrideTooltip.contains(L("Bars legend", chinese: false)))
+        XCTAssertFalse(uniformOverrideTooltip.contains("Z.ai: \(L("Bars legend", chinese: false))"))
+
+        // 2-provider mixed legend (ZH & EN)
+        let mixedZh = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: inventory,
+            statusBarQuotas: [zai, google],
+            activeQuotas: [zai, google],
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: ["google-one": .bars],
+            errorMessage: nil,
+            chinese: true,
+            calendar: calendar
+        )
+        XCTAssertTrue(mixedZh.contains("Z.ai：\(L("Rings rainbow legend", chinese: true))"))
+        XCTAssertTrue(mixedZh.contains("Google One：\(L("Bars legend", chinese: true))"))
+
+        // 3-provider grouped mixed legend (EN)
+        let groupedEn = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: inventory,
+            statusBarQuotas: [zai, google, claude],
+            activeQuotas: [zai, google, claude],
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: ["claude": .bars],
+            errorMessage: nil,
+            chinese: false,
+            calendar: calendar
+        )
+        XCTAssertTrue(groupedEn.contains("Z.ai / Google One: \(L("Rings rainbow legend", chinese: false))"))
+        XCTAssertTrue(groupedEn.contains("Claude: \(L("Bars legend", chinese: false))"))
     }
 }

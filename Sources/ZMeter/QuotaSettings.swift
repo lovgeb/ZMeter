@@ -17,6 +17,45 @@ enum StatusBarRingStyle: String, Codable, CaseIterable, Identifiable, Equatable 
     var id: String { rawValue }
 }
 
+/// Complete visual presentation style for a single tracked provider in the menu bar.
+enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+    case rainbowRings
+    case progressiveRings
+    case monochromeRings
+    case bars
+
+    var id: String { rawValue }
+
+    var quotaStyle: StatusBarQuotaStyle {
+        switch self {
+        case .rainbowRings, .progressiveRings, .monochromeRings: return .rings
+        case .bars: return .bars
+        }
+    }
+
+    var ringStyle: StatusBarRingStyle? {
+        switch self {
+        case .rainbowRings: return .rainbowSegments
+        case .progressiveRings: return .progressiveRainbow
+        case .monochromeRings: return .monochrome
+        case .bars: return nil
+        }
+    }
+
+    init(quotaStyle: StatusBarQuotaStyle, ringStyle: StatusBarRingStyle) {
+        switch quotaStyle {
+        case .bars:
+            self = .bars
+        case .rings:
+            switch ringStyle {
+            case .rainbowSegments: self = .rainbowRings
+            case .progressiveRainbow: self = .progressiveRings
+            case .monochrome: self = .monochromeRings
+            }
+        }
+    }
+}
+
 /// User-configured quota display preferences for both the macOS menu bar and
 /// the Today card's supplementary quota section.
 struct QuotaDisplaySettings: Codable, Equatable {
@@ -26,6 +65,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
 
     var statusBarStyle: StatusBarQuotaStyle = .rings
     var ringStyle: StatusBarRingStyle = .rainbowSegments
+    var providerStyles: [String: StatusBarProviderStyle] = [:]
     var statusBarProviderKeys: [String] = []
     var todayCardProviderKeys: [String] = []
     var hasCustomized: Bool = false
@@ -35,12 +75,14 @@ struct QuotaDisplaySettings: Codable, Equatable {
     init(
         statusBarStyle: StatusBarQuotaStyle = .rings,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
+        providerStyles: [String: StatusBarProviderStyle] = [:],
         statusBarProviderKeys: [String] = [],
         todayCardProviderKeys: [String] = [],
         hasCustomized: Bool = false
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
+        self.providerStyles = Self.sanitizeProviderStyles(providerStyles)
         self.statusBarProviderKeys = Self.sanitizeKeys(
             statusBarProviderKeys,
             limit: Self.maxStatusBarProviders
@@ -52,6 +94,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case statusBarStyle
         case ringStyle
+        case providerStyles
         case statusBarProviderKeys
         case todayCardProviderKeys
         case hasCustomized
@@ -61,6 +104,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         statusBarStyle = try container.decodeIfPresent(StatusBarQuotaStyle.self, forKey: .statusBarStyle) ?? .rings
         ringStyle = try container.decodeIfPresent(StatusBarRingStyle.self, forKey: .ringStyle) ?? .rainbowSegments
+        let rawStyles = try container.decodeIfPresent([String: StatusBarProviderStyle].self, forKey: .providerStyles) ?? [:]
+        providerStyles = Self.sanitizeProviderStyles(rawStyles)
         let rawBar = try container.decodeIfPresent([String].self, forKey: .statusBarProviderKeys) ?? []
         let rawToday = try container.decodeIfPresent([String].self, forKey: .todayCardProviderKeys) ?? []
         statusBarProviderKeys = Self.sanitizeKeys(rawBar, limit: Self.maxStatusBarProviders)
@@ -72,9 +117,28 @@ struct QuotaDisplaySettings: Codable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(statusBarStyle, forKey: .statusBarStyle)
         try container.encode(ringStyle, forKey: .ringStyle)
+        try container.encode(Self.sanitizeProviderStyles(providerStyles), forKey: .providerStyles)
         try container.encode(Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders), forKey: .statusBarProviderKeys)
         try container.encode(Self.sanitizeKeys(todayCardProviderKeys, limit: nil), forKey: .todayCardProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
+    }
+
+    var defaultProviderStyle: StatusBarProviderStyle {
+        StatusBarProviderStyle(quotaStyle: statusBarStyle, ringStyle: ringStyle)
+    }
+
+    func customStyle(forProvider rawKey: String) -> StatusBarProviderStyle? {
+        let key = QuotaParser.canonicalKey(for: rawKey)
+        guard !key.isEmpty else { return nil }
+        return providerStyles[key]
+    }
+
+    func resolvedStyle(forProvider rawKey: String) -> StatusBarProviderStyle {
+        customStyle(forProvider: rawKey) ?? defaultProviderStyle
+    }
+
+    func hasCustomStyles(for keys: [String]) -> Bool {
+        keys.contains { customStyle(forProvider: $0) != nil }
     }
 
     /// Resolves the ordered list (up to 3) of window-quota providers shown in the menu bar.
@@ -132,6 +196,20 @@ struct QuotaDisplaySettings: Codable, Equatable {
         ringStyle = style
     }
 
+    mutating func setProviderStyle(_ style: StatusBarProviderStyle?, forProvider rawKey: String) {
+        let key = QuotaParser.canonicalKey(for: rawKey)
+        guard !key.isEmpty else { return }
+        if let style {
+            providerStyles[key] = style
+        } else {
+            providerStyles.removeValue(forKey: key)
+        }
+    }
+
+    mutating func clearProviderStyles() {
+        providerStyles.removeAll()
+    }
+
     mutating func toggleStatusBarProvider(_ rawKey: String, detected: [ProviderQuota]) {
         materializeDefaultsIfNeeded(from: detected)
         let key = QuotaParser.canonicalKey(for: rawKey)
@@ -185,10 +263,31 @@ struct QuotaDisplaySettings: Codable, Equatable {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
+            providerStyles: providerStyles,
             statusBarProviderKeys: statusBarProviderKeys,
             todayCardProviderKeys: todayCardProviderKeys,
             hasCustomized: hasCustomized
         )
+    }
+
+    private static func sanitizeProviderStyles(
+        _ raw: [String: StatusBarProviderStyle]
+    ) -> [String: StatusBarProviderStyle] {
+        var result: [String: StatusBarProviderStyle] = [:]
+        let orderedKeys = raw.keys.sorted { lhs, rhs in
+            let lhsCanonical = QuotaParser.canonicalKey(for: lhs) == lhs
+            let rhsCanonical = QuotaParser.canonicalKey(for: rhs) == rhs
+            if lhsCanonical != rhsCanonical {
+                return lhsCanonical
+            }
+            return lhs < rhs
+        }
+        for rawKey in orderedKeys {
+            let key = QuotaParser.canonicalKey(for: rawKey)
+            guard !key.isEmpty, result[key] == nil else { continue }
+            result[key] = raw[rawKey]
+        }
+        return result
     }
 
     private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {
