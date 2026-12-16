@@ -5,6 +5,7 @@ import SQLite3
 /// automatic WAL-safe scratch-copy fallback when live read-only access fails.
 final class ReadOnlySQLite {
     static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    static var onCopy: ((String) -> Void)?
 
     private var db: OpaquePointer?
 
@@ -78,12 +79,12 @@ final class ReadOnlySQLite {
         }
     }
 
-    func exists(_ sql: String) -> Bool {
+    func exists(_ sql: String) -> Bool? {
         var found = false
         let ok = query(sql) { _ in
             found = true
         }
-        return ok && found
+        return ok ? found : nil
     }
 
     static func text(_ stmt: OpaquePointer, _ index: Int32) -> String? {
@@ -113,6 +114,7 @@ final class ReadOnlySQLite {
     }
 
     private static func makeCopy(of path: String, tempPrefix: String) -> (dir: URL, dbURL: URL)? {
+        onCopy?(tempPrefix)
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "zmeter-\(tempPrefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
         let dbFileName = URL(filePath: path).lastPathComponent

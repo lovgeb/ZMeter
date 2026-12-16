@@ -60,7 +60,8 @@ final class OpenChamberReader {
                 let updated = Date(timeIntervalSince1970: Double(ReadOnlySQLite.int64(stmt, 1)) / 1000)
                 sessions.append((ReadOnlySQLite.text(stmt, 0), updated))
             }
-        guard ok, let newest = sessions.first?.updated else { return nil }
+        guard ok else { return nil }
+        guard let newest = sessions.first?.updated else { return [] }
 
         var hosted: [HostedAgent] = []
         var seen = Set<String>()
