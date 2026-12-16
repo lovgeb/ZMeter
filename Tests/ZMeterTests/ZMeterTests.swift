@@ -4652,4 +4652,109 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    func testLiveTooltipExplainsNonClickableAndClickableStates() {
+        let now = Date()
+        let activeAgent = LiveAgent(
+            id: "claude",
+            hour: LiveAgent.HourStat(tokens: 12_000, messages: 3),
+            lastActivity: now,
+            today: Bucket(tokens: 265_900),
+            models: ["claude-sonnet-4"]
+        )
+        let idleAgent = LiveAgent(
+            id: "zcode",
+            hour: nil,
+            lastActivity: now,
+            today: Bucket(),
+            models: []
+        )
+
+        let clickableEn = DashboardView.liveTooltip(activeAgent, todayTotal: 500_000, clickable: true, chinese: false, now: now)
+        XCTAssertTrue(clickableEn.contains("Click to inspect in By Agent"))
+        XCTAssertFalse(clickableEn.contains("No recorded usage in available periods"))
+
+        let nonClickableEn = DashboardView.liveTooltip(idleAgent, todayTotal: 500_000, clickable: false, chinese: false, now: now)
+        XCTAssertTrue(nonClickableEn.contains("No recorded usage in available periods"))
+        XCTAssertFalse(nonClickableEn.contains("Click to inspect in By Agent"))
+
+        let clickableZh = DashboardView.liveTooltip(activeAgent, todayTotal: 500_000, clickable: true, chinese: true, now: now)
+        XCTAssertTrue(clickableZh.contains("点击在按智能体中查看"))
+
+        let nonClickableZh = DashboardView.liveTooltip(idleAgent, todayTotal: 500_000, clickable: false, chinese: true, now: now)
+        XCTAssertTrue(nonClickableZh.contains("可用周期内暂无用量记录"))
+    }
+
+    @MainActor
+    func testSubscriptionLedgerWindowFitsFullYearWithoutHorizontalScrolling() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-04-12"),
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2028-04-12"),
+            ],
+        ]
+
+        // 2026 has 53 weeks; 2028 (leap year starting Saturday) has 54 weeks.
+        for year in [2026, 2028] {
+            let model = SubscriptionLedgerBuilder.buildYear(year, from: subs, calendar: cal)
+            XCTAssertGreaterThanOrEqual(model.weeks.count, 53)
+
+            let grid = SubscriptionHeatmapGridView(
+                model: model,
+                scrollable: false,
+                cellSize: SubscriptionLedgerWindowView.heatmapCellSize,
+                cellSpacing: SubscriptionLedgerWindowView.heatmapCellSpacing
+            )
+            let hosting = NSHostingView(rootView: grid)
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            // Must fit comfortably inside 720pt ledger window minus outer (32pt) and card (24pt) padding.
+            XCTAssertLessThanOrEqual(fit.width, ZMetrics.ledgerWindowMinWidth - 56)
+        }
+    }
+
+    @MainActor
+    func testSubscriptionLedgerWindowControllerReusesWindowSafely() {
+        let store = Store()
+        let controller = SubscriptionLedgerWindowController(store: store)
+        controller.show(year: 2026)
+
+        guard let firstWindow = controller.window else {
+            XCTFail("Expected ledger window to be created")
+            return
+        }
+        XCTAssertFalse(firstWindow.isReleasedWhenClosed)
+        XCTAssertGreaterThanOrEqual(firstWindow.minSize.width, ZMetrics.ledgerWindowMinWidth)
+
+        controller.close()
+        // Mutating Store after closing the window must not crash or leak.
+        store.subscriptions = [
+            "claude": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-04-12"),
+            ],
+        ]
+
+        controller.show(year: 2025)
+        XCTAssertTrue(controller.window === firstWindow, "Ledger window should be reused across close/reopen")
+        controller.close()
+    }
+
+    func testNewLedgerAndDockLocalizationKeys() {
+        let keys = [
+            "Open Ledger",
+            "ZMeter · Subscription Ledger",
+            "Export PNG",
+            "Export CSV",
+            "No recorded usage in available periods",
+            "Open annual subscription ledger window",
+        ]
+        for key in keys {
+            XCTAssertEqual(L(key, chinese: false), key)
+            XCTAssertNotEqual(L(key, chinese: true), key, "Missing Chinese translation for \(key)")
+        }
+    }
 }

@@ -3,6 +3,8 @@ import SwiftUI
 
 enum ZMetrics {
     static let popoverWidth: CGFloat = 368
+    static let ledgerWindowMinWidth: CGFloat = 720
+    static let ledgerWindowMinHeight: CGFloat = 520
     static let contentPadding: CGFloat = 14
     static let cardPadding: CGFloat = 12
     static let cardRadius: CGFloat = 13

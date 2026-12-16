@@ -76,6 +76,14 @@ final class Store: ObservableObject {
     }
 
     var onUpdate: (() -> Void)?
+    var onOpenSubscriptionLedger: ((Int) -> Void)?
+
+    func openSubscriptionLedger(year: Int? = nil) {
+        let resolvedYear = year
+            ?? snapshot.map { $0.calendar.component(.year, from: $0.generatedAt) }
+            ?? Calendar.current.component(.year, from: Date())
+        onOpenSubscriptionLedger?(resolvedYear)
+    }
 
     private let service = TokscaleService()
     private var inflight = false
