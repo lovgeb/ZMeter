@@ -4974,4 +4974,102 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(groupedEn.contains("Z.ai / Google One: \(L("Rings rainbow legend", chinese: false))"))
         XCTAssertTrue(groupedEn.contains("Claude: \(L("Bars legend", chinese: false))"))
     }
+
+    func testTokscaleServiceRequiresLocalBinaryWithoutNpxFallback() throws {
+        let suiteName = "ZMeterTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        let lock = NSLock()
+        var shellWhichCalls: [String] = []
+        var executedCommands: [(argv: [String], env: [String: String], label: String)] = []
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            environmentProvider: { ["GLM_API_KEY": "test-secret-glm-key"] },
+            shellWhichProvider: { command in
+                lock.lock()
+                shellWhichCalls.append(command)
+                lock.unlock()
+                // Even if node/npx exist in the environment, TokscaleService must never query or use them.
+                if command == "node" || command == "npx" {
+                    return "/usr/local/bin/\(command)"
+                }
+                return nil
+            },
+            commandRunner: { argv, extraEnv, _, toolLabel in
+                lock.lock()
+                executedCommands.append((argv, extraEnv, toolLabel))
+                lock.unlock()
+                return Data()
+            }
+        )
+
+        XCTAssertThrowsError(try service.launchArguments(for: ["usage", "--json"])) { error in
+            XCTAssertEqual(error as? TokscaleError, .binaryNotFound)
+        }
+
+        let quotaExpectation = expectation(description: "fetchQuota fails with binaryNotFound")
+        service.fetchQuota { result in
+            switch result {
+            case .success:
+                XCTFail("Expected fetchQuota to fail when no local tokscale binary exists")
+            case .failure(let error):
+                XCTAssertEqual(error as? TokscaleError, .binaryNotFound)
+            }
+            quotaExpectation.fulfill()
+        }
+
+        let graphExpectation = expectation(description: "fetchGraph fails with binaryNotFound")
+        service.fetchGraph { result in
+            switch result {
+            case .success:
+                XCTFail("Expected fetchGraph to fail when no local tokscale binary exists")
+            case .failure(let error):
+                XCTAssertEqual(error as? TokscaleError, .binaryNotFound)
+            }
+            graphExpectation.fulfill()
+        }
+
+        wait(for: [quotaExpectation, graphExpectation], timeout: 5)
+
+        lock.lock()
+        let recordedWhich = shellWhichCalls
+        let recordedExecs = executedCommands
+        lock.unlock()
+
+        XCTAssertFalse(recordedWhich.contains("npx"), "TokscaleService must not look up npx")
+        XCTAssertFalse(recordedWhich.contains("node"), "TokscaleService must not look up node for npx fallback")
+        XCTAssertTrue(recordedExecs.isEmpty, "TokscaleService must not launch any fallback subprocess or pass GLM_API_KEY")
+    }
+
+    func testTokscaleServiceUsesLocalExecutableBinaryWhenPresent() throws {
+        let dir = try makeTempDir()
+        let fakeBinary = dir.appendingPathComponent("tokscale")
+        try "#!/bin/sh\nexit 0\n".write(to: fakeBinary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBinary.path)
+
+        let suiteName = "ZMeterTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [fakeBinary.path],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            shellWhichProvider: { _ in nil }
+        )
+
+        let argv = try service.launchArguments(for: ["usage", "--json"])
+        XCTAssertEqual(argv, [fakeBinary.path, "usage", "--json"])
+        XCTAssertEqual(defaults.string(forKey: "tokscalePath"), fakeBinary.path)
+    }
 }

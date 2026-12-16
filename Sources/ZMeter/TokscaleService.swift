@@ -37,10 +37,51 @@ final class TokscaleService {
     private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let pathLock = NSLock()
+    private let userDefaults: UserDefaults
+    private let tokscaleCandidatePaths: [String]
+    private let ompCandidatePaths: [String]
+    private let agyCandidatePaths: [String]
+    private let environmentProvider: () -> [String: String]
+    private let shellWhichProvider: (String) -> String?
+    private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
     private var cachedBinary: String?
-    private var cachedNpx: (node: String, cli: String)?
     private var cachedOmpBinary: String?
     private var cachedAgyBinary: String?
+
+    init(
+        userDefaults: UserDefaults = .standard,
+        tokscaleCandidatePaths: [String]? = nil,
+        ompCandidatePaths: [String]? = nil,
+        agyCandidatePaths: [String]? = nil,
+        environmentProvider: @escaping () -> [String: String] = { ProcessInfo.processInfo.environment },
+        shellWhichProvider: ((String) -> String?)? = nil,
+        commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil
+    ) {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        self.userDefaults = userDefaults
+        self.tokscaleCandidatePaths = tokscaleCandidatePaths ?? [
+            "/opt/homebrew/bin/tokscale",
+            "/usr/local/bin/tokscale",
+            home + "/.npm-global/bin/tokscale",
+            home + "/.volta/bin/tokscale",
+        ]
+        self.ompCandidatePaths = ompCandidatePaths ?? [
+            "/opt/homebrew/bin/omp",
+            "/usr/local/bin/omp",
+            home + "/bin/omp",
+            home + "/.local/bin/omp",
+            home + "/.bun/bin/omp",
+        ]
+        self.agyCandidatePaths = agyCandidatePaths ?? [
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy",
+            home + "/.local/bin/agy",
+            home + "/bin/agy",
+        ]
+        self.environmentProvider = environmentProvider
+        self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
+        self.commandRunner = commandRunner
+    }
 
     private let hourKeyFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -244,7 +285,7 @@ final class TokscaleService {
     /// GLM_API_KEY / ZAI_API_KEY from the environment, else the key zcode itself
     /// uses (~/.zcode/cli/config.json), so no manual setup is required.
     private func resolveAPIKey() -> String? {
-        let env = ProcessInfo.processInfo.environment
+        let env = environmentProvider()
         for key in ["GLM_API_KEY", "ZAI_API_KEY"] {
             if let value = env[key], !value.isEmpty {
                 return value
@@ -302,11 +343,10 @@ final class TokscaleService {
         } catch let error as TokscaleError {
             throw error
         } catch {
-            // Cached path can go stale (e.g. node version bump); invalidate both caches and retry once.
+            // Cached path can go stale (e.g. node version bump); invalidate cache and retry once.
             pathLock.lock()
-            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+            userDefaults.removeObject(forKey: Self.defaultsKey)
             cachedBinary = nil
-            cachedNpx = nil
             pathLock.unlock()
 
             let retry = try launchArguments(for: arguments)
@@ -325,6 +365,9 @@ final class TokscaleService {
         timeout: TimeInterval,
         toolLabel: String
     ) throws -> Data {
+        if let commandRunner {
+            return try commandRunner(argv, extraEnvironment, timeout, toolLabel)
+        }
         let process = Process()
         configureProcess(process, argv: argv, extraEnvironment: extraEnvironment)
 
@@ -385,9 +428,8 @@ final class TokscaleService {
         return out
     }
 
-    private func launchArguments(for arguments: [String]) throws -> [String] {
+    func launchArguments(for arguments: [String]) throws -> [String] {
         if let binary = resolveTokscale() { return [binary] + arguments }
-        if let npx = resolveNpxFallback() { return [npx.node, npx.cli, "-y", "tokscale@latest"] + arguments }
         throw TokscaleError.binaryNotFound
     }
 
@@ -397,7 +439,7 @@ final class TokscaleService {
             pathLock.unlock()
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.defaultsKey),
+        if let saved = userDefaults.string(forKey: Self.defaultsKey),
            FileManager.default.isExecutableFile(atPath: saved) {
             cachedBinary = saved
             pathLock.unlock()
@@ -405,20 +447,13 @@ final class TokscaleService {
         }
         pathLock.unlock()
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let standardCandidates = [
-            "/opt/homebrew/bin/tokscale",
-            "/usr/local/bin/tokscale",
-            home + "/.npm-global/bin/tokscale",
-            home + "/.volta/bin/tokscale",
-        ]
-        let found = standardCandidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("tokscale")
+        let found = tokscaleCandidatePaths.first { FileManager.default.isExecutableFile(atPath: $0) }
+            ?? shellWhichProvider("tokscale")
         guard let found else { return nil }
 
         pathLock.lock()
         cachedBinary = found
-        UserDefaults.standard.set(found, forKey: Self.defaultsKey)
+        userDefaults.set(found, forKey: Self.defaultsKey)
         pathLock.unlock()
         return found
     }
@@ -429,7 +464,7 @@ final class TokscaleService {
             pathLock.unlock()
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.ompDefaultsKey),
+        if let saved = userDefaults.string(forKey: Self.ompDefaultsKey),
            FileManager.default.isExecutableFile(atPath: saved) {
             cachedOmpBinary = saved
             pathLock.unlock()
@@ -437,28 +472,20 @@ final class TokscaleService {
         }
         pathLock.unlock()
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = [
-            "/opt/homebrew/bin/omp",
-            "/usr/local/bin/omp",
-            home + "/bin/omp",
-            home + "/.local/bin/omp",
-            home + "/.bun/bin/omp",
-        ]
-        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("omp")
+        let found = ompCandidatePaths.first { FileManager.default.isExecutableFile(atPath: $0) }
+            ?? shellWhichProvider("omp")
         guard let found else { return nil }
 
         pathLock.lock()
         cachedOmpBinary = found
-        UserDefaults.standard.set(found, forKey: Self.ompDefaultsKey)
+        userDefaults.set(found, forKey: Self.ompDefaultsKey)
         pathLock.unlock()
         return found
     }
 
     private func refreshOmpBinaryAfterFailure() -> String? {
         pathLock.lock()
-        UserDefaults.standard.removeObject(forKey: Self.ompDefaultsKey)
+        userDefaults.removeObject(forKey: Self.ompDefaultsKey)
         cachedOmpBinary = nil
         pathLock.unlock()
         return resolveOmp()
@@ -470,7 +497,7 @@ final class TokscaleService {
             pathLock.unlock()
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.agyDefaultsKey),
+        if let saved = userDefaults.string(forKey: Self.agyDefaultsKey),
            FileManager.default.isExecutableFile(atPath: saved) {
             cachedAgyBinary = saved
             pathLock.unlock()
@@ -478,56 +505,26 @@ final class TokscaleService {
         }
         pathLock.unlock()
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = [
-            "/opt/homebrew/bin/agy",
-            "/usr/local/bin/agy",
-            home + "/.local/bin/agy",
-            home + "/bin/agy",
-        ]
-        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("agy")
+        let found = agyCandidatePaths.first { FileManager.default.isExecutableFile(atPath: $0) }
+            ?? shellWhichProvider("agy")
         guard let found else { return nil }
 
         pathLock.lock()
         cachedAgyBinary = found
-        UserDefaults.standard.set(found, forKey: Self.agyDefaultsKey)
+        userDefaults.set(found, forKey: Self.agyDefaultsKey)
         pathLock.unlock()
         return found
     }
 
     private func refreshAgyBinaryAfterFailure() -> String? {
         pathLock.lock()
-        UserDefaults.standard.removeObject(forKey: Self.agyDefaultsKey)
+        userDefaults.removeObject(forKey: Self.agyDefaultsKey)
         cachedAgyBinary = nil
         pathLock.unlock()
         return resolveAgy()
     }
 
-    /// Last-resort path when the global binary is missing: run via node + npx.
-    private func resolveNpxFallback() -> (node: String, cli: String)? {
-        pathLock.lock()
-        if let cached = cachedNpx, FileManager.default.isExecutableFile(atPath: cached.node) {
-            pathLock.unlock()
-            return cached
-        }
-        pathLock.unlock()
-
-        guard let node = shellWhich("node"), let npx = shellWhich("npx") else { return nil }
-        let cli = URL(fileURLWithPath: npx)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("lib/node_modules/npm/bin/npx-cli.js")
-            .path
-        guard FileManager.default.fileExists(atPath: cli) else { return nil }
-
-        pathLock.lock()
-        cachedNpx = (node, cli)
-        pathLock.unlock()
-        return (node, cli)
-    }
-
-    private func shellWhich(_ command: String) -> String? {
+    private static func shellWhich(_ command: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-l", "-c", "command -v \(command)"]

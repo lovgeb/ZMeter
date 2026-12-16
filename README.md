@@ -86,7 +86,7 @@ ZMeter 当前**只接入智谱一家**——为个人使用刻意收窄；其余
 npm install -g tokscale
 ```
 
-GUI 应用拿不到 shell 的 PATH：ZMeter 首次启动通过 `zsh -l -c "command -v tokscale"` 定位二进制并缓存到 `UserDefaults`；全局二进制缺失时回退 `npx -y tokscale@latest`。
+GUI 应用拿不到 shell 的 PATH：ZMeter 首次启动通过 `zsh -l -c "command -v tokscale"` 定位本地 `tokscale` 二进制并缓存到 `UserDefaults`；需要本地已安装 `tokscale`（缺失时会提示通过 `npm install -g tokscale` 安装）。
 
 ## 构建与运行
 
