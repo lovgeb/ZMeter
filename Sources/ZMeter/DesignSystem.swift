@@ -41,7 +41,6 @@ enum ZMotion {
 
 enum ZType {
     static let title = Font.system(size: 15, weight: .bold, design: .rounded)
-    static let heroStat = Font.system(size: 24, weight: .bold, design: .rounded).monospacedDigit()
     static let cardHero = Font.system(size: 20, weight: .bold, design: .rounded).monospacedDigit()
     static let stat = Font.system(size: 16, weight: .bold, design: .rounded).monospacedDigit()
     static let subStat = Font.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit()
@@ -67,12 +66,6 @@ enum ZColor {
     static func positive(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
             ? Color.green.opacity(0.95)
-            : Color(red: 0.08, green: 0.54, blue: 0.27)
-    }
-
-    static func positiveSubtle(for colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color.green.opacity(0.88)
             : Color(red: 0.08, green: 0.54, blue: 0.27)
     }
 
@@ -276,27 +269,6 @@ extension View {
 
     func hoverRowHighlight() -> some View {
         modifier(HoverRowHighlight())
-    }
-
-    /// Soft trailing alpha fade for horizontally scrollable filter rails so
-    /// the right-most pill never reads as abruptly clipped when content overflows.
-    @ViewBuilder
-    func trailingScrollFade(active: Bool = true, width: CGFloat = 32) -> some View {
-        if active {
-            mask(
-                HStack(spacing: 0) {
-                    Rectangle().fill(Color.black)
-                    LinearGradient(
-                        colors: [Color.black, Color.black.opacity(0.15), Color.black.opacity(0)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: width)
-                }
-            )
-        } else {
-            self
-        }
     }
 }
 

@@ -1202,7 +1202,6 @@ struct TreemapItem: Identifiable {
     var shortLabel: String? = nil
     let tokens: Int
     let color: Color
-    var borderColor: Color = .clear
     var isTail: Bool = false
     var iconClientID: String? = nil
     var detail: String? = nil
@@ -1352,7 +1351,6 @@ struct TreemapTileAppearance {
     let rimMid: Color
     let rimBottom: Color
     let innerTopGlint: Color
-    let glowColor: Color
     let primaryText: Color
     let secondaryText: Color
     let tertiaryText: Color
@@ -1436,7 +1434,6 @@ struct TreemapTileAppearance {
                     rimMid: Color.white.opacity(isHovered ? 0.24 : 0.10),
                     rimBottom: Color.white.opacity(0.05),
                     innerTopGlint: Color.white.opacity(0.08),
-                    glowColor: .clear,
                     primaryText: Color.white.opacity(textAlpha),
                     secondaryText: Color.white.opacity(0.64),
                     tertiaryText: Color.white.opacity(0.52),
@@ -1458,7 +1455,6 @@ struct TreemapTileAppearance {
                     rimMid: Color.black.opacity(isHovered ? 0.20 : 0.085),
                     rimBottom: Color.black.opacity(isHovered ? 0.24 : 0.10),
                     innerTopGlint: Color.white.opacity(0.55),
-                    glowColor: .clear,
                     primaryText: Color.black.opacity(textAlpha),
                     secondaryText: Color.black.opacity(0.48),
                     tertiaryText: Color.black.opacity(0.40),
@@ -1542,7 +1538,6 @@ struct TreemapTileAppearance {
                 rimMid: rimBase.opacity(isHovered ? 0.38 : 0.16),
                 rimBottom: Color.black.opacity(0.30),
                 innerTopGlint: Color.white.opacity(isHovered ? 0.26 : 0.14),
-                glowColor: isHovered ? Color(hue: hue, saturation: isNeutral ? 0.12 : sTop, brightness: 0.75).opacity(0.34) : .clear,
                 primaryText: Color.white.opacity(whiteTextAlpha),
                 secondaryText: Color.white.opacity(0.78),
                 tertiaryText: Color.white.opacity(0.66),
@@ -1593,7 +1588,6 @@ struct TreemapTileAppearance {
                 rimMid: rimColor.opacity(isHovered ? 0.50 : (increasedContrast ? 0.40 : 0.21)),
                 rimBottom: rimColor.opacity(isHovered ? 0.62 : (increasedContrast ? 0.48 : 0.26)),
                 innerTopGlint: Color.white.opacity(isHovered ? 0.75 : 0.60),
-                glowColor: isHovered ? Color(hue: hue, saturation: isNeutral ? 0.12 : min(sat * 0.65, 0.55), brightness: 0.65).opacity(0.22) : .clear,
                 primaryText: primaryInk,
                 secondaryText: primaryInk.opacity(0.78),
                 tertiaryText: primaryInk.opacity(0.66),
@@ -1987,7 +1981,6 @@ struct TreemapGrid: View {
             label: otherLabel,
             tokens: tailTokens,
             color: otherColor,
-            borderColor: .clear,
             isTail: true,
             detail: prefersChinese ? "\(tailItems.count) 项" : "\(tailItems.count) items",
             tooltip: lines.joined(separator: "\n"),
