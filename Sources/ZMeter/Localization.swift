@@ -102,6 +102,7 @@ private let zhMap: [String: String] = [
     "Dismiss": "关闭",
     "Switch currency": "切换币种",
     "Remove": "移除",
+    "Delete": "删除",
     "Export failed": "导出失败",
     "Saved": "已保存",
     "Reveal in Finder": "在 Finder 中显示",

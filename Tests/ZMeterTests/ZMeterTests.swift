@@ -5289,6 +5289,66 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
+    func testInlineRowDeleteConfirmationArmCancelAndConfirm() {
+        let suiteKey = SubscriptionPersistence.defaultsKey
+        let backup = UserDefaults.standard.data(forKey: suiteKey)
+        defer {
+            if let backup {
+                UserDefaults.standard.set(backup, forKey: suiteKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: suiteKey)
+            }
+        }
+
+        let store = Store()
+        store.subscriptions = [:]
+        let claudeA = AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-01")
+        let claudeB = AgentSubscription(amount: 100, currency: .usd, cycle: .monthly, startDate: "2026-12-02")
+        let codexItem = AgentSubscription(amount: -30, currency: .usd, cycle: .monthly, startDate: "2026-12-03")
+        store.addSubscription(claudeA, for: "claude")
+        store.addSubscription(claudeB, for: "claude")
+        store.addSubscription(codexItem, for: "codex")
+
+        let entryClaudeA = SubscriptionLedgerEntry(id: claudeA.id, agentID: "claude", subscription: claudeA, dateKey: claudeA.startDate)
+        let entryCodex = SubscriptionLedgerEntry(id: codexItem.id, agentID: "codex", subscription: codexItem, dateKey: codexItem.startDate)
+
+        var pendingID: UUID? = nil
+
+        // Arming a row does not mutate Store.subscriptions
+        SubscriptionLedgerWindowView.armPendingDelete(entryClaudeA.id, pendingID: &pendingID)
+        XCTAssertEqual(pendingID, claudeA.id)
+        XCTAssertEqual(store.subscriptions["claude"]?.map(\.id), [claudeA.id, claudeB.id])
+        XCTAssertEqual(store.subscriptions["codex"]?.map(\.id), [codexItem.id])
+
+        // Arming a second row replaces the previous pending ID (only one armed at a time)
+        SubscriptionLedgerWindowView.armPendingDelete(entryCodex.id, pendingID: &pendingID)
+        XCTAssertEqual(pendingID, codexItem.id)
+
+        // Confirming an unarmed entry is a no-op
+        XCTAssertFalse(SubscriptionLedgerWindowView.confirmPendingDelete(entryClaudeA, pendingID: &pendingID, in: store))
+        XCTAssertEqual(pendingID, codexItem.id)
+        XCTAssertEqual(store.subscriptions["claude"]?.map(\.id), [claudeA.id, claudeB.id])
+
+        // Canceling clears the pending ID and leaves Store.subscriptions unchanged
+        SubscriptionLedgerWindowView.cancelPendingDelete(pendingID: &pendingID)
+        XCTAssertNil(pendingID)
+        XCTAssertEqual(store.subscriptions["claude"]?.map(\.id), [claudeA.id, claudeB.id])
+        XCTAssertEqual(store.subscriptions["codex"]?.map(\.id), [codexItem.id])
+
+        // Arming and confirming removes only the targeted UUID entry
+        SubscriptionLedgerWindowView.armPendingDelete(entryClaudeA.id, pendingID: &pendingID)
+        XCTAssertTrue(SubscriptionLedgerWindowView.confirmPendingDelete(entryClaudeA, pendingID: &pendingID, in: store))
+        XCTAssertNil(pendingID)
+        XCTAssertEqual(store.subscriptions["claude"]?.map(\.id), [claudeB.id])
+        XCTAssertEqual(store.subscriptions["codex"]?.map(\.id), [codexItem.id])
+
+        // Localized confirmation copy
+        XCTAssertEqual(L("Delete", chinese: true), "删除")
+        XCTAssertEqual(L("Delete", chinese: false), "Delete")
+        XCTAssertEqual(L("Cancel", chinese: true), "取消")
+    }
+
+    @MainActor
     func testPeriodRangeLabelDeltaPrefixAndCaches() {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!
