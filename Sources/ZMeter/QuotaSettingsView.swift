@@ -229,6 +229,11 @@ struct QuotaSettingsView: View {
                 }
             }
 
+            CardHairline()
+
+            // Section 3: Quota Alerts
+            alertsSection(settings: settings)
+
             // Discovery footer (non-PII)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Auto-detected via tokscale & omp"))
@@ -245,6 +250,140 @@ struct QuotaSettingsView: View {
             }
         }
         .cardSurface(.elevated)
+        .onAppear {
+            store.refreshNotificationAuthorizationStatus()
+        }
+    }
+
+    private func alertsSection(settings: QuotaDisplaySettings) -> some View {
+        let authStatus = store.notificationAuthStatus
+
+        return VStack(alignment: .leading, spacing: 7) {
+            Text(L("ALERTS"))
+                .font(ZType.microSemibold)
+                .foregroundColor(.secondary)
+
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Quota alerts"))
+                    .font(ZType.rowTitle)
+                    .foregroundColor(.primary)
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(
+                    get: { store.quotaSettings.alertsEnabled },
+                    set: { store.setQuotaAlertsEnabled($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(ZSwitchStyle())
+                .fixedSize()
+            }
+            .hoverRowHighlight()
+
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Low threshold"))
+                    .font(ZType.rowTitle)
+                    .foregroundColor(settings.alertsEnabled ? .primary : .secondary)
+                Spacer(minLength: 6)
+                HStack(spacing: 4) {
+                    ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
+                        let selected = settings.lowThresholdPercent == percent
+                        Button {
+                            let apply = { store.setQuotaAlertThreshold(percent) }
+                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                                withAnimation(anim, apply)
+                            } else {
+                                apply()
+                            }
+                        } label: {
+                            Text("\(percent)%")
+                                .font((selected ? ZType.microSemibold : ZType.microMedium).monospacedDigit())
+                        }
+                        .buttonStyle(FilterPillButtonStyle(isSelected: selected))
+                    }
+                }
+                .disabled(!settings.alertsEnabled)
+                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Notify on reset"))
+                    .font(ZType.rowTitle)
+                    .foregroundColor(settings.alertsEnabled ? .primary : .secondary)
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(
+                    get: { store.quotaSettings.notifyOnReset },
+                    set: { store.setQuotaAlertNotifyOnReset($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(ZSwitchStyle())
+                .fixedSize()
+                .disabled(!settings.alertsEnabled)
+                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+            }
+            .hoverRowHighlight()
+
+            HStack(alignment: .center, spacing: 6) {
+                alertPermissionLabel(status: authStatus)
+                Spacer(minLength: 6)
+                if authStatus == .denied {
+                    Button {
+                        store.openNotificationSettings()
+                    } label: {
+                        Text(L("Open System Settings"))
+                            .font(ZType.microMedium)
+                            .foregroundColor(.primary)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10))
+                } else {
+                    Button {
+                        store.sendTestQuotaNotification()
+                    } label: {
+                        Text(L("Send test"))
+                            .font(ZType.microMedium)
+                            .foregroundColor(.primary)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10))
+                    .disabled(authStatus == .unavailable)
+                    .opacity(authStatus == .unavailable ? 0.45 : 1.0)
+                }
+            }
+            .padding(.top, 1)
+        }
+    }
+
+    private func alertPermissionLabel(status: QuotaNotificationAuthStatus) -> some View {
+        let iconName: String
+        let iconColor: Color
+        let message: String
+
+        switch status {
+        case .authorized:
+            iconName = "checkmark.circle.fill"
+            iconColor = ZColor.positive(for: colorScheme)
+            message = L("Notifications allowed")
+        case .denied:
+            iconName = "exclamationmark.triangle.fill"
+            iconColor = ZColor.warning(for: colorScheme)
+            message = L("Notifications blocked")
+        case .notDetermined:
+            iconName = "bell"
+            iconColor = .secondary
+            message = L("Permission requested on enable")
+        case .unavailable:
+            iconName = "bell.slash"
+            iconColor = .secondary
+            message = L("Notifications require app bundle")
+        }
+
+        return HStack(alignment: .center, spacing: 4) {
+            Image(systemName: iconName)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(iconColor)
+            Text(message)
+                .font(ZType.micro)
+                .foregroundColor(status == .denied ? ZColor.warning(for: colorScheme) : .secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
     }
 
     private func previewWell(

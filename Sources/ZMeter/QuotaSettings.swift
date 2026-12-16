@@ -23,12 +23,17 @@ struct QuotaDisplaySettings: Codable, Equatable {
     static let maxStatusBarProviders = 3
     static let minStatusBarProviders = 1
     static let preferredDefaultKeys = ["z.ai", "google-one"]
+    static let thresholdPresets = [25, 15, 10]
+    static let defaultLowThresholdPercent = 15
 
     var statusBarStyle: StatusBarQuotaStyle = .rings
     var ringStyle: StatusBarRingStyle = .rainbowSegments
     var statusBarProviderKeys: [String] = []
     var todayCardProviderKeys: [String] = []
     var hasCustomized: Bool = false
+    var alertsEnabled: Bool = false
+    var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
+    var notifyOnReset: Bool = true
 
     static let `default` = QuotaDisplaySettings()
 
@@ -37,7 +42,10 @@ struct QuotaDisplaySettings: Codable, Equatable {
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         statusBarProviderKeys: [String] = [],
         todayCardProviderKeys: [String] = [],
-        hasCustomized: Bool = false
+        hasCustomized: Bool = false,
+        alertsEnabled: Bool = false,
+        lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
+        notifyOnReset: Bool = true
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
@@ -47,6 +55,9 @@ struct QuotaDisplaySettings: Codable, Equatable {
         )
         self.todayCardProviderKeys = Self.sanitizeKeys(todayCardProviderKeys, limit: nil)
         self.hasCustomized = hasCustomized
+        self.alertsEnabled = alertsEnabled
+        self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
+        self.notifyOnReset = notifyOnReset
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -55,6 +66,9 @@ struct QuotaDisplaySettings: Codable, Equatable {
         case statusBarProviderKeys
         case todayCardProviderKeys
         case hasCustomized
+        case alertsEnabled
+        case lowThresholdPercent
+        case notifyOnReset
     }
 
     init(from decoder: Decoder) throws {
@@ -66,6 +80,10 @@ struct QuotaDisplaySettings: Codable, Equatable {
         statusBarProviderKeys = Self.sanitizeKeys(rawBar, limit: Self.maxStatusBarProviders)
         todayCardProviderKeys = Self.sanitizeKeys(rawToday, limit: nil)
         hasCustomized = try container.decodeIfPresent(Bool.self, forKey: .hasCustomized) ?? false
+        alertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertsEnabled) ?? false
+        let rawThreshold = try container.decodeIfPresent(Int.self, forKey: .lowThresholdPercent) ?? Self.defaultLowThresholdPercent
+        lowThresholdPercent = Self.sanitizeThreshold(rawThreshold)
+        notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
     }
 
     func encode(to encoder: Encoder) throws {
@@ -75,6 +93,9 @@ struct QuotaDisplaySettings: Codable, Equatable {
         try container.encode(Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders), forKey: .statusBarProviderKeys)
         try container.encode(Self.sanitizeKeys(todayCardProviderKeys, limit: nil), forKey: .todayCardProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
+        try container.encode(alertsEnabled, forKey: .alertsEnabled)
+        try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
+        try container.encode(notifyOnReset, forKey: .notifyOnReset)
     }
 
     /// Resolves the ordered list (up to 3) of window-quota providers shown in the menu bar.
@@ -181,14 +202,33 @@ struct QuotaDisplaySettings: Codable, Equatable {
         }
     }
 
+    mutating func setAlertsEnabled(_ enabled: Bool) {
+        alertsEnabled = enabled
+    }
+
+    mutating func setLowThresholdPercent(_ percent: Int) {
+        lowThresholdPercent = Self.sanitizeThreshold(percent)
+    }
+
+    mutating func setNotifyOnReset(_ enabled: Bool) {
+        notifyOnReset = enabled
+    }
+
     var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
             statusBarProviderKeys: statusBarProviderKeys,
             todayCardProviderKeys: todayCardProviderKeys,
-            hasCustomized: hasCustomized
+            hasCustomized: hasCustomized,
+            alertsEnabled: alertsEnabled,
+            lowThresholdPercent: lowThresholdPercent,
+            notifyOnReset: notifyOnReset
         )
+    }
+
+    static func sanitizeThreshold(_ value: Int) -> Int {
+        thresholdPresets.contains(value) ? value : defaultLowThresholdPercent
     }
 
     private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {

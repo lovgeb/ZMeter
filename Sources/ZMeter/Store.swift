@@ -50,6 +50,9 @@ final class Store: ObservableObject {
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+    @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
+
+    let notificationManager = QuotaNotificationManager()
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
     var statusBarQuotas: [ProviderQuota] {
@@ -78,6 +81,7 @@ final class Store: ObservableObject {
     var onUpdate: (() -> Void)?
 
     private let service = TokscaleService()
+    private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
     private var hourlyInflight = false
@@ -111,6 +115,13 @@ final class Store: ObservableObject {
     private let quotaTTL: TimeInterval = 300
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
     private let installedAgentsTTL: TimeInterval = 300
+
+    init() {
+        notificationAuthStatus = notificationManager.authStatus
+        notificationManager.onAuthStatusChange = { [weak self] status in
+            self?.notificationAuthStatus = status
+        }
+    }
 
     deinit {
         refreshTimer?.invalidate()
@@ -383,6 +394,43 @@ final class Store: ObservableObject {
         var next = quotaSettings
         next.toggleTodayCardProvider(canonicalKey, detected: quotas)
         applyQuotaSettings(next)
+    }
+
+    func setQuotaAlertsEnabled(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setAlertsEnabled(enabled)
+        applyQuotaSettings(next)
+        if enabled {
+            notificationManager.requestAuthorizationIfNeeded { [weak self] status in
+                self?.notificationAuthStatus = status
+            }
+        }
+    }
+
+    func setQuotaAlertThreshold(_ percent: Int) {
+        var next = quotaSettings
+        next.setLowThresholdPercent(percent)
+        applyQuotaSettings(next)
+    }
+
+    func setQuotaAlertNotifyOnReset(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotifyOnReset(enabled)
+        applyQuotaSettings(next)
+    }
+
+    func refreshNotificationAuthorizationStatus() {
+        notificationManager.refreshAuthorizationStatus { [weak self] status in
+            self?.notificationAuthStatus = status
+        }
+    }
+
+    func sendTestQuotaNotification() {
+        notificationManager.sendTestNotification(thresholdPercent: quotaSettings.lowThresholdPercent)
+    }
+
+    func openNotificationSettings() {
+        notificationManager.openSystemNotificationSettings()
     }
 
     private func applyQuotaSettings(_ next: QuotaDisplaySettings) {
@@ -688,6 +736,13 @@ final class Store: ObservableObject {
                 if case .success(let payload) = result {
                     self.quotas = payload.quotas
                     self.unavailableQuotaProviders = payload.unavailableProviders
+                    let events = self.alertEvaluator.evaluate(
+                        quotas: self.activeQuotas,
+                        settings: self.quotaSettings
+                    )
+                    for event in events {
+                        self.notificationManager.deliver(event)
+                    }
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                         if payload.quotas.isEmpty {
                             print("[ZMeter] quota: none")

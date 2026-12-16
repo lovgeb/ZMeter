@@ -4652,4 +4652,291 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    func testQuotaDisplaySettingsAlertFieldsAndLegacyDecoding() throws {
+        // Legacy v1 payload lacking all alert fields decodes safely with defaults
+        let legacyJSON = """
+        {
+          "statusBarStyle": "bars",
+          "ringStyle": "monochrome",
+          "statusBarProviderKeys": ["z.ai", "google-one"],
+          "todayCardProviderKeys": ["copilot"],
+          "hasCustomized": true
+        }
+        """
+        let legacy = try JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacy.statusBarStyle, .bars)
+        XCTAssertEqual(legacy.ringStyle, .monochrome)
+        XCTAssertEqual(legacy.statusBarProviderKeys, ["z.ai", "google-one"])
+        XCTAssertEqual(legacy.todayCardProviderKeys, ["copilot"])
+        XCTAssertTrue(legacy.hasCustomized)
+        XCTAssertFalse(legacy.alertsEnabled)
+        XCTAssertEqual(legacy.lowThresholdPercent, 15)
+        XCTAssertTrue(legacy.notifyOnReset)
+
+        // Invalid threshold in persisted JSON sanitizes back to 15%
+        let invalidThresholdJSON = """
+        {
+          "alertsEnabled": true,
+          "lowThresholdPercent": 42,
+          "notifyOnReset": false
+        }
+        """
+        let sanitizedDecoded = try JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(invalidThresholdJSON.utf8))
+        XCTAssertTrue(sanitizedDecoded.alertsEnabled)
+        XCTAssertEqual(sanitizedDecoded.lowThresholdPercent, 15)
+        XCTAssertFalse(sanitizedDecoded.notifyOnReset)
+
+        // Alert setters preserve hasCustomized == false and round-trip via persistence
+        var settings = QuotaDisplaySettings.default
+        settings.setAlertsEnabled(true)
+        settings.setLowThresholdPercent(10)
+        settings.setNotifyOnReset(false)
+        XCTAssertFalse(settings.hasCustomized)
+        XCTAssertTrue(settings.alertsEnabled)
+        XCTAssertEqual(settings.lowThresholdPercent, 10)
+        XCTAssertFalse(settings.notifyOnReset)
+
+        let suiteName = "ZMeterAlertSettingsTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        QuotaDisplayPersistence.save(settings, to: defaults)
+        let reloaded = QuotaDisplayPersistence.load(from: defaults)
+        XCTAssertEqual(reloaded, settings)
+        XCTAssertTrue(reloaded.alertsEnabled)
+        XCTAssertEqual(reloaded.lowThresholdPercent, 10)
+        XCTAssertFalse(reloaded.notifyOnReset)
+    }
+
+    func testQuotaAlertEvaluatorThresholdCrossingDeduplicationAndHysteresis() {
+        var evaluator = QuotaAlertEvaluator()
+        let baseDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let sessionReset = baseDate.addingTimeInterval(3600)
+        let weeklyReset = baseDate.addingTimeInterval(86_400 * 3)
+
+        func makeQuota(session: Double?, weekly: Double?, sReset: Date? = sessionReset, wReset: Date? = weeklyReset) -> ProviderQuota {
+            ProviderQuota(
+                provider: "Z.ai",
+                plan: "GLM",
+                sessionRemainingPercent: session,
+                sessionResetsAt: sReset,
+                weeklyRemainingPercent: weekly,
+                weeklyResetsAt: wReset,
+                metrics: []
+            )
+        }
+
+        let enabledSettings = QuotaDisplaySettings(
+            alertsEnabled: true,
+            lowThresholdPercent: 15,
+            notifyOnReset: true
+        )
+
+        // 1. Cold-start baseline emits no alerts even if weekly starts already low
+        let baselineEvents = evaluator.evaluate(
+            quotas: [makeQuota(session: 30, weekly: 10)],
+            settings: enabledSettings,
+            now: baseDate
+        )
+        XCTAssertTrue(baselineEvents.isEmpty)
+
+        // 2. Session crosses from 30% -> 15% (at threshold) => fires exactly one .low event; weekly stays low (deduplicated)
+        let crossingEvents = evaluator.evaluate(
+            quotas: [makeQuota(session: 15, weekly: 9)],
+            settings: enabledSettings,
+            now: baseDate.addingTimeInterval(300)
+        )
+        XCTAssertEqual(crossingEvents, [
+            QuotaAlertEvent(
+                providerKey: "z.ai",
+                providerName: "Z.ai",
+                window: .session,
+                kind: .low(remainingPercent: 15, thresholdPercent: 15, resetsAt: sessionReset)
+            ),
+        ])
+
+        // 3. Sustained low quota does not fire duplicate alerts
+        let sustainedEvents = evaluator.evaluate(
+            quotas: [makeQuota(session: 12, weekly: 8)],
+            settings: enabledSettings,
+            now: baseDate.addingTimeInterval(600)
+        )
+        XCTAssertTrue(sustainedEvents.isEmpty)
+
+        // 4. Jitter inside hysteresis band (12% -> 18% -> 13%, where rearm = 20%) does not re-arm
+        let jitterUp = evaluator.evaluate(
+            quotas: [makeQuota(session: 18, weekly: 8)],
+            settings: enabledSettings,
+            now: baseDate.addingTimeInterval(900)
+        )
+        XCTAssertTrue(jitterUp.isEmpty)
+
+        let jitterDown = evaluator.evaluate(
+            quotas: [makeQuota(session: 13, weekly: 8)],
+            settings: enabledSettings,
+            now: baseDate.addingTimeInterval(1200)
+        )
+        XCTAssertTrue(jitterDown.isEmpty)
+
+        // 5. Clean recovery above hysteresis (13% -> 22%, same resetsAt, jump < 25%) re-arms without firing reset
+        let cleanRecover = evaluator.evaluate(
+            quotas: [makeQuota(session: 22, weekly: 8)],
+            settings: enabledSettings,
+            now: baseDate.addingTimeInterval(1500)
+        )
+        XCTAssertTrue(cleanRecover.isEmpty)
+
+        // 6. Dropping back below threshold after clean re-arm fires one new .low alert
+        let retriggered = evaluator.evaluate(
+            quotas: [makeQuota(session: 14, weekly: 8)],
+            settings: enabledSettings,
+            now: baseDate.addingTimeInterval(1800)
+        )
+        XCTAssertEqual(retriggered, [
+            QuotaAlertEvent(
+                providerKey: "z.ai",
+                providerName: "Z.ai",
+                window: .session,
+                kind: .low(remainingPercent: 14, thresholdPercent: 15, resetsAt: sessionReset)
+            ),
+        ])
+
+        // 7. Alerts disabled suppresses events while updating baseline silently
+        var disabledSettings = enabledSettings
+        disabledSettings.alertsEnabled = false
+        let muted = evaluator.evaluate(
+            quotas: [makeQuota(session: 100, weekly: 100, sReset: sessionReset.addingTimeInterval(18_000))],
+            settings: disabledSettings,
+            now: baseDate.addingTimeInterval(2100)
+        )
+        XCTAssertTrue(muted.isEmpty)
+    }
+
+    func testQuotaAlertEvaluatorResetDetectionAndRearm() {
+        var evaluator = QuotaAlertEvaluator()
+        let baseDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let cycle1Reset = baseDate.addingTimeInterval(1800)
+        let cycle2Reset = baseDate.addingTimeInterval(19_800)
+
+        let zaiHigh = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 40, sessionResetsAt: cycle1Reset,
+            weeklyRemainingPercent: 80, weeklyResetsAt: baseDate.addingTimeInterval(86_400 * 5),
+            metrics: []
+        )
+        let settings = QuotaDisplaySettings(alertsEnabled: true, lowThresholdPercent: 15, notifyOnReset: true)
+
+        // Baseline
+        XCTAssertTrue(evaluator.evaluate(quotas: [zaiHigh], settings: settings, now: baseDate).isEmpty)
+
+        // Drop session to 10% -> fires low alert; weekly stays high at 75%
+        let zaiLow = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 10, sessionResetsAt: cycle1Reset,
+            weeklyRemainingPercent: 75, weeklyResetsAt: baseDate.addingTimeInterval(86_400 * 5),
+            metrics: []
+        )
+        let lowEvents = evaluator.evaluate(quotas: [zaiLow], settings: settings, now: baseDate.addingTimeInterval(300))
+        XCTAssertEqual(lowEvents.count, 1)
+
+        // Reset: cycle2Reset advances and session returns to 100%; weekly also advances resetsAt while never low (should not notify)
+        let zaiReset = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 100, sessionResetsAt: cycle2Reset,
+            weeklyRemainingPercent: 100, weeklyResetsAt: baseDate.addingTimeInterval(86_400 * 12),
+            metrics: []
+        )
+        let resetEvents = evaluator.evaluate(quotas: [zaiReset], settings: settings, now: baseDate.addingTimeInterval(2000))
+        XCTAssertEqual(resetEvents, [
+            QuotaAlertEvent(
+                providerKey: "z.ai",
+                providerName: "Z.ai",
+                window: .session,
+                kind: .reset(remainingPercent: 100, resetsAt: cycle2Reset)
+            ),
+        ])
+
+        // Subsequent poll at 100% does not duplicate reset alert
+        XCTAssertTrue(evaluator.evaluate(quotas: [zaiReset], settings: settings, now: baseDate.addingTimeInterval(2300)).isEmpty)
+
+        // Dropping below threshold in the new cycle fires .low again
+        let zaiCycle2Low = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 12, sessionResetsAt: cycle2Reset,
+            weeklyRemainingPercent: 95, weeklyResetsAt: baseDate.addingTimeInterval(86_400 * 12),
+            metrics: []
+        )
+        let cycle2LowEvents = evaluator.evaluate(quotas: [zaiCycle2Low], settings: settings, now: baseDate.addingTimeInterval(2600))
+        XCTAssertEqual(cycle2LowEvents, [
+            QuotaAlertEvent(
+                providerKey: "z.ai",
+                providerName: "Z.ai",
+                window: .session,
+                kind: .low(remainingPercent: 12, thresholdPercent: 15, resetsAt: cycle2Reset)
+            ),
+        ])
+
+        // Reset with notifyOnReset == false emits no reset notification, but still re-arms
+        var silentResetSettings = settings
+        silentResetSettings.notifyOnReset = false
+        let zaiSilentReset = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 98, sessionResetsAt: nil,
+            weeklyRemainingPercent: 95, weeklyResetsAt: baseDate.addingTimeInterval(86_400 * 12),
+            metrics: []
+        )
+        XCTAssertTrue(evaluator.evaluate(quotas: [zaiSilentReset], settings: silentResetSettings, now: baseDate.addingTimeInterval(20_000)).isEmpty)
+
+        let rearmedLow = ProviderQuota(
+            provider: "Z.ai", plan: "GLM",
+            sessionRemainingPercent: 14, sessionResetsAt: nil,
+            weeklyRemainingPercent: 95, weeklyResetsAt: baseDate.addingTimeInterval(86_400 * 12),
+            metrics: []
+        )
+        let rearmedEvents = evaluator.evaluate(quotas: [rearmedLow], settings: silentResetSettings, now: baseDate.addingTimeInterval(20_300))
+        XCTAssertEqual(rearmedEvents.count, 1)
+    }
+
+    func testQuotaNotificationContentBuilderLocalization() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone.current
+        let todayReset = calendar.date(bySettingHour: 0, minute: 49, second: 0, of: Date()) ?? Date()
+
+        let lowEvent = QuotaAlertEvent(
+            providerKey: "z.ai",
+            providerName: "z.ai",
+            window: .session,
+            kind: .low(remainingPercent: 14, thresholdPercent: 15, resetsAt: todayReset)
+        )
+        let lowEN = QuotaNotificationContentBuilder.content(for: lowEvent, chinese: false, calendar: calendar)
+        XCTAssertEqual(lowEN.title, "z.ai 5h quota low (14% left)")
+        XCTAssertEqual(lowEN.body, "Resets at 00:49 · Click to open ZMeter")
+
+        let lowZH = QuotaNotificationContentBuilder.content(for: lowEvent, chinese: true, calendar: calendar)
+        XCTAssertEqual(lowZH.title, "z.ai 5h配额偏低（剩 14%）")
+        XCTAssertEqual(lowZH.body, "00:49 重置 · 点击打开 ZMeter")
+
+        let resetEvent = QuotaAlertEvent(
+            providerKey: "z.ai",
+            providerName: "z.ai",
+            window: .weekly,
+            kind: .reset(remainingPercent: 100, resetsAt: nil)
+        )
+        let resetEN = QuotaNotificationContentBuilder.content(for: resetEvent, chinese: false, calendar: calendar)
+        XCTAssertEqual(resetEN.title, "z.ai weekly quota reset (100% left)")
+        XCTAssertEqual(resetEN.body, "Quota is available again · Click to open ZMeter")
+
+        let resetZH = QuotaNotificationContentBuilder.content(for: resetEvent, chinese: true, calendar: calendar)
+        XCTAssertEqual(resetZH.title, "z.ai 周配额已重置（剩 100%）")
+        XCTAssertEqual(resetZH.body, "配额已恢复可用 · 点击打开 ZMeter")
+
+        let testEN = QuotaNotificationContentBuilder.testContent(thresholdPercent: 15, chinese: false)
+        XCTAssertEqual(testEN.title, "ZMeter quota alerts active")
+        XCTAssertEqual(testEN.body, "Low-quota warning at 15% · Click to open ZMeter")
+
+        let testZH = QuotaNotificationContentBuilder.testContent(thresholdPercent: 15, chinese: true)
+        XCTAssertEqual(testZH.title, "ZMeter 配额提醒已就绪")
+        XCTAssertEqual(testZH.body, "剩余配额 ≤ 15% 时提醒 · 点击打开 ZMeter")
+    }
 }

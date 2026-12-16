@@ -29,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.onUpdate = { [weak self] in self?.updateTitle() }
+        store.notificationManager.onNotificationClick = { [weak self] in
+            self?.openPopoverFromNotification()
+        }
+        store.notificationManager.registerDelegate()
         setupStatusItem()
         setupPopover()
 
@@ -129,6 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = statusItem?.button else { return }
         store.refresh()
         presentPopover(relativeTo: button)
+    }
+
+    private func openPopoverFromNotification() {
+        NSApp.activate(ignoringOtherApps: true)
+        if !popover.isShown {
+            showPopover()
+        }
     }
 
     /// Anchors `NSPopover` to a dedicated transparent window pinned at the
