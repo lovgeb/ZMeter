@@ -824,6 +824,489 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(second.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 1175)
     }
 
+    func testT3ReaderStaleSessionPromotedByFreshTurn() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+
+        let schema = """
+        CREATE TABLE orchestration_v2_projection_provider_sessions (
+            provider_session_id TEXT,
+            provider TEXT,
+            updated_at TEXT,
+            payload_json TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_threads (
+            provider_thread_id TEXT,
+            provider_session_id TEXT,
+            provider TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_turns (
+            provider_thread_id TEXT,
+            started_at TEXT,
+            completed_at TEXT,
+            payload_json TEXT
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        let now = Date()
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        isoFrac.timeZone = TimeZone(identifier: "UTC")
+
+        let olderStale = utcISOString(for: now.addingTimeInterval(-7200))
+        let newerStale = utcISOString(for: now.addingTimeInterval(-3600))
+        let freshTurn = isoFrac.string(from: now.addingTimeInterval(-30))
+        let boundaryTurn = isoFrac.string(from: now.addingTimeInterval(-(T3Reader.activeWindow - 2)))
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        func exec(_ sql: String, _ params: [String?]) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            for (i, val) in params.enumerated() {
+                if let val {
+                    sqlite3_bind_text(stmt, Int32(i + 1), val, -1, transient)
+                } else {
+                    sqlite3_bind_null(stmt, Int32(i + 1))
+                }
+            }
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        // Provider with two stale sessions promoted by a fresh turn — must pick newest session model
+        exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-agy-1", "antigravity", olderStale, #"{"model":"gemini-old"}"#])
+        exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-agy-2", "antigravity", newerStale, #"{"model":"gemini-current"}"#])
+        exec("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+             ["pt-agy", "ps-agy-2", "antigravity"])
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-agy", freshTurn, nil, #"{"turnTokenUsage":{"inputTokens":10,"outputTokens":5}}"#])
+
+        // Provider with fractional-second turn just inside activeWindow boundary
+        exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-qwen", "qwen-code", newerStale, #"{"model":"qwen3-coder"}"#])
+        exec("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+             ["pt-qwen", "ps-qwen", "qwen-code"])
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-qwen", boundaryTurn, boundaryTurn, #"{"turnTokenUsage":{"inputTokens":10,"outputTokens":5}}"#])
+
+        // Inactive provider with only stale session and stale turn
+        exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-glm", "glm-acp-agent", olderStale, #"{"model":"glm-5"}"#])
+        exec("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+             ["pt-glm", "ps-glm", "glm-acp-agent"])
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-glm", olderStale, olderStale, #"{"turnTokenUsage":{"inputTokens":10,"outputTokens":5}}"#])
+
+        let summary = T3Reader(dbURL: dbURL, cacheName: nil).summarySync()
+        XCTAssertEqual(summary.hosted.map(\.agentID), ["antigravity", "qwen"])
+        XCTAssertEqual(summary.hosted.first?.model, "gemini-current")
+        XCTAssertEqual(summary.hosted.last?.model, "qwen3-coder")
+    }
+
+    func testT3ReaderIncrementalAppendAndPendingCompletion() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let cacheName = "test-t3-inc-\(UUID().uuidString).json"
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+        }
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+
+        let schema = """
+        CREATE TABLE orchestration_v2_projection_provider_sessions (
+            provider_session_id TEXT,
+            provider TEXT,
+            updated_at TEXT,
+            payload_json TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_threads (
+            provider_thread_id TEXT,
+            provider_session_id TEXT,
+            provider TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_turns (
+            provider_thread_id TEXT,
+            started_at TEXT,
+            completed_at TEXT,
+            payload_json TEXT
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        let now = Date()
+        let t1 = utcISOString(for: now.addingTimeInterval(-300))
+        let t2 = utcISOString(for: now.addingTimeInterval(-200))
+        let t2Done = utcISOString(for: now.addingTimeInterval(-150))
+        let t3 = utcISOString(for: now.addingTimeInterval(-100))
+        let t4 = utcISOString(for: now.addingTimeInterval(-50))
+        let dayKey = localDayString(for: now)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        func exec(_ sql: String, _ params: [String?]) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            for (i, val) in params.enumerated() {
+                if let val {
+                    sqlite3_bind_text(stmt, Int32(i + 1), val, -1, transient)
+                } else {
+                    sqlite3_bind_null(stmt, Int32(i + 1))
+                }
+            }
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-agy", "antigravity", t1, #"{"model":"gemini-4-neon"}"#])
+        exec("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+             ["pt-agy", "ps-agy", "antigravity"])
+
+        // Turn 1: completed (gross 1000, cached 400 -> net 600, output 100 => total 1100)
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-agy", t1, t1, #"{"turnTokenUsage":{"inputTokens":1000,"outputTokens":100,"cachedInputTokens":400}}"#])
+        // Turn 2: pending (completed_at IS NULL, partial tokens => total 60)
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-agy", t2, nil, #"{"turnTokenUsage":{"inputTokens":50,"outputTokens":10}}"#])
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        let first = reader.summarySync().daily[dayKey]?["gemini-4-neon"]
+        XCTAssertEqual(first?.messages, 2)
+        XCTAssertEqual(first?.tokens, 1160)
+
+        // Turn 3: incremental append (completed => total 250)
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-agy", t3, t3, #"{"turnTokenUsage":{"inputTokens":200,"outputTokens":50}}"#])
+
+        let second = reader.summarySync().daily[dayKey]?["gemini-4-neon"]
+        XCTAssertEqual(second?.messages, 3)
+        XCTAssertEqual(second?.tokens, 1410)
+
+        // Complete Turn 2 out-of-order (t2Done < t3) with final token count 600 (replaces 60)
+        exec("UPDATE orchestration_v2_projection_provider_turns SET completed_at = ?, payload_json = ? WHERE rowid = 2",
+             [t2Done, #"{"turnTokenUsage":{"inputTokens":500,"outputTokens":100}}"#])
+
+        let third = reader.summarySync().daily[dayKey]?["gemini-4-neon"]
+        XCTAssertEqual(third?.messages, 3)
+        XCTAssertEqual(third?.tokens, 1950)
+
+        // Reload disk cache in a fresh reader and append Turn 4 (total 300)
+        let reader2 = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        XCTAssertEqual(reader2.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 1950)
+
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-agy", t4, t4, #"{"turnTokenUsage":{"inputTokens":250,"outputTokens":50}}"#])
+
+        let fourth = reader2.summarySync().daily[dayKey]?["gemini-4-neon"]
+        XCTAssertEqual(fourth?.messages, 4)
+        XCTAssertEqual(fourth?.tokens, 2250)
+    }
+
+    func testT3ReaderExcludedProviderDoesNotInvalidateCache() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let cacheName = "test-t3-excl-\(UUID().uuidString).json"
+        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: cacheURL)
+        }
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+
+        let schema = """
+        CREATE TABLE orchestration_v2_projection_provider_sessions (
+            provider_session_id TEXT,
+            provider TEXT,
+            updated_at TEXT,
+            payload_json TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_threads (
+            provider_thread_id TEXT,
+            provider_session_id TEXT,
+            provider TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_turns (
+            provider_thread_id TEXT,
+            started_at TEXT,
+            completed_at TEXT,
+            payload_json TEXT
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        let now = Date()
+        let stamp = utcISOString(for: now.addingTimeInterval(-60))
+        let laterStamp = utcISOString(for: now.addingTimeInterval(-10))
+        let dayKey = localDayString(for: now)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        func exec(_ sql: String, _ params: [String]) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            for (i, val) in params.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), val, -1, transient)
+            }
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-agy", "antigravity", stamp, #"{"model":"gemini-4-neon"}"#])
+        exec("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+             ["pt-agy", "ps-agy", "antigravity"])
+        exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+             ["pt-agy", stamp, stamp, #"{"turnTokenUsage":{"inputTokens":400,"outputTokens":100}}"#])
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        XCTAssertEqual(reader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
+
+        // Backdate the cache file mtime to verify excluded turns do not rewrite it
+        let sentinelDate = Date(timeIntervalSinceNow: -120)
+        try FileManager.default.setAttributes([.modificationDate: sentinelDate], ofItemAtPath: cacheURL.path)
+
+        // Insert excluded provider turns (claudeAgent, opencode, codebuddy-code)
+        for (idx, provider) in ["claudeAgent", "opencode", "codebuddy-code", "ClaudeAgent_work"].enumerated() {
+            exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+                 ["ps-ex-\(idx)", provider, laterStamp, #"{"model":"excluded-\#(idx)"}"#])
+            exec("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+                 ["pt-ex-\(idx)", "ps-ex-\(idx)", provider])
+            exec("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+                 ["pt-ex-\(idx)", laterStamp, laterStamp, #"{"turnTokenUsage":{"inputTokens":9999,"outputTokens":999}}"#])
+        }
+
+        let after = reader.summarySync()
+        XCTAssertEqual(after.daily[dayKey]?.count, 1)
+        XCTAssertEqual(after.daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: cacheURL.path)
+        let mtime = attrs[.modificationDate] as? Date
+        XCTAssertNotNil(mtime)
+        if let mtime {
+            XCTAssertEqual(mtime.timeIntervalSince1970, sentinelDate.timeIntervalSince1970, accuracy: 2.0)
+        }
+    }
+
+    func testT3ReaderShrinkAndWithoutRowIDFallback() throws {
+        let dir = try makeTempDir()
+        let now = Date()
+        let stamp1 = utcISOString(for: now.addingTimeInterval(-120))
+        let stamp2 = utcISOString(for: now.addingTimeInterval(-60))
+        let dayKey = localDayString(for: now)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        func exec(_ db: OpaquePointer?, _ sql: String, _ params: [String] = []) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            for (i, val) in params.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), val, -1, transient)
+            }
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        // Part A: Database shrink rebuilds full daily totals
+        let shrinkURL = dir.appendingPathComponent("shrink.sqlite")
+        var shrinkDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(shrinkURL.path, &shrinkDB), SQLITE_OK)
+        defer { sqlite3_close(shrinkDB) }
+
+        XCTAssertEqual(sqlite3_exec(shrinkDB, """
+            CREATE TABLE orchestration_v2_projection_provider_sessions (
+                provider_session_id TEXT, provider TEXT, updated_at TEXT, payload_json TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_provider_threads (
+                provider_thread_id TEXT, provider_session_id TEXT, provider TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_provider_turns (
+                provider_thread_id TEXT, started_at TEXT, completed_at TEXT, payload_json TEXT
+            );
+            """, nil, nil, nil), SQLITE_OK)
+
+        exec(shrinkDB, "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-1", "antigravity", stamp1, #"{"model":"gemini-4-neon"}"#])
+        exec(shrinkDB, "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+             ["pt-1", "ps-1", "antigravity"])
+        for _ in 0..<3 {
+            exec(shrinkDB, "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+                 ["pt-1", stamp1, stamp1, #"{"turnTokenUsage":{"inputTokens":80,"outputTokens":20}}"#])
+        }
+
+        let shrinkReader = T3Reader(dbURL: shrinkURL, cacheName: nil)
+        XCTAssertEqual(shrinkReader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 300)
+
+        exec(shrinkDB, "DELETE FROM orchestration_v2_projection_provider_turns WHERE rowid > 1")
+        let afterShrink = shrinkReader.summarySync().daily[dayKey]?["gemini-4-neon"]
+        XCTAssertEqual(afterShrink?.messages, 1)
+        XCTAssertEqual(afterShrink?.tokens, 100)
+
+        // Part B: WITHOUT ROWID table falls back to full provider-filtered scan
+        let noRowIDURL = dir.appendingPathComponent("without_rowid.sqlite")
+        var noRowIDDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(noRowIDURL.path, &noRowIDDB), SQLITE_OK)
+        defer { sqlite3_close(noRowIDDB) }
+
+        XCTAssertEqual(sqlite3_exec(noRowIDDB, """
+            CREATE TABLE orchestration_v2_projection_provider_sessions (
+                provider_session_id TEXT, provider TEXT, updated_at TEXT, payload_json TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_provider_threads (
+                provider_thread_id TEXT, provider_session_id TEXT, provider TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_provider_turns (
+                turn_id TEXT PRIMARY KEY,
+                provider_thread_id TEXT,
+                started_at TEXT,
+                completed_at TEXT,
+                payload_json TEXT
+            ) WITHOUT ROWID;
+            """, nil, nil, nil), SQLITE_OK)
+
+        exec(noRowIDDB, "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+             ["ps-1", "antigravity", stamp1, #"{"model":"gemini-4-neon"}"#])
+        exec(noRowIDDB, "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+             ["pt-1", "ps-1", "antigravity"])
+        exec(noRowIDDB, "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?, ?)",
+             ["t-1", "pt-1", stamp1, stamp1, #"{"turnTokenUsage":{"inputTokens":120,"outputTokens":30}}"#])
+
+        let noRowIDReader = T3Reader(dbURL: noRowIDURL, cacheName: nil)
+        XCTAssertEqual(noRowIDReader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
+
+        exec(noRowIDDB, "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?, ?)",
+             ["t-2", "pt-1", stamp2, stamp2, #"{"turnTokenUsage":{"inputTokens":200,"outputTokens":50}}"#])
+        XCTAssertEqual(noRowIDReader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 400)
+    }
+
+    func testT3ReaderMultiThousandRowRefreshPerformance() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("perf.sqlite")
+        let cacheName = "test-t3-perf-\(UUID().uuidString).json"
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+        }
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+
+        XCTAssertEqual(sqlite3_exec(db, """
+            CREATE TABLE orchestration_v2_projection_provider_sessions (
+                provider_session_id TEXT, provider TEXT, updated_at TEXT, payload_json TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_provider_threads (
+                provider_thread_id TEXT, provider_session_id TEXT, provider TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_provider_turns (
+                provider_thread_id TEXT, started_at TEXT, completed_at TEXT, payload_json TEXT
+            );
+            """, nil, nil, nil), SQLITE_OK)
+
+        let now = Date()
+        let staleStamp = utcISOString(for: now.addingTimeInterval(-7200))
+        let recentStamp = utcISOString(for: now.addingTimeInterval(-15))
+        let staleDay = localDayString(for: now.addingTimeInterval(-7200))
+        let recentDay = localDayString(for: now.addingTimeInterval(-15))
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        XCTAssertEqual(sqlite3_exec(db, "BEGIN TRANSACTION", nil, nil, nil), SQLITE_OK)
+
+        var sessionStmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(
+            db, "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)", -1, &sessionStmt, nil
+        ), SQLITE_OK)
+        for i in 0..<500 {
+            let provider = (i % 2 == 0) ? "antigravity" : "claudeAgent"
+            let modelJSON = (i % 2 == 0) ? #"{"model":"gemini-4-neon"}"# : #"{"model":"claude-opus-5"}"#
+            sqlite3_reset(sessionStmt)
+            sqlite3_bind_text(sessionStmt, 1, "ps-\(i)", -1, transient)
+            sqlite3_bind_text(sessionStmt, 2, provider, -1, transient)
+            sqlite3_bind_text(sessionStmt, 3, staleStamp, -1, transient)
+            sqlite3_bind_text(sessionStmt, 4, modelJSON, -1, transient)
+            XCTAssertEqual(sqlite3_step(sessionStmt), SQLITE_DONE)
+        }
+        sqlite3_finalize(sessionStmt)
+
+        var threadStmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(
+            db, "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)", -1, &threadStmt, nil
+        ), SQLITE_OK)
+        for (tid, sid, provider) in [("pt-agy", "ps-0", "antigravity"), ("pt-claude", "ps-1", "claudeAgent")] {
+            sqlite3_reset(threadStmt)
+            sqlite3_bind_text(threadStmt, 1, tid, -1, transient)
+            sqlite3_bind_text(threadStmt, 2, sid, -1, transient)
+            sqlite3_bind_text(threadStmt, 3, provider, -1, transient)
+            XCTAssertEqual(sqlite3_step(threadStmt), SQLITE_DONE)
+        }
+        sqlite3_finalize(threadStmt)
+
+        let historicalPerProvider = 2500
+        let payload = #"{"turnTokenUsage":{"inputTokens":100,"outputTokens":50,"cachedInputTokens":20}}"#
+        var turnStmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(
+            db, "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)", -1, &turnStmt, nil
+        ), SQLITE_OK)
+        for i in 0..<(historicalPerProvider * 2) {
+            let tid = (i % 2 == 0) ? "pt-agy" : "pt-claude"
+            sqlite3_reset(turnStmt)
+            sqlite3_bind_text(turnStmt, 1, tid, -1, transient)
+            sqlite3_bind_text(turnStmt, 2, staleStamp, -1, transient)
+            sqlite3_bind_text(turnStmt, 3, staleStamp, -1, transient)
+            sqlite3_bind_text(turnStmt, 4, payload, -1, transient)
+            XCTAssertEqual(sqlite3_step(turnStmt), SQLITE_DONE)
+        }
+        sqlite3_finalize(turnStmt)
+        XCTAssertEqual(sqlite3_exec(db, "COMMIT", nil, nil, nil), SQLITE_OK)
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        let cold = reader.summarySync()
+        XCTAssertTrue(cold.hosted.isEmpty)
+        XCTAssertEqual(cold.daily[staleDay]?["gemini-4-neon"]?.messages, historicalPerProvider)
+        XCTAssertEqual(cold.daily[staleDay]?["gemini-4-neon"]?.tokens, historicalPerProvider * 150)
+
+        // Append one fresh turn and measure incremental refresh latency
+        var appendStmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(
+            db, "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)", -1, &appendStmt, nil
+        ), SQLITE_OK)
+        sqlite3_bind_text(appendStmt, 1, "pt-agy", -1, transient)
+        sqlite3_bind_text(appendStmt, 2, recentStamp, -1, transient)
+        sqlite3_bind_text(appendStmt, 3, recentStamp, -1, transient)
+        sqlite3_bind_text(appendStmt, 4, payload, -1, transient)
+        XCTAssertEqual(sqlite3_step(appendStmt), SQLITE_DONE)
+        sqlite3_finalize(appendStmt)
+
+        let incStart = Date()
+        let incremental = reader.summarySync()
+        let incElapsed = Date().timeIntervalSince(incStart)
+
+        XCTAssertEqual(incremental.hosted.map(\.agentID), ["antigravity"])
+        XCTAssertEqual(incremental.hosted.first?.model, "gemini-4-neon")
+        let totalMessages = incremental.daily.values.compactMap { $0["gemini-4-neon"]?.messages }.reduce(0, +)
+        let totalTokens = incremental.daily.values.compactMap { $0["gemini-4-neon"]?.tokens }.reduce(0, +)
+        XCTAssertEqual(totalMessages, historicalPerProvider + 1)
+        XCTAssertEqual(totalTokens, (historicalPerProvider + 1) * 150)
+        XCTAssertNotNil(incremental.daily[recentDay]?["gemini-4-neon"])
+        XCTAssertLessThan(incElapsed, 2.0)
+
+        // Idle refresh should hit cache with no row scan
+        let idleStart = Date()
+        let idle = reader.summarySync()
+        let idleElapsed = Date().timeIntervalSince(idleStart)
+        let idleTokens = idle.daily.values.compactMap { $0["gemini-4-neon"]?.tokens }.reduce(0, +)
+        XCTAssertEqual(idleTokens, (historicalPerProvider + 1) * 150)
+        XCTAssertLessThan(idleElapsed, 2.0)
+    }
+
     func testOpenChamberReaderLiveSessions() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appendingPathComponent("opencode.db")

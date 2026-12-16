@@ -47,7 +47,20 @@ final class T3Reader {
     private struct CachedDaily: Codable {
         var count: Int
         var maxWatermark: String
+        var completedCount: Int
+        var finalizedUpToRowID: Int64
+        var pendingRowIDs: [Int64]
+        var finalizedDaily: DailyUsageTable
         var daily: DailyUsageTable
+        var timeZoneID: String
+    }
+
+    private struct DailyWatermark {
+        var count: Int = 0
+        var maxWatermark: String = ""
+        var maxRowID: Int64 = 0
+        var completedCount: Int = 0
+        var supportsRowID: Bool = true
     }
 
     /// ACP driver id → the client that actually runs the turns. Unknown
@@ -78,7 +91,7 @@ final class T3Reader {
 
     private let dates = ReaderDateParsers()
 
-    init(dbURL: URL? = nil, cacheName: String? = "t3-v1.json") {
+    init(dbURL: URL? = nil, cacheName: String? = "t3-v2.json") {
         self.customDBURL = dbURL
         self.cacheName = cacheName
     }
@@ -130,11 +143,19 @@ final class T3Reader {
     /// active window is a parked session, not a running model — yesterday's
     /// claude-haiku must not trail today's antigravity on the card.
     private func queryHosted(using db: ReadOnlySQLite) -> [HostedAgent]? {
+        let now = Date()
+        // Subtract a 1-second buffer because fractional-second ISO-8601 strings
+        // (".998Z") sort before whole-second strings ("Z") in ASCII.
+        let cutoff = dates.iso8601String(from: now.addingTimeInterval(-(Self.activeWindow + 1)))
+
         var sessions: [(provider: String, model: String?, updated: Date)] = []
         let sessionsOK = db.query("""
             SELECT provider, updated_at, json_extract(payload_json, '$.model')
             FROM orchestration_v2_projection_provider_sessions
-            """) { stmt in
+            WHERE updated_at >= ?1
+            """, bind: { stmt in
+                sqlite3_bind_text(stmt, 1, cutoff, -1, ReadOnlySQLite.transient)
+            }) { stmt in
                 guard let provider = ReadOnlySQLite.text(stmt, 0),
                       let updated = date(stmt, 1) else { return }
                 sessions.append((provider, ReadOnlySQLite.text(stmt, 2), updated))
@@ -147,13 +168,35 @@ final class T3Reader {
             FROM orchestration_v2_projection_provider_turns t
             JOIN orchestration_v2_projection_provider_threads pth
               ON t.provider_thread_id = pth.provider_thread_id
+            WHERE t.completed_at >= ?1 OR t.started_at >= ?1
             GROUP BY pth.provider
-            """) { stmt in
+            """, bind: { stmt in
+                sqlite3_bind_text(stmt, 1, cutoff, -1, ReadOnlySQLite.transient)
+            }) { stmt in
                 guard let provider = ReadOnlySQLite.text(stmt, 0) else { return }
                 let latest = [date(stmt, 1), date(stmt, 2)].compactMap { $0 }.max()
                 if let latest { turns[provider] = latest }
             }
         guard turnsOK else { return nil }
+
+        // If a provider has an active turn whose session's updated_at froze
+        // outside the active window, fetch its newest session to resolve the model.
+        let recentProviders = Set(sessions.map(\.provider))
+        for provider in turns.keys where !recentProviders.contains(provider) {
+            let fallbackOK = db.query("""
+                SELECT updated_at, json_extract(payload_json, '$.model')
+                FROM orchestration_v2_projection_provider_sessions
+                WHERE provider = ?1
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """, bind: { stmt in
+                    sqlite3_bind_text(stmt, 1, provider, -1, ReadOnlySQLite.transient)
+                }) { stmt in
+                    guard let updated = date(stmt, 0) else { return }
+                    sessions.append((provider, ReadOnlySQLite.text(stmt, 1), updated))
+                }
+            guard fallbackOK else { return nil }
+        }
 
         // newest session per provider+model pair
         var pairs: [String: (provider: String, model: String?, updated: Date)] = [:]
@@ -170,7 +213,6 @@ final class T3Reader {
             newestPair[pair.provider] = key
         }
 
-        let now = Date()
         var hosted: [HostedAgent] = []
         for (key, pair) in pairs {
             var last = pair.updated
@@ -200,62 +242,224 @@ final class T3Reader {
 
     // MARK: - Token merge
 
+    private static let maxPendingBindParams = 500
+
+    /// SQL predicate mirroring `tokscaleVisiblePrefixes` so excluded providers
+    /// neither invalidate `dailyCache` nor pay `json_extract` per row.
+    private static let includedProviderSQL: String = {
+        guard !tokscaleVisiblePrefixes.isEmpty else { return "1 = 1" }
+        return tokscaleVisiblePrefixes
+            .map { prefix in
+                let escaped = prefix
+                    .replacingOccurrences(of: "'", with: "''")
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "%", with: "\\%")
+                    .replacingOccurrences(of: "_", with: "\\_")
+                return "LOWER(pth.provider) NOT LIKE '\(escaped)%' ESCAPE '\\'"
+            }
+            .joined(separator: " AND ")
+    }()
+
     /// Turns carry `turnTokenUsage`; the turn's model comes from the session
     /// its thread belongs to (a mid-session switch attributes later turns to
     /// the session's current model — turn rows don't name one).
-    private static let turnSQL = """
-        SELECT pth.provider,
-               json_extract(ps.payload_json, '$.model'),
-               t.started_at,
-               json_extract(t.payload_json, '$.turnTokenUsage.inputTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.outputTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.cachedInputTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.cacheCreationTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.reasoningTokens')
-        FROM orchestration_v2_projection_provider_turns t
-        JOIN orchestration_v2_projection_provider_threads pth
-          ON t.provider_thread_id = pth.provider_thread_id
-        LEFT JOIN orchestration_v2_projection_provider_sessions ps
-          ON pth.provider_session_id = ps.provider_session_id
-        """
+    private static func turnSelectSQL(includeRowID: Bool, rowFilter: String? = nil) -> String {
+        let rowIDExpr = includeRowID ? "t.rowid" : "0"
+        let extraWhere = rowFilter.map { " AND (\($0))" } ?? ""
+        return """
+            SELECT \(rowIDExpr),
+                   t.completed_at,
+                   pth.provider,
+                   json_extract(ps.payload_json, '$.model'),
+                   t.started_at,
+                   json_extract(t.payload_json, '$.turnTokenUsage.inputTokens'),
+                   json_extract(t.payload_json, '$.turnTokenUsage.outputTokens'),
+                   json_extract(t.payload_json, '$.turnTokenUsage.cachedInputTokens'),
+                   json_extract(t.payload_json, '$.turnTokenUsage.cacheCreationTokens'),
+                   json_extract(t.payload_json, '$.turnTokenUsage.reasoningTokens')
+            FROM orchestration_v2_projection_provider_turns t
+            JOIN orchestration_v2_projection_provider_threads pth
+              ON t.provider_thread_id = pth.provider_thread_id
+            LEFT JOIN orchestration_v2_projection_provider_sessions ps
+              ON pth.provider_session_id = ps.provider_session_id
+            WHERE (\(includedProviderSQL))\(extraWhere)
+            """
+    }
 
-    /// Watermarked: idle databases cost one indexed aggregate per refresh.
-    private func queryDaily(using db: ReadOnlySQLite) -> DailyUsageTable {
-        var watermark = (count: 0, maxWatermark: "")
-        let countOK = db.query("""
-            SELECT COUNT(*), COALESCE(MAX(COALESCE(completed_at, started_at)), '')
-            FROM orchestration_v2_projection_provider_turns
+    private func queryDailyWatermark(using db: ReadOnlySQLite) -> DailyWatermark? {
+        var watermark = DailyWatermark()
+        let withRowIDOK = db.query("""
+            SELECT COUNT(*),
+                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
+                   COALESCE(MAX(t.rowid), 0),
+                   COUNT(NULLIF(t.completed_at, ''))
+            FROM orchestration_v2_projection_provider_turns t
+            JOIN orchestration_v2_projection_provider_threads pth
+              ON t.provider_thread_id = pth.provider_thread_id
+            WHERE \(Self.includedProviderSQL)
             """) { stmt in
-                watermark = (Int(sqlite3_column_int64(stmt, 0)), ReadOnlySQLite.text(stmt, 1) ?? "")
+                watermark = DailyWatermark(
+                    count: Int(sqlite3_column_int64(stmt, 0)),
+                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
+                    maxRowID: ReadOnlySQLite.int64(stmt, 2),
+                    completedCount: Int(sqlite3_column_int64(stmt, 3)),
+                    supportsRowID: true
+                )
             }
-        guard countOK else { return dailyCache?.daily ?? [:] }
+        if withRowIDOK {
+            return watermark
+        }
+
+        // Fall back for WITHOUT ROWID tables where `t.rowid` is unavailable.
+        let withoutRowIDOK = db.query("""
+            SELECT COUNT(*),
+                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
+                   COUNT(NULLIF(t.completed_at, ''))
+            FROM orchestration_v2_projection_provider_turns t
+            JOIN orchestration_v2_projection_provider_threads pth
+              ON t.provider_thread_id = pth.provider_thread_id
+            WHERE \(Self.includedProviderSQL)
+            """) { stmt in
+                watermark = DailyWatermark(
+                    count: Int(sqlite3_column_int64(stmt, 0)),
+                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
+                    maxRowID: 0,
+                    completedCount: Int(sqlite3_column_int64(stmt, 2)),
+                    supportsRowID: false
+                )
+            }
+        return withoutRowIDOK ? watermark : nil
+    }
+
+    /// Watermarked & incremental: idle databases skip row scans entirely, and
+    /// active refreshes seek only new or previously pending `rowid`s.
+    private func queryDaily(using db: ReadOnlySQLite) -> DailyUsageTable {
+        guard let watermark = queryDailyWatermark(using: db) else {
+            return dailyCache?.daily ?? [:]
+        }
+        let timeZoneID = dates.timeZoneIdentifier
+
         if let cached = dailyCache,
-           cached.count == watermark.count, cached.maxWatermark == watermark.maxWatermark {
+           cached.timeZoneID == timeZoneID,
+           cached.count == watermark.count,
+           cached.maxWatermark == watermark.maxWatermark,
+           cached.completedCount == watermark.completedCount,
+           (!watermark.supportsRowID || cached.finalizedUpToRowID == watermark.maxRowID) {
             return cached.daily
         }
 
-        var daily: DailyUsageTable = [:]
-        let ok = db.query(Self.turnSQL) { stmt in
-            guard let provider = ReadOnlySQLite.text(stmt, 0),
-                  !Self.isTokscaleVisible(provider),
-                  let date = date(stmt, 2) else { return }
+        let canIncremental: Bool
+        if let cached = dailyCache,
+           watermark.supportsRowID,
+           cached.timeZoneID == timeZoneID,
+           watermark.count >= cached.count,
+           watermark.maxRowID >= cached.finalizedUpToRowID,
+           cached.pendingRowIDs.count <= Self.maxPendingBindParams,
+           (cached.finalizedUpToRowID > 0 || cached.count == 0),
+           (watermark.maxRowID > cached.finalizedUpToRowID || !cached.pendingRowIDs.isEmpty) {
+            canIncremental = true
+        } else {
+            canIncremental = false
+        }
+
+        let sql: String
+        let bind: ((OpaquePointer) -> Void)?
+        var finalizedDaily: DailyUsageTable
+
+        if canIncremental, let cached = dailyCache {
+            finalizedDaily = cached.finalizedDaily
+            let pendingIDs = cached.pendingRowIDs
+            let rowFilter: String
+            if pendingIDs.isEmpty {
+                rowFilter = "t.rowid > ?1"
+            } else {
+                let placeholders = (0..<pendingIDs.count).map { "?\($0 + 2)" }.joined(separator: ", ")
+                rowFilter = "t.rowid > ?1 OR t.rowid IN (\(placeholders))"
+            }
+            sql = Self.turnSelectSQL(includeRowID: true, rowFilter: rowFilter)
+            let lastRowID = cached.finalizedUpToRowID
+            bind = { stmt in
+                sqlite3_bind_int64(stmt, 1, lastRowID)
+                for (index, rowID) in pendingIDs.enumerated() {
+                    sqlite3_bind_int64(stmt, Int32(index + 2), rowID)
+                }
+            }
+        } else {
+            finalizedDaily = [:]
+            sql = Self.turnSelectSQL(includeRowID: watermark.supportsRowID)
+            bind = nil
+        }
+
+        var pendingDaily: DailyUsageTable = [:]
+        var nextPendingRowIDs = Set<Int64>()
+        var fullDaily: DailyUsageTable = [:]
+
+        let ok = db.query(sql, bind: bind) { stmt in
+            guard let provider = ReadOnlySQLite.text(stmt, 2),
+                  !Self.isTokscaleVisible(provider) else { return }
+            let rowID = ReadOnlySQLite.int64(stmt, 0)
+            let completedAt = ReadOnlySQLite.text(stmt, 1)
+            let isCompleted = completedAt.map { !$0.isEmpty } ?? false
+            if watermark.supportsRowID && !isCompleted {
+                nextPendingRowIDs.insert(rowID)
+            }
+            guard let date = date(stmt, 4) else { return }
             // inputTokens is the gross input (cache hits included); the
             // cache share moves to cacheRead like every other client's
-            let gross = ReadOnlySQLite.int(stmt, 3)
-            let cached = ReadOnlySQLite.int(stmt, 5)
+            let gross = ReadOnlySQLite.int(stmt, 5)
+            let cachedTokens = ReadOnlySQLite.int(stmt, 7)
             let usage = DayModelUsage(
                 messages: 1,
-                input: max(0, gross - cached),
-                output: ReadOnlySQLite.int(stmt, 4),
-                cacheRead: cached,
-                cacheWrite: ReadOnlySQLite.int(stmt, 6),
-                reasoning: ReadOnlySQLite.int(stmt, 7)
+                input: max(0, gross - cachedTokens),
+                output: ReadOnlySQLite.int(stmt, 6),
+                cacheRead: cachedTokens,
+                cacheWrite: ReadOnlySQLite.int(stmt, 8),
+                reasoning: ReadOnlySQLite.int(stmt, 9)
             )
-            let model = (ReadOnlySQLite.text(stmt, 1)?.lowercased()) ?? "unknown"
-            daily[dates.dayKey(for: date), default: [:]][model, default: DayModelUsage()].add(usage)
+            let day = dates.dayKey(for: date)
+            let model = (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown"
+            if watermark.supportsRowID {
+                if isCompleted {
+                    finalizedDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+                } else {
+                    pendingDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+                }
+            } else {
+                fullDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+            }
         }
         guard ok else { return dailyCache?.daily ?? [:] }
-        let updated = CachedDaily(count: watermark.count, maxWatermark: watermark.maxWatermark, daily: daily)
+
+        let daily: DailyUsageTable
+        let updated: CachedDaily
+        if watermark.supportsRowID {
+            var merged = finalizedDaily
+            DayModelUsage.merge(pendingDaily, into: &merged)
+            daily = merged
+            updated = CachedDaily(
+                count: watermark.count,
+                maxWatermark: watermark.maxWatermark,
+                completedCount: watermark.completedCount,
+                finalizedUpToRowID: watermark.maxRowID,
+                pendingRowIDs: nextPendingRowIDs.sorted(),
+                finalizedDaily: finalizedDaily,
+                daily: daily,
+                timeZoneID: timeZoneID
+            )
+        } else {
+            daily = fullDaily
+            updated = CachedDaily(
+                count: watermark.count,
+                maxWatermark: watermark.maxWatermark,
+                completedCount: watermark.completedCount,
+                finalizedUpToRowID: 0,
+                pendingRowIDs: [],
+                finalizedDaily: [:],
+                daily: daily,
+                timeZoneID: timeZoneID
+            )
+        }
+
         dailyCache = updated
         if let cacheName {
             ReaderDiskCache.save(updated, name: cacheName)

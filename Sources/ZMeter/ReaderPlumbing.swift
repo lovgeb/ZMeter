@@ -82,12 +82,20 @@ struct ReaderDateParsers {
         hourFormatter.timeZone = timeZone
     }
 
+    var timeZoneIdentifier: String {
+        dayFormatter.timeZone?.identifier ?? Calendar.current.timeZone.identifier
+    }
+
     func dayKey(for date: Date) -> String {
         dayFormatter.string(from: date)
     }
 
     func hourStamp(for date: Date) -> String {
         hourFormatter.string(from: date)
+    }
+
+    func iso8601String(from date: Date) -> String {
+        iso.string(from: date)
     }
 
     func parseISO8601(_ string: String) -> Date? {
