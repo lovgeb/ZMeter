@@ -6299,4 +6299,364 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(assetCalls.withLock { $0 }.filter { $0 == "antigravity" }.count, 1)
         XCTAssertEqual(Set(appCalls.withLock { $0 }), Set(["zcode", "gjc"]))
     }
+
+    func testTreemapItemEquatableAndLayoutCacheInvalidation() {
+        let baseItem = TreemapItem(
+            id: "claude-opus-4-6",
+            label: "claude-opus-4-6",
+            shortLabel: "Opus 4.6",
+            tokens: 4_500_000,
+            color: .orange,
+            isTail: false,
+            iconClientID: "claude",
+            detail: "Claude",
+            tooltip: "claude-opus-4-6 · 45%",
+            breakdown: TreemapTokenBreakdown(input: 500_000, output: 200_000, cacheRead: 3_800_000)
+        )
+        let identicalItem = TreemapItem(
+            id: "claude-opus-4-6",
+            label: "claude-opus-4-6",
+            shortLabel: "Opus 4.6",
+            tokens: 4_500_000,
+            color: .orange,
+            isTail: false,
+            iconClientID: "claude",
+            detail: "Claude",
+            tooltip: "claude-opus-4-6 · 45%",
+            breakdown: TreemapTokenBreakdown(input: 500_000, output: 200_000, cacheRead: 3_800_000)
+        )
+        let changedTokensItem = TreemapItem(
+            id: "claude-opus-4-6",
+            label: "claude-opus-4-6",
+            shortLabel: "Opus 4.6",
+            tokens: 4_600_000,
+            color: .orange,
+            isTail: false,
+            iconClientID: "claude",
+            detail: "Claude",
+            tooltip: "claude-opus-4-6 · 46%",
+            breakdown: TreemapTokenBreakdown(input: 500_000, output: 200_000, cacheRead: 3_900_000)
+        )
+        XCTAssertEqual(baseItem, identicalItem)
+        XCTAssertNotEqual(baseItem, changedTokensItem)
+
+        let items: [TreemapItem] = [
+            baseItem,
+            TreemapItem(id: "gpt-5.4", label: "gpt-5.4", shortLabel: "GPT-5.4", tokens: 2_800_000, color: .cyan, iconClientID: "codex"),
+            TreemapItem(id: "gemini-3-pro", label: "gemini-3-pro", shortLabel: "Gemini 3", tokens: 1_500_000, color: .blue, iconClientID: "antigravity"),
+            TreemapItem(id: "glm-5", label: "glm-5", tokens: 700_000, color: .green),
+            TreemapItem(id: "kimi-k2", label: "kimi-k2", tokens: 350_000, color: .purple),
+            TreemapItem(id: "small-a", label: "small-a", tokens: 80_000, color: .pink),
+            TreemapItem(id: "small-b", label: "small-b", tokens: 70_000, color: .yellow),
+        ]
+
+        let cache = TreemapLayoutCache()
+
+        // Zero-size geometry returns empty without incrementing recomputationCount
+        let zeroKey = TreemapCacheKey(
+            items: items,
+            size: .zero,
+            colorScheme: .dark,
+            contrast: .standard,
+            maxNamedTiles: 10,
+            minShare: 0.015,
+            gap: 2.5
+        )
+        XCTAssertTrue(cache.resolvedTiles(for: zeroKey).isEmpty)
+        XCTAssertEqual(cache.recomputationCount, 0)
+
+        let baseKey = TreemapCacheKey(
+            items: items,
+            size: CGSize(width: 316, height: 140),
+            colorScheme: .dark,
+            contrast: .standard,
+            maxNamedTiles: 10,
+            minShare: 0.015,
+            gap: 2.5
+        )
+        let first = cache.resolvedTiles(for: baseKey)
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertFalse(first.isEmpty)
+
+        // Verify cached output matches direct static TreemapGrid and TreemapTileAppearance APIs
+        let expectedTiles = TreemapGrid.layoutReadable(
+            items,
+            in: CGRect(origin: .zero, size: baseKey.size),
+            maxNamed: baseKey.maxNamedTiles,
+            minShare: baseKey.minShare,
+            gap: baseKey.gap,
+            otherColor: Color.primary.opacity(0.16)
+        )
+        XCTAssertEqual(first.map(\.tile), expectedTiles)
+        for resolved in first {
+            let expectedTier = TreemapGrid.effectiveLabelLayout(for: resolved.tile.item, size: resolved.tile.rect.size)
+            let expectedLabel = TreemapGrid.resolvedLabel(for: resolved.tile.item, size: resolved.tile.rect.size, tier: expectedTier)
+            let expectedAppearance = TreemapTileAppearance.resolve(
+                color: resolved.tile.item.color,
+                isTail: resolved.tile.item.isTail,
+                colorScheme: .dark,
+                isHovered: false,
+                increasedContrast: false
+            )
+            XCTAssertEqual(resolved.layoutTier, expectedTier)
+            XCTAssertEqual(resolved.displayLabel, expectedLabel)
+            XCTAssertEqual(resolved.appearance.effectiveSurfaceLuminance, expectedAppearance.effectiveSurfaceLuminance, accuracy: 0.0001)
+            XCTAssertEqual(resolved.appearance.primaryTextLuminance, expectedAppearance.primaryTextLuminance, accuracy: 0.0001)
+        }
+
+        // Identical key (hover / unrelated store update) reuses cache with zero recomputations
+        for _ in 0..<25 {
+            let repeated = cache.resolvedTiles(for: baseKey)
+            XCTAssertEqual(repeated.count, first.count)
+        }
+        XCTAssertEqual(cache.recomputationCount, 1)
+
+        // Each cache key dimension must invalidate and recompute
+        var mutatedItems = items
+        mutatedItems[0] = changedTokensItem
+        let itemsChangedKey = TreemapCacheKey(
+            items: mutatedItems,
+            size: baseKey.size,
+            colorScheme: baseKey.colorScheme,
+            contrast: baseKey.contrast,
+            maxNamedTiles: baseKey.maxNamedTiles,
+            minShare: baseKey.minShare,
+            gap: baseKey.gap
+        )
+        _ = cache.resolvedTiles(for: itemsChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        let sizeChangedKey = TreemapCacheKey(
+            items: mutatedItems,
+            size: CGSize(width: 316, height: 126),
+            colorScheme: baseKey.colorScheme,
+            contrast: baseKey.contrast,
+            maxNamedTiles: baseKey.maxNamedTiles,
+            minShare: baseKey.minShare,
+            gap: baseKey.gap
+        )
+        _ = cache.resolvedTiles(for: sizeChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 3)
+
+        let schemeChangedKey = TreemapCacheKey(
+            items: mutatedItems,
+            size: sizeChangedKey.size,
+            colorScheme: .light,
+            contrast: baseKey.contrast,
+            maxNamedTiles: baseKey.maxNamedTiles,
+            minShare: baseKey.minShare,
+            gap: baseKey.gap
+        )
+        _ = cache.resolvedTiles(for: schemeChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 4)
+
+        let contrastChangedKey = TreemapCacheKey(
+            items: mutatedItems,
+            size: sizeChangedKey.size,
+            colorScheme: .light,
+            contrast: .increased,
+            maxNamedTiles: baseKey.maxNamedTiles,
+            minShare: baseKey.minShare,
+            gap: baseKey.gap
+        )
+        _ = cache.resolvedTiles(for: contrastChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 5)
+
+        let maxNamedChangedKey = TreemapCacheKey(
+            items: mutatedItems,
+            size: sizeChangedKey.size,
+            colorScheme: .light,
+            contrast: .increased,
+            maxNamedTiles: 3,
+            minShare: baseKey.minShare,
+            gap: baseKey.gap
+        )
+        _ = cache.resolvedTiles(for: maxNamedChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 6)
+
+        let minShareChangedKey = TreemapCacheKey(
+            items: mutatedItems,
+            size: sizeChangedKey.size,
+            colorScheme: .light,
+            contrast: .increased,
+            maxNamedTiles: 3,
+            minShare: 0.05,
+            gap: baseKey.gap
+        )
+        _ = cache.resolvedTiles(for: minShareChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 7)
+
+        let gapChangedKey = TreemapCacheKey(
+            items: mutatedItems,
+            size: sizeChangedKey.size,
+            colorScheme: .light,
+            contrast: .increased,
+            maxNamedTiles: 3,
+            minShare: 0.05,
+            gap: 4.0
+        )
+        _ = cache.resolvedTiles(for: gapChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 8)
+    }
+
+    @MainActor
+    func testTreemapGridHoverTransitionsReuseCachedLayoutAndAppearance() {
+        let items: [TreemapItem] = [
+            TreemapItem(id: "m1", label: "claude-opus-4-6", shortLabel: "Opus 4.6", tokens: 5_000_000, color: .orange),
+            TreemapItem(id: "m2", label: "gpt-5.4", shortLabel: "GPT-5.4", tokens: 2_600_000, color: .cyan),
+            TreemapItem(id: "m3", label: "gemini-3-pro", shortLabel: "Gemini 3", tokens: 1_200_000, color: .blue),
+            TreemapItem(id: "m4", label: "glm-5", tokens: 700_000, color: .green),
+            TreemapItem(id: "m5", label: "kimi-k2", tokens: 500_000, color: .purple),
+        ]
+
+        let cache = TreemapLayoutCache()
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 140)
+        let hosting = NSHostingView(
+            rootView: AnyView(
+                TreemapGrid(items: items, highlightedID: nil, cache: cache)
+                    .frame(width: frame.width, height: frame.height)
+                    .environment(\.colorScheme, .dark)
+            )
+        )
+        let window = NSWindow(
+            contentRect: frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.frame = frame
+        window.displayIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        hosting.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(cache.recomputationCount, 1, "Initial render should compute treemap layout and appearance once")
+        XCTAssertEqual(cache.cachedTiles.count, items.count)
+
+        // Sweep hover highlight across every tile and back to nil
+        let hoverSequence: [String?] = items.map(\.id) + [nil, items[0].id, items[2].id, nil]
+        for highlighted in hoverSequence {
+            hosting.rootView = AnyView(
+                TreemapGrid(items: items, highlightedID: highlighted, cache: cache)
+                    .frame(width: frame.width, height: frame.height)
+                    .environment(\.colorScheme, .dark)
+            )
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+
+        XCTAssertEqual(
+            cache.recomputationCount,
+            1,
+            "Hover transitions must trigger zero TreemapGrid layout or WCAG appearance recomputations"
+        )
+
+        // Changing dataset items must invalidate and recompute the cache
+        var updatedItems = items
+        updatedItems[0] = TreemapItem(id: "m1", label: "claude-opus-4-6", shortLabel: "Opus 4.6", tokens: 6_200_000, color: .orange)
+        hosting.rootView = AnyView(
+            TreemapGrid(items: updatedItems, highlightedID: "m1", cache: cache)
+                .frame(width: frame.width, height: frame.height)
+                .environment(\.colorScheme, .dark)
+        )
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+
+        XCTAssertEqual(cache.recomputationCount, 2, "Updating items should invalidate and recompute the cache once")
+        window.close()
+    }
+
+    func testTreemapHoverPassLatencyBenchmark() {
+        let items: [TreemapItem] = [
+            TreemapItem(id: "a1", label: "Antigravity", shortLabel: "AG", tokens: 4_500_000, color: .cyan),
+            TreemapItem(id: "a2", label: "Claude Code", shortLabel: "Claude", tokens: 2_000_000, color: .orange),
+            TreemapItem(id: "a3", label: "ZCode", shortLabel: "ZCode", tokens: 1_400_000, color: .black),
+            TreemapItem(id: "a4", label: "Oh My Pi", shortLabel: "OMP", tokens: 800_000, color: .purple),
+            TreemapItem(id: "a5", label: "Antigravity CLI", shortLabel: "AG CLI", tokens: 500_000, color: .teal),
+            TreemapItem(id: "a6", label: "CodeBuddy", shortLabel: "Buddy", tokens: 300_000, color: .indigo),
+            TreemapItem(id: "a7", label: "Hermes", shortLabel: "Hermes", tokens: 210_000, color: .pink),
+            TreemapItem(id: "a8", label: "AutoClaw", shortLabel: "AutoClaw", tokens: 160_000, color: .green),
+            TreemapItem(id: "a9", label: "DevEco", shortLabel: "DevEco", tokens: 80_000, color: .blue),
+            TreemapItem(id: "a10", label: "Kimi", shortLabel: "Kimi", tokens: 50_000, color: .yellow),
+        ]
+        let size = CGSize(width: 316, height: 140)
+        let bounds = CGRect(origin: .zero, size: size)
+        let passes = 200
+        let tailColor = Color.primary.opacity(0.16)
+
+        // Baseline (before): full layoutReadable + text measurement + WCAG appearance per hover pass
+        let uncachedStart = CFAbsoluteTimeGetCurrent()
+        var uncachedChecksum = 0
+        for _ in 0..<passes {
+            let tiles = TreemapGrid.layoutReadable(
+                items,
+                in: bounds,
+                maxNamed: 10,
+                minShare: 0.015,
+                gap: 2.5,
+                otherColor: tailColor
+            )
+            for tile in tiles {
+                let tier = TreemapGrid.effectiveLabelLayout(for: tile.item, size: tile.rect.size)
+                let label = TreemapGrid.resolvedLabel(for: tile.item, size: tile.rect.size, tier: tier)
+                let appearance = TreemapTileAppearance.resolve(
+                    color: tile.item.color,
+                    isTail: tile.item.isTail,
+                    colorScheme: .dark,
+                    isHovered: false,
+                    increasedContrast: false
+                )
+                uncachedChecksum &+= label.count &+ Int(appearance.effectiveSurfaceLuminance * 1000)
+            }
+        }
+        let uncachedElapsed = CFAbsoluteTimeGetCurrent() - uncachedStart
+
+        // Optimized (after): cached tile geometry, labels, and WCAG appearance across hover passes
+        let cache = TreemapLayoutCache()
+        let key = TreemapCacheKey(
+            items: items,
+            size: size,
+            colorScheme: .dark,
+            contrast: .standard,
+            maxNamedTiles: 10,
+            minShare: 0.015,
+            gap: 2.5
+        )
+        _ = cache.resolvedTiles(for: key)
+        XCTAssertEqual(cache.recomputationCount, 1)
+
+        let cachedStart = CFAbsoluteTimeGetCurrent()
+        var cachedChecksum = 0
+        for _ in 0..<passes {
+            let resolved = cache.resolvedTiles(for: key)
+            for tile in resolved {
+                cachedChecksum &+= tile.displayLabel.count &+ Int(tile.appearance.effectiveSurfaceLuminance * 1000)
+            }
+        }
+        let cachedElapsed = CFAbsoluteTimeGetCurrent() - cachedStart
+
+        XCTAssertEqual(cachedChecksum, uncachedChecksum)
+        XCTAssertEqual(cache.recomputationCount, 1, "Cached hover passes must perform zero recomputations")
+        XCTAssertLessThan(
+            cachedElapsed,
+            uncachedElapsed,
+            String(
+                format: "Cached hover passes (%.3fms) should be faster than uncached passes (%.3fms)",
+                cachedElapsed * 1000,
+                uncachedElapsed * 1000
+            )
+        )
+        let speedup = uncachedElapsed / max(cachedElapsed, 1e-9)
+        print(
+            String(
+                format: "[TreemapHoverBenchmark] passes=%d uncached=%.3fms cached=%.3fms speedup=%.1fx",
+                passes,
+                uncachedElapsed * 1000,
+                cachedElapsed * 1000,
+                speedup
+            )
+        )
+    }
 }
