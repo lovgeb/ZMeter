@@ -21,11 +21,22 @@ struct SubscriptionSectionView: View {
         }
     }
 
+    private struct HeatmapYearCacheKey: Equatable {
+        let year: Int
+        let subscriptions: [String: [AgentSubscription]]
+        let calendar: Calendar
+    }
+
+    private struct CachedHeatmapYear {
+        let key: HeatmapYearCacheKey
+        let model: SubscriptionHeatmapYear
+    }
+
     // Debug hook: ZMETER_SUBS=1 opens the subscription card in heatmap edit mode.
     @State private var editingSubscriptions: Bool
     @State private var heatmapYear: Int
     @State private var selectedDayKey: String?
-    @State private var hoveredDay: SubscriptionHeatmapDay?
+    @State private var cachedHeatmapYear: CachedHeatmapYear?
     @State private var showAllLedgerRows = false
 
     // Shared inline composer state (used by bottom quick-add and heatmap edit mode)
@@ -91,24 +102,23 @@ struct SubscriptionSectionView: View {
     }
 
     var body: some View {
-        let activeEntries = SubscriptionFmt.activeEntries(
-            store.subscriptions,
-            in: period,
-            calendar: snapshot.calendar
-        )
-        let allocatedItems = activeEntries.flatMap(\.items)
-        let periodTotal = SubscriptionFmt.periodTotal(for: allocatedItems)
-        let dailyAvg = SubscriptionFmt.periodDailyAverage(
-            for: allocatedItems,
-            in: period,
-            calendar: snapshot.calendar
-        )
-
         VStack(alignment: .leading, spacing: 9) {
             cardHeader
 
             if editingSubscriptions {
                 heatmapLedgerView
+                    .onAppear {
+                        refreshCachedHeatmapYear()
+                    }
+                    .onChange(of: heatmapYear) { _ in
+                        refreshCachedHeatmapYear()
+                    }
+                    .onChange(of: store.subscriptions) { _ in
+                        refreshCachedHeatmapYear()
+                    }
+                    .onChange(of: snapshot.calendar) { _ in
+                        refreshCachedHeatmapYear()
+                    }
                     .onExitCommand {
                         if composerMode != nil {
                             closeComposer()
@@ -117,6 +127,18 @@ struct SubscriptionSectionView: View {
                         }
                     }
             } else {
+                let activeEntries = SubscriptionFmt.activeEntries(
+                    store.subscriptions,
+                    in: period,
+                    calendar: snapshot.calendar
+                )
+                let allocatedItems = activeEntries.flatMap(\.items)
+                let periodTotal = SubscriptionFmt.periodTotal(for: allocatedItems)
+                let dailyAvg = SubscriptionFmt.periodDailyAverage(
+                    for: allocatedItems,
+                    in: period,
+                    calendar: snapshot.calendar
+                )
                 displayModeContent(
                     activeEntries: activeEntries,
                     allocatedItems: allocatedItems,
@@ -358,14 +380,43 @@ struct SubscriptionSectionView: View {
 
     // MARK: - Edit Mode: Annual Heatmap Ledger
 
-    private var heatmapLedgerView: some View {
-        let model = SubscriptionLedgerBuilder.buildYear(
-            heatmapYear,
-            from: store.subscriptions,
+    private var currentHeatmapCacheKey: HeatmapYearCacheKey {
+        HeatmapYearCacheKey(
+            year: heatmapYear,
+            subscriptions: store.subscriptions,
             calendar: snapshot.calendar
         )
+    }
+
+    private func buildHeatmapYear(for key: HeatmapYearCacheKey) -> SubscriptionHeatmapYear {
+        SubscriptionLedgerBuilder.buildYear(
+            key.year,
+            from: key.subscriptions,
+            calendar: key.calendar,
+            includeAgentSummaries: false
+        )
+    }
+
+    private func refreshCachedHeatmapYear() {
+        let key = currentHeatmapCacheKey
+        if cachedHeatmapYear?.key == key {
+            return
+        }
+        cachedHeatmapYear = CachedHeatmapYear(
+            key: key,
+            model: buildHeatmapYear(for: key)
+        )
+    }
+
+    private var heatmapLedgerView: some View {
+        let cacheKey = currentHeatmapCacheKey
+        let model: SubscriptionHeatmapYear = {
+            if let cached = cachedHeatmapYear, cached.key == cacheKey {
+                return cached.model
+            }
+            return buildHeatmapYear(for: cacheKey)
+        }()
         let activeDay = selectedDayKey.flatMap { model.dayByKey[$0] }
-        let inspectedDay = hoveredDay ?? activeDay
         let zeroText = SubscriptionFmt.amount(0, currency: .defaultForLocale)
         let expenseColor = SubscriptionHeatmapColor.expenseAccent(for: colorScheme)
         let rentalColor = SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
@@ -408,52 +459,25 @@ struct SubscriptionSectionView: View {
                 }
             }
 
-            // Heatmap Grid Card
-            let heatmapShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-            VStack(alignment: .leading, spacing: 7) {
-                SubscriptionHeatmapGridView(
-                    model: model,
-                    selectedDateKey: selectedDayKey,
-                    scrollable: true,
-                    cellSize: 9.5,
-                    cellSpacing: 2.5,
-                    initialScrollDateKey: selectedDayKey ?? defaultScrollDateKey(for: model),
-                    onHoverDay: { day in
-                        hoveredDay = day
-                    },
-                    onSelectDay: { day in
-                        let select = {
-                            if selectedDayKey == day.dateKey {
-                                selectedDayKey = nil
-                            } else {
-                                selectedDayKey = day.dateKey
-                            }
-                        }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, select)
+            // Heatmap Grid Card (isolated hover state)
+            SubscriptionHeatmapCardView(
+                model: model,
+                selectedDayKey: selectedDayKey,
+                initialScrollDateKey: selectedDayKey ?? defaultScrollDateKey(for: model),
+                onSelectDay: { day in
+                    let select = {
+                        if selectedDayKey == day.dateKey {
+                            selectedDayKey = nil
                         } else {
-                            select()
+                            selectedDayKey = day.dateKey
                         }
                     }
-                )
-
-                CardHairline()
-
-                heatmapReadoutStrip(day: inspectedDay, expenseColor: expenseColor, rentalColor: rentalColor)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .background(
-                colorScheme == .dark
-                    ? Color.primary.opacity(0.055)
-                    : Color.white.opacity(0.92),
-                in: heatmapShape
-            )
-            .overlay(
-                heatmapShape.strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.07),
-                    lineWidth: 0.5
-                )
+                    if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                        withAnimation(anim, select)
+                    } else {
+                        select()
+                    }
+                }
             )
 
             // Bottom Cost Totals Footer (热力图底部显示费用总计)
@@ -618,42 +642,6 @@ struct SubscriptionSectionView: View {
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private func heatmapReadoutStrip(
-        day: SubscriptionHeatmapDay?,
-        expenseColor: Color,
-        rentalColor: Color
-    ) -> some View {
-        HStack(spacing: 6) {
-            if let day {
-                Text(day.dateKey)
-                    .font(ZType.microSemibold.monospacedDigit())
-                    .foregroundStyle(.primary)
-                if let exp = day.expenseTotal {
-                    Text("\(L("Subscription")) \(exp)")
-                        .font(ZType.microMedium.monospacedDigit())
-                        .foregroundStyle(expenseColor)
-                }
-                if let rent = day.rentalTotal {
-                    Text("\(L("Rental")) \(rent)")
-                        .font(ZType.microMedium.monospacedDigit())
-                        .foregroundStyle(rentalColor)
-                }
-                if !day.hasEntries {
-                    Text(L("No entries"))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text(L("Click a cell to view or record"))
-                    .font(ZType.micro)
-                    .foregroundStyle(Color.secondary.opacity(0.85))
-            }
-            Spacer(minLength: 0)
-        }
-        .lineLimit(1)
-        .frame(height: 14)
     }
 
     private func totalColumn(title: String, value: String, color: Color) -> some View {
@@ -1314,6 +1302,11 @@ struct SubscriptionSectionView: View {
             heatmapYear = snapshot.calendar.component(.year, from: date)
             selectedDayKey = resolvedDate
         }
+        if editingSubscriptions {
+            refreshCachedHeatmapYear()
+        } else {
+            cachedHeatmapYear = nil
+        }
         closeComposer()
     }
 
@@ -1322,6 +1315,11 @@ struct SubscriptionSectionView: View {
             closeComposer()
         }
         store.removeSubscription(id: entry.id, for: entry.agentID)
+        if editingSubscriptions {
+            refreshCachedHeatmapYear()
+        } else {
+            cachedHeatmapYear = nil
+        }
     }
 
     private func enterEditing() {
@@ -1329,8 +1327,8 @@ struct SubscriptionSectionView: View {
         composerMode = nil
         showComposerDatePicker = false
         showCustomAgentField = false
-        hoveredDay = nil
         editingSubscriptions = true
+        refreshCachedHeatmapYear()
     }
 
     private func exitEditing() {
@@ -1339,7 +1337,6 @@ struct SubscriptionSectionView: View {
         showComposerDatePicker = false
         showCustomAgentField = false
         selectedDayKey = nil
-        hoveredDay = nil
         showAllLedgerRows = false
     }
 
@@ -1349,7 +1346,7 @@ struct SubscriptionSectionView: View {
         let update = {
             heatmapYear = next
             selectedDayKey = nil
-            hoveredDay = nil
+            refreshCachedHeatmapYear()
         }
         if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
             withAnimation(anim, update)
@@ -1734,5 +1731,96 @@ private struct NativeMenuPill<Label: View>: View {
         .onHover { inside in
             hovering = inside
         }
+    }
+}
+
+private struct SubscriptionHeatmapCardView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let model: SubscriptionHeatmapYear
+    let selectedDayKey: String?
+    let initialScrollDateKey: String
+    let onSelectDay: (SubscriptionHeatmapDay) -> Void
+
+    @State private var hoveredDay: SubscriptionHeatmapDay?
+
+    var body: some View {
+        let activeDay = selectedDayKey.flatMap { model.dayByKey[$0] }
+        let inspectedDay = hoveredDay.flatMap { model.dayByKey[$0.dateKey] } ?? activeDay
+        let expenseColor = SubscriptionHeatmapColor.expenseAccent(for: colorScheme)
+        let rentalColor = SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
+        let heatmapShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 7) {
+            SubscriptionHeatmapGridView(
+                model: model,
+                selectedDateKey: selectedDayKey,
+                scrollable: true,
+                cellSize: 9.5,
+                cellSpacing: 2.5,
+                initialScrollDateKey: initialScrollDateKey,
+                onHoverDay: { day in
+                    hoveredDay = day
+                },
+                onSelectDay: onSelectDay
+            )
+            .equatable()
+
+            CardHairline()
+
+            heatmapReadoutStrip(day: inspectedDay, expenseColor: expenseColor, rentalColor: rentalColor)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .background(
+            colorScheme == .dark
+                ? Color.primary.opacity(0.055)
+                : Color.white.opacity(0.92),
+            in: heatmapShape
+        )
+        .overlay(
+            heatmapShape.strokeBorder(
+                Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.07),
+                lineWidth: 0.5
+            )
+        )
+        .onChange(of: model.year) { _ in
+            hoveredDay = nil
+        }
+    }
+
+    private func heatmapReadoutStrip(
+        day: SubscriptionHeatmapDay?,
+        expenseColor: Color,
+        rentalColor: Color
+    ) -> some View {
+        HStack(spacing: 6) {
+            if let day {
+                Text(day.dateKey)
+                    .font(ZType.microSemibold.monospacedDigit())
+                    .foregroundStyle(.primary)
+                if let exp = day.expenseTotal {
+                    Text("\(L("Subscription")) \(exp)")
+                        .font(ZType.microMedium.monospacedDigit())
+                        .foregroundStyle(expenseColor)
+                }
+                if let rent = day.rentalTotal {
+                    Text("\(L("Rental")) \(rent)")
+                        .font(ZType.microMedium.monospacedDigit())
+                        .foregroundStyle(rentalColor)
+                }
+                if !day.hasEntries {
+                    Text(L("No entries"))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(L("Click a cell to view or record"))
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.85))
+            }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .frame(height: 14)
     }
 }

@@ -4212,6 +4212,220 @@ final class ZMeterTests: XCTestCase {
         }
     }
 
+    func testSubscriptionHeatmapLeapYearAndColumnIndexMap() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2024-01-01"),
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2024-02-29"),
+                AgentSubscription(amount: -180, currency: .cny, cycle: .monthly, startDate: "2024-12-31"),
+            ],
+        ]
+
+        let model = SubscriptionLedgerBuilder.buildYear(2024, from: subs, calendar: cal)
+        let modelCopy = SubscriptionLedgerBuilder.buildYear(2024, from: subs, calendar: cal)
+        XCTAssertEqual(model, modelCopy)
+        XCTAssertEqual(model.year, 2024)
+        XCTAssertEqual(model.dayByKey.count, 366)
+        XCTAssertEqual(model.columnIndexByDayKey.count, 366)
+        XCTAssertEqual(model.monthLabels.count, 12)
+
+        // 2024-02-29 must be present and preserve expense totals and kind.
+        let leapDay = model.dayByKey["2024-02-29"]
+        XCTAssertNotNil(leapDay)
+        XCTAssertEqual(leapDay?.expenseCount, 1)
+        XCTAssertEqual(leapDay?.rentalCount, 0)
+        XCTAssertEqual(leapDay?.expenseTotal, "$20")
+        XCTAssertNil(leapDay?.rentalTotal)
+        if case .expense = leapDay?.kind {} else {
+            XCTFail("Expected expense kind on leap day 2024-02-29")
+        }
+
+        // Empty days must skip totals and remain .empty.
+        let emptyDay = model.dayByKey["2024-06-15"]
+        XCTAssertNotNil(emptyDay)
+        XCTAssertEqual(emptyDay?.kind, .empty)
+        XCTAssertTrue(emptyDay?.entries.isEmpty == true)
+        XCTAssertNil(emptyDay?.expenseTotal)
+        XCTAssertNil(emptyDay?.rentalTotal)
+        XCTAssertNil(emptyDay?.netTotal)
+
+        // columnIndexByDayKey must match every day's column in model.weeks.
+        for (colIndex, week) in model.weeks.enumerated() {
+            for day in week.compactMap({ $0 }) {
+                XCTAssertEqual(model.columnIndexByDayKey[day.dateKey], colIndex)
+            }
+        }
+    }
+
+    func testSubscriptionHeatmapBuildYearIncludeAgentSummariesEquivalence() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-01-15"),
+                AgentSubscription(amount: -220, currency: .cny, cycle: .monthly, startDate: "2026-08-20"),
+                AgentSubscription(amount: 50, currency: .cny, cycle: .daily),
+            ],
+            "codex": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-08-20"),
+            ],
+        ]
+
+        let full = SubscriptionLedgerBuilder.buildYear(2026, from: subs, calendar: cal, includeAgentSummaries: true)
+        let lite = SubscriptionLedgerBuilder.buildYear(2026, from: subs, calendar: cal, includeAgentSummaries: false)
+
+        XCTAssertEqual(full.agentSummaries.count, 2)
+        XCTAssertTrue(lite.agentSummaries.isEmpty)
+        XCTAssertEqual(lite.year, full.year)
+        XCTAssertEqual(lite.weeks, full.weeks)
+        XCTAssertEqual(lite.monthLabels, full.monthLabels)
+        XCTAssertEqual(lite.dayByKey, full.dayByKey)
+        XCTAssertEqual(lite.columnIndexByDayKey, full.columnIndexByDayKey)
+        XCTAssertEqual(lite.entries, full.entries)
+        XCTAssertEqual(lite.undatedEntries, full.undatedEntries)
+        XCTAssertEqual(lite.expenseTotal, full.expenseTotal)
+        XCTAssertEqual(lite.rentalTotal, full.rentalTotal)
+        XCTAssertEqual(lite.netTotal, full.netTotal)
+        XCTAssertEqual(lite.isNetIncome, full.isNetIncome)
+        XCTAssertEqual(lite.expenseCount, full.expenseCount)
+        XCTAssertEqual(lite.rentalCount, full.rentalCount)
+    }
+
+    @MainActor
+    func testSubscriptionHeatmapEditModeFirstFrameAndEquatableGrid() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-03-10"),
+            ],
+        ]
+        let model = SubscriptionLedgerBuilder.buildYear(2026, from: subs, calendar: cal, includeAgentSummaries: false)
+        let otherModel = SubscriptionLedgerBuilder.buildYear(2025, from: subs, calendar: cal, includeAgentSummaries: false)
+
+        let gridA = SubscriptionHeatmapGridView(
+            model: model,
+            selectedDateKey: "2026-03-10",
+            scrollable: true,
+            cellSize: 9.5,
+            cellSpacing: 2.5,
+            initialScrollDateKey: "2026-03-10",
+            onHoverDay: { _ in },
+            onSelectDay: { _ in }
+        )
+        let gridB = SubscriptionHeatmapGridView(
+            model: model,
+            selectedDateKey: "2026-03-10",
+            scrollable: true,
+            cellSize: 9.5,
+            cellSpacing: 2.5,
+            initialScrollDateKey: "2026-03-10",
+            onHoverDay: { _ in },
+            onSelectDay: { _ in }
+        )
+        let gridDifferentSelection = SubscriptionHeatmapGridView(
+            model: model,
+            selectedDateKey: nil,
+            scrollable: true,
+            cellSize: 9.5,
+            cellSpacing: 2.5,
+            initialScrollDateKey: "2026-03-10",
+            onHoverDay: { _ in },
+            onSelectDay: { _ in }
+        )
+        let gridDifferentYear = SubscriptionHeatmapGridView(
+            model: otherModel,
+            selectedDateKey: "2026-03-10",
+            scrollable: true,
+            cellSize: 9.5,
+            cellSpacing: 2.5,
+            initialScrollDateKey: "2026-03-10",
+            onHoverDay: { _ in },
+            onSelectDay: { _ in }
+        )
+        XCTAssertEqual(gridA, gridB)
+        XCTAssertNotEqual(gridA, gridDifferentSelection)
+        XCTAssertNotEqual(gridA, gridDifferentYear)
+
+        let now = cal.date(from: DateComponents(year: 2026, month: 3, day: 15, hour: 12))!
+        let snapshot = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
+            now: now,
+            calendar: cal
+        )
+        let store = Store()
+        store.snapshot = snapshot
+        store.subscriptions = subs
+
+        let card = SubscriptionSectionView(
+            snapshot: snapshot,
+            period: snapshot.period(.month),
+            initialEditing: true
+        )
+        .padding(ZMetrics.contentPadding)
+        .frame(width: ZMetrics.popoverWidth)
+
+        for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
+            let hosting = NSHostingView(
+                rootView: card.environmentObject(store).environment(\.colorScheme, scheme)
+            )
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            XCTAssertLessThanOrEqual(fit.width, ZMetrics.popoverWidth + 0.5)
+            XCTAssertGreaterThan(fit.height, 120)
+        }
+    }
+
+    func testSubscriptionHeatmapBuildYearPerformance() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-01-05"),
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-02-05"),
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-03-05"),
+                AgentSubscription(amount: -220, currency: .cny, cycle: .monthly, startDate: "2026-06-15"),
+            ],
+            "codex": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-01-10"),
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-04-10"),
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-07-10"),
+            ],
+            "cursor": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-03-05"),
+                AgentSubscription(amount: -100, currency: .cny, cycle: .weekly, startDate: "2026-09-20"),
+            ],
+        ]
+
+        measure {
+            var lastCount = 0
+            for _ in 0..<25 {
+                let model = SubscriptionLedgerBuilder.buildYear(
+                    2026,
+                    from: subs,
+                    calendar: cal,
+                    includeAgentSummaries: false
+                )
+                lastCount = model.dayByKey.count
+            }
+            XCTAssertEqual(lastCount, 365)
+        }
+    }
+
     @MainActor
     func testStoreSubscriptionCRUDHelpers() {
         let suiteKey = SubscriptionPersistence.defaultsKey

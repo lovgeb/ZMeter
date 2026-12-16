@@ -52,11 +52,12 @@ struct SubscriptionAgentLedgerSummary: Identifiable, Equatable {
     let isNetIncome: Bool
 }
 
-struct SubscriptionHeatmapYear {
+struct SubscriptionHeatmapYear: Equatable {
     let year: Int
     let weeks: [[SubscriptionHeatmapDay?]]
     let monthLabels: [SubscriptionHeatmapMonthLabel]
     let dayByKey: [String: SubscriptionHeatmapDay]
+    let columnIndexByDayKey: [String: Int]
     let entries: [SubscriptionLedgerEntry]
     let undatedEntries: [SubscriptionLedgerEntry]
     let expenseTotal: String?
@@ -92,7 +93,8 @@ enum SubscriptionLedgerBuilder {
     static func buildYear(
         _ year: Int,
         from subscriptions: [String: [AgentSubscription]],
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        includeAgentSummaries: Bool = true
     ) -> SubscriptionHeatmapYear {
         var datedByDay: [String: [SubscriptionLedgerEntry]] = [:]
         var yearEntries: [SubscriptionLedgerEntry] = []
@@ -155,7 +157,12 @@ enum SubscriptionLedgerBuilder {
             count: weekCount
         )
         var monthLabels: [SubscriptionHeatmapMonthLabel] = []
+        monthLabels.reserveCapacity(12)
         var dayByKey: [String: SubscriptionHeatmapDay] = [:]
+        dayByKey.reserveCapacity(totalDays)
+        var columnIndexByDayKey: [String: Int] = [:]
+        columnIndexByDayKey.reserveCapacity(totalDays)
+        let yearPrefix = String(format: "%04d-", year)
 
         for offset in 0..<totalDays {
             guard let date = calendar.date(byAdding: .day, value: offset, to: jan1) else { continue }
@@ -171,59 +178,79 @@ enum SubscriptionLedgerBuilder {
                 monthLabels.append(SubscriptionHeatmapMonthLabel(month: month, columnIndex: col, title: title))
             }
 
-            let key = SubscriptionFmt.dateKey(from: date, calendar: calendar)
-            let dayEntries = (datedByDay[key] ?? []).sorted(by: sortEntries)
-            let expenses = dayEntries.filter { $0.subscription.amount > 0 }
-            let rentals = dayEntries.filter { $0.subscription.amount < 0 }
+            let key = "\(yearPrefix)\(month < 10 ? "0" : "")\(month)-\(dayNum < 10 ? "0" : "")\(dayNum)"
+            let dayModel: SubscriptionHeatmapDay
+            if let rawDayEntries = datedByDay[key], !rawDayEntries.isEmpty {
+                let dayEntries = rawDayEntries.count > 1 ? rawDayEntries.sorted(by: sortEntries) : rawDayEntries
+                let expenses = dayEntries.filter { $0.subscription.amount > 0 }
+                let rentals = dayEntries.filter { $0.subscription.amount < 0 }
 
-            let expTotal = SubscriptionFmt.formatCurrencyTotals(
-                expenses.map { ($0.subscription.currency, $0.subscription.amount) },
-                unit: ""
-            )
-            let rentTotal = SubscriptionFmt.formatCurrencyTotals(
-                rentals.map { ($0.subscription.currency, abs($0.subscription.amount)) },
-                unit: ""
-            )
-            let netTotal = SubscriptionFmt.formatCurrencyTotals(
-                dayEntries.map { ($0.subscription.currency, $0.subscription.amount) },
-                unit: ""
-            )
-
-            let expMag = expenses.reduce(0.0) {
-                $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency)
-            }
-            let rentMag = rentals.reduce(0.0) {
-                $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency)
-            }
-
-            let kind: SubscriptionHeatmapDay.Kind = {
-                if expenses.isEmpty && rentals.isEmpty {
-                    return .empty
-                } else if !expenses.isEmpty && !rentals.isEmpty {
-                    return .mixed(
-                        expenseLevel: intensityLevel(expMag, maxValue: maxExpenseMag),
-                        rentalLevel: intensityLevel(rentMag, maxValue: maxRentalMag)
+                let expTotal = expenses.isEmpty
+                    ? nil
+                    : SubscriptionFmt.formatCurrencyTotals(
+                        expenses.map { ($0.subscription.currency, $0.subscription.amount) },
+                        unit: ""
                     )
-                } else if !expenses.isEmpty {
-                    return .expense(level: intensityLevel(expMag, maxValue: maxExpenseMag))
-                } else {
-                    return .rental(level: intensityLevel(rentMag, maxValue: maxRentalMag))
-                }
-            }()
+                let rentTotal = rentals.isEmpty
+                    ? nil
+                    : SubscriptionFmt.formatCurrencyTotals(
+                        rentals.map { ($0.subscription.currency, abs($0.subscription.amount)) },
+                        unit: ""
+                    )
+                let netTotal = SubscriptionFmt.formatCurrencyTotals(
+                    dayEntries.map { ($0.subscription.currency, $0.subscription.amount) },
+                    unit: ""
+                )
 
-            let dayModel = SubscriptionHeatmapDay(
-                dateKey: key,
-                date: date,
-                entries: dayEntries,
-                expenseCount: expenses.count,
-                rentalCount: rentals.count,
-                expenseTotal: expTotal,
-                rentalTotal: rentTotal,
-                netTotal: netTotal,
-                kind: kind
-            )
+                let expMag = expenses.reduce(0.0) {
+                    $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency)
+                }
+                let rentMag = rentals.reduce(0.0) {
+                    $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency)
+                }
+
+                let kind: SubscriptionHeatmapDay.Kind = {
+                    if expenses.isEmpty && rentals.isEmpty {
+                        return .empty
+                    } else if !expenses.isEmpty && !rentals.isEmpty {
+                        return .mixed(
+                            expenseLevel: intensityLevel(expMag, maxValue: maxExpenseMag),
+                            rentalLevel: intensityLevel(rentMag, maxValue: maxRentalMag)
+                        )
+                    } else if !expenses.isEmpty {
+                        return .expense(level: intensityLevel(expMag, maxValue: maxExpenseMag))
+                    } else {
+                        return .rental(level: intensityLevel(rentMag, maxValue: maxRentalMag))
+                    }
+                }()
+
+                dayModel = SubscriptionHeatmapDay(
+                    dateKey: key,
+                    date: date,
+                    entries: dayEntries,
+                    expenseCount: expenses.count,
+                    rentalCount: rentals.count,
+                    expenseTotal: expTotal,
+                    rentalTotal: rentTotal,
+                    netTotal: netTotal,
+                    kind: kind
+                )
+            } else {
+                dayModel = SubscriptionHeatmapDay(
+                    dateKey: key,
+                    date: date,
+                    entries: [],
+                    expenseCount: 0,
+                    rentalCount: 0,
+                    expenseTotal: nil,
+                    rentalTotal: nil,
+                    netTotal: nil,
+                    kind: .empty
+                )
+            }
             weeks[col][row] = dayModel
             dayByKey[key] = dayModel
+            columnIndexByDayKey[key] = col
         }
 
         let allExpenses = yearEntries.filter { $0.subscription.amount > 0 }
@@ -241,31 +268,36 @@ enum SubscriptionLedgerBuilder {
         let netTotal = SubscriptionFmt.formatCurrencyTotals(netPairs, unit: "")
         let isNetIncome = isNetNegative(netPairs)
 
-        let groupedByAgent = Dictionary(grouping: yearEntries, by: \.agentID)
-        let agentSummaries: [SubscriptionAgentLedgerSummary] = groupedByAgent.map { agentID, entries in
-            let agentExp = entries.filter { $0.subscription.amount > 0 }
-            let agentRent = entries.filter { $0.subscription.amount < 0 }
-            let agentNetPairs = entries.map { ($0.subscription.currency, $0.subscription.amount) }
-            return SubscriptionAgentLedgerSummary(
-                agentID: agentID,
-                entryCount: entries.count,
-                expenseCount: agentExp.count,
-                rentalCount: agentRent.count,
-                expenseTotal: SubscriptionFmt.formatCurrencyTotals(
-                    agentExp.map { ($0.subscription.currency, $0.subscription.amount) },
-                    unit: ""
-                ),
-                rentalTotal: SubscriptionFmt.formatCurrencyTotals(
-                    agentRent.map { ($0.subscription.currency, abs($0.subscription.amount)) },
-                    unit: ""
-                ),
-                netTotal: SubscriptionFmt.formatCurrencyTotals(agentNetPairs, unit: ""),
-                isNetIncome: isNetNegative(agentNetPairs)
-            )
-        }
-        .sorted { lhs, rhs in
-            if lhs.entryCount != rhs.entryCount { return lhs.entryCount > rhs.entryCount }
-            return AgentStyle.displayName(for: lhs.agentID) < AgentStyle.displayName(for: rhs.agentID)
+        let agentSummaries: [SubscriptionAgentLedgerSummary]
+        if includeAgentSummaries {
+            let groupedByAgent = Dictionary(grouping: yearEntries, by: \.agentID)
+            agentSummaries = groupedByAgent.map { agentID, entries in
+                let agentExp = entries.filter { $0.subscription.amount > 0 }
+                let agentRent = entries.filter { $0.subscription.amount < 0 }
+                let agentNetPairs = entries.map { ($0.subscription.currency, $0.subscription.amount) }
+                return SubscriptionAgentLedgerSummary(
+                    agentID: agentID,
+                    entryCount: entries.count,
+                    expenseCount: agentExp.count,
+                    rentalCount: agentRent.count,
+                    expenseTotal: SubscriptionFmt.formatCurrencyTotals(
+                        agentExp.map { ($0.subscription.currency, $0.subscription.amount) },
+                        unit: ""
+                    ),
+                    rentalTotal: SubscriptionFmt.formatCurrencyTotals(
+                        agentRent.map { ($0.subscription.currency, abs($0.subscription.amount)) },
+                        unit: ""
+                    ),
+                    netTotal: SubscriptionFmt.formatCurrencyTotals(agentNetPairs, unit: ""),
+                    isNetIncome: isNetNegative(agentNetPairs)
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.entryCount != rhs.entryCount { return lhs.entryCount > rhs.entryCount }
+                return AgentStyle.displayName(for: lhs.agentID) < AgentStyle.displayName(for: rhs.agentID)
+            }
+        } else {
+            agentSummaries = []
         }
 
         return SubscriptionHeatmapYear(
@@ -273,6 +305,7 @@ enum SubscriptionLedgerBuilder {
             weeks: weeks,
             monthLabels: monthLabels,
             dayByKey: dayByKey,
+            columnIndexByDayKey: columnIndexByDayKey,
             entries: yearEntries,
             undatedEntries: undatedEntries,
             expenseTotal: expenseTotal,
@@ -361,7 +394,7 @@ enum SubscriptionHeatmapColor {
     }
 }
 
-struct SubscriptionHeatmapGridView: View {
+struct SubscriptionHeatmapGridView: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     let model: SubscriptionHeatmapYear
     var selectedDateKey: String? = nil
@@ -371,6 +404,16 @@ struct SubscriptionHeatmapGridView: View {
     var initialScrollDateKey: String? = nil
     var onHoverDay: ((SubscriptionHeatmapDay?) -> Void)? = nil
     var onSelectDay: ((SubscriptionHeatmapDay) -> Void)? = nil
+
+    static func == (lhs: SubscriptionHeatmapGridView, rhs: SubscriptionHeatmapGridView) -> Bool {
+        lhs.model == rhs.model
+            && lhs.selectedDateKey == rhs.selectedDateKey
+            && lhs.scrollable == rhs.scrollable
+            && lhs.cellSize == rhs.cellSize
+            && lhs.cellSpacing == rhs.cellSpacing
+            && lhs.initialScrollDateKey == rhs.initialScrollDateKey
+            && (lhs.onSelectDay == nil) == (rhs.onSelectDay == nil)
+    }
 
     private var gridWidth: CGFloat {
         let count = model.weeks.count
@@ -537,10 +580,8 @@ struct SubscriptionHeatmapGridView: View {
         let key = initialScrollDateKey
             ?? model.entries.first?.dateKey
             ?? SubscriptionFmt.todayDateKey()
-        for (colIndex, week) in model.weeks.enumerated() {
-            if week.contains(where: { $0?.dateKey == key }) {
-                return colIndex
-            }
+        if let colIndex = model.columnIndexByDayKey[key] {
+            return colIndex
         }
         return max(0, model.weeks.count - 1)
     }
