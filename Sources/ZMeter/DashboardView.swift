@@ -8,9 +8,6 @@ struct DashboardView: View {
     @State private var selectedPeriod: TimePeriod
     @State private var periodOffset: Int
     @State private var selectedModelAgent: String?
-    @State private var hoveredTimeTile: TreemapTile?
-    @State private var hoveredAgentTile: TreemapTile?
-    @State private var hoveredDockAgent: LiveAgent?
     @State private var scrollContentHeight: CGFloat = 0
     @State private var headerHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
@@ -53,7 +50,7 @@ struct DashboardView: View {
         self.previewHoveredTimeModel = previewHoveredTimeModel
     }
 
-    private static let resetTimeFormatter: DateFormatter = {
+    static let resetTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
         return formatter
@@ -172,12 +169,25 @@ struct DashboardView: View {
             }
 
             CardHairline()
-            bottomDockBar(activePeriod: activePeriod)
-                .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(key: FooterHeightKey.self, value: geo.size.height)
-                    }
-                )
+            BottomDockBarView(
+                activePeriod: activePeriod,
+                selectedPeriod: selectedPeriod,
+                periodOffset: periodOffset,
+                selectedModelAgent: selectedModelAgent,
+                overrideLiveAgents: overrideLiveAgents,
+                effectiveShowSettings: effectiveShowSettings,
+                onFocusAgentFromLive: { agentID, target in
+                    focusAgentFromLive(agentID, target: target)
+                },
+                onScrollToSubscriptions: {
+                    scrollToSubscriptionsTrigger += 1
+                }
+            )
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: FooterHeightKey.self, value: geo.size.height)
+                }
+            )
         }
         .frame(width: ZMetrics.popoverWidth)
         .frame(
@@ -194,9 +204,6 @@ struct DashboardView: View {
         .onChange(of: periodOffset) { newOffset in
             resetSelectionsAfterPeriodChange(period: selectedPeriod, offset: newOffset)
         }
-        .onChange(of: selectedModelAgent) { _ in
-            hoveredAgentTile = nil
-        }
         .onChange(of: store.installedAgentInventory) { inventory in
             if let agent = selectedModelAgent,
                let inventory,
@@ -207,8 +214,6 @@ struct DashboardView: View {
     }
 
     private func resetSelectionsAfterPeriodChange(period: TimePeriod, offset: Int) {
-        hoveredTimeTile = nil
-        hoveredAgentTile = nil
         if let agent = selectedModelAgent,
            let snapshot = store.snapshot,
            snapshot.period(period, offset: offset).modelsByAgent[agent] == nil {
@@ -326,9 +331,19 @@ struct DashboardView: View {
                 })
             }
             if let snapshot = store.snapshot {
-                modelUsageCard(snapshot, period: period)
-                agentUsageCard(snapshot, period: period)
-                    .id("card-by-agent")
+                ModelUsageCardView(
+                    snapshot: snapshot,
+                    period: period,
+                    previewHoveredTimeModel: previewHoveredTimeModel,
+                    onJumpToCurrentPeriod: { jumpToCurrentPeriod() }
+                )
+                AgentUsageCardView(
+                    snapshot: snapshot,
+                    period: period,
+                    installedAgentInventory: store.installedAgentInventory,
+                    selectedModelAgent: $selectedModelAgent
+                )
+                .id("card-by-agent")
                 SubscriptionSectionView(
                     snapshot: snapshot,
                     period: period,
@@ -348,221 +363,7 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: - Bottom Dock (Minimal Working Now + Share & Settings)
-
-    private func bottomDockBar(activePeriod: PeriodSnapshot) -> some View {
-        let live = overrideLiveAgents ?? store.liveAgents
-        let snapshot = store.snapshot
-        let calendar = snapshot?.calendar ?? .current
-        let costSummary = Self.dockPeriodCostSummary(
-            store.subscriptions,
-            in: activePeriod,
-            calendar: calendar,
-            chinese: prefersChinese
-        )
-        let todayActiveAgents = snapshot?.agents.filter { $0.isActiveToday && store.isAgentInstalled($0.id) } ?? []
-        let maxIcons = costSummary.amount.count > 9 ? 4 : 5
-        let shownLive = Array(live.prefix(maxIcons))
-        let overflowLive = Array(live.dropFirst(maxIcons))
-        let activeHoverAgent = hoveredDockAgent.flatMap { hovered in
-            live.first(where: { $0.id == hovered.id })
-        }
-        let trayFill = Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
-        let trayBorder = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
-
-        return HStack(alignment: .center, spacing: 6) {
-            if live.isEmpty {
-                HStack(alignment: .center, spacing: 0) {
-                    Image(systemName: "moon.zzz.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary.opacity(0.68))
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-                .background(
-                    Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038))
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
-                        lineWidth: 0.5
-                    )
-                )
-                .help(idleLiveTooltip(snapshot: snapshot, activeAgents: todayActiveAgents))
-                .accessibilityLabel(L("All agents idle"))
-            } else {
-                HStack(alignment: .center, spacing: 5) {
-                    LiveDot(active: store.isPopoverOpen, reduceMotion: reduceMotion)
-                        .help(liveSummaryTooltip(live))
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11))
-                        .frame(width: 0.5, height: 11)
-
-                    HStack(alignment: .center, spacing: 4) {
-                        ForEach(shownLive) { agent in
-                            let target = snapshot.flatMap {
-                                resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
-                            }
-                            DockAgentLogoButton(
-                                clientID: agent.id,
-                                isSelected: selectedModelAgent == agent.id,
-                                isClickable: target != nil,
-                                tooltip: liveTooltip(agent, todayTotal: snapshot?.today.tokens ?? 0, clickable: target != nil),
-                                onTap: target.map { resolved in
-                                    { focusAgentFromLive(agent.id, target: resolved) }
-                                },
-                                onHoverChanged: { inside in
-                                    let apply = {
-                                        if inside {
-                                            hoveredDockAgent = agent
-                                        } else if hoveredDockAgent?.id == agent.id {
-                                            hoveredDockAgent = nil
-                                        }
-                                    }
-                                    if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                                        withAnimation(anim, apply)
-                                    } else {
-                                        apply()
-                                    }
-                                }
-                            )
-                        }
-                    }
-
-                    if !overflowLive.isEmpty {
-                        dockOverflowMenu(
-                            overflow: overflowLive,
-                            snapshot: snapshot,
-                            activePeriod: activePeriod
-                        )
-                    }
-                }
-                .padding(.leading, 6.5)
-                .padding(.trailing, 4.5)
-                .frame(height: 26)
-                .background(Capsule().fill(trayFill))
-                .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.5))
-
-                if let hovered = activeHoverAgent {
-                    HStack(alignment: .center, spacing: 3) {
-                        Text(AgentStyle.displayName(for: hovered.id))
-                            .font(ZType.microMedium)
-                            .foregroundColor(.primary.opacity(0.86))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if hovered.today.tokens > 0 {
-                            Text("· \(Fmt.tokens(hovered.today.tokens))")
-                                .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                    .frame(minWidth: 0, alignment: .leading)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            DockPeriodCostButton(
-                summary: costSummary,
-                tooltip: dockCostTooltip(costSummary, activePeriod: activePeriod),
-                onTap: {
-                    scrollToSubscriptionsTrigger += 1
-                }
-            )
-            .layoutPriority(1)
-
-            if let snapshot {
-                exportMenu(snapshot, activePeriod: activePeriod)
-            }
-            Button {
-                let toggle = { store.showQuotaSettings.toggle() }
-                if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                    withAnimation(anim, toggle)
-                } else {
-                    toggle()
-                }
-            } label: {
-                Image(systemName: effectiveShowSettings ? "gearshape.fill" : "gearshape")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(effectiveShowSettings ? .accentColor : nil)
-            }
-            .buttonStyle(ChromeIconButtonStyle())
-            .help(L("Settings"))
-            .accessibilityLabel(L("Settings"))
-        }
-        .padding(.horizontal, ZMetrics.contentPadding)
-        .padding(.vertical, 6.5)
-    }
-
-    private func dockOverflowMenu(
-        overflow: [LiveAgent],
-        snapshot: UsageSnapshot?,
-        activePeriod: PeriodSnapshot
-    ) -> some View {
-        let overflowSelected = selectedModelAgent.map { id in
-            overflow.contains(where: { $0.id == id })
-        } ?? false
-
-        return Menu {
-            ForEach(overflow) { agent in
-                let target = snapshot.flatMap {
-                    resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
-                }
-                let name = AgentStyle.displayName(for: agent.id)
-                let label = agent.today.tokens > 0
-                    ? "\(name) · \(Fmt.tokens(agent.today.tokens))"
-                    : name
-                Button {
-                    if let target {
-                        focusAgentFromLive(agent.id, target: target)
-                    }
-                } label: {
-                    if selectedModelAgent == agent.id {
-                        Label(label, systemImage: "checkmark")
-                    } else {
-                        Text(label)
-                    }
-                }
-                .disabled(target == nil)
-            }
-        } label: {
-            HStack(spacing: 2) {
-                Text("+\(overflow.count)")
-                    .font(ZType.microMedium.monospacedDigit())
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 6.5, weight: .bold))
-                    .opacity(0.75)
-            }
-            .foregroundColor(overflowSelected ? .white : .secondary)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 2)
-            .background(
-                Capsule().fill(
-                    overflowSelected
-                        ? Color.accentColor.opacity(0.92)
-                        : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065)
-                )
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(overflow.map { AgentStyle.displayName(for: $0.id) }.joined(separator: " · "))
-    }
-
-    private func liveSummaryTooltip(_ live: [LiveAgent]) -> String {
-        let activeText = prefersChinese ? "\(live.count) 个活跃" : "\(live.count) \(L("active"))"
-        let hourTokens = live.compactMap(\.hour?.tokens).reduce(0, +)
-        if hourTokens > 0 {
-            return "\(L("WORKING NOW")) · \(activeText) · \(L("this hour")) \(Fmt.tokens(hourTokens))"
-        }
-        return "\(L("WORKING NOW")) · \(activeText)"
-    }
+    // MARK: - Bottom Dock Cost & Activity Formatting Helpers
 
     struct DockPeriodCostSummary {
         let tag: String
@@ -645,64 +446,6 @@ struct DashboardView: View {
         )
     }
 
-    private func dockCostTooltip(
-        _ summary: DockPeriodCostSummary,
-        activePeriod: PeriodSnapshot
-    ) -> String {
-        var lines = ["\(L("Subscriptions")) · \(periodRangeLabel(activePeriod))"]
-        if summary.isZero {
-            lines.append(L("No subscriptions in this period"))
-        } else {
-            let kindLabel = summary.isNetIncome ? L("Net income") : L("Total cost")
-            var totalLine = "\(kindLabel) \(summary.amount)"
-            if let dailyAvg = summary.dailyAvg {
-                totalLine += " · \(L("Daily avg")) \(dailyAvg)"
-            }
-            lines.append(totalLine)
-            if !summary.entries.isEmpty {
-                let agentLines = summary.entries.prefix(6).compactMap { entry -> String? in
-                    guard let total = SubscriptionFmt.periodTotal(for: entry.items) else { return nil }
-                    return "\(AgentStyle.displayName(for: entry.key)) \(total)"
-                }
-                if !agentLines.isEmpty {
-                    lines.append(agentLines.joined(separator: " · "))
-                }
-            }
-        }
-        lines.append(L("Click to view Subscriptions"))
-        return lines.joined(separator: "\n")
-    }
-
-    private func idleLiveTooltip(snapshot: UsageSnapshot?, activeAgents: [AgentUsage]) -> String {
-        var lines: [String] = [L("All agents idle")]
-        if let lastRefresh = store.lastRefresh {
-            lines.append("\(L("Last refreshed")) \(Self.resetTimeFormatter.string(from: lastRefresh))")
-        }
-        if !activeAgents.isEmpty {
-            let names = activeAgents.prefix(6).map { "\(AgentStyle.displayName(for: $0.id)) \(Fmt.tokens($0.today.tokens))" }
-            lines.append(names.joined(separator: " · "))
-        } else if let snapshot, snapshot.today.tokens > 0 {
-            lines.append("\(L("today")) \(Fmt.tokens(snapshot.today.tokens))")
-        } else {
-            lines.append(L("No usage today"))
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    private func resolveAgentTarget(
-        for agentID: String,
-        snapshot: UsageSnapshot,
-        activePeriod: PeriodSnapshot
-    ) -> (TimePeriod, Int)? {
-        if activePeriod.modelsByAgent[agentID] != nil {
-            return (selectedPeriod, periodOffset)
-        }
-        for period in TimePeriod.allCases where snapshot.period(period, offset: 0).modelsByAgent[agentID] != nil {
-            return (period, 0)
-        }
-        return nil
-    }
-
     private func focusAgentFromLive(_ agentID: String, target: (TimePeriod, Int)) {
         let apply = {
             selectedPeriod = target.0
@@ -715,29 +458,6 @@ struct DashboardView: View {
         } else {
             apply()
         }
-    }
-
-    private func liveTooltip(_ live: LiveAgent, todayTotal: Int, clickable: Bool) -> String {
-        var lines = [AgentStyle.displayName(for: live.id)]
-        var todayLine = "\(L("today")) \(Fmt.tokens(live.today.tokens))"
-        if todayTotal > 0 && live.today.tokens > 0 {
-            let share = Self.shareText(live.today.tokens, of: todayTotal)
-            todayLine += prefersChinese ? "（占今日 \(share)）" : " (\(share) of today)"
-        }
-        lines.append(todayLine)
-        if let hour = live.hour {
-            lines.append("\(L("this hour")) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs"))")
-        }
-        if let last = live.lastActivity {
-            lines.append(Self.activityAge(last))
-        }
-        if !live.models.isEmpty {
-            lines.append(live.models.joined(separator: " · "))
-        }
-        if clickable {
-            lines.append(L("Click to inspect in By Agent"))
-        }
-        return lines.joined(separator: "\n")
     }
 
     static func activityAge(_ date: Date, now: Date = Date(), chinese: Bool = prefersChinese) -> String {
@@ -758,83 +478,6 @@ struct DashboardView: View {
             return overrideQuotas.filter { !shownKeys.contains($0.canonicalKey) && !$0.metrics.isEmpty }
         }
         return store.todayCardQuotas
-    }
-
-    /// Export entry at the top of the popover: one PNG report card per month and
-    /// per year, plus CSVs covering every month / year with agent × model rows.
-    private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {
-        let activeYear = snapshot.calendar.component(.year, from: activePeriod.calendarStartDate)
-        return ChromeIconMenuContainer { isHovering in
-            Menu {
-                Section(L("Monthly image")) {
-                    ForEach(Array(snapshot.months.prefix(12))) { month in
-                        Button(month.title) {
-                            if let url = ReportExporter.saveImage(month, subscriptions: store.subscriptions) {
-                                store.notifyExported(url: url)
-                            }
-                        }
-                    }
-                }
-                Section(L("Yearly image")) {
-                    ForEach(Array(snapshot.years.prefix(5))) { year in
-                        Button(year.title) {
-                            if let url = ReportExporter.saveImage(year, subscriptions: store.subscriptions) {
-                                store.notifyExported(url: url)
-                            }
-                        }
-                    }
-                }
-                Section(L("CSV detail")) {
-                    Button(L("All months")) {
-                        if let url = ReportExporter.saveCSV(snapshot.months, subscriptions: store.subscriptions) {
-                            store.notifyExported(url: url)
-                        }
-                    }
-                    Button(L("All years")) {
-                        if let url = ReportExporter.saveYearCSV(snapshot.years, subscriptions: store.subscriptions) {
-                            store.notifyExported(url: url)
-                        }
-                    }
-                }
-                if !store.subscriptions.isEmpty {
-                    Section(L("Subscription ledger")) {
-                        Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " + L("Cost heatmap image (PNG)")) {
-                            if let url = SubscriptionLedgerExporter.saveImage(
-                                year: activeYear,
-                                subscriptions: store.subscriptions,
-                                calendar: snapshot.calendar
-                            ) {
-                                store.notifyExported(url: url)
-                            }
-                        }
-                        Button(L("Cost table (CSV)")) {
-                            if let url = SubscriptionLedgerExporter.saveCSV(
-                                year: nil,
-                                subscriptions: store.subscriptions,
-                                calendar: snapshot.calendar
-                            ) {
-                                store.notifyExported(url: url)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 2.5) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 6.5, weight: .bold))
-                        .opacity(0.8)
-                }
-                .foregroundColor(isHovering ? .primary : .secondary)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(L("Export reports"))
-            .accessibilityLabel(L("Export reports"))
-            .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
-        }
     }
 
     private func exportSuccessBanner(_ notice: Store.ExportNotice) -> some View {
@@ -1043,274 +686,6 @@ struct DashboardView: View {
         return formatter.string(from: date)
     }
 
-    /// Card 1: By Model — proportional model Treemap and hover-responsive composition/time footer,
-    /// driven by the shared top period navigator.
-    private func modelUsageCard(_ snapshot: UsageSnapshot, period: PeriodSnapshot) -> some View {
-        let modelColors = ModelColor.assign(period.modelTotals.map(\.model))
-
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(L("BY MODEL"))
-                    .font(ZType.section)
-                    .tracking(ZType.sectionTracking)
-                    .foregroundColor(.secondary)
-                Spacer(minLength: 4)
-                let rangeText = periodRangeLabel(period)
-                let countPrefix = period.bucket.tokens > 0
-                    ? "\(period.modelTotals.count) \(prefersChinese ? "个模型" : (period.modelTotals.count == 1 ? "model" : "models")) · "
-                    : ""
-                if period.offset < 0 {
-                    HStack(alignment: .center, spacing: 0) {
-                        if !countPrefix.isEmpty {
-                            Text(countPrefix)
-                                .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                        }
-                        Button {
-                            jumpToCurrentPeriod()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Text(rangeText)
-                                    .font(ZType.microMedium.monospacedDigit())
-                                Image(systemName: "arrow.uturn.backward")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                            }
-                            .foregroundColor(.accentColor)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(L("Jump to current period"))
-                        .accessibilityLabel(L("Jump to current period"))
-                    }
-                    .lineLimit(1)
-                    .fixedSize()
-                } else {
-                    Text("\(countPrefix)\(rangeText)")
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            HStack(alignment: .center, spacing: 6) {
-                Text(Fmt.tokens(period.bucket.tokens))
-                    .font(ZType.cardHero)
-                    .foregroundColor(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if let deltaText = period.formattedDeltaPercent, let pct = period.deltaPercent {
-                    periodDeltaBadge(period: period, deltaText: deltaText, pct: pct)
-                }
-                Spacer(minLength: 4)
-                periodSubLabelView(period)
-                    .help(periodSubLabelTooltip(period))
-            }
-
-            if period.bucket.tokens == 0 {
-                emptyPeriodWell(
-                    icon: "chart.bar.xaxis",
-                    title: L("No usage in this period"),
-                    subtitle: periodRangeLabel(period)
-                )
-            } else {
-                let items = period.modelTotals.map { seg in
-                    TreemapItem(
-                        id: seg.model,
-                        label: seg.model,
-                        tokens: seg.tokens,
-                        color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                        iconClientID: ModelColor.iconClientID(for: seg.model),
-                        detail: Self.modelClientDetail(
-                            clients: period.modelClients[seg.model] ?? [],
-                            chinese: prefersChinese
-                        ),
-                        tooltip: modelTileTooltip(
-                            seg,
-                            clients: period.modelClients[seg.model] ?? [],
-                            totalTokens: period.bucket.tokens
-                        ),
-                        breakdown: TreemapTokenBreakdown(segment: seg)
-                    )
-                }
-                let effectiveHoveredTile: TreemapTile? = hoveredTimeTile ?? previewHoveredTimeModel.flatMap { modelID in
-                    guard period.bucket.tokens > 0,
-                          let item = items.first(where: { $0.id == modelID }) else { return nil }
-                    return TreemapTile(
-                        item: item,
-                        rect: .zero,
-                        share: Double(item.tokens) / Double(period.bucket.tokens)
-                    )
-                }
-                TreemapGrid(
-                    items: items,
-                    highlightedID: effectiveHoveredTile?.id,
-                    onHoverTile: { hoveredTimeTile = $0 }
-                )
-                .frame(height: 140)
-                timeTreemapFooter(
-                    period: period,
-                    snapshot: snapshot,
-                    hovered: effectiveHoveredTile
-                )
-            }
-        }
-        .cardSurface()
-    }
-
-    @ViewBuilder
-    private func tokenBreakdownStrip(
-        total: Int,
-        input: Int,
-        output: Int,
-        cacheRead: Int,
-        reasoning: Int = 0,
-        other: Int
-    ) -> some View {
-        let cacheShare = total > 0 ? Self.shareText(cacheRead, of: total) : nil
-        let inShare = total > 0 ? Self.shareText(input, of: total) : nil
-        let reasonShare = (total > 0 && reasoning > 0) ? Self.shareText(reasoning, of: total) : nil
-        let outShare = total > 0 ? Self.shareText(output, of: total) : nil
-        let otherShare = (total > 0 && other > 0) ? Self.shareText(other, of: total) : nil
-        let otherColor = Color.secondary.opacity(colorScheme == .dark ? 0.55 : 0.45)
-
-        let allKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
-            var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
-                ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
-                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
-            ]
-            if reasoning > 0 {
-                list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
-            }
-            list.append(("out", ModelColor.output, L("out"), Fmt.tokens(output), outShare))
-            if other > 0 {
-                list.append(("other", otherColor, L("other (legend)"), Fmt.tokens(other), otherShare))
-            }
-            return list
-        }()
-
-        let coreKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
-            var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
-                ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
-                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
-            ]
-            if reasoning > 0 {
-                list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
-            }
-            list.append(("out", ModelColor.output, L("out"), Fmt.tokens(output), outShare))
-            return list
-        }()
-
-        ViewThatFits(in: .horizontal) {
-            tokenBreakdownRow(allKinds, showShare: true, spacing: allKinds.count > 3 ? 4 : 6)
-            tokenBreakdownRow(allKinds, showShare: false, spacing: allKinds.count > 3 ? 4 : 6)
-            if other > 0 {
-                tokenBreakdownRow(coreKinds, showShare: true, spacing: coreKinds.count > 3 ? 4 : 6)
-                tokenBreakdownRow(coreKinds, showShare: false, spacing: coreKinds.count > 3 ? 4 : 6)
-            }
-        }
-    }
-
-    private func tokenBreakdownRow(
-        _ items: [(id: String, color: Color, label: String, value: String, share: String?)],
-        showShare: Bool,
-        spacing: CGFloat
-    ) -> some View {
-        HStack(alignment: .center, spacing: spacing) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 {
-                    Spacer(minLength: 3)
-                }
-                compactTokenKind(item.color, item.label, item.value, share: showShare ? item.share : nil)
-            }
-        }
-    }
-
-    /// Unified color-dot token-kind readout matching Today Hero semantics.
-    private func compactTokenKind(_ color: Color, _ label: String, _ value: String, share: String? = nil) -> some View {
-        HStack(alignment: .center, spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 5.5, height: 5.5)
-            Text(label)
-                .font(ZType.micro)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-            Text(value)
-                .font(ZType.captionSemibold.monospacedDigit())
-                .foregroundColor(.primary)
-                .lineLimit(1)
-            if let share {
-                Text(share)
-                    .font(ZType.micro.monospacedDigit())
-                    .foregroundColor(.secondary.opacity(0.88))
-                    .lineLimit(1)
-            }
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func treemapFooterStrip(
-        hovered: TreemapTile?,
-        idleLeading: String,
-        idleTrailing: String?
-    ) -> some View {
-        VStack(spacing: 6) {
-            CardHairline()
-            Group {
-                if let tile = hovered {
-                    let pct = tile.share * 100
-                    let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
-                    HStack(alignment: .center, spacing: 5) {
-                        treemapHoverIcon(for: tile.item)
-                        Text(tile.item.label)
-                            .font(ZType.microSemibold)
-                            .foregroundColor(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .layoutPriority(1)
-                        if let detail = tile.item.detail, !detail.isEmpty {
-                            Text("· \(detail)")
-                                .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        Spacer(minLength: 4)
-                        Text(Fmt.tokens(tile.item.tokens))
-                            .font(ZType.microSemibold.monospacedDigit())
-                            .foregroundColor(.primary)
-                            .fixedSize()
-                        Text(pctText)
-                            .font(ZType.microMedium.monospacedDigit())
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
-                            .fixedSize()
-                    }
-                    .transaction { $0.animation = nil }
-                } else {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(idleLeading)
-                            .font(ZType.micro.monospacedDigit())
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if let idleTrailing, !idleTrailing.isEmpty {
-                            Text(idleTrailing)
-                                .font(ZType.microMedium.monospacedDigit())
-                                .foregroundColor(.primary.opacity(0.82))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-                }
-            }
-            .frame(height: 15)
-        }
-    }
-
     struct TimeFooterMetrics: Equatable {
         struct Stat: Equatable {
             let label: String
@@ -1438,180 +813,6 @@ struct DashboardView: View {
         )
     }
 
-    private func timeTreemapFooter(
-        period: PeriodSnapshot,
-        snapshot: UsageSnapshot,
-        hovered: TreemapTile?
-    ) -> some View {
-        VStack(spacing: 6) {
-            CardHairline()
-            Group {
-                if let tile = hovered {
-                    let breakdown = Self.resolvedBreakdown(for: tile, in: period)
-                    let effectiveOther = TokenCompositionBar.effectiveOther(
-                        total: tile.item.tokens,
-                        input: breakdown.input,
-                        output: breakdown.output,
-                        cacheRead: breakdown.cacheRead,
-                        reasoning: breakdown.reasoning
-                    )
-                    let pct = tile.share * 100
-                    let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .center, spacing: 5) {
-                            treemapHoverIcon(for: tile.item)
-                            Text(tile.item.label)
-                                .font(ZType.microSemibold)
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .layoutPriority(1)
-                            if let detail = tile.item.detail, !detail.isEmpty {
-                                Text("· \(detail)")
-                                    .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                            Spacer(minLength: 4)
-                            Text(Fmt.tokens(tile.item.tokens))
-                                .font(ZType.microSemibold.monospacedDigit())
-                                .foregroundColor(.primary)
-                                .fixedSize()
-                            Text(pctText)
-                                .font(ZType.microMedium.monospacedDigit())
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
-                                .fixedSize()
-                        }
-                        .frame(height: 15)
-
-                        TokenCompositionBar(
-                            input: breakdown.input,
-                            output: breakdown.output,
-                            cacheRead: breakdown.cacheRead,
-                            reasoning: breakdown.reasoning,
-                            other: effectiveOther,
-                            height: 4
-                        )
-
-                        tokenBreakdownStrip(
-                            total: tile.item.tokens,
-                            input: breakdown.input,
-                            output: breakdown.output,
-                            cacheRead: breakdown.cacheRead,
-                            reasoning: breakdown.reasoning,
-                            other: effectiveOther
-                        )
-                        .frame(height: 15)
-                    }
-                    .help(Self.formatTokenBreakdownTooltip(
-                        total: tile.item.tokens,
-                        input: breakdown.input,
-                        output: breakdown.output,
-                        cacheRead: breakdown.cacheRead,
-                        cacheWrite: breakdown.cacheWrite,
-                        reasoning: breakdown.reasoning,
-                        chinese: prefersChinese
-                    ))
-                    .transaction { $0.animation = nil }
-                } else {
-                    let metrics = Self.timeIdleFooterMetrics(
-                        period: period,
-                        snapshot: snapshot,
-                        shortDay: shortDay,
-                        chinese: prefersChinese
-                    )
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 6) {
-                            timeFooterStat(metrics.leading)
-                            Spacer(minLength: 6)
-                            if let trailing = metrics.trailing {
-                                timeFooterStat(trailing)
-                            }
-                        }
-                        .frame(height: 15)
-
-                        HStack(alignment: .center, spacing: 5) {
-                            HStack(spacing: 2.5) {
-                                Circle().fill(ModelColor.cacheRead.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                                Circle().fill(ModelColor.input.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                                Circle().fill(ModelColor.output.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                            }
-                            Text(metrics.secondaryHint)
-                                .font(ZType.micro)
-                                .foregroundColor(.secondary.opacity(0.88))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
-                            if let secondaryTrailing = metrics.secondaryTrailing {
-                                Text(secondaryTrailing)
-                                    .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-                        .frame(height: 15)
-                    }
-                }
-            }
-            .frame(height: 44, alignment: .center)
-        }
-    }
-
-    private func timeFooterStat(_ stat: TimeFooterMetrics.Stat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(stat.label)
-                .font(ZType.micro)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-            Text(stat.value)
-                .font(ZType.microMedium.monospacedDigit())
-                .foregroundColor(.primary.opacity(0.86))
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-    }
-
-    @ViewBuilder
-    private func treemapHoverIcon(for item: TreemapItem) -> some View {
-        let ring = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
-        if item.isTail {
-            ZStack {
-                Circle()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09))
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundColor(.secondary)
-            }
-            .frame(width: 13, height: 13)
-        } else if let iconID = item.iconClientID {
-            AgentIconView(clientID: iconID, size: 13, ringColor: ring)
-        } else {
-            ZStack {
-                Circle()
-                    .fill(item.color)
-                Image(systemName: "sparkles")
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundColor(hoverBadgeGlyphColor(for: item.color))
-                Circle()
-                    .strokeBorder(ring, lineWidth: 0.5)
-            }
-            .frame(width: 13, height: 13)
-        }
-    }
-
-    private func hoverBadgeGlyphColor(for color: Color) -> Color {
-        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return .white }
-        let lum = 0.299 * Double(rgb.redComponent)
-            + 0.587 * Double(rgb.greenComponent)
-            + 0.114 * Double(rgb.blueComponent)
-        return lum > 0.60 ? Color.black.opacity(0.84) : .white
-    }
-
     private static let enShortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -1675,11 +876,238 @@ struct DashboardView: View {
         }
     }
 
+    static func formatTokenBreakdownTooltip(
+        total: Int,
+        input: Int,
+        output: Int,
+        cacheRead: Int,
+        cacheWrite: Int,
+        reasoning: Int,
+        chinese: Bool
+    ) -> String {
+        guard total > 0 else {
+            return "\(Fmt.tokens(0)) \(L("tok", chinese: chinese))"
+        }
+        var lines = ["\(Fmt.tokens(total)) \(L("tok", chinese: chinese))"]
+        var primaryParts = [
+            "\(L("cache", chinese: chinese)) \(Fmt.tokens(cacheRead)) (\(shareText(cacheRead, of: total)))",
+            "\(L("in", chinese: chinese)) \(Fmt.tokens(input)) (\(shareText(input, of: total)))",
+        ]
+        if reasoning > 0 {
+            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(reasoning)) (\(shareText(reasoning, of: total)))")
+        }
+        primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(output)) (\(shareText(output, of: total)))")
+        lines.append(primaryParts.joined(separator: " · "))
+        if cacheWrite > 0 {
+            lines.append("\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(cacheWrite)) (\(shareText(cacheWrite, of: total)))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func periodDeltaPrefix(_ period: PeriodSnapshot, chinese: Bool = prefersChinese) -> String {
+        let isCurrent = period.offset == 0
+        switch period.period {
+        case .day: return isCurrent ? L("vs yest", chinese: chinese) : L("vs prev day", chinese: chinese)
+        case .week: return isCurrent ? L("vs last wk", chinese: chinese) : L("vs prev wk", chinese: chinese)
+        case .month: return isCurrent ? L("vs last mo", chinese: chinese) : L("vs prev mo", chinese: chinese)
+        case .year: return isCurrent ? L("vs last yr", chinese: chinese) : L("vs prev yr", chinese: chinese)
+        }
+    }
+
+    static func formatPeriodDeltaTooltip(
+        prefix: String,
+        range: String,
+        previousTokens: Int,
+        currentTokens: Int,
+        deltaText: String,
+        chinese: Bool
+    ) -> String {
+        let transition = "\(Fmt.tokens(previousTokens)) → \(Fmt.tokens(currentTokens))"
+        if chinese {
+            return "\(prefix)（\(range)）：\(transition)（\(deltaText)）"
+        }
+        return "\(prefix) (\(range)): \(transition) (\(deltaText))"
+    }
+
+    static func shortDay(_ date: String) -> String {
+        guard let parsed = isoDayInputFormatter.date(from: date) else { return date }
+        return shortDayOutputFormatter.string(from: parsed)
+    }
+
+    static func modelTileTooltip(
+        _ segment: ModelSegment,
+        clients: [String],
+        totalTokens: Int,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let shareText = shareText(segment.tokens, of: totalTokens)
+        var lines = ["\(segment.model) · \(shareText)"]
+        lines.append(formatModelTooltip(segment, clients: clients, chinese: chinese))
+        return lines.joined(separator: "\n")
+    }
+
+    static func formatModelTooltip(_ segment: ModelSegment, clients: [String], chinese: Bool) -> String {
+        var lines: [String] = []
+        if !clients.isEmpty {
+            lines.append(clients.map { AgentStyle.displayName(for: $0) }.joined(separator: " · "))
+        }
+        lines.append("\(Fmt.tokens(segment.tokens)) \(L("tok", chinese: chinese))")
+        let cacheShare = shareText(segment.cacheRead, of: segment.tokens)
+        let inShare = shareText(segment.input, of: segment.tokens)
+        let outShare = shareText(segment.output, of: segment.tokens)
+        var primaryParts = [
+            "\(L("cache", chinese: chinese)) \(Fmt.tokens(segment.cacheRead)) (\(cacheShare))",
+            "\(L("in", chinese: chinese)) \(Fmt.tokens(segment.input)) (\(inShare))",
+        ]
+        if segment.reasoning > 0 {
+            let reasonShare = shareText(segment.reasoning, of: segment.tokens)
+            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(segment.reasoning)) (\(reasonShare))")
+        }
+        primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(segment.output)) (\(outShare))")
+        lines.append(primaryParts.joined(separator: " · "))
+        if segment.cacheWrite > 0 {
+            let cwShare = shareText(segment.cacheWrite, of: segment.tokens)
+            lines.append("\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(segment.cacheWrite)) (\(cwShare))")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Card 1: By Model (Isolated Hover State)
+
+struct ModelUsageCardView: View {
+    let snapshot: UsageSnapshot
+    let period: PeriodSnapshot
+    let previewHoveredTimeModel: String?
+    let onJumpToCurrentPeriod: () -> Void
+
+    @State private var hoveredTimeTile: TreemapTile?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let modelColors = ModelColor.assign(period.modelTotals.map(\.model))
+
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(L("BY MODEL"))
+                    .font(ZType.section)
+                    .tracking(ZType.sectionTracking)
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                let rangeText = periodRangeLabel(period)
+                let countPrefix = period.bucket.tokens > 0
+                    ? "\(period.modelTotals.count) \(prefersChinese ? "个模型" : (period.modelTotals.count == 1 ? "model" : "models")) · "
+                    : ""
+                if period.offset < 0 {
+                    HStack(alignment: .center, spacing: 0) {
+                        if !countPrefix.isEmpty {
+                            Text(countPrefix)
+                                .font(ZType.micro.monospacedDigit())
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
+                        Button {
+                            onJumpToCurrentPeriod()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(rangeText)
+                                    .font(ZType.microMedium.monospacedDigit())
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                            }
+                            .foregroundColor(.accentColor)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("Jump to current period"))
+                        .accessibilityLabel(L("Jump to current period"))
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
+                } else {
+                    Text("\(countPrefix)\(rangeText)")
+                        .font(ZType.micro.monospacedDigit())
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            HStack(alignment: .center, spacing: 6) {
+                Text(Fmt.tokens(period.bucket.tokens))
+                    .font(ZType.cardHero)
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let deltaText = period.formattedDeltaPercent, let pct = period.deltaPercent {
+                    periodDeltaBadge(period: period, deltaText: deltaText, pct: pct)
+                }
+                Spacer(minLength: 4)
+                periodSubLabelView(period)
+                    .help(periodSubLabelTooltip(period))
+            }
+
+            if period.bucket.tokens == 0 {
+                EmptyPeriodWellView(
+                    icon: "chart.bar.xaxis",
+                    title: L("No usage in this period"),
+                    subtitle: periodRangeLabel(period)
+                )
+            } else {
+                let items = period.modelTotals.map { seg in
+                    TreemapItem(
+                        id: seg.model,
+                        label: seg.model,
+                        tokens: seg.tokens,
+                        color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
+                        iconClientID: ModelColor.iconClientID(for: seg.model),
+                        detail: DashboardView.modelClientDetail(
+                            clients: period.modelClients[seg.model] ?? [],
+                            chinese: prefersChinese
+                        ),
+                        tooltip: DashboardView.modelTileTooltip(
+                            seg,
+                            clients: period.modelClients[seg.model] ?? [],
+                            totalTokens: period.bucket.tokens
+                        ),
+                        breakdown: TreemapTokenBreakdown(segment: seg)
+                    )
+                }
+                let effectiveHoveredTile: TreemapTile? = hoveredTimeTile ?? previewHoveredTimeModel.flatMap { modelID in
+                    guard period.bucket.tokens > 0,
+                          let item = items.first(where: { $0.id == modelID }) else { return nil }
+                    return TreemapTile(
+                        item: item,
+                        rect: .zero,
+                        share: Double(item.tokens) / Double(period.bucket.tokens)
+                    )
+                }
+                TreemapGrid(
+                    items: items,
+                    highlightedID: effectiveHoveredTile?.id,
+                    onHoverTile: { hoveredTimeTile = $0 }
+                )
+                .frame(height: 140)
+                timeTreemapFooter(
+                    period: period,
+                    snapshot: snapshot,
+                    hovered: effectiveHoveredTile
+                )
+            }
+        }
+        .cardSurface()
+        .onChange(of: period.period) { _ in
+            hoveredTimeTile = nil
+        }
+        .onChange(of: period.offset) { _ in
+            hoveredTimeTile = nil
+        }
+    }
+
     private func periodRangeLabel(_ period: PeriodSnapshot) -> String {
-        Self.formatPeriodRangeLabel(
+        DashboardView.formatPeriodRangeLabel(
             period,
-            referenceDate: store.snapshot?.generatedAt ?? Date(),
-            calendar: store.snapshot?.calendar ?? .current,
+            referenceDate: snapshot.generatedAt,
+            calendar: snapshot.calendar,
             chinese: prefersChinese
         )
     }
@@ -1687,7 +1115,7 @@ struct DashboardView: View {
     @ViewBuilder
     private func periodSubLabelView(_ period: PeriodSnapshot) -> some View {
         if period.period == .day && !period.agentTotals.isEmpty {
-            let msgsText = "\(Self.countString(period.bucket.messages)) " + L("msgs")
+            let msgsText = "\(DashboardView.countString(period.bucket.messages)) " + L("msgs")
             let agentCount = period.agentTotals.count
             let richText = prefersChinese
                 ? "\(msgsText) · \(agentCount) Agent"
@@ -1718,7 +1146,7 @@ struct DashboardView: View {
     private func periodSubLabel(_ period: PeriodSnapshot) -> String {
         switch period.period {
         case .day:
-            return "\(Self.countString(period.bucket.messages)) " + L("msgs")
+            return "\(DashboardView.countString(period.bucket.messages)) " + L("msgs")
         case .week, .month, .year:
             return "\(period.activeDays)/\(period.spanDays) " + L("active days")
         }
@@ -1726,41 +1154,13 @@ struct DashboardView: View {
 
     private func periodSubLabelTooltip(_ period: PeriodSnapshot) -> String {
         if period.period == .day {
-            return "\(Self.countString(period.bucket.messages)) \(L("msgs"))"
+            return "\(DashboardView.countString(period.bucket.messages)) \(L("msgs"))"
         }
-        var parts = ["\(Self.countString(period.bucket.messages)) \(L("msgs"))"]
+        var parts = ["\(DashboardView.countString(period.bucket.messages)) \(L("msgs"))"]
         if period.dailyAverageTokens > 0 {
             parts.append("\(L("Daily avg")) \(Fmt.tokens(period.dailyAverageTokens))")
         }
         return parts.joined(separator: " · ")
-    }
-
-    static func formatTokenBreakdownTooltip(
-        total: Int,
-        input: Int,
-        output: Int,
-        cacheRead: Int,
-        cacheWrite: Int,
-        reasoning: Int,
-        chinese: Bool
-    ) -> String {
-        guard total > 0 else {
-            return "\(Fmt.tokens(0)) \(L("tok", chinese: chinese))"
-        }
-        var lines = ["\(Fmt.tokens(total)) \(L("tok", chinese: chinese))"]
-        var primaryParts = [
-            "\(L("cache", chinese: chinese)) \(Fmt.tokens(cacheRead)) (\(shareText(cacheRead, of: total)))",
-            "\(L("in", chinese: chinese)) \(Fmt.tokens(input)) (\(shareText(input, of: total)))",
-        ]
-        if reasoning > 0 {
-            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(reasoning)) (\(shareText(reasoning, of: total)))")
-        }
-        primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(output)) (\(shareText(output, of: total)))")
-        lines.append(primaryParts.joined(separator: " · "))
-        if cacheWrite > 0 {
-            lines.append("\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(cacheWrite)) (\(shareText(cacheWrite, of: total)))")
-        }
-        return lines.joined(separator: "\n")
     }
 
     private func periodDeltaBadge(period: PeriodSnapshot, deltaText: String, pct: Double) -> some View {
@@ -1775,7 +1175,7 @@ struct DashboardView: View {
             : (pct > 0
                ? Color.green.opacity(colorScheme == .dark ? 0.16 : 0.11)
                : ZColor.declineBackground(for: colorScheme))
-        return Text("\(Self.periodDeltaPrefix(period)) \(deltaText)")
+        return Text("\(DashboardView.periodDeltaPrefix(period)) \(deltaText)")
             .font(ZType.microSemibold.monospacedDigit())
             .foregroundColor(fg)
             .lineLimit(1)
@@ -1786,56 +1186,18 @@ struct DashboardView: View {
             .help(periodDeltaTooltip(period, deltaText: deltaText))
     }
 
-    static func periodDeltaPrefix(_ period: PeriodSnapshot, chinese: Bool = prefersChinese) -> String {
-        let isCurrent = period.offset == 0
-        switch period.period {
-        case .day: return isCurrent ? L("vs yest", chinese: chinese) : L("vs prev day", chinese: chinese)
-        case .week: return isCurrent ? L("vs last wk", chinese: chinese) : L("vs prev wk", chinese: chinese)
-        case .month: return isCurrent ? L("vs last mo", chinese: chinese) : L("vs prev mo", chinese: chinese)
-        case .year: return isCurrent ? L("vs last yr", chinese: chinese) : L("vs prev yr", chinese: chinese)
-        }
-    }
-
-    private func emptyPeriodWell(icon: String, title: String, subtitle: String? = nil) -> some View {
-        MetricWell(horizontalPadding: 11, verticalPadding: 12, cornerRadius: 9) {
-            HStack(alignment: .center, spacing: 9) {
-                ZStack {
-                    Circle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
-                        .frame(width: 24, height: 24)
-                    Image(systemName: icon)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(title)
-                        .font(ZType.rowTitle)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(ZType.micro.monospacedDigit())
-                            .foregroundColor(.secondary.opacity(0.75))
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-        }
-    }
-
     private func periodDeltaTooltip(_ period: PeriodSnapshot, deltaText: String) -> String {
-        let cal = store.snapshot?.calendar ?? .current
-        let currentYear = cal.component(.year, from: store.snapshot?.generatedAt ?? Date())
+        let cal = snapshot.calendar
+        let currentYear = cal.component(.year, from: snapshot.generatedAt)
         let prevStartYear = yearFromDayKey(period.previousStartKey)
         let prevEndYear = yearFromDayKey(period.previousEndKey)
         let includeStartYear = prevStartYear != nil && prevStartYear != currentYear
         let includeEndYear = prevEndYear != nil && prevEndYear != currentYear && prevEndYear != prevStartYear
         let range = period.previousStartKey == period.previousEndKey
-            ? Self.formatDayKey(period.previousStartKey, includeYear: includeStartYear)
-            : "\(Self.formatDayKey(period.previousStartKey, includeYear: includeStartYear)) – \(Self.formatDayKey(period.previousEndKey, includeYear: includeEndYear))"
-        return Self.formatPeriodDeltaTooltip(
-            prefix: Self.periodDeltaPrefix(period),
+            ? DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)
+            : "\(DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)) – \(DashboardView.formatDayKey(period.previousEndKey, includeYear: includeEndYear))"
+        return DashboardView.formatPeriodDeltaTooltip(
+            prefix: DashboardView.periodDeltaPrefix(period),
             range: range,
             previousTokens: period.previousTokens,
             currentTokens: period.bucket.tokens,
@@ -1849,39 +1211,172 @@ struct DashboardView: View {
         return prefix.flatMap { Int($0) }
     }
 
-    static func formatPeriodDeltaTooltip(
-        prefix: String,
-        range: String,
-        previousTokens: Int,
-        currentTokens: Int,
-        deltaText: String,
-        chinese: Bool
-    ) -> String {
-        let transition = "\(Fmt.tokens(previousTokens)) → \(Fmt.tokens(currentTokens))"
-        if chinese {
-            return "\(prefix)（\(range)）：\(transition)（\(deltaText)）"
+    private func timeTreemapFooter(
+        period: PeriodSnapshot,
+        snapshot: UsageSnapshot,
+        hovered: TreemapTile?
+    ) -> some View {
+        VStack(spacing: 6) {
+            CardHairline()
+            Group {
+                if let tile = hovered {
+                    let breakdown = DashboardView.resolvedBreakdown(for: tile, in: period)
+                    let effectiveOther = TokenCompositionBar.effectiveOther(
+                        total: tile.item.tokens,
+                        input: breakdown.input,
+                        output: breakdown.output,
+                        cacheRead: breakdown.cacheRead,
+                        reasoning: breakdown.reasoning
+                    )
+                    let pct = tile.share * 100
+                    let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .center, spacing: 5) {
+                            TreemapHoverIconView(item: tile.item)
+                            Text(tile.item.label)
+                                .font(ZType.microSemibold)
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .layoutPriority(1)
+                            if let detail = tile.item.detail, !detail.isEmpty {
+                                Text("· \(detail)")
+                                    .font(ZType.micro.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            Spacer(minLength: 4)
+                            Text(Fmt.tokens(tile.item.tokens))
+                                .font(ZType.microSemibold.monospacedDigit())
+                                .foregroundColor(.primary)
+                                .fixedSize()
+                            Text(pctText)
+                                .font(ZType.microMedium.monospacedDigit())
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
+                                .fixedSize()
+                        }
+                        .frame(height: 15)
+
+                        TokenCompositionBar(
+                            input: breakdown.input,
+                            output: breakdown.output,
+                            cacheRead: breakdown.cacheRead,
+                            reasoning: breakdown.reasoning,
+                            other: effectiveOther,
+                            height: 4
+                        )
+
+                        TokenBreakdownStripView(
+                            total: tile.item.tokens,
+                            input: breakdown.input,
+                            output: breakdown.output,
+                            cacheRead: breakdown.cacheRead,
+                            reasoning: breakdown.reasoning,
+                            other: effectiveOther
+                        )
+                        .frame(height: 15)
+                    }
+                    .help(DashboardView.formatTokenBreakdownTooltip(
+                        total: tile.item.tokens,
+                        input: breakdown.input,
+                        output: breakdown.output,
+                        cacheRead: breakdown.cacheRead,
+                        cacheWrite: breakdown.cacheWrite,
+                        reasoning: breakdown.reasoning,
+                        chinese: prefersChinese
+                    ))
+                    .transaction { $0.animation = nil }
+                } else {
+                    let metrics = DashboardView.timeIdleFooterMetrics(
+                        period: period,
+                        snapshot: snapshot,
+                        shortDay: DashboardView.shortDay,
+                        chinese: prefersChinese
+                    )
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .center, spacing: 6) {
+                            timeFooterStat(metrics.leading)
+                            Spacer(minLength: 6)
+                            if let trailing = metrics.trailing {
+                                timeFooterStat(trailing)
+                            }
+                        }
+                        .frame(height: 15)
+
+                        HStack(alignment: .center, spacing: 5) {
+                            HStack(spacing: 2.5) {
+                                Circle().fill(ModelColor.cacheRead.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                                Circle().fill(ModelColor.input.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                                Circle().fill(ModelColor.output.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                            }
+                            Text(metrics.secondaryHint)
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary.opacity(0.88))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            if let secondaryTrailing = metrics.secondaryTrailing {
+                                Text(secondaryTrailing)
+                                    .font(ZType.micro.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                        }
+                        .frame(height: 15)
+                    }
+                }
+            }
+            .frame(height: 44, alignment: .center)
         }
-        return "\(prefix) (\(range)): \(transition) (\(deltaText))"
     }
 
-    private func shortDay(_ date: String) -> String {
-        guard let parsed = Self.isoDayInputFormatter.date(from: date) else { return date }
-        return Self.shortDayOutputFormatter.string(from: parsed)
+    private func timeFooterStat(_ stat: DashboardView.TimeFooterMetrics.Stat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(stat.label)
+                .font(ZType.micro)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+            Text(stat.value)
+                .font(ZType.microMedium.monospacedDigit())
+                .foregroundColor(.primary.opacity(0.86))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+    }
+}
+
+// MARK: - Card 2: By Agent (Isolated Hover State)
+
+struct AgentUsageCardView: View {
+    let snapshot: UsageSnapshot
+    let period: PeriodSnapshot
+    let installedAgentInventory: InstalledAgentInventory?
+    @Binding var selectedModelAgent: String?
+
+    @State private var hoveredAgentTile: TreemapTile?
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func isAgentInstalled(_ clientID: String) -> Bool {
+        installedAgentInventory?.isInstalled(clientID) ?? true
     }
 
-    /// Card 2: By Agent — tracks each agent across the shared top period navigator,
-    /// presenting agent / per-agent model composition as a size-sorted Treemap.
-    private func agentUsageCard(_ snapshot: UsageSnapshot, period: PeriodSnapshot) -> some View {
-        let visibleAgentTotals = period.agentTotals.filter { store.isAgentInstalled($0.model) }
+    var body: some View {
+        let visibleAgentTotals = period.agentTotals.filter { isAgentInstalled($0.model) }
         let activeAgent = selectedModelAgent.flatMap { id in
-            (store.isAgentInstalled(id) && period.modelsByAgent[id] != nil) ? id : nil
+            (isAgentInstalled(id) && period.modelsByAgent[id] != nil) ? id : nil
         }
         let models = activeAgent.flatMap { period.modelsByAgent[$0] } ?? period.modelTotals
         let scopeTokens = activeAgent == nil
             ? visibleAgentTotals.reduce(0) { $0 + $1.tokens }
             : models.reduce(0) { $0 + $1.tokens }
 
-        return VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 6) {
                 Text(L("BY AGENT"))
                     .font(ZType.section)
@@ -1928,7 +1423,7 @@ struct DashboardView: View {
                             .foregroundColor(.primary)
                             .lineLimit(1)
                         if allPeriodTokens > 0 {
-                            Text("\(L("of period")) \(Self.shareText(scopeTokens, of: allPeriodTokens))")
+                            Text("\(L("of period")) \(DashboardView.shareText(scopeTokens, of: allPeriodTokens))")
                                 .font(ZType.microMedium.monospacedDigit())
                                 .foregroundColor(.secondary)
                                 .padding(.horizontal, 6)
@@ -1973,8 +1468,8 @@ struct DashboardView: View {
                         if period.period != .day {
                             let activeDays = period.activeDays(forAgent: agent)
                             let ratioText = seg.cacheRead > 0
-                                ? "\(L("Cache share")) \(Self.shareText(seg.cacheRead, of: seg.tokens))"
-                                : "\(L("Output share")) \(Self.shareText(seg.output, of: seg.tokens))"
+                                ? "\(L("Cache share")) \(DashboardView.shareText(seg.cacheRead, of: seg.tokens))"
+                                : "\(L("Output share")) \(DashboardView.shareText(seg.output, of: seg.tokens))"
                             HStack(alignment: .center, spacing: 6) {
                                 Text("\(activeDays)/\(period.spanDays) \(L("active days"))")
                                     .font(ZType.micro.monospacedDigit())
@@ -1987,7 +1482,7 @@ struct DashboardView: View {
                                     .lineLimit(1)
                             }
                         } else {
-                            tokenBreakdownStrip(
+                            TokenBreakdownStripView(
                                 total: seg.tokens,
                                 input: seg.input,
                                 output: seg.output,
@@ -2000,7 +1495,7 @@ struct DashboardView: View {
                 }
                 .padding(.vertical, 1)
                 .help(seg.map {
-                    Self.formatTokenBreakdownTooltip(
+                    DashboardView.formatTokenBreakdownTooltip(
                         total: $0.tokens,
                         input: $0.input,
                         output: $0.output,
@@ -2013,7 +1508,7 @@ struct DashboardView: View {
             }
 
             if (activeAgent == nil && visibleAgentTotals.isEmpty) || (activeAgent != nil && models.isEmpty) {
-                emptyPeriodWell(
+                EmptyPeriodWellView(
                     icon: "square.grid.2x2",
                     title: L("No usage in this period"),
                     subtitle: activeAgent.map { AgentStyle.displayName(for: $0) } ?? periodRangeLabel(period)
@@ -2028,6 +1523,24 @@ struct DashboardView: View {
             }
         }
         .cardSurface()
+        .onChange(of: period.period) { _ in
+            hoveredAgentTile = nil
+        }
+        .onChange(of: period.offset) { _ in
+            hoveredAgentTile = nil
+        }
+        .onChange(of: selectedModelAgent) { _ in
+            hoveredAgentTile = nil
+        }
+    }
+
+    private func periodRangeLabel(_ period: PeriodSnapshot) -> String {
+        DashboardView.formatPeriodRangeLabel(
+            period,
+            referenceDate: snapshot.generatedAt,
+            calendar: snapshot.calendar,
+            chinese: prefersChinese
+        )
     }
 
     /// Overflow-safe agent filter rail: displays only whole, unclipped pills
@@ -2109,7 +1622,7 @@ struct DashboardView: View {
                 }
                 .buttonStyle(FilterPillButtonStyle(isSelected: isSelected))
                 .fixedSize()
-                .help("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens)) (\(Self.shareText(agentSeg.tokens, of: allAgentTokens))) · \(modelCount) \(prefersChinese ? "个模型" : (modelCount == 1 ? "model" : "models"))")
+                .help("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens)) (\(DashboardView.shareText(agentSeg.tokens, of: allAgentTokens))) · \(modelCount) \(prefersChinese ? "个模型" : (modelCount == 1 ? "model" : "models"))")
             }
 
             if !overflow.isEmpty {
@@ -2179,8 +1692,8 @@ struct DashboardView: View {
             let total = models.reduce(0) { $0 + $1.tokens }
             let items = models.map { seg in
                 let detail = seg.cacheRead > 0
-                    ? "\(L("cache")) \(Self.shareText(seg.cacheRead, of: seg.tokens))"
-                    : (seg.output > 0 ? "\(L("out")) \(Self.shareText(seg.output, of: seg.tokens))" : nil)
+                    ? "\(L("cache")) \(DashboardView.shareText(seg.cacheRead, of: seg.tokens))"
+                    : (seg.output > 0 ? "\(L("out")) \(DashboardView.shareText(seg.output, of: seg.tokens))" : nil)
                 return TreemapItem(
                     id: seg.model,
                     label: seg.model,
@@ -2188,7 +1701,7 @@ struct DashboardView: View {
                     color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
                     iconClientID: ModelColor.iconClientID(for: seg.model),
                     detail: detail,
-                    tooltip: modelTileTooltip(seg, clients: [agent], totalTokens: total)
+                    tooltip: DashboardView.modelTileTooltip(seg, clients: [agent], totalTokens: total)
                 )
             }
             TreemapGrid(
@@ -2202,7 +1715,7 @@ struct DashboardView: View {
                 : "\(L("Daily avg")) \(Fmt.tokens(period.dailyAverageTokens(forAgent: agent)))"
             let idleTrailing: String? = period.period == .day
                 ? "\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models"))"
-                : period.peakDay(forAgent: agent).map { "\(L("Peak")) \(Fmt.tokens($0.tokens)) (\(shortDay($0.date)))" }
+                : period.peakDay(forAgent: agent).map { "\(L("Peak")) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
             treemapFooterStrip(
                 hovered: hoveredAgentTile,
                 idleLeading: idleLeading,
@@ -2254,51 +1767,75 @@ struct DashboardView: View {
         }
     }
 
-    private func modelTileTooltip(_ segment: ModelSegment, clients: [String], totalTokens: Int) -> String {
-        let shareText = Self.shareText(segment.tokens, of: totalTokens)
-        var lines = ["\(segment.model) · \(shareText)"]
-        lines.append(modelTooltip(segment, clients: clients))
-        return lines.joined(separator: "\n")
+    private func treemapFooterStrip(
+        hovered: TreemapTile?,
+        idleLeading: String,
+        idleTrailing: String?
+    ) -> some View {
+        VStack(spacing: 6) {
+            CardHairline()
+            Group {
+                if let tile = hovered {
+                    let pct = tile.share * 100
+                    let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
+                    HStack(alignment: .center, spacing: 5) {
+                        TreemapHoverIconView(item: tile.item)
+                        Text(tile.item.label)
+                            .font(ZType.microSemibold)
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .layoutPriority(1)
+                        if let detail = tile.item.detail, !detail.isEmpty {
+                            Text("· \(detail)")
+                                .font(ZType.micro.monospacedDigit())
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        Spacer(minLength: 4)
+                        Text(Fmt.tokens(tile.item.tokens))
+                            .font(ZType.microSemibold.monospacedDigit())
+                            .foregroundColor(.primary)
+                            .fixedSize()
+                        Text(pctText)
+                            .font(ZType.microMedium.monospacedDigit())
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
+                            .fixedSize()
+                    }
+                    .transaction { $0.animation = nil }
+                } else {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(idleLeading)
+                            .font(ZType.micro.monospacedDigit())
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let idleTrailing, !idleTrailing.isEmpty {
+                            Text(idleTrailing)
+                                .font(ZType.microMedium.monospacedDigit())
+                                .foregroundColor(.primary.opacity(0.82))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                }
+            }
+            .frame(height: 15)
+        }
     }
 
     private func agentTileTooltip(_ segment: ModelSegment, topModels: [ModelSegment], totalTokens: Int) -> String {
-        let shareText = Self.shareText(segment.tokens, of: totalTokens)
+        let shareText = DashboardView.shareText(segment.tokens, of: totalTokens)
         var lines = ["\(AgentStyle.displayName(for: segment.model)) · \(shareText)"]
         let topNames = topModels.prefix(4).map { "\($0.model) \(Fmt.tokens($0.tokens))" }
         if !topNames.isEmpty {
             lines.append(topNames.joined(separator: " · "))
         }
-        lines.append(modelTooltip(segment, clients: []))
-        return lines.joined(separator: "\n")
-    }
-
-    private func modelTooltip(_ segment: ModelSegment, clients: [String]) -> String {
-        Self.formatModelTooltip(segment, clients: clients, chinese: prefersChinese)
-    }
-
-    static func formatModelTooltip(_ segment: ModelSegment, clients: [String], chinese: Bool) -> String {
-        var lines: [String] = []
-        if !clients.isEmpty {
-            lines.append(clients.map { AgentStyle.displayName(for: $0) }.joined(separator: " · "))
-        }
-        lines.append("\(Fmt.tokens(segment.tokens)) \(L("tok", chinese: chinese))")
-        let cacheShare = shareText(segment.cacheRead, of: segment.tokens)
-        let inShare = shareText(segment.input, of: segment.tokens)
-        let outShare = shareText(segment.output, of: segment.tokens)
-        var primaryParts = [
-            "\(L("cache", chinese: chinese)) \(Fmt.tokens(segment.cacheRead)) (\(cacheShare))",
-            "\(L("in", chinese: chinese)) \(Fmt.tokens(segment.input)) (\(inShare))",
-        ]
-        if segment.reasoning > 0 {
-            let reasonShare = shareText(segment.reasoning, of: segment.tokens)
-            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(segment.reasoning)) (\(reasonShare))")
-        }
-        primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(segment.output)) (\(outShare))")
-        lines.append(primaryParts.joined(separator: " · "))
-        if segment.cacheWrite > 0 {
-            let cwShare = shareText(segment.cacheWrite, of: segment.tokens)
-            lines.append("\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(segment.cacheWrite)) (\(cwShare))")
-        }
+        lines.append(DashboardView.formatModelTooltip(segment, clients: [], chinese: prefersChinese))
         return lines.joined(separator: "\n")
     }
 
@@ -2307,6 +1844,572 @@ struct DashboardView: View {
             withAnimation(anim) { selectedModelAgent = id }
         } else {
             selectedModelAgent = id
+        }
+    }
+}
+
+// MARK: - Bottom Dock Bar (Isolated Hover State)
+
+struct BottomDockBarView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let activePeriod: PeriodSnapshot
+    let selectedPeriod: TimePeriod
+    let periodOffset: Int
+    let selectedModelAgent: String?
+    let overrideLiveAgents: [LiveAgent]?
+    let effectiveShowSettings: Bool
+    let onFocusAgentFromLive: (String, (TimePeriod, Int)) -> Void
+    let onScrollToSubscriptions: () -> Void
+
+    @State private var hoveredDockAgent: LiveAgent?
+
+    var body: some View {
+        let live = overrideLiveAgents ?? store.liveAgents
+        let snapshot = store.snapshot
+        let calendar = snapshot?.calendar ?? .current
+        let costSummary = DashboardView.dockPeriodCostSummary(
+            store.subscriptions,
+            in: activePeriod,
+            calendar: calendar,
+            chinese: prefersChinese
+        )
+        let todayActiveAgents = snapshot?.agents.filter { $0.isActiveToday && store.isAgentInstalled($0.id) } ?? []
+        let maxIcons = costSummary.amount.count > 9 ? 4 : 5
+        let shownLive = Array(live.prefix(maxIcons))
+        let overflowLive = Array(live.dropFirst(maxIcons))
+        let activeHoverAgent = hoveredDockAgent.flatMap { hovered in
+            live.first(where: { $0.id == hovered.id })
+        }
+        let trayFill = Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
+        let trayBorder = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
+
+        HStack(alignment: .center, spacing: 6) {
+            if live.isEmpty {
+                HStack(alignment: .center, spacing: 0) {
+                    Image(systemName: "moon.zzz.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary.opacity(0.68))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(
+                    Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038))
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
+                        lineWidth: 0.5
+                    )
+                )
+                .help(idleLiveTooltip(snapshot: snapshot, activeAgents: todayActiveAgents))
+                .accessibilityLabel(L("All agents idle"))
+            } else {
+                HStack(alignment: .center, spacing: 5) {
+                    LiveDot(active: store.isPopoverOpen, reduceMotion: reduceMotion)
+                        .help(liveSummaryTooltip(live))
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11))
+                        .frame(width: 0.5, height: 11)
+
+                    HStack(alignment: .center, spacing: 4) {
+                        ForEach(shownLive) { agent in
+                            let target = snapshot.flatMap {
+                                resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
+                            }
+                            DockAgentLogoButton(
+                                clientID: agent.id,
+                                isSelected: selectedModelAgent == agent.id,
+                                isClickable: target != nil,
+                                tooltip: liveTooltip(agent, todayTotal: snapshot?.today.tokens ?? 0, clickable: target != nil),
+                                onTap: target.map { resolved in
+                                    { onFocusAgentFromLive(agent.id, resolved) }
+                                },
+                                onHoverChanged: { inside in
+                                    let apply = {
+                                        if inside {
+                                            hoveredDockAgent = agent
+                                        } else if hoveredDockAgent?.id == agent.id {
+                                            hoveredDockAgent = nil
+                                        }
+                                    }
+                                    if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                                        withAnimation(anim, apply)
+                                    } else {
+                                        apply()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    if !overflowLive.isEmpty {
+                        dockOverflowMenu(
+                            overflow: overflowLive,
+                            snapshot: snapshot,
+                            activePeriod: activePeriod
+                        )
+                    }
+                }
+                .padding(.leading, 6.5)
+                .padding(.trailing, 4.5)
+                .frame(height: 26)
+                .background(Capsule().fill(trayFill))
+                .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.5))
+
+                if let hovered = activeHoverAgent {
+                    HStack(alignment: .center, spacing: 3) {
+                        Text(AgentStyle.displayName(for: hovered.id))
+                            .font(ZType.microMedium)
+                            .foregroundColor(.primary.opacity(0.86))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if hovered.today.tokens > 0 {
+                            Text("· \(Fmt.tokens(hovered.today.tokens))")
+                                .font(ZType.micro.monospacedDigit())
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .frame(minWidth: 0, alignment: .leading)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            DockPeriodCostButton(
+                summary: costSummary,
+                tooltip: dockCostTooltip(costSummary, activePeriod: activePeriod),
+                onTap: onScrollToSubscriptions
+            )
+            .layoutPriority(1)
+
+            if let snapshot {
+                exportMenu(snapshot, activePeriod: activePeriod)
+            }
+            Button {
+                let toggle = { store.showQuotaSettings.toggle() }
+                if let anim = ZMotion.state(reduceMotion: reduceMotion) {
+                    withAnimation(anim, toggle)
+                } else {
+                    toggle()
+                }
+            } label: {
+                Image(systemName: effectiveShowSettings ? "gearshape.fill" : "gearshape")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(effectiveShowSettings ? .accentColor : nil)
+            }
+            .buttonStyle(ChromeIconButtonStyle())
+            .help(L("Settings"))
+            .accessibilityLabel(L("Settings"))
+        }
+        .padding(.horizontal, ZMetrics.contentPadding)
+        .padding(.vertical, 6.5)
+    }
+
+    private func dockOverflowMenu(
+        overflow: [LiveAgent],
+        snapshot: UsageSnapshot?,
+        activePeriod: PeriodSnapshot
+    ) -> some View {
+        let overflowSelected = selectedModelAgent.map { id in
+            overflow.contains(where: { $0.id == id })
+        } ?? false
+
+        return Menu {
+            ForEach(overflow) { agent in
+                let target = snapshot.flatMap {
+                    resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
+                }
+                let name = AgentStyle.displayName(for: agent.id)
+                let label = agent.today.tokens > 0
+                    ? "\(name) · \(Fmt.tokens(agent.today.tokens))"
+                    : name
+                Button {
+                    if let target {
+                        onFocusAgentFromLive(agent.id, target)
+                    }
+                } label: {
+                    if selectedModelAgent == agent.id {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+                .disabled(target == nil)
+            }
+        } label: {
+            HStack(spacing: 2) {
+                Text("+\(overflow.count)")
+                    .font(ZType.microMedium.monospacedDigit())
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 6.5, weight: .bold))
+                    .opacity(0.75)
+            }
+            .foregroundColor(overflowSelected ? .white : .secondary)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 2)
+            .background(
+                Capsule().fill(
+                    overflowSelected
+                        ? Color.accentColor.opacity(0.92)
+                        : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065)
+                )
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(overflow.map { AgentStyle.displayName(for: $0.id) }.joined(separator: " · "))
+    }
+
+    private func liveSummaryTooltip(_ live: [LiveAgent]) -> String {
+        let activeText = prefersChinese ? "\(live.count) 个活跃" : "\(live.count) \(L("active"))"
+        let hourTokens = live.compactMap(\.hour?.tokens).reduce(0, +)
+        if hourTokens > 0 {
+            return "\(L("WORKING NOW")) · \(activeText) · \(L("this hour")) \(Fmt.tokens(hourTokens))"
+        }
+        return "\(L("WORKING NOW")) · \(activeText)"
+    }
+
+    private func dockCostTooltip(
+        _ summary: DashboardView.DockPeriodCostSummary,
+        activePeriod: PeriodSnapshot
+    ) -> String {
+        let range = DashboardView.formatPeriodRangeLabel(
+            activePeriod,
+            referenceDate: store.snapshot?.generatedAt ?? Date(),
+            calendar: store.snapshot?.calendar ?? .current,
+            chinese: prefersChinese
+        )
+        var lines = ["\(L("Subscriptions")) · \(range)"]
+        if summary.isZero {
+            lines.append(L("No subscriptions in this period"))
+        } else {
+            let kindLabel = summary.isNetIncome ? L("Net income") : L("Total cost")
+            var totalLine = "\(kindLabel) \(summary.amount)"
+            if let dailyAvg = summary.dailyAvg {
+                totalLine += " · \(L("Daily avg")) \(dailyAvg)"
+            }
+            lines.append(totalLine)
+            if !summary.entries.isEmpty {
+                let agentLines = summary.entries.prefix(6).compactMap { entry -> String? in
+                    guard let total = SubscriptionFmt.periodTotal(for: entry.items) else { return nil }
+                    return "\(AgentStyle.displayName(for: entry.key)) \(total)"
+                }
+                if !agentLines.isEmpty {
+                    lines.append(agentLines.joined(separator: " · "))
+                }
+            }
+        }
+        lines.append(L("Click to view Subscriptions"))
+        return lines.joined(separator: "\n")
+    }
+
+    private func idleLiveTooltip(snapshot: UsageSnapshot?, activeAgents: [AgentUsage]) -> String {
+        var lines: [String] = [L("All agents idle")]
+        if let lastRefresh = store.lastRefresh {
+            lines.append("\(L("Last refreshed")) \(DashboardView.resetTimeFormatter.string(from: lastRefresh))")
+        }
+        if !activeAgents.isEmpty {
+            let names = activeAgents.prefix(6).map { "\(AgentStyle.displayName(for: $0.id)) \(Fmt.tokens($0.today.tokens))" }
+            lines.append(names.joined(separator: " · "))
+        } else if let snapshot, snapshot.today.tokens > 0 {
+            lines.append("\(L("today")) \(Fmt.tokens(snapshot.today.tokens))")
+        } else {
+            lines.append(L("No usage today"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func resolveAgentTarget(
+        for agentID: String,
+        snapshot: UsageSnapshot,
+        activePeriod: PeriodSnapshot
+    ) -> (TimePeriod, Int)? {
+        if activePeriod.modelsByAgent[agentID] != nil {
+            return (selectedPeriod, periodOffset)
+        }
+        for period in TimePeriod.allCases where snapshot.period(period, offset: 0).modelsByAgent[agentID] != nil {
+            return (period, 0)
+        }
+        return nil
+    }
+
+    private func liveTooltip(_ live: LiveAgent, todayTotal: Int, clickable: Bool) -> String {
+        var lines = [AgentStyle.displayName(for: live.id)]
+        var todayLine = "\(L("today")) \(Fmt.tokens(live.today.tokens))"
+        if todayTotal > 0 && live.today.tokens > 0 {
+            let share = DashboardView.shareText(live.today.tokens, of: todayTotal)
+            todayLine += prefersChinese ? "（占今日 \(share)）" : " (\(share) of today)"
+        }
+        lines.append(todayLine)
+        if let hour = live.hour {
+            lines.append("\(L("this hour")) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs"))")
+        }
+        if let last = live.lastActivity {
+            lines.append(DashboardView.activityAge(last))
+        }
+        if !live.models.isEmpty {
+            lines.append(live.models.joined(separator: " · "))
+        }
+        if clickable {
+            lines.append(L("Click to inspect in By Agent"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {
+        let activeYear = snapshot.calendar.component(.year, from: activePeriod.calendarStartDate)
+        return ChromeIconMenuContainer { isHovering in
+            Menu {
+                Section(L("Monthly image")) {
+                    ForEach(Array(snapshot.months.prefix(12))) { month in
+                        Button(month.title) {
+                            if let url = ReportExporter.saveImage(month, subscriptions: store.subscriptions) {
+                                store.notifyExported(url: url)
+                            }
+                        }
+                    }
+                }
+                Section(L("Yearly image")) {
+                    ForEach(Array(snapshot.years.prefix(5))) { year in
+                        Button(year.title) {
+                            if let url = ReportExporter.saveImage(year, subscriptions: store.subscriptions) {
+                                store.notifyExported(url: url)
+                            }
+                        }
+                    }
+                }
+                Section(L("CSV detail")) {
+                    Button(L("All months")) {
+                        if let url = ReportExporter.saveCSV(snapshot.months, subscriptions: store.subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
+                    Button(L("All years")) {
+                        if let url = ReportExporter.saveYearCSV(snapshot.years, subscriptions: store.subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
+                }
+                if !store.subscriptions.isEmpty {
+                    Section(L("Subscription ledger")) {
+                        Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " + L("Cost heatmap image (PNG)")) {
+                            if let url = SubscriptionLedgerExporter.saveImage(
+                                year: activeYear,
+                                subscriptions: store.subscriptions,
+                                calendar: snapshot.calendar
+                            ) {
+                                store.notifyExported(url: url)
+                            }
+                        }
+                        Button(L("Cost table (CSV)")) {
+                            if let url = SubscriptionLedgerExporter.saveCSV(
+                                year: nil,
+                                subscriptions: store.subscriptions,
+                                calendar: snapshot.calendar
+                            ) {
+                                store.notifyExported(url: url)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 2.5) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 6.5, weight: .bold))
+                        .opacity(0.8)
+                }
+                .foregroundColor(isHovering ? .primary : .secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("Export reports"))
+            .accessibilityLabel(L("Export reports"))
+            .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
+        }
+    }
+}
+
+// MARK: - Shared Card Helper Views
+
+private struct TokenBreakdownStripView: View {
+    let total: Int
+    let input: Int
+    let output: Int
+    let cacheRead: Int
+    var reasoning: Int = 0
+    let other: Int
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let cacheShare = total > 0 ? DashboardView.shareText(cacheRead, of: total) : nil
+        let inShare = total > 0 ? DashboardView.shareText(input, of: total) : nil
+        let reasonShare = (total > 0 && reasoning > 0) ? DashboardView.shareText(reasoning, of: total) : nil
+        let outShare = total > 0 ? DashboardView.shareText(output, of: total) : nil
+        let otherShare = (total > 0 && other > 0) ? DashboardView.shareText(other, of: total) : nil
+        let otherColor = Color.secondary.opacity(colorScheme == .dark ? 0.55 : 0.45)
+
+        let allKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
+            var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
+                ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
+                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
+            ]
+            if reasoning > 0 {
+                list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
+            }
+            list.append(("out", ModelColor.output, L("out"), Fmt.tokens(output), outShare))
+            if other > 0 {
+                list.append(("other", otherColor, L("other (legend)"), Fmt.tokens(other), otherShare))
+            }
+            return list
+        }()
+
+        let coreKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
+            var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
+                ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
+                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
+            ]
+            if reasoning > 0 {
+                list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
+            }
+            list.append(("out", ModelColor.output, L("out"), Fmt.tokens(output), outShare))
+            return list
+        }()
+
+        ViewThatFits(in: .horizontal) {
+            tokenBreakdownRow(allKinds, showShare: true, spacing: allKinds.count > 3 ? 4 : 6)
+            tokenBreakdownRow(allKinds, showShare: false, spacing: allKinds.count > 3 ? 4 : 6)
+            if other > 0 {
+                tokenBreakdownRow(coreKinds, showShare: true, spacing: coreKinds.count > 3 ? 4 : 6)
+                tokenBreakdownRow(coreKinds, showShare: false, spacing: coreKinds.count > 3 ? 4 : 6)
+            }
+        }
+    }
+
+    private func tokenBreakdownRow(
+        _ items: [(id: String, color: Color, label: String, value: String, share: String?)],
+        showShare: Bool,
+        spacing: CGFloat
+    ) -> some View {
+        HStack(alignment: .center, spacing: spacing) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    Spacer(minLength: 3)
+                }
+                compactTokenKind(item.color, item.label, item.value, share: showShare ? item.share : nil)
+            }
+        }
+    }
+
+    private func compactTokenKind(_ color: Color, _ label: String, _ value: String, share: String? = nil) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 5.5, height: 5.5)
+            Text(label)
+                .font(ZType.micro)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(ZType.captionSemibold.monospacedDigit())
+                .foregroundColor(.primary)
+                .lineLimit(1)
+            if let share {
+                Text(share)
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundColor(.secondary.opacity(0.88))
+                    .lineLimit(1)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct TreemapHoverIconView: View {
+    let item: TreemapItem
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let ring = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+        if item.isTail {
+            ZStack {
+                Circle()
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09))
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .frame(width: 13, height: 13)
+        } else if let iconID = item.iconClientID {
+            AgentIconView(clientID: iconID, size: 13, ringColor: ring)
+        } else {
+            ZStack {
+                Circle()
+                    .fill(item.color)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundColor(hoverBadgeGlyphColor(for: item.color))
+                Circle()
+                    .strokeBorder(ring, lineWidth: 0.5)
+            }
+            .frame(width: 13, height: 13)
+        }
+    }
+
+    private func hoverBadgeGlyphColor(for color: Color) -> Color {
+        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return .white }
+        let lum = 0.299 * Double(rgb.redComponent)
+            + 0.587 * Double(rgb.greenComponent)
+            + 0.114 * Double(rgb.blueComponent)
+        return lum > 0.60 ? Color.black.opacity(0.84) : .white
+    }
+}
+
+private struct EmptyPeriodWellView: View {
+    let icon: String
+    let title: String
+    var subtitle: String? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        MetricWell(horizontalPadding: 11, verticalPadding: 12, cornerRadius: 9) {
+            HStack(alignment: .center, spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
+                        .frame(width: 24, height: 24)
+                    Image(systemName: icon)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title)
+                        .font(ZType.rowTitle)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(ZType.micro.monospacedDigit())
+                            .foregroundColor(.secondary.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
         }
     }
 }

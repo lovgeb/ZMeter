@@ -1196,7 +1196,7 @@ struct TreemapTokenBreakdown: Equatable {
 }
 
 /// Input item for `TreemapGrid`.
-struct TreemapItem: Identifiable {
+struct TreemapItem: Identifiable, Equatable {
     let id: String
     let label: String
     var shortLabel: String? = nil
@@ -1605,6 +1605,91 @@ struct TreemapTileAppearance {
     }
 }
 
+/// Cache key for hover-invariant `TreemapGrid` layout, text measurement, and appearance.
+/// Deliberately excludes `highlightedID` so hover transitions reuse cached tiles.
+struct TreemapCacheKey: Equatable {
+    let items: [TreemapItem]
+    let size: CGSize
+    let colorScheme: ColorScheme
+    let contrast: ColorSchemeContrast
+    let maxNamedTiles: Int
+    let minShare: Double
+    let gap: CGFloat
+}
+
+/// Precomputed hover-invariant render state for a single laid-out treemap tile.
+struct ResolvedTreemapTile: Identifiable {
+    var id: String { tile.id }
+    let tile: TreemapTile
+    let pctText: String
+    let appearance: TreemapTileAppearance
+    let layoutTier: TreemapLabelLayout
+    let displayLabel: String
+    let radius: CGFloat
+    let padX: CGFloat
+    let padY: CGFloat
+}
+
+/// Reference-type cache owned by `TreemapGrid` via `@StateObject`.
+/// Holds no `@Published` properties so reading/updating during `body` never
+/// triggers recursive SwiftUI state-mutation warnings.
+final class TreemapLayoutCache: ObservableObject {
+    private(set) var cachedKey: TreemapCacheKey?
+    private(set) var cachedTiles: [ResolvedTreemapTile] = []
+    private(set) var recomputationCount: Int = 0
+
+    func resolvedTiles(for key: TreemapCacheKey) -> [ResolvedTreemapTile] {
+        guard key.size.width > 0, key.size.height > 0 else {
+            return []
+        }
+        if cachedKey == key {
+            return cachedTiles
+        }
+        recomputationCount += 1
+        let tailColor = Color.primary.opacity(key.colorScheme == .dark ? 0.16 : 0.11)
+        let tiles = TreemapGrid.layoutReadable(
+            key.items,
+            in: CGRect(origin: .zero, size: key.size),
+            maxNamed: key.maxNamedTiles,
+            minShare: key.minShare,
+            gap: key.gap,
+            otherColor: tailColor
+        )
+        let increasedContrast = key.contrast == .increased
+        let resolved = tiles.map { tile -> ResolvedTreemapTile in
+            let pct = tile.share * 100
+            let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
+            let appearance = TreemapTileAppearance.resolve(
+                color: tile.item.color,
+                isTail: tile.item.isTail,
+                colorScheme: key.colorScheme,
+                isHovered: false,
+                increasedContrast: increasedContrast
+            )
+            let w = tile.rect.width
+            let h = tile.rect.height
+            let padX: CGFloat = w >= 60 ? 7 : (w >= 36 ? 4 : 3)
+            let padY: CGFloat = h >= 42 ? 5.5 : 2.5
+            let radius: CGFloat = min(7.0, min(w, h) * 0.25)
+            let layoutTier = TreemapGrid.effectiveLabelLayout(for: tile.item, size: tile.rect.size)
+            let displayLabel = TreemapGrid.resolvedLabel(for: tile.item, size: tile.rect.size, tier: layoutTier)
+            return ResolvedTreemapTile(
+                tile: tile,
+                pctText: pctText,
+                appearance: appearance,
+                layoutTier: layoutTier,
+                displayLabel: displayLabel,
+                radius: radius,
+                padX: padX,
+                padY: padY
+            )
+        }
+        cachedKey = key
+        cachedTiles = resolved
+        return resolved
+    }
+}
+
 /// Size-sorted Squarified Treemap grid: largest item starts at top-left and
 /// tiles flow toward bottom-right with area proportional to token share.
 struct TreemapGrid: View {
@@ -1622,6 +1707,29 @@ struct TreemapGrid: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var cache: TreemapLayoutCache
+
+    init(
+        items: [TreemapItem],
+        highlightedID: String? = nil,
+        maxNamedTiles: Int = 10,
+        minShare: Double = 0.015,
+        gap: CGFloat = 2.5,
+        tapHint: String? = nil,
+        onHoverTile: ((TreemapTile?) -> Void)? = nil,
+        onTapTile: ((TreemapTile) -> Void)? = nil,
+        cache: TreemapLayoutCache? = nil
+    ) {
+        self.items = items
+        self.highlightedID = highlightedID
+        self.maxNamedTiles = maxNamedTiles
+        self.minShare = minShare
+        self.gap = gap
+        self.tapHint = tapHint
+        self.onHoverTile = onHoverTile
+        self.onTapTile = onTapTile
+        _cache = StateObject(wrappedValue: cache ?? TreemapLayoutCache())
+    }
 
     static func labelLayout(for size: CGSize) -> TreemapLabelLayout {
         let w = size.width
@@ -1668,24 +1776,25 @@ struct TreemapGrid: View {
     }
 
     var body: some View {
-        let tailColor = Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.11)
         let trayShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         GeometryReader { geo in
-            let tiles = Self.layoutReadable(
-                items,
-                in: CGRect(origin: .zero, size: geo.size),
-                maxNamed: maxNamedTiles,
+            let cacheKey = TreemapCacheKey(
+                items: items,
+                size: geo.size,
+                colorScheme: colorScheme,
+                contrast: contrast,
+                maxNamedTiles: maxNamedTiles,
                 minShare: minShare,
-                gap: gap,
-                otherColor: tailColor
+                gap: gap
             )
+            let resolvedTiles = cache.resolvedTiles(for: cacheKey)
             let resolvedHighlight = highlightedID.flatMap { id in
-                tiles.contains { $0.id == id } ? id : (tiles.contains { $0.item.isTail } ? Self.tailID : nil)
+                resolvedTiles.contains { $0.id == id } ? id : (resolvedTiles.contains { $0.tile.item.isTail } ? Self.tailID : nil)
             }
             ZStack(alignment: .topLeading) {
-                ForEach(tiles) { tile in
-                    tileView(tile, activeHighlight: resolvedHighlight)
-                        .position(x: tile.rect.midX, y: tile.rect.midY)
+                ForEach(resolvedTiles) { resolvedTile in
+                    tileView(resolvedTile, activeHighlight: resolvedHighlight)
+                        .position(x: resolvedTile.tile.rect.midX, y: resolvedTile.tile.rect.midY)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -1753,26 +1862,19 @@ struct TreemapGrid: View {
     }
 
     @ViewBuilder
-    private func tileView(_ tile: TreemapTile, activeHighlight: String?) -> some View {
+    private func tileView(_ resolved: ResolvedTreemapTile, activeHighlight: String?) -> some View {
+        let tile = resolved.tile
         let isDirectlyHovered = activeHighlight != nil && activeHighlight == tile.id
-        let pct = tile.share * 100
-        let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
-        let appearance = TreemapTileAppearance.resolve(
-            color: tile.item.color,
-            isTail: tile.item.isTail,
-            colorScheme: colorScheme,
-            isHovered: false,
-            increasedContrast: contrast == .increased
-        )
+        let pctText = resolved.pctText
+        let appearance = resolved.appearance
         let tappable = onTapTile != nil && !tile.item.isTail
         let w = tile.rect.width
         let h = tile.rect.height
-        let padX: CGFloat = w >= 60 ? 7 : (w >= 36 ? 4 : 3)
-        let padY: CGFloat = h >= 42 ? 5.5 : 2.5
-        let radius: CGFloat = min(7.0, min(w, h) * 0.25)
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let layoutTier = Self.effectiveLabelLayout(for: tile.item, size: tile.rect.size)
-        let displayLabel = Self.resolvedLabel(for: tile.item, size: tile.rect.size, tier: layoutTier)
+        let padX = resolved.padX
+        let padY = resolved.padY
+        let shape = RoundedRectangle(cornerRadius: resolved.radius, style: .continuous)
+        let layoutTier = resolved.layoutTier
+        let displayLabel = resolved.displayLabel
 
         ZStack(alignment: (layoutTier == .percentOnly || layoutTier == .none) ? .center : .topLeading) {
             tileSurface(appearance: appearance, shape: shape, size: tile.rect.size, isDirectlyHovered: isDirectlyHovered)
