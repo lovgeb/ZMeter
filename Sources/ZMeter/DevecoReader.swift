@@ -74,8 +74,8 @@ final class DevecoReader {
         }
 
         dates.syncTimeZone(Calendar.current.timeZone)
-        _ = ReadOnlySQLite.withDatabase(at: path, tempPrefix: "deveco") { db in
-            syncWatermarks(using: db) ? true : nil
+        _ = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "deveco") { db in
+            try syncWatermarks(using: db)
         }
         return merged()
     }
@@ -96,24 +96,21 @@ final class DevecoReader {
 
     /// Compares per-session watermarks with the cache and re-aggregates only
     /// what changed; drops cache entries for sessions that vanished.
-    private func syncWatermarks(using db: ReadOnlySQLite) -> Bool {
+    private func syncWatermarks(using db: ReadOnlySQLite) throws {
         var watermarks: [(id: String, watermark: Int64)] = []
-        let ok = db.query("SELECT session_id, MAX(time_updated) FROM message GROUP BY session_id") { stmt in
+        try db.query("SELECT session_id, MAX(time_updated) FROM message GROUP BY session_id") { stmt in
             if let id = ReadOnlySQLite.text(stmt, 0) {
                 watermarks.append((id, ReadOnlySQLite.int64(stmt, 1)))
             }
         }
-        guard ok else { return false }
 
         let current = Dictionary(watermarks.map { ($0.id, $0.watermark) }, uniquingKeysWith: { a, _ in a })
         var dirty = false
 
         for (id, watermark) in current where cache[id]?.watermark != watermark {
-            var entry: (daily: DailyUsageTable, last: Date?)?
-            autoreleasepool {
-                entry = rescan(id, using: db)
+            let resolved: (daily: DailyUsageTable, last: Date?) = try autoreleasepool {
+                try rescan(id, using: db)
             }
-            guard let resolved = entry else { return false }
             cache[id] = CachedSession(
                 watermark: watermark,
                 daily: resolved.daily,
@@ -128,13 +125,12 @@ final class DevecoReader {
         if dirty, let cacheName {
             ReaderDiskCache.save(cache, name: cacheName)
         }
-        return true
     }
 
-    private func rescan(_ sessionID: String, using db: ReadOnlySQLite) -> (daily: DailyUsageTable, last: Date?)? {
+    private func rescan(_ sessionID: String, using db: ReadOnlySQLite) throws -> (daily: DailyUsageTable, last: Date?) {
         var daily: DailyUsageTable = [:]
         var last: Date?
-        let ok = db.query(Self.sessionSQL, bind: { stmt in
+        try db.query(Self.sessionSQL, bind: { stmt in
             sqlite3_bind_text(stmt, 1, sessionID, -1, ReadOnlySQLite.transient)
         }) { stmt in
             let created = Date(timeIntervalSince1970: Double(ReadOnlySQLite.int64(stmt, 0)) / 1000)
@@ -157,7 +153,7 @@ final class DevecoReader {
             daily[day] = models
             if created > (last ?? .distantPast) { last = created }
         }
-        return ok ? (daily, last) : nil
+        return (daily, last)
     }
 
     private func merged() -> DevecoSummary {

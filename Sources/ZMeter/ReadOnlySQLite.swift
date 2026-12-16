@@ -11,8 +11,19 @@ final class ReadOnlySQLite {
         case step
     }
 
+    enum SQLiteError: Error, Equatable {
+        case notFound
+        case closed
+        case openFailed(code: Int32)
+        case prepareFailed(code: Int32)
+        case stepFailed(code: Int32)
+        case copyFailed
+    }
+
     static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     static var onCopy: ((String) -> Void)?
+    /// Test hook invoked whenever `makeCopy` creates a WAL-safe scratch copy.
+    static var onCopyAttempt: ((String) -> Void)?
 
     private var db: OpaquePointer?
     private let dbPath: String
@@ -35,42 +46,47 @@ final class ReadOnlySQLite {
         }
     }
 
-    /// Opens `path` read-only directly first; if opening or `body` returns nil
-    /// (for instance due to WAL shared-memory locking), copies the database plus
-    /// `-wal` / `-shm` sidecars to a temporary directory and retries once.
+    /// Opens `path` read-only directly first; if opening fails or `body` throws
+    /// a `SQLiteError` (for instance due to WAL shared-memory locking), copies
+    /// the database plus `-wal` / `-shm` sidecars to a temporary directory and
+    /// retries once. Valid empty query results return immediately without copying.
     static func withDatabase<T>(
         at path: String,
         tempPrefix: String,
         logger: ZMeterLogger = .shared,
-        _ body: (ReadOnlySQLite) -> T?
-    ) -> T? {
-        guard FileManager.default.fileExists(atPath: path) else { return nil }
-
-        if let handle = openReadOnly(at: path, tempPrefix: tempPrefix, logger: logger) {
-            let db = ReadOnlySQLite(handle, path: path, logger: logger)
-            let result = body(db)
-            db.close()
-            if let result {
-                return result
-            }
+        _ body: (ReadOnlySQLite) throws -> T
+    ) throws -> T {
+        guard FileManager.default.fileExists(atPath: path) else {
+            throw SQLiteError.notFound
         }
 
-        guard let copied = makeCopy(of: path, tempPrefix: tempPrefix, logger: logger) else { return nil }
+        do {
+            let handle = try openReadOnly(at: path, tempPrefix: tempPrefix, logger: logger)
+            let db = ReadOnlySQLite(handle, path: path, logger: logger)
+            defer { db.close() }
+            return try body(db)
+        } catch is SQLiteError {
+            // Fall through to WAL-safe scratch copy retry.
+        }
+
+        guard let copied = makeCopy(of: path, tempPrefix: tempPrefix, logger: logger) else {
+            throw SQLiteError.copyFailed
+        }
         defer { try? FileManager.default.removeItem(at: copied.dir) }
 
-        guard let handle = openReadOnly(at: copied.dbURL.path(percentEncoded: false), tempPrefix: tempPrefix, logger: logger) else { return nil }
-        let db = ReadOnlySQLite(handle, path: copied.dbURL.path(percentEncoded: false), logger: logger)
-        let result = body(db)
-        db.close()
-        return result
+        let copyPath = copied.dbURL.path(percentEncoded: false)
+        let handle = try openReadOnly(at: copyPath, tempPrefix: tempPrefix, logger: logger)
+        let db = ReadOnlySQLite(handle, path: copyPath, logger: logger)
+        defer { db.close() }
+        return try body(db)
     }
 
     func query(
         _ sql: String,
         bind: ((OpaquePointer) -> Void)? = nil,
         row: (OpaquePointer) -> Void
-    ) -> Bool {
-        guard let db else { return false }
+    ) throws {
+        guard let db else { throw SQLiteError.closed }
         var stmt: OpaquePointer?
         let prepareRC = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
         guard prepareRC == SQLITE_OK, let prepared = stmt else {
@@ -83,7 +99,7 @@ final class ReadOnlySQLite {
                 metadata: ["path": dbPath]
             )
             if let stmt { sqlite3_finalize(stmt) }
-            return false
+            throw SQLiteError.prepareFailed(code: prepareRC)
         }
         defer { sqlite3_finalize(prepared) }
         bind?(prepared)
@@ -93,7 +109,7 @@ final class ReadOnlySQLite {
             case SQLITE_ROW:
                 row(prepared)
             case SQLITE_DONE:
-                return true
+                return
             default:
                 let errMsg = Self.sqliteErrorMessage(db)
                 logger.error(
@@ -103,17 +119,17 @@ final class ReadOnlySQLite {
                     code: stepRC,
                     metadata: ["path": dbPath]
                 )
-                return false
+                throw SQLiteError.stepFailed(code: stepRC)
             }
         }
     }
 
-    func exists(_ sql: String) -> Bool? {
+    func exists(_ sql: String) throws -> Bool {
         var found = false
-        let ok = query(sql) { _ in
+        try query(sql) { _ in
             found = true
         }
-        return ok ? found : nil
+        return found
     }
 
     static func text(_ stmt: OpaquePointer, _ index: Int32) -> String? {
@@ -142,7 +158,7 @@ final class ReadOnlySQLite {
         at path: String,
         tempPrefix: String,
         logger: ZMeterLogger
-    ) -> OpaquePointer? {
+    ) throws -> OpaquePointer {
         var handle: OpaquePointer?
         let openRC = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
         guard openRC == SQLITE_OK, let opened = handle else {
@@ -155,7 +171,7 @@ final class ReadOnlySQLite {
                 metadata: ["path": path, "reader": tempPrefix]
             )
             if let handle { sqlite3_close(handle) }
-            return nil
+            throw SQLiteError.openFailed(code: openRC)
         }
         sqlite3_busy_timeout(opened, 1000)
         return opened
@@ -167,6 +183,7 @@ final class ReadOnlySQLite {
         logger: ZMeterLogger
     ) -> (dir: URL, dbURL: URL)? {
         onCopy?(tempPrefix)
+        onCopyAttempt?(tempPrefix)
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "zmeter-\(tempPrefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
         let dbFileName = URL(filePath: path).lastPathComponent

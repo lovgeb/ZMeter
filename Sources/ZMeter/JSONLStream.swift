@@ -4,6 +4,10 @@ import Foundation
 /// transcripts never materialize whole-file strings in memory, and appended
 /// files only scan newly written bytes.
 enum JSONLStream {
+    enum StreamError: Error, Equatable {
+        case unexpectedEOF
+    }
+
     private static let newline = UInt8(ascii: "\n")
     private static let carriageReturn = UInt8(ascii: "\r")
 
@@ -12,24 +16,20 @@ enum JSONLStream {
     /// Unterminated trailing bytes at EOF only advance the returned offset when
     /// `handle` returns `true` (so an incomplete line flushed mid-write is
     /// retried on the next refresh).
+    /// Throws on file open, seek, or read failures so callers never mistake
+    /// I/O errors for EOF.
     @discardableResult
     static func forEachLine(
         in file: URL,
         fromOffset startOffset: UInt64 = 0,
         chunkSize: Int = 64 * 1024,
         handle: (Data) -> Bool
-    ) -> UInt64 {
-        guard let fh = try? FileHandle(forReadingFrom: file) else {
-            return startOffset
-        }
+    ) throws -> UInt64 {
+        let fh = try FileHandle(forReadingFrom: file)
         defer { try? fh.close() }
 
         if startOffset > 0 {
-            do {
-                try fh.seek(toOffset: startOffset)
-            } catch {
-                return startOffset
-            }
+            try fh.seek(toOffset: startOffset)
         }
 
         var buffer = Data()
@@ -37,8 +37,8 @@ enum JSONLStream {
 
         while true {
             var eof = false
-            autoreleasepool {
-                guard let chunk = try? fh.read(upToCount: chunkSize), !chunk.isEmpty else {
+            try autoreleasepool {
+                guard let chunk = try fh.read(upToCount: chunkSize), !chunk.isEmpty else {
                     eof = true
                     return
                 }
@@ -84,20 +84,16 @@ enum JSONLStream {
 
     /// Streams lines from EOF backwards in fixed chunks (never materializing
     /// the whole file in memory). Stops immediately when `handle` returns `true`.
+    /// Throws on file open, seek, or read failures instead of silently returning.
     static func forEachLineReversed(
         in file: URL,
         chunkSize: Int = 64 * 1024,
         handle: (Data) -> Bool
-    ) {
-        guard let fh = try? FileHandle(forReadingFrom: file) else { return }
+    ) throws {
+        let fh = try FileHandle(forReadingFrom: file)
         defer { try? fh.close() }
 
-        let fileSize: UInt64
-        do {
-            fileSize = try fh.seekToEnd()
-        } catch {
-            return
-        }
+        let fileSize = try fh.seekToEnd()
         guard fileSize > 0 else { return }
 
         var remaining = fileSize
@@ -108,16 +104,10 @@ enum JSONLStream {
             let readSize = Int(min(UInt64(chunkSize), remaining))
             remaining -= UInt64(readSize)
 
-            autoreleasepool {
-                do {
-                    try fh.seek(toOffset: remaining)
-                } catch {
-                    stopped = true
-                    return
-                }
-                guard let chunk = try? fh.read(upToCount: readSize), !chunk.isEmpty else {
-                    stopped = true
-                    return
+            try autoreleasepool {
+                try fh.seek(toOffset: remaining)
+                guard let chunk = try fh.read(upToCount: readSize), !chunk.isEmpty else {
+                    throw StreamError.unexpectedEOF
                 }
 
                 var combined = chunk

@@ -130,10 +130,11 @@ final class T3Reader {
         }
 
         dates.syncTimeZone(Calendar.current.timeZone)
-        return ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { db in
-            guard let hosted = queryHosted(using: db) else { return nil }
-            return T3Summary(hosted: hosted, daily: queryDaily(using: db))
-        } ?? T3Summary()
+        return (try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { db in
+            let hosted = try queryHosted(using: db)
+            let daily = try queryDaily(using: db)
+            return T3Summary(hosted: hosted, daily: daily)
+        }) ?? T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
     }
 
     // MARK: - Working card
@@ -142,14 +143,13 @@ final class T3Reader {
     /// freshest turn names the moment. A pair last touched outside the
     /// active window is a parked session, not a running model — yesterday's
     /// claude-haiku must not trail today's antigravity on the card.
-    private func queryHosted(using db: ReadOnlySQLite) -> [HostedAgent]? {
+    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {
         let now = Date()
         // Subtract a 1-second buffer because fractional-second ISO-8601 strings
         // (".998Z") sort before whole-second strings ("Z") in ASCII.
         let cutoff = dates.iso8601String(from: now.addingTimeInterval(-(Self.activeWindow + 1)))
-
         var sessions: [(provider: String, model: String?, updated: Date)] = []
-        let sessionsOK = db.query("""
+        try db.query("""
             SELECT provider, updated_at, json_extract(payload_json, '$.model')
             FROM orchestration_v2_projection_provider_sessions
             WHERE updated_at >= ?1
@@ -160,10 +160,9 @@ final class T3Reader {
                       let updated = date(stmt, 1) else { return }
                 sessions.append((provider, ReadOnlySQLite.text(stmt, 2), updated))
             }
-        guard sessionsOK else { return nil }
 
         var turns: [String: Date] = [:]
-        let turnsOK = db.query("""
+        try db.query("""
             SELECT pth.provider, MAX(t.completed_at), MAX(t.started_at)
             FROM orchestration_v2_projection_provider_turns t
             JOIN orchestration_v2_projection_provider_threads pth
@@ -177,13 +176,12 @@ final class T3Reader {
                 let latest = [date(stmt, 1), date(stmt, 2)].compactMap { $0 }.max()
                 if let latest { turns[provider] = latest }
             }
-        guard turnsOK else { return nil }
 
         // If a provider has an active turn whose session's updated_at froze
         // outside the active window, fetch its newest session to resolve the model.
         let recentProviders = Set(sessions.map(\.provider))
         for provider in turns.keys where !recentProviders.contains(provider) {
-            let fallbackOK = db.query("""
+            try db.query("""
                 SELECT updated_at, json_extract(payload_json, '$.model')
                 FROM orchestration_v2_projection_provider_sessions
                 WHERE provider = ?1
@@ -195,7 +193,6 @@ final class T3Reader {
                     guard let updated = date(stmt, 0) else { return }
                     sessions.append((provider, ReadOnlySQLite.text(stmt, 1), updated))
                 }
-            guard fallbackOK else { return nil }
         }
 
         // newest session per provider+model pair
@@ -286,59 +283,56 @@ final class T3Reader {
             """
     }
 
-    private func queryDailyWatermark(using db: ReadOnlySQLite) -> DailyWatermark? {
+    private func queryDailyWatermark(using db: ReadOnlySQLite) throws -> DailyWatermark {
         var watermark = DailyWatermark()
-        let withRowIDOK = db.query("""
-            SELECT COUNT(*),
-                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
-                   COALESCE(MAX(t.rowid), 0),
-                   COUNT(NULLIF(t.completed_at, ''))
-            FROM orchestration_v2_projection_provider_turns t
-            JOIN orchestration_v2_projection_provider_threads pth
-              ON t.provider_thread_id = pth.provider_thread_id
-            WHERE \(Self.includedProviderSQL)
-            """) { stmt in
-                watermark = DailyWatermark(
-                    count: Int(sqlite3_column_int64(stmt, 0)),
-                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
-                    maxRowID: ReadOnlySQLite.int64(stmt, 2),
-                    completedCount: Int(sqlite3_column_int64(stmt, 3)),
-                    supportsRowID: true
-                )
-            }
-        if withRowIDOK {
+        do {
+            try db.query("""
+                SELECT COUNT(*),
+                       COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
+                       COALESCE(MAX(t.rowid), 0),
+                       COUNT(NULLIF(t.completed_at, ''))
+                FROM orchestration_v2_projection_provider_turns t
+                JOIN orchestration_v2_projection_provider_threads pth
+                  ON t.provider_thread_id = pth.provider_thread_id
+                WHERE \(Self.includedProviderSQL)
+                """) { stmt in
+                    watermark = DailyWatermark(
+                        count: Int(sqlite3_column_int64(stmt, 0)),
+                        maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
+                        maxRowID: ReadOnlySQLite.int64(stmt, 2),
+                        completedCount: Int(sqlite3_column_int64(stmt, 3)),
+                        supportsRowID: true
+                    )
+                }
+            return watermark
+        } catch ReadOnlySQLite.SQLiteError.prepareFailed {
+            // Fall back for WITHOUT ROWID tables where `t.rowid` is unavailable.
+            try db.query("""
+                SELECT COUNT(*),
+                       COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
+                       COUNT(NULLIF(t.completed_at, ''))
+                FROM orchestration_v2_projection_provider_turns t
+                JOIN orchestration_v2_projection_provider_threads pth
+                  ON t.provider_thread_id = pth.provider_thread_id
+                WHERE \(Self.includedProviderSQL)
+                """) { stmt in
+                    watermark = DailyWatermark(
+                        count: Int(sqlite3_column_int64(stmt, 0)),
+                        maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
+                        maxRowID: 0,
+                        completedCount: Int(sqlite3_column_int64(stmt, 2)),
+                        supportsRowID: false
+                    )
+                }
             return watermark
         }
-
-        // Fall back for WITHOUT ROWID tables where `t.rowid` is unavailable.
-        let withoutRowIDOK = db.query("""
-            SELECT COUNT(*),
-                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
-                   COUNT(NULLIF(t.completed_at, ''))
-            FROM orchestration_v2_projection_provider_turns t
-            JOIN orchestration_v2_projection_provider_threads pth
-              ON t.provider_thread_id = pth.provider_thread_id
-            WHERE \(Self.includedProviderSQL)
-            """) { stmt in
-                watermark = DailyWatermark(
-                    count: Int(sqlite3_column_int64(stmt, 0)),
-                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
-                    maxRowID: 0,
-                    completedCount: Int(sqlite3_column_int64(stmt, 2)),
-                    supportsRowID: false
-                )
-            }
-        return withoutRowIDOK ? watermark : nil
     }
 
     /// Watermarked & incremental: idle databases skip row scans entirely, and
     /// active refreshes seek only new or previously pending `rowid`s.
-    private func queryDaily(using db: ReadOnlySQLite) -> DailyUsageTable {
-        guard let watermark = queryDailyWatermark(using: db) else {
-            return dailyCache?.daily ?? [:]
-        }
+    private func queryDaily(using db: ReadOnlySQLite) throws -> DailyUsageTable {
+        let watermark = try queryDailyWatermark(using: db)
         let timeZoneID = dates.timeZoneIdentifier
-
         if let cached = dailyCache,
            cached.timeZoneID == timeZoneID,
            cached.count == watermark.count,
@@ -394,7 +388,7 @@ final class T3Reader {
         var nextPendingRowIDs = Set<Int64>()
         var fullDaily: DailyUsageTable = [:]
 
-        let ok = db.query(sql, bind: bind) { stmt in
+        try db.query(sql, bind: bind) { stmt in
             guard let provider = ReadOnlySQLite.text(stmt, 2),
                   !Self.isTokscaleVisible(provider) else { return }
             let rowID = ReadOnlySQLite.int64(stmt, 0)
@@ -428,8 +422,6 @@ final class T3Reader {
                 fullDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
             }
         }
-        guard ok else { return dailyCache?.daily ?? [:] }
-
         let daily: DailyUsageTable
         let updated: CachedDaily
         if watermark.supportsRowID {
@@ -459,7 +451,6 @@ final class T3Reader {
                 timeZoneID: timeZoneID
             )
         }
-
         dailyCache = updated
         if let cacheName {
             ReaderDiskCache.save(updated, name: cacheName)

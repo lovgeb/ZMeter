@@ -118,27 +118,50 @@ final class AutoClawReader {
                         seenPaths.insert(key)
 
                         let entry: CachedFile
-                        if let cached = cache[key], cached.mtime == mtimeSec, cached.size == size,
+                        if let cached = cache[key],
+                           cached.mtime == mtimeSec,
+                           cached.size == size,
+                           size >= 0,
+                           cached.offset == UInt64(size),
                            !(mtime >= hourStart && cached.hourStamp != nowHourStamp) {
                             entry = cached
-                        } else {
-                            let existing = cache[key].flatMap { cached -> CachedFile? in
-                                guard UInt64(size) > cached.offset, cached.offset > 0 else {
-                                    return nil
-                                }
-                                return cached
-                            }
-                            entry = tailParse(
+                        } else if let cached = cache[key],
+                                  size >= 0,
+                                  UInt64(size) > cached.offset,
+                                  cached.offset > 0 {
+                            if let parsed = tailParse(
                                 file,
-                                existing: existing,
+                                existing: cached,
                                 mtimeSec: mtimeSec,
                                 size: size,
                                 now: now,
                                 nowHourStamp: nowHourStamp,
                                 calendar: calendar
-                            )
-                            cache[key] = entry
-                            dirty = true
+                            ) {
+                                entry = parsed
+                                cache[key] = parsed
+                                dirty = true
+                            } else {
+                                entry = cached
+                            }
+                        } else {
+                            if let parsed = tailParse(
+                                file,
+                                existing: nil,
+                                mtimeSec: mtimeSec,
+                                size: size,
+                                now: now,
+                                nowHourStamp: nowHourStamp,
+                                calendar: calendar
+                            ) {
+                                entry = parsed
+                                cache[key] = parsed
+                                dirty = true
+                            } else if let cached = cache[key] {
+                                entry = cached
+                            } else {
+                                continue
+                            }
                         }
 
                         let hour: ReaderHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
@@ -171,58 +194,63 @@ final class AutoClawReader {
         now: Date,
         nowHourStamp: String,
         calendar: Calendar
-    ) -> CachedFile {
+    ) -> CachedFile? {
         var daily = existing?.daily ?? [:]
         var lastSec = existing?.last
         var hourTokens = (existing?.hourStamp == nowHourStamp) ? (existing?.hourTokens ?? 0) : 0
         var hourMessages = (existing?.hourStamp == nowHourStamp) ? (existing?.hourMessages ?? 0) : 0
         let startOffset = existing?.offset ?? 0
 
-        let newOffset = JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
-            guard lineData.range(of: Self.assistantNeedle) != nil,
-                  lineData.range(of: Self.usageNeedle) != nil else {
+        let newOffset: UInt64
+        do {
+            newOffset = try JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
+                guard lineData.range(of: Self.assistantNeedle) != nil,
+                      lineData.range(of: Self.usageNeedle) != nil else {
+                    return true
+                }
+                guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
+                    return false
+                }
+                guard entry["entryType"] as? String == "assistant",
+                      let payload = entry["payload"] as? [String: Any],
+                      let body = payload["data"] as? [String: Any],
+                      let usage = body["usage"] as? [String: Any],
+                      let ts = entry["committedAt"] as? String,
+                      let date = dates.parseISO8601(ts) else {
+                    return true
+                }
+
+                let input = max(0, (usage["input"] as? NSNumber)?.intValue ?? 0)
+                let output = max(0, (usage["output"] as? NSNumber)?.intValue ?? 0)
+                let cacheRead = max(0, (usage["cacheRead"] as? NSNumber)?.intValue ?? 0)
+                let cacheWrite = max(0, (usage["cacheWrite"] as? NSNumber)?.intValue ?? 0)
+                let step = input + output + cacheRead + cacheWrite
+                let rawModel = ((body["model"] as? [String: Any])?["model"] as? String)
+                    .flatMap { $0.isEmpty ? nil : $0 } ?? "unknown"
+
+                let dayKey = dates.dayKey(for: date)
+                let row = DayModelUsage(
+                    messages: 1,
+                    input: input,
+                    output: output,
+                    cacheRead: cacheRead,
+                    cacheWrite: cacheWrite,
+                    reasoning: 0
+                )
+                daily[dayKey, default: [:]][rawModel.lowercased(), default: DayModelUsage()].add(row)
+
+                let tsSec = date.timeIntervalSince1970
+                if tsSec > (lastSec ?? -Double.infinity) {
+                    lastSec = tsSec
+                }
+                if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
+                    hourTokens += step
+                    hourMessages += 1
+                }
                 return true
             }
-            guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
-                return false
-            }
-            guard entry["entryType"] as? String == "assistant",
-                  let payload = entry["payload"] as? [String: Any],
-                  let body = payload["data"] as? [String: Any],
-                  let usage = body["usage"] as? [String: Any],
-                  let ts = entry["committedAt"] as? String,
-                  let date = dates.parseISO8601(ts) else {
-                return true
-            }
-
-            let input = max(0, (usage["input"] as? NSNumber)?.intValue ?? 0)
-            let output = max(0, (usage["output"] as? NSNumber)?.intValue ?? 0)
-            let cacheRead = max(0, (usage["cacheRead"] as? NSNumber)?.intValue ?? 0)
-            let cacheWrite = max(0, (usage["cacheWrite"] as? NSNumber)?.intValue ?? 0)
-            let step = input + output + cacheRead + cacheWrite
-            let rawModel = ((body["model"] as? [String: Any])?["model"] as? String)
-                .flatMap { $0.isEmpty ? nil : $0 } ?? "unknown"
-
-            let dayKey = dates.dayKey(for: date)
-            let row = DayModelUsage(
-                messages: 1,
-                input: input,
-                output: output,
-                cacheRead: cacheRead,
-                cacheWrite: cacheWrite,
-                reasoning: 0
-            )
-            daily[dayKey, default: [:]][rawModel.lowercased(), default: DayModelUsage()].add(row)
-
-            let tsSec = date.timeIntervalSince1970
-            if tsSec > (lastSec ?? -Double.infinity) {
-                lastSec = tsSec
-            }
-            if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
-                hourTokens += step
-                hourMessages += 1
-            }
-            return true
+        } catch {
+            return nil
         }
 
         return CachedFile(
