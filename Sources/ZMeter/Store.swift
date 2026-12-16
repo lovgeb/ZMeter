@@ -46,10 +46,39 @@ final class Store: ObservableObject {
     @Published var subscriptions: [String: [AgentSubscription]] = SubscriptionPersistence.load()
     @Published var isPopoverOpen = false
     @Published var loading = false
-    @Published var errorMessage: String?
+    @Published var lastError: ScanError? {
+        didSet {
+            guard !isSyncingError else { return }
+            isSyncingError = true
+            errorMessage = lastError?.summary
+            isSyncingError = false
+        }
+    }
+    @Published var errorMessage: String? {
+        didSet {
+            guard !isSyncingError else { return }
+            isSyncingError = true
+            if let message = errorMessage, !message.isEmpty {
+                if lastError?.summary != message {
+                    lastError = ScanError(
+                        kind: .general,
+                        title: L("Usage scan failed"),
+                        summary: message,
+                        remediationCommand: nil,
+                        technicalDetails: nil
+                    )
+                }
+            } else {
+                lastError = nil
+            }
+            isSyncingError = false
+        }
+    }
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+
+    private var isSyncingError = false
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
     var statusBarQuotas: [ProviderQuota] {
@@ -202,7 +231,7 @@ final class Store: ObservableObject {
                 switch result {
                 case .success(let json):
                     self.baseJSON = json
-                    self.errorMessage = nil
+                    self.lastError = nil
                     self.lastRefresh = Date()
                     self.scheduleFlush(needsSnapshotRebuild: true, immediate: true)
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
@@ -214,7 +243,7 @@ final class Store: ObservableObject {
                             + "all=\(self.snapshot?.all.tokens ?? 0) agents: \(agentSummary)")
                     }
                 case .failure(let error):
-                    self.errorMessage = error.localizedDescription
+                    self.lastError = ScanError.from(error)
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                         print("[ZMeter] error: \(error)")
                     }
@@ -265,7 +294,7 @@ final class Store: ObservableObject {
     }
 
     func dismissError() {
-        errorMessage = nil
+        lastError = nil
     }
 
     func notifyExported(url: URL) {
@@ -722,7 +751,8 @@ final class Store: ObservableObject {
             }
             launchAtLogin = service.status == .enabled
         } catch {
-            errorMessage = error.localizedDescription
+            lastError = ScanError.launchAtLoginFailed(error)
+            onUpdate?()
         }
     }
 

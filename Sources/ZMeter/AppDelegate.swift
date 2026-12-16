@@ -354,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             activeQuotas: store.activeQuotas,
             statusBarStyle: store.quotaSettings.statusBarStyle,
             ringStyle: store.quotaSettings.ringStyle,
+            lastError: store.lastError,
             errorMessage: store.errorMessage
         )
         fitStatusItem()
@@ -369,12 +370,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         activeQuotas: [ProviderQuota],
         statusBarStyle: StatusBarQuotaStyle,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
-        errorMessage: String?,
+        lastError: ScanError? = nil,
+        errorMessage: String? = nil,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
     ) -> String {
         guard let snapshot else {
-            return errorMessage ?? L("Waiting for first refresh…", chinese: chinese)
+            if let lastError, !lastError.summary.isEmpty {
+                return lastError.summary
+            }
+            if let errorMessage, !errorMessage.isEmpty {
+                return errorMessage
+            }
+            return L("Waiting for first refresh…", chinese: chinese)
         }
         let activeAgents = snapshot.agents.filter { agent in
             agent.isActiveToday && (installedInventory?.isInstalled(agent.id) ?? true)

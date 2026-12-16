@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct DashboardView: View {
@@ -317,8 +318,13 @@ struct DashboardView: View {
             if let notice = store.exportNotice {
                 exportSuccessBanner(notice)
             }
-            if let error = store.errorMessage {
-                errorBanner(error)
+            if store.snapshot != nil, let error = store.lastError {
+                CachedErrorBanner(
+                    error: error,
+                    loading: store.loading,
+                    onRetry: { store.refresh(force: true) },
+                    onDismiss: { store.dismissError() }
+                )
             }
             if effectiveShowSettings {
                 QuotaSettingsView(onDone: showSettingsOverride != nil ? nil : {
@@ -335,7 +341,13 @@ struct DashboardView: View {
                     initialEditing: initialEditingSubs
                 )
                 .id("card-subscriptions")
-            } else if store.errorMessage == nil {
+            } else if let error = store.lastError {
+                InitialLoadRecoveryCard(
+                    error: error,
+                    loading: store.loading,
+                    onRetry: { store.refresh(force: true) }
+                )
+            } else if store.loading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(L("Scanning agent sessions…"))
@@ -344,6 +356,8 @@ struct DashboardView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
+            } else {
+                IdleEmptyStateCard(onScan: { store.refresh(force: true) })
             }
         }
     }
@@ -875,42 +889,424 @@ struct DashboardView: View {
         )
     }
 
-    private func errorBanner(_ message: String) -> some View {
-        let warningColor = ZColor.warning(for: colorScheme)
-        return HStack(alignment: .center, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundColor(warningColor)
-            Text(message)
-                .font(ZType.captionMedium)
-                .foregroundColor(.primary)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            Button(L("Retry")) {
-                store.refresh(force: true)
-            }
-            .font(ZType.microSemibold)
-            .foregroundColor(warningColor)
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.10))
-            Button {
-                store.dismissError()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundColor(.secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
-            .help(L("Dismiss"))
+    private struct ErrorLogHeightKey: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+            value = max(value, nextValue())
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.24), lineWidth: 0.5)
-        )
+    }
+
+    private struct ErrorLogWell: View {
+        let text: String
+        var maxHeight: CGFloat = 160
+        @State private var measuredHeight: CGFloat = 0
+        @Environment(\.colorScheme) private var colorScheme
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            let resolvedHeight: CGFloat? = measuredHeight > 0 ? min(measuredHeight, maxHeight) : nil
+            ScrollView(.vertical, showsIndicators: true) {
+                Text(text)
+                    .font(.system(size: 11, weight: .regular, design: .monospaced))
+                    .foregroundColor(.primary.opacity(colorScheme == .dark ? 0.88 : 0.84))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: ErrorLogHeightKey.self, value: geo.size.height)
+                        }
+                    )
+            }
+            .frame(height: resolvedHeight)
+            .frame(maxHeight: maxHeight)
+            .onPreferenceChange(ErrorLogHeightKey.self) { height in
+                if abs(measuredHeight - height) > 0.5 {
+                    measuredHeight = height
+                }
+            }
+            .background(
+                (colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045)),
+                in: shape
+            )
+            .overlay(
+                shape.strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                    lineWidth: 0.5
+                )
+            )
+        }
+    }
+
+    private struct CopyPillButton: View {
+        let copied: Bool
+        let action: () -> Void
+        @Environment(\.colorScheme) private var colorScheme
+
+        var body: some View {
+            Button(action: action) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(copied ? L("Copied") : L("Copy"))
+                        .font(ZType.microSemibold)
+                }
+                .foregroundColor(copied ? ZColor.positive(for: colorScheme) : .primary)
+            }
+            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10))
+            .accessibilityLabel(copied ? L("Copied") : L("Copy"))
+        }
+    }
+
+    private struct InitialLoadRecoveryCard: View {
+        let error: ScanError
+        let loading: Bool
+        let onRetry: () -> Void
+
+        @State private var detailsExpanded: Bool
+        @State private var copiedDetails = false
+        @State private var copiedCommand = false
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        init(
+            error: ScanError,
+            loading: Bool,
+            initialDetailsExpanded: Bool = false,
+            onRetry: @escaping () -> Void
+        ) {
+            self.error = error
+            self.loading = loading
+            self._detailsExpanded = State(initialValue: initialDetailsExpanded)
+            self.onRetry = onRetry
+        }
+
+        var body: some View {
+            let warningColor = ZColor.warning(for: colorScheme)
+            let badgeShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            let buttonShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            let commandShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    ZStack {
+                        badgeShape
+                            .fill(warningColor.opacity(colorScheme == .dark ? 0.16 : 0.12))
+                        badgeShape
+                            .strokeBorder(warningColor.opacity(0.32), lineWidth: 0.75)
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(warningColor)
+                    }
+                    .frame(width: 28, height: 28)
+                    .padding(.top, 1)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(error.title)
+                            .font(ZType.title)
+                            .foregroundColor(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(error.summary)
+                            .font(ZType.rowTitle)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if let command = error.remediationCommand, !command.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(L("Install command"))
+                                .font(ZType.captionMedium)
+                                .foregroundColor(.secondary)
+                            Spacer(minLength: 4)
+                            CopyPillButton(copied: copiedCommand) {
+                                DashboardView.copyToPasteboard(command)
+                                copiedCommand = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                    copiedCommand = false
+                                }
+                            }
+                        }
+
+                        Text(command)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(.primary.opacity(colorScheme == .dark ? 0.92 : 0.88))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(
+                                (colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045)),
+                                in: commandShape
+                            )
+                            .overlay(
+                                commandShape.strokeBorder(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                                    lineWidth: 0.5
+                                )
+                            )
+                    }
+                }
+
+                if let details = error.technicalDetails, !details.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Button {
+                                let toggle = { detailsExpanded.toggle() }
+                                if let anim = ZMotion.state(reduceMotion: reduceMotion) {
+                                    withAnimation(anim, toggle)
+                                } else {
+                                    toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .rotationEffect(.degrees(detailsExpanded ? 0 : -90))
+                                    Text(L("Technical details"))
+                                        .font(ZType.captionMedium)
+                                }
+                                .foregroundColor(.secondary)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L("Technical details"))
+
+                            Spacer(minLength: 4)
+
+                            CopyPillButton(copied: copiedDetails) {
+                                DashboardView.copyToPasteboard(details)
+                                copiedDetails = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                    copiedDetails = false
+                                }
+                            }
+                        }
+
+                        if detailsExpanded {
+                            ErrorLogWell(text: details, maxHeight: 160)
+                                .transition(.opacity)
+                        }
+                    }
+                }
+
+                Button(action: onRetry) {
+                    HStack(spacing: 6) {
+                        if loading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.75)
+                            Text(L("Scanning…"))
+                                .font(ZType.rowTitleBold)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(L("Retry scan"))
+                                .font(ZType.rowTitleBold)
+                        }
+                    }
+                    .foregroundColor(colorScheme == .dark ? Color(red: 0.17, green: 0.09, blue: 0.0) : .white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        buttonShape.fill(warningColor.opacity(loading ? 0.65 : 1.0))
+                    )
+                    .contentShape(buttonShape)
+                }
+                .buttonStyle(.plain)
+                .disabled(loading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardSurface()
+            .onChange(of: error) { _ in
+                copiedDetails = false
+                copiedCommand = false
+            }
+        }
+    }
+
+    private struct CachedErrorBanner: View {
+        let error: ScanError
+        let loading: Bool
+        let onRetry: () -> Void
+        let onDismiss: () -> Void
+
+        @State private var detailsExpanded = false
+        @State private var copiedDetails = false
+        @State private var copiedCommand = false
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        private var hasExpandableContent: Bool {
+            let hasDetails = error.technicalDetails.map { !$0.isEmpty } ?? false
+            let hasCommand = error.remediationCommand.map { !$0.isEmpty } ?? false
+            return hasDetails || hasCommand
+        }
+
+        var body: some View {
+            let warningColor = ZColor.warning(for: colorScheme)
+            let commandShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(warningColor)
+
+                    Text(error.summary)
+                        .font(ZType.captionMedium)
+                        .foregroundColor(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 4)
+
+                    if hasExpandableContent {
+                        Button {
+                            let toggle = { detailsExpanded.toggle() }
+                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                                withAnimation(anim, toggle)
+                            } else {
+                                toggle()
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(.secondary)
+                                .rotationEffect(.degrees(detailsExpanded ? 0 : -90))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+                        .help(detailsExpanded ? L("Hide details") : L("Show details"))
+                        .accessibilityLabel(detailsExpanded ? L("Hide details") : L("Show details"))
+                    }
+
+                    Button(action: onRetry) {
+                        if loading {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text(L("Scanning…"))
+                            }
+                        } else {
+                            Text(L("Retry"))
+                        }
+                    }
+                    .font(ZType.microSemibold)
+                    .foregroundColor(warningColor)
+                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.10))
+                    .disabled(loading)
+
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+                    .help(L("Dismiss"))
+                    .accessibilityLabel(L("Dismiss"))
+                }
+
+                if detailsExpanded {
+                    if let command = error.remediationCommand, !command.isEmpty {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(command)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundColor(.primary.opacity(colorScheme == .dark ? 0.90 : 0.85))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    (colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.045)),
+                                    in: commandShape
+                                )
+                            CopyPillButton(copied: copiedCommand) {
+                                DashboardView.copyToPasteboard(command)
+                                copiedCommand = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                    copiedCommand = false
+                                }
+                            }
+                        }
+                    }
+
+                    if let details = error.technicalDetails, !details.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .center, spacing: 6) {
+                                Text(L("Technical details"))
+                                    .font(ZType.microMedium)
+                                    .foregroundColor(.secondary)
+                                Spacer(minLength: 4)
+                                CopyPillButton(copied: copiedDetails) {
+                                    DashboardView.copyToPasteboard(details)
+                                    copiedDetails = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                        copiedDetails = false
+                                    }
+                                }
+                            }
+                            ErrorLogWell(text: details, maxHeight: 120)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.24), lineWidth: 0.5)
+            )
+            .onChange(of: error) { _ in
+                copiedDetails = false
+                copiedCommand = false
+            }
+        }
+    }
+
+    private struct IdleEmptyStateCard: View {
+        let onScan: () -> Void
+
+        var body: some View {
+            VStack(spacing: 8) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(.secondary)
+                VStack(spacing: 3) {
+                    Text(L("No usage data yet"))
+                        .font(ZType.rowTitleBold)
+                        .foregroundColor(.primary)
+                    Text(L("Run a scan to inspect your local agent sessions."))
+                        .font(ZType.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                Button(action: onScan) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(L("Scan now"))
+                            .font(ZType.captionSemibold)
+                    }
+                    .foregroundColor(.primary)
+                }
+                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 12, verticalPadding: 5, cornerRadius: 6, baseOpacity: 0.12))
+                .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .cardSurface()
+        }
+    }
+
+    private static func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
 

@@ -2,20 +2,130 @@ import Foundation
 
 enum TokscaleError: Error, Equatable {
     case binaryNotFound
+    case timedOut(tool: String, seconds: Int, stderr: String = "")
     case executionFailed(exitCode: Int32, message: String)
     case invalidOutput
+
+    func localizedDescription(chinese: Bool) -> String {
+        switch self {
+        case .binaryNotFound:
+            return L("tokscale CLI not found — install with: npm install -g tokscale", chinese: chinese)
+        case .timedOut(let tool, let seconds, _):
+            return String(format: L("%@ timed out after %ds", chinese: chinese), tool, Int32(seconds))
+        case .executionFailed(let code, let message):
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                return String(format: L("tokscale exited with code %d", chinese: chinese), code)
+            }
+            return String(format: L("tokscale exited with code %d: %@", chinese: chinese), code, message)
+        case .invalidOutput:
+            return L("tokscale returned unexpected output", chinese: chinese)
+        }
+    }
 }
 
 extension TokscaleError: LocalizedError {
     var errorDescription: String? {
-        switch self {
-        case .binaryNotFound:
-            return "tokscale CLI not found — install with: npm install -g tokscale"
-        case .executionFailed(let code, let message):
-            return "tokscale exited with \(code): \(message.prefix(200))"
-        case .invalidOutput:
-            return "tokscale returned unexpected output"
+        localizedDescription(chinese: prefersChinese)
+    }
+}
+
+/// Structured user-facing error model separating localized guidance from raw CLI diagnostics.
+struct ScanError: Equatable {
+    enum Kind: Equatable {
+        case binaryNotFound
+        case timedOut(tool: String, seconds: Int)
+        case executionFailed(exitCode: Int32)
+        case invalidOutput
+        case general
+    }
+
+    let kind: Kind
+    let title: String
+    let summary: String
+    let remediationCommand: String?
+    let technicalDetails: String?
+
+    init(
+        kind: Kind = .general,
+        title: String,
+        summary: String,
+        remediationCommand: String? = nil,
+        technicalDetails: String? = nil
+    ) {
+        self.kind = kind
+        self.title = title
+        self.summary = summary
+        self.remediationCommand = remediationCommand
+        self.technicalDetails = technicalDetails
+    }
+
+    static func from(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
+        if let tokscaleError = error as? TokscaleError {
+            return from(tokscaleError, chinese: chinese)
         }
+        let message = error.localizedDescription
+        return ScanError(
+            kind: .general,
+            title: L("Usage scan failed", chinese: chinese),
+            summary: message,
+            remediationCommand: nil,
+            technicalDetails: message.isEmpty ? nil : message
+        )
+    }
+
+    static func from(_ error: TokscaleError, chinese: Bool = prefersChinese) -> ScanError {
+        switch error {
+        case .binaryNotFound:
+            return ScanError(
+                kind: .binaryNotFound,
+                title: L("tokscale CLI not found", chinese: chinese),
+                summary: L("Install tokscale so ZMeter can scan your local agent sessions.", chinese: chinese),
+                remediationCommand: "npm install -g tokscale",
+                technicalDetails: nil
+            )
+        case .timedOut(let tool, let seconds, let stderr):
+            let header = "\(tool) timed out after \(seconds)s"
+            let trimmedStderr = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let details = trimmedStderr.isEmpty ? header : "\(header)\n\(stderr)"
+            return ScanError(
+                kind: .timedOut(tool: tool, seconds: seconds),
+                title: L("Usage scan timed out", chinese: chinese),
+                summary: String(format: L("%@ did not finish within %d seconds.", chinese: chinese), tool, Int32(seconds)),
+                remediationCommand: nil,
+                technicalDetails: details
+            )
+        case .executionFailed(let exitCode, let message):
+            let header = "tokscale exited with code \(exitCode)"
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            let details = trimmed.isEmpty ? header : "\(header)\n\(message)"
+            return ScanError(
+                kind: .executionFailed(exitCode: exitCode),
+                title: L("Usage scan failed", chinese: chinese),
+                summary: L("ZMeter could not read local agent sessions from tokscale.", chinese: chinese),
+                remediationCommand: nil,
+                technicalDetails: details
+            )
+        case .invalidOutput:
+            return ScanError(
+                kind: .invalidOutput,
+                title: L("Unexpected scan output", chinese: chinese),
+                summary: L("tokscale returned data that ZMeter could not parse.", chinese: chinese),
+                remediationCommand: nil,
+                technicalDetails: L("tokscale returned unexpected output", chinese: chinese)
+            )
+        }
+    }
+
+    static func launchAtLoginFailed(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
+        let message = error.localizedDescription
+        return ScanError(
+            kind: .general,
+            title: L("Launch at Login failed", chinese: chinese),
+            summary: message,
+            remediationCommand: nil,
+            technicalDetails: message.isEmpty ? nil : message
+        )
     }
 }
 
@@ -374,7 +484,11 @@ final class TokscaleService {
         timeoutLock.unlock()
 
         if didTimeOut {
-            throw TokscaleError.executionFailed(exitCode: -1, message: "\(toolLabel) timed out after \(Int(timeout))s")
+            throw TokscaleError.timedOut(
+                tool: toolLabel,
+                seconds: Int(timeout),
+                stderr: String(decoding: errData, as: UTF8.self)
+            )
         }
         guard process.terminationStatus == 0 else {
             throw TokscaleError.executionFailed(
