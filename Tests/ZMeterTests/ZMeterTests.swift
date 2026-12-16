@@ -5027,7 +5027,7 @@ final class ZMeterTests: XCTestCase {
 
         // Explicit pin matching the old default survives global default changes, while nil follows default
         settings.setProviderStyle(.rainbowRings, forProvider: "Google One")
-        settings.setStyle(.bars, detected: [])
+        settings.setStyle(.bars)
         XCTAssertEqual(settings.defaultProviderStyle, .bars)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .rainbowRings)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "claude"), .bars)
