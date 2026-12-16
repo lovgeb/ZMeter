@@ -1932,7 +1932,8 @@ final class ZMeterTests: XCTestCase {
 
         // Nil, empty, and whitespace/comma-only providerId handling & client fast paths
         XCTAssertEqual(SubscriptionAttribution.classify(client: "autoclaw", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "), "z.ai")
-        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: " , \n\t , "), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: " , \n\t , "), "claude")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: " , \n\t , "), "google-one")
         XCTAssertNil(SubscriptionAttribution.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "))
         XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: "deepseek-v4", canonicalModelId: "deepseek-v4", providerId: " , zai , "), "z.ai")
         XCTAssertEqual(SubscriptionAttribution.classify(client: "  Gemini  ", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu"), "google-one")
@@ -5421,7 +5422,7 @@ final class ZMeterTests: XCTestCase {
         let entryClaudeA = SubscriptionLedgerEntry(id: claudeA.id, agentID: "claude", subscription: claudeA, dateKey: claudeA.startDate)
         let entryCodex = SubscriptionLedgerEntry(id: codexItem.id, agentID: "codex", subscription: codexItem, dateKey: codexItem.startDate)
 
-        var pendingID: UUID? = nil
+        var pendingID: UUID?
 
         // Arming a row does not mutate Store.subscriptions
         SubscriptionLedgerWindowView.armPendingDelete(entryClaudeA.id, pendingID: &pendingID)
@@ -10441,7 +10442,7 @@ final class ZMeterTests: XCTestCase {
         }
         let reader = AutoClawReader(traceRoots: [root], cacheName: nil)
         let failed = reader.summarySync()
-        XCTAssertEqual(failed.allTokens, 0)
+        XCTAssertTrue(failed.daily.isEmpty)
 
         // Restoring readability without changing mtime/size must retry and parse cleanly
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)

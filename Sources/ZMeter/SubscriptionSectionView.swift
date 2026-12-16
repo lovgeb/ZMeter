@@ -943,7 +943,8 @@ struct SubscriptionSectionView: View {
             if showBreakdown {
                 lines.append("\(L("Contributing agents")):")
                 for agent in usage.agents {
-                    lines.append("  \(AgentStyle.displayName(for: agent.model)): \(Fmt.tokens(agent.tokens)) \(L("tok"))")
+                    let name = AgentStyle.displayName(for: agent.model)
+                    lines.append("  \(name): \(Fmt.tokens(agent.tokens)) \(L("tok"))")
                 }
             }
         } else {

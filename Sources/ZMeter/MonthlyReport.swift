@@ -1534,8 +1534,10 @@ enum ReportExporter {
         }
     }
 
-    private static func renderPNGData(for data: some ReportData,
-                                      subscriptions: [String: [AgentSubscription]] = [:]) -> Result<Data, ReportExportError> {
+    private static func renderPNGData(
+        for data: some ReportData,
+        subscriptions: [String: [AgentSubscription]] = [:]
+    ) -> Result<Data, ReportExportError> {
         let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
         AgentIcon.prewarmSync(clientIDs: clientIDs)
         return ExportPipeline.renderPNGResult(
@@ -1681,12 +1683,15 @@ enum ReportExporter {
         lines.append(zh ? summarySection.zh : summarySection.en)
         lines.append(CSVEncoding.row(zh
             ? [periodCol, "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
-            : [periodCol, "Total tokens", "Input", "Output", "Cache read", "Cache write", "Reasoning", "Messages", "Active days"]))
+            : [
+                periodCol, "Total tokens", "Input", "Output",
+                "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
+            ]))
         for report in reports {
             lines.append(CSVEncoding.row([
                 report.key, "\(report.tokens)", "\(report.input)", "\(report.output)",
                 "\(report.cacheRead)", "\(report.cacheWrite)", "\(report.reasoning)",
-                "\(report.messages)", "\(report.activeDays)",
+                "\(report.messages)", "\(report.activeDays)"
             ]))
         }
 
@@ -1694,7 +1699,10 @@ enum ReportExporter {
         lines.append(zh ? "按Agent汇总" : "PER-AGENT TOTALS")
         var agentHeader = zh
             ? [periodCol, "Agent", "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
-            : [periodCol, "Agent", "Total tokens", "Input", "Output", "Cache read", "Cache write", "Reasoning", "Messages", "Active days"]
+            : [
+                periodCol, "Agent", "Total tokens", "Input", "Output",
+                "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
+            ]
         if hasSubs { agentHeader.append(zh ? "订阅" : "Subscription") }
         lines.append(CSVEncoding.row(agentHeader))
         for (report, reportSubs) in zip(reports, subsByReport) {

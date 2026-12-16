@@ -204,11 +204,9 @@ struct QuotaDisplaySettings: Codable, Equatable {
         let windowDetected = detected.filter(\.hasWindowQuota)
         var uniqueWindow: [ProviderQuota] = []
         var byKey: [String: ProviderQuota] = [:]
-        for quota in windowDetected {
-            if byKey[quota.canonicalKey] == nil {
-                byKey[quota.canonicalKey] = quota
-                uniqueWindow.append(quota)
-            }
+        for quota in windowDetected where byKey[quota.canonicalKey] == nil {
+            byKey[quota.canonicalKey] = quota
+            uniqueWindow.append(quota)
         }
 
         if !hasCustomized {

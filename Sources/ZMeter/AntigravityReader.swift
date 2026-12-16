@@ -426,7 +426,8 @@ final class AntigravityReader {
               AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
             LIMIT 1
             """
-        return (try? ReadOnlySQLite.withDatabase(at: summariesDBURL.path(percentEncoded: false), tempPrefix: "agy-sum") { db in
+        let dbPath = summariesDBURL.path(percentEncoded: false)
+        return (try? ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "agy-sum") { db in
             try db.exists(sql)
         }) ?? false
     }

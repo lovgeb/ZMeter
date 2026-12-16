@@ -17,7 +17,7 @@ enum SubscriptionAttribution {
         "kimi",
         "minimax",
         "opencode-go",
-        "cursor",
+        "cursor"
     ]
 
     /// Normalizes a subscription agent/provider key to its canonical provider key,
@@ -186,13 +186,13 @@ enum SubscriptionAttribution {
     }
 
     private static let multiProviderHostClients: Set<String> = [
-        "autoclaw", "deveco", "t3", "hermes", "omp", "pi", "dsh",
+        "autoclaw", "deveco", "t3", "hermes", "omp", "pi", "dsh"
     ]
 
     private static let excludedRelayProviders: Set<String> = [
         "qiniu", "siliconflow", "clinepass", "magpie", "wecom_glm", "web",
         "openrouter", "together", "fireworks", "bedrock", "vertex", "azure",
-        "ollama", "ollama_launch", "litellm",
+        "ollama", "ollama_launch", "litellm"
     ]
 
     private static func isExcludedRelayProvider(_ p: String) -> Bool {
