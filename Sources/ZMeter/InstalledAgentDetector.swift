@@ -45,7 +45,7 @@ struct InstalledAgentInventory: Equatable {
         for raw in clientIDs {
             let id = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !id.isEmpty else { continue }
-            if InstalledAgentDetector.knownSpecs[id] == nil && checkedDynamicIDs[id] == nil {
+            if InstalledAgentDetector.knownSpecs[id] == nil, checkedDynamicIDs[id] == nil {
                 return true
             }
         }
@@ -247,7 +247,7 @@ final class InstalledAgentDetector {
         "qoder": AgentInstallSpec(
             appNames: ["qoder"],
             cliBinaries: ["qoder", "qodercli"]
-        ),
+        )
     ]
 
     private let queue = DispatchQueue(label: "zmeter.installedAgents", qos: .utility)
@@ -269,9 +269,9 @@ final class InstalledAgentDetector {
         useLaunchServices: Bool = true,
         launchServicesResolver: ((String) -> URL?)? = nil
     ) {
-        self.customAppDirs = appDirs
+        customAppDirs = appDirs
         self.extraPathDirs = extraPathDirs
-        self.customExtensionDirs = extensionDirs
+        customExtensionDirs = extensionDirs
         self.useLoginShellPATH = useLoginShellPATH
         self.useLaunchServices = useLaunchServices
         self.launchServicesResolver = launchServicesResolver
@@ -282,7 +282,7 @@ final class InstalledAgentDetector {
         let home = FileManager.default.homeDirectoryForCurrentUser
         var dirs = [
             URL(fileURLWithPath: "/Applications"),
-            home.appendingPathComponent("Applications"),
+            home.appendingPathComponent("Applications")
         ]
         let setapp = URL(fileURLWithPath: "/Applications/Setapp")
         if FileManager.default.fileExists(atPath: setapp.path) {
@@ -301,7 +301,7 @@ final class InstalledAgentDetector {
             home.appendingPathComponent(".windsurf/extensions"),
             home.appendingPathComponent(".antigravity/extensions"),
             home.appendingPathComponent(".trae/extensions"),
-            home.appendingPathComponent(".codebuddy/extensions"),
+            home.appendingPathComponent(".codebuddy/extensions")
         ]
     }
 
@@ -374,14 +374,15 @@ final class InstalledAgentDetector {
             if app == cand
                 || app.hasPrefix(cand + " ")
                 || app.hasPrefix(cand + "-")
-                || app.hasPrefix(cand + "_") {
+                || app.hasPrefix(cand + "_")
+            {
                 return true
             }
             if cand.count >= 4, app.hasPrefix(cand) {
                 let nextIndex = app.index(app.startIndex, offsetBy: cand.count)
                 if nextIndex < app.endIndex {
                     let next = app[nextIndex]
-                    if next.isASCII && next.isNumber {
+                    if next.isASCII, next.isNumber {
                         return true
                     }
                 }
@@ -405,7 +406,8 @@ final class InstalledAgentDetector {
                 return true
             }
             if let resolvedURL = resolveViaLaunchServices(rawBundleID),
-               isValidAppLocation(resolvedURL) {
+               isValidAppLocation(resolvedURL)
+            {
                 return true
             }
         }
@@ -496,7 +498,8 @@ final class InstalledAgentDetector {
                   format: nil
               ) as? [String: Any],
               let bundleID = plist["CFBundleIdentifier"] as? String,
-              !bundleID.isEmpty else {
+              !bundleID.isEmpty else
+        {
             return nil
         }
         return bundleID
@@ -530,7 +533,8 @@ final class InstalledAgentDetector {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir),
                   !isDir.boolValue,
-                  fm.isExecutableFile(atPath: path) else {
+                  fm.isExecutableFile(atPath: path) else
+            {
                 continue
             }
             return true
@@ -589,7 +593,7 @@ final class InstalledAgentDetector {
             home + "/.kiro/bin",
             home + "/.qoder/entry",
             home + "/.qoder-cn/entry",
-            home + "/.zcode/bin",
+            home + "/.zcode/bin"
         ]
         for dir in fallbackDirs { appendDir(dir) }
 

@@ -1,6 +1,6 @@
 import AppKit
-import Foundation
 import Combine
+import Foundation
 import ServiceManagement
 
 /// One row of the "working now" card: an agent with recent activity plus
@@ -150,9 +150,9 @@ final class Store: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.lastActiveSeen = Date()
-                    self.scheduleNextRefresh()
-                    self.refresh(force: true)
+                    lastActiveSeen = Date()
+                    scheduleNextRefresh()
+                    refresh(force: true)
                 }
             }
         }
@@ -164,9 +164,9 @@ final class Store: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.lastActiveSeen = Date()
-                    self.scheduleNextRefresh()
-                    self.refresh(force: true)
+                    lastActiveSeen = Date()
+                    scheduleNextRefresh()
+                    refresh(force: true)
                 }
             }
         }
@@ -181,8 +181,8 @@ final class Store: ObservableObject {
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.refresh()
-                self.scheduleNextRefresh()
+                refresh()
+                scheduleNextRefresh()
             }
         }
         timer.tolerance = interval * 0.25
@@ -200,7 +200,7 @@ final class Store: ObservableObject {
                 self.inflight = false
                 self.loading = false
                 switch result {
-                case .success(let json):
+                case let .success(json):
                     self.baseJSON = json
                     self.errorMessage = nil
                     self.lastRefresh = Date()
@@ -213,7 +213,7 @@ final class Store: ObservableObject {
                             + "week=\(self.snapshot?.week.tokens ?? 0) month=\(self.snapshot?.month.tokens ?? 0) "
                             + "all=\(self.snapshot?.all.tokens ?? 0) agents: \(agentSummary)")
                     }
-                case .failure(let error):
+                case let .failure(error):
                     self.errorMessage = error.localizedDescription
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                         print("[ZMeter] error: \(error)")
@@ -231,9 +231,10 @@ final class Store: ObservableObject {
         let additionalIDs = Set((snapshot?.agents.map(\.id) ?? []) + liveAgents.map(\.id))
         let shouldScan: Bool = {
             if force { return true }
-            guard let inventory = installedAgentInventory else { return true }
-            guard let lastInstalledScan,
-                  Date().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else {
+            guard let inventory = installedAgentInventory,
+                  let lastInstalledScan,
+                  Date().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else
+            {
                 return true
             }
             if InstalledAgentDetector.shared.applicationsDirectoryChanged(since: inventory) {
@@ -273,8 +274,8 @@ final class Store: ObservableObject {
         exportNotice = notice
         exportNoticeWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.exportNotice?.id == notice.id else { return }
-            self.exportNotice = nil
+            guard let self, exportNotice?.id == notice.id else { return }
+            exportNotice = nil
         }
         exportNoticeWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
@@ -443,7 +444,8 @@ final class Store: ObservableObject {
         // all readers deliver concurrently — hold the debug export until
         // each has landed at least once so no client is missing
         if let inventory = installedAgentInventory,
-           inventory.needsCheck(for: snapshot?.agents.map(\.id) ?? []) {
+           inventory.needsCheck(for: snapshot?.agents.map(\.id) ?? [])
+        {
             refreshInstalledAgentsIfNeeded(force: false)
         }
         checkDebugExport()
@@ -451,7 +453,8 @@ final class Store: ObservableObject {
     }
 
     private func checkDebugExport() {
-        let readersSettled = autoclawArrived && omp != nil && devecoArrived && t3Arrived && antigravityArrived && installedScanArrived
+        let readersSettled = autoclawArrived && omp != nil && devecoArrived && t3Arrived && antigravityArrived &&
+            installedScanArrived
         ReportExporter.debugExportIfRequested(
             snapshot: readersSettled ? snapshot : nil,
             subscriptions: subscriptions
@@ -509,7 +512,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                    let models = Set(summary.daily.values.flatMap { $0.keys }).sorted()
+                    let models = Set(summary.daily.values.flatMap(\.keys)).sorted()
                     print("[ZMeter] deveco days: \(summary.daily.count) models: \(models) "
                         + "today: \(summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } })")
                 }
@@ -523,7 +526,9 @@ final class Store: ObservableObject {
                 guard let self else { return }
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                     let total = summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
-                    print("[ZMeter] antigravity days: \(summary.daily.count) tokens: \(total) live: \(summary.liveModels)")
+                    print(
+                        "[ZMeter] antigravity days: \(summary.daily.count) tokens: \(total) live: \(summary.liveModels)"
+                    )
                 }
                 self.antigravity = summary.daily.isEmpty && summary.lastWrite == nil ? nil : summary
                 self.antigravityArrived = true
@@ -563,7 +568,8 @@ final class Store: ObservableObject {
             }
         }
         if let last = deveco?.lastActivity,
-           Date().timeIntervalSince(last) < DevecoReader.activeWindow {
+           Date().timeIntervalSince(last) < DevecoReader.activeWindow
+        {
             working.insert(DevecoReader.clientID)
         }
         if let ag = antigravity {
@@ -573,7 +579,8 @@ final class Store: ObservableObject {
             }
         }
         for (id, last) in [(T3Reader.clientID, t3?.lastActivity),
-                           (OpenChamberReader.clientID, openchamber?.lastActivity)] {
+                           (OpenChamberReader.clientID, openchamber?.lastActivity)]
+        {
             if let last, Date().timeIntervalSince(last) < T3Reader.activeWindow {
                 working.insert(id)
             }
@@ -604,7 +611,8 @@ final class Store: ObservableObject {
                     messages: entry.messageCount ?? 0
                 )
             } else if id == AutoClawReader.clientID,
-                      let current = autoclaw?.currentHour, current.tokens > 0 {
+                      let current = autoclaw?.currentHour, current.tokens > 0
+            {
                 // tokscale hourly cannot see this client; the reader counts
                 // the current local hour from transcripts itself
                 hour = LiveAgent.HourStat(
@@ -685,7 +693,7 @@ final class Store: ObservableObject {
                 guard let self else { return }
                 self.quotaInflight = false
                 self.lastQuotaFetch = Date()
-                if case .success(let payload) = result {
+                if case let .success(payload) = result {
                     self.quotas = payload.quotas
                     self.unavailableQuotaProviders = payload.unavailableProviders
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
@@ -694,14 +702,17 @@ final class Store: ObservableObject {
                         } else {
                             for q in payload.quotas {
                                 let summary = q.metrics.map { m in
-                                    let val = m.remainingPercent.map { "\(Int($0.rounded()))%" } ?? (m.remainingLabel ?? "-")
+                                    let val = m.remainingPercent
+                                        .map { "\(Int($0.rounded()))%" } ?? (m.remainingLabel ?? "-")
                                     return "\(m.label)=\(val)"
                                 }.joined(separator: " ")
                                 print("[ZMeter] quota \(q.provider): \(summary)")
                             }
                         }
                         if !payload.unavailableProviders.isEmpty {
-                            print("[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))")
+                            print(
+                                "[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))"
+                            )
                         }
                     }
                 } else if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {

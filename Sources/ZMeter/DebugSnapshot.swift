@@ -241,16 +241,41 @@ enum DebugSnapshot {
         let year = cal.component(.year, from: base.snapshot?.generatedAt ?? Date())
         previewStore.subscriptions = [
             "claude": [
-                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: String(format: "%04d-12-01", year)),
-                AgentSubscription(amount: -220, currency: .cny, cycle: .monthly, startDate: String(format: "%04d-12-07", year)),
+                AgentSubscription(
+                    amount: 140,
+                    currency: .cny,
+                    cycle: .monthly,
+                    startDate: String(format: "%04d-12-01", year)
+                ),
+                AgentSubscription(
+                    amount: -220,
+                    currency: .cny,
+                    cycle: .monthly,
+                    startDate: String(format: "%04d-12-07", year)
+                )
             ],
             "antigravity": [
-                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: String(format: "%04d-12-10", year)),
-                AgentSubscription(amount: -180, currency: .cny, cycle: .weekly, startDate: String(format: "%04d-12-10", year)),
+                AgentSubscription(
+                    amount: 20,
+                    currency: .usd,
+                    cycle: .monthly,
+                    startDate: String(format: "%04d-12-10", year)
+                ),
+                AgentSubscription(
+                    amount: -180,
+                    currency: .cny,
+                    cycle: .weekly,
+                    startDate: String(format: "%04d-12-10", year)
+                )
             ],
             "codex": [
-                AgentSubscription(amount: -95, currency: .cny, cycle: .daily, startDate: String(format: "%04d-12-14", year)),
-            ],
+                AgentSubscription(
+                    amount: -95,
+                    currency: .cny,
+                    cycle: .daily,
+                    startDate: String(format: "%04d-12-14", year)
+                )
+            ]
         ]
         return previewStore
     }
@@ -271,7 +296,7 @@ enum DebugSnapshot {
                 weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "Session", remainingPercent: 88, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "Weekly", remainingPercent: 42, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 42, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -283,7 +308,7 @@ enum DebugSnapshot {
                 weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "5h", remainingPercent: 72, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "Weekly", remainingPercent: 25, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 25, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -295,7 +320,7 @@ enum DebugSnapshot {
                 weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "5h", remainingPercent: 60, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "7d", remainingPercent: 90, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "7d", remainingPercent: 90, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -306,11 +331,21 @@ enum DebugSnapshot {
                 weeklyRemainingPercent: nil,
                 weeklyResetsAt: nil,
                 metrics: [
-                    QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: "200/200 left", resetsAt: nil),
-                    QuotaMetricItem(label: "Completions", remainingPercent: 100, remainingLabel: "2000/2000 left", resetsAt: nil),
-                    QuotaMetricItem(label: "Premium", remainingPercent: 0, remainingLabel: "0/0 left", resetsAt: nil),
+                    QuotaMetricItem(
+                        label: "Chat",
+                        remainingPercent: 100,
+                        remainingLabel: "200/200 left",
+                        resetsAt: nil
+                    ),
+                    QuotaMetricItem(
+                        label: "Completions",
+                        remainingPercent: 100,
+                        remainingLabel: "2000/2000 left",
+                        resetsAt: nil
+                    ),
+                    QuotaMetricItem(label: "Premium", remainingPercent: 0, remainingLabel: "0/0 left", resetsAt: nil)
                 ]
-            ),
+            )
         ]
         previewStore.unavailableQuotaProviders = []
         previewStore.quotaSettings = QuotaDisplaySettings(
@@ -325,9 +360,33 @@ enum DebugSnapshot {
 
     private static func statusBarPreviewGrid() -> some View {
         let samples = [
-            ProviderQuota(provider: "Z.ai", plan: "", sessionRemainingPercent: 88, sessionResetsAt: nil, weeklyRemainingPercent: 42, weeklyResetsAt: nil, metrics: []),
-            ProviderQuota(provider: "Google One", plan: "", sessionRemainingPercent: 72, sessionResetsAt: nil, weeklyRemainingPercent: 25, weeklyResetsAt: nil, metrics: []),
-            ProviderQuota(provider: "Claude", plan: "", sessionRemainingPercent: 54, sessionResetsAt: nil, weeklyRemainingPercent: 80, weeklyResetsAt: nil, metrics: []),
+            ProviderQuota(
+                provider: "Z.ai",
+                plan: "",
+                sessionRemainingPercent: 88,
+                sessionResetsAt: nil,
+                weeklyRemainingPercent: 42,
+                weeklyResetsAt: nil,
+                metrics: []
+            ),
+            ProviderQuota(
+                provider: "Google One",
+                plan: "",
+                sessionRemainingPercent: 72,
+                sessionResetsAt: nil,
+                weeklyRemainingPercent: 25,
+                weeklyResetsAt: nil,
+                metrics: []
+            ),
+            ProviderQuota(
+                provider: "Claude",
+                plan: "",
+                sessionRemainingPercent: 54,
+                sessionResetsAt: nil,
+                weeklyRemainingPercent: 80,
+                weeklyResetsAt: nil,
+                metrics: []
+            )
         ]
         let milestones: [(label: String, pct: Double?)] = [
             ("100%", 100),
@@ -338,14 +397,14 @@ enum DebugSnapshot {
             ("2/7", 200.0 / 7.0),
             ("1/7", 100.0 / 7.0),
             ("0%", 0),
-            ("nil", nil),
+            ("nil", nil)
         ]
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Providers (1–3) · All Styles")
                     .font(ZType.captionSemibold)
                     .foregroundColor(.secondary)
-                ForEach(1...3, id: \.self) { count in
+                ForEach(1 ... 3, id: \.self) { count in
                     let slice = Array(samples.prefix(count))
                     HStack(spacing: 10) {
                         Text("\(count) provider\(count > 1 ? "s" : "")")
@@ -436,14 +495,14 @@ enum DebugSnapshot {
                 metrics: [
                     QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil),
                     QuotaMetricItem(label: "Completions", remainingPercent: 100, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "Premium", remainingPercent: 0, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Premium", remainingPercent: 0, remainingLabel: nil, resetsAt: nil)
                 ]
-            ),
+            )
         ]
     }
 
-    private static func render<V: View>(
-        _ view: V,
+    private static func render(
+        _ view: some View,
         appearance name: NSAppearance.Name,
         to url: URL
     ) {

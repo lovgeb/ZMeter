@@ -6,8 +6,8 @@ enum StatusBarQuotaMode: Equatable {
 
     var displayedQuotas: [ProviderQuota] {
         switch self {
-        case .rings(let list, _), .bars(let list):
-            return list
+        case let .rings(list, _), let .bars(list):
+            list
         }
     }
 
@@ -31,17 +31,17 @@ enum StatusBarQuotaMode: Equatable {
 extension StatusBarRingStyle {
     var shortTitle: String {
         switch self {
-        case .rainbowSegments: return L("7-Day")
-        case .progressiveRainbow: return L("7-Fill")
-        case .monochrome: return L("Classic")
+        case .rainbowSegments: L("7-Day")
+        case .progressiveRainbow: L("7-Fill")
+        case .monochrome: L("Classic")
         }
     }
 
     func legend(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .rainbowSegments: return L("Rings rainbow legend", chinese: chinese)
-        case .progressiveRainbow: return L("Rings progressive legend", chinese: chinese)
-        case .monochrome: return L("Rings legend", chinese: chinese)
+        case .rainbowSegments: L("Rings rainbow legend", chinese: chinese)
+        case .progressiveRainbow: L("Rings progressive legend", chinese: chinese)
+        case .monochrome: L("Rings legend", chinese: chinese)
         }
     }
 }
@@ -53,7 +53,7 @@ struct StatusBarQuotaGauge: View {
 
     var body: some View {
         switch mode {
-        case .rings(let list, let style):
+        case let .rings(list, style):
             if list.isEmpty {
                 QuotaRings(session: nil, weekly: nil, ringStyle: style)
                     .frame(width: 17, height: 17)
@@ -77,7 +77,7 @@ struct StatusBarQuotaGauge: View {
                     }
                 }
             }
-        case .bars(let list):
+        case let .bars(list):
             QuotaBars(quotas: list)
         }
     }
@@ -137,7 +137,7 @@ enum QuotaRingPalette {
             (0.20, 0.86, 0.42), // Green
             (0.18, 0.82, 0.96), // Cyan
             (0.26, 0.54, 1.00), // Blue
-            (0.74, 0.38, 1.00), // Violet
+            (0.74, 0.38, 1.00) // Violet
         ]
         let lightStops: [(Double, Double, Double)] = [
             (0.90, 0.18, 0.20), // Red
@@ -146,7 +146,7 @@ enum QuotaRingPalette {
             (0.10, 0.68, 0.32), // Green
             (0.00, 0.62, 0.76), // Cyan
             (0.13, 0.42, 0.94), // Blue
-            (0.58, 0.25, 0.92), // Violet
+            (0.58, 0.25, 0.92) // Violet
         ]
         let rgb = (colorScheme == .dark ? darkStops : lightStops)[clamped]
         return Color(red: rgb.0, green: rgb.1, blue: rgb.2)
@@ -203,7 +203,7 @@ struct QuotaRings: View {
             return days
         }()
 
-        return (0..<dayCount).map { i in
+        return (0 ..< dayCount).map { i in
             let start = Double(i) * slot + halfGap
             let end = Double(i + 1) * slot - halfGap
             guard let remainingDays else {
@@ -218,7 +218,7 @@ struct QuotaRings: View {
             var active = min(max(remainingDays - Double(i), 0), 1)
             if active < epsilon { active = 0 }
             else if active > 1.0 - epsilon { active = 1.0 }
-            if i == 0 && remainingDays > epsilon && active < 0.18 {
+            if i == 0, remainingDays > epsilon, active < 0.18 {
                 active = 0.18
             }
             return QuotaRingSegmentSpec(
@@ -248,7 +248,7 @@ struct QuotaRings: View {
         let slot = 1.0 / Double(dayCount)
         let usedDays = used * Double(dayCount)
         var specs: [QuotaRingSegmentSpec] = []
-        for i in 0..<dayCount {
+        for i in 0 ..< dayCount {
             var segUsed = min(max(usedDays - Double(i), 0), 1)
             if segUsed < epsilon { segUsed = 0 }
             else if segUsed > 1.0 - epsilon { segUsed = 1.0 }
@@ -312,7 +312,7 @@ struct QuotaRings: View {
                         style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
                     )
                     .rotationEffect(.degrees(-90))
-                if hasQuota && spec.activeFraction > 0 {
+                if hasQuota, spec.activeFraction > 0 {
                     let activeEnd = spec.start + (spec.end - spec.start) * spec.activeFraction
                     Circle()
                         .trim(from: spec.start, to: activeEnd)

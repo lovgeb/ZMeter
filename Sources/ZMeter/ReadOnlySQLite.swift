@@ -60,7 +60,8 @@ final class ReadOnlySQLite {
         guard let db else { return false }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let prepared = stmt else {
+              let prepared = stmt else
+        {
             if let stmt { sqlite3_finalize(stmt) }
             return false
         }
@@ -104,7 +105,8 @@ final class ReadOnlySQLite {
     private static func openReadOnly(at path: String) -> OpaquePointer? {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
-              let opened = handle else {
+              let opened = handle else
+        {
             if let handle { sqlite3_close(handle) }
             return nil
         }

@@ -72,7 +72,10 @@ struct QuotaDisplaySettings: Codable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(statusBarStyle, forKey: .statusBarStyle)
         try container.encode(ringStyle, forKey: .ringStyle)
-        try container.encode(Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders), forKey: .statusBarProviderKeys)
+        try container.encode(
+            Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders),
+            forKey: .statusBarProviderKeys
+        )
         try container.encode(Self.sanitizeKeys(todayCardProviderKeys, limit: nil), forKey: .todayCardProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
     }
@@ -124,7 +127,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         hasCustomized = true
     }
 
-    mutating func setStyle(_ style: StatusBarQuotaStyle, detected: [ProviderQuota]) {
+    mutating func setStyle(_ style: StatusBarQuotaStyle, detected _: [ProviderQuota]) {
         statusBarStyle = style
     }
 
@@ -148,7 +151,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
             if statusBarProviderKeys.count <= Self.minStatusBarProviders {
                 return
             }
-            if activeBefore > 0 && activeAfter == 0 {
+            if activeBefore > 0, activeAfter == 0 {
                 return
             }
             statusBarProviderKeys = remaining
@@ -209,7 +212,8 @@ enum QuotaDisplayPersistence {
 
     static func load(from defaults: UserDefaults = .standard) -> QuotaDisplaySettings {
         guard let data = defaults.data(forKey: defaultsKey),
-              let decoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: data) else {
+              let decoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: data) else
+        {
             return .default
         }
         return decoded.sanitized

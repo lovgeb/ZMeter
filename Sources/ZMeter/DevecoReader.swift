@@ -66,7 +66,7 @@ final class DevecoReader {
     }()
 
     init(dbURL: URL? = nil, cacheName: String? = "deveco-v1.json") {
-        self.customDBURL = dbURL
+        customDBURL = dbURL
         self.cacheName = cacheName
     }
 
@@ -85,7 +85,8 @@ final class DevecoReader {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,
-               let loaded = ReaderDiskCache.load([String: CachedSession].self, name: cacheName) {
+               let loaded = ReaderDiskCache.load([String: CachedSession].self, name: cacheName)
+            {
                 cache = loaded
             }
         }
@@ -111,14 +112,14 @@ final class DevecoReader {
     /// Prefix filter skips multi-megabyte `"role":"user"` inline diff blobs
     /// before SQLite runs `json_extract` over them.
     private static let sessionSQL = """
-        SELECT time_created, json_extract(data,
-            '$.role', '$.modelID',
-            '$.tokens.input', '$.tokens.output',
-            '$.tokens.cache.read', '$.tokens.cache.write',
-            '$.tokens.reasoning')
-        FROM message
-        WHERE session_id = ? AND substr(data, 1, 64) LIKE '%"role":"assistant"%'
-        """
+    SELECT time_created, json_extract(data,
+        '$.role', '$.modelID',
+        '$.tokens.input', '$.tokens.output',
+        '$.tokens.cache.read', '$.tokens.cache.write',
+        '$.tokens.reasoning')
+    FROM message
+    WHERE session_id = ? AND substr(data, 1, 64) LIKE '%"role":"assistant"%'
+    """
 
     /// Compares per-session watermarks with the cache and re-aggregates only
     /// what changed; drops cache entries for sessions that vanished.
@@ -157,7 +158,9 @@ final class DevecoReader {
         return true
     }
 
-    private func rescan(_ sessionID: String, using db: ReadOnlySQLite) -> (daily: [String: [String: DayModelUsage]], last: Date?)? {
+    private func rescan(_ sessionID: String,
+                        using db: ReadOnlySQLite) -> (daily: [String: [String: DayModelUsage]], last: Date?)?
+    {
         var daily: [String: [String: DayModelUsage]] = [:]
         var last: Date?
         let ok = db.query(Self.sessionSQL, bind: { stmt in

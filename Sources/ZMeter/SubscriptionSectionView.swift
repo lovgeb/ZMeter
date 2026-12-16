@@ -53,7 +53,7 @@ struct SubscriptionSectionView: View {
         _editingSubscriptions = State(initialValue: initialEditing)
         let cal = snapshot.calendar
         _heatmapYear = State(initialValue: cal.component(.year, from: period.calendarStartDate))
-        if initialQuickAdd && !initialEditing {
+        if initialQuickAdd, !initialEditing {
             _composerMode = State(initialValue: .quickAdd)
             _draftAgentID = State(initialValue: initialDraftAgentID ?? "claude")
             let today = cal.startOfDay(for: snapshot.generatedAt)
@@ -70,7 +70,7 @@ struct SubscriptionSectionView: View {
 
     private static let popularAgents = [
         "antigravity", "claude", "codex", "zcode", "cursor", "copilot",
-        "kimi", "autoclaw", "deveco", "opencode", "hermes", "omp", "cline",
+        "kimi", "autoclaw", "deveco", "opencode", "hermes", "omp", "cline"
     ]
 
     private var periodHeaderLabel: String {
@@ -176,7 +176,12 @@ struct SubscriptionSectionView: View {
                         .font(ZType.microMedium)
                         .foregroundColor(.secondary)
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 2.5, cornerRadius: 5, baseOpacity: 0.045))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 7,
+                    verticalPadding: 2.5,
+                    cornerRadius: 5,
+                    baseOpacity: 0.045
+                ))
             }
         }
     }
@@ -208,7 +213,12 @@ struct SubscriptionSectionView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 7, cornerRadius: 8, baseOpacity: 0.05))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 9,
+                    verticalPadding: 7,
+                    cornerRadius: 8,
+                    baseOpacity: 0.05
+                ))
             }
         } else {
             if activeEntries.isEmpty {
@@ -250,7 +260,9 @@ struct SubscriptionSectionView: View {
                         ? "\(activeEntries.count) 个 Agent"
                         : "\(activeEntries.count) \(activeEntries.count == 1 ? "agent" : "agents")"
                     let countLabel = totalPlanCount > activeEntries.count
-                        ? (prefersChinese ? "\(agentLabel) · \(totalPlanCount) 项" : "\(agentLabel) · \(totalPlanCount) plans")
+                        ?
+                        (prefersChinese ? "\(agentLabel) · \(totalPlanCount) 项" :
+                            "\(agentLabel) · \(totalPlanCount) plans")
                         : agentLabel
                     let usageLabel = subscribedPeriodTokens > 0
                         ? "\(Fmt.tokens(subscribedPeriodTokens)) \(L("tok"))"
@@ -280,8 +292,8 @@ struct SubscriptionSectionView: View {
                             Spacer(minLength: 4)
                             if unusedPaidCount > 0 {
                                 Text(prefersChinese
-                                     ? "\(unusedPaidCount) 项\(L("unused"))"
-                                     : "\(unusedPaidCount) \(L("unused"))")
+                                    ? "\(unusedPaidCount) 项\(L("unused"))"
+                                    : "\(unusedPaidCount) \(L("unused"))")
                                     .font(ZType.microSemibold.monospacedDigit())
                                     .foregroundColor(ZColor.warning(for: colorScheme).opacity(0.92))
                                     .lineLimit(1)
@@ -353,7 +365,12 @@ struct SubscriptionSectionView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 6, cornerRadius: 8, baseOpacity: 0.045))
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 9,
+            verticalPadding: 6,
+            cornerRadius: 8,
+            baseOpacity: 0.045
+        ))
     }
 
     // MARK: - Edit Mode: Annual Heatmap Ledger
@@ -381,7 +398,12 @@ struct SubscriptionSectionView: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .frame(width: 18, height: 18)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 5, baseOpacity: 0.06))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 0,
+                        verticalPadding: 0,
+                        cornerRadius: 5,
+                        baseOpacity: 0.06
+                    ))
                     .disabled(heatmapYear <= 2020)
 
                     Text(prefersChinese ? "\(String(model.year))年" : "\(String(model.year))")
@@ -396,7 +418,12 @@ struct SubscriptionSectionView: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .frame(width: 18, height: 18)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 5, baseOpacity: 0.06))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 0,
+                        verticalPadding: 0,
+                        cornerRadius: 5,
+                        baseOpacity: 0.06
+                    ))
                     .disabled(heatmapYear >= 2100)
                 }
 
@@ -487,8 +514,8 @@ struct SubscriptionSectionView: View {
 
                     HStack(alignment: .center, spacing: 6) {
                         Text(prefersChinese
-                             ? "\(model.expenseCount) 笔订阅 · \(model.rentalCount) 笔出租"
-                             : "\(model.expenseCount) sub · \(model.rentalCount) rental")
+                            ? "\(model.expenseCount) 笔订阅 · \(model.rentalCount) 笔出租"
+                            : "\(model.expenseCount) sub · \(model.rentalCount) rental")
                             .font(ZType.micro.monospacedDigit())
                             .foregroundColor(.secondary)
                         Spacer(minLength: 4)
@@ -509,7 +536,12 @@ struct SubscriptionSectionView: View {
                                 }
                                 .foregroundColor(.accentColor)
                             }
-                            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.06))
+                            .buttonStyle(HoverPillButtonStyle(
+                                horizontalPadding: 6,
+                                verticalPadding: 2,
+                                cornerRadius: 4,
+                                baseOpacity: 0.06
+                            ))
                         }
                     }
                 }
@@ -523,11 +555,11 @@ struct SubscriptionSectionView: View {
             // Optional All-Records / Undated List
             if showAllLedgerRows {
                 allRecordsDrawer(model: model, expenseColor: expenseColor, rentalColor: rentalColor)
-            } else if !model.undatedEntries.isEmpty && activeDay == nil {
+            } else if !model.undatedEntries.isEmpty, activeDay == nil {
                 HStack(spacing: 6) {
                     Text(prefersChinese
-                         ? "另有 \(model.undatedEntries.count) 笔未设日期常驻订阅"
-                         : "\(model.undatedEntries.count) undated evergreen entries")
+                        ? "另有 \(model.undatedEntries.count) 笔未设日期常驻订阅"
+                        : "\(model.undatedEntries.count) undated evergreen entries")
                         .font(ZType.micro)
                         .foregroundColor(.secondary)
                     Spacer()
@@ -561,7 +593,12 @@ struct SubscriptionSectionView: View {
                         }
                         .foregroundColor(.accentColor)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.08))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 4,
+                        cornerRadius: 6,
+                        baseOpacity: 0.08
+                    ))
 
                     Spacer(minLength: 4)
 
@@ -583,7 +620,12 @@ struct SubscriptionSectionView: View {
                             }
                             .foregroundColor(.secondary)
                         }
-                        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.05))
+                        .buttonStyle(HoverPillButtonStyle(
+                            horizontalPadding: 6,
+                            verticalPadding: 4,
+                            cornerRadius: 6,
+                            baseOpacity: 0.05
+                        ))
 
                         Button {
                             if let url = SubscriptionLedgerExporter.saveCSV(
@@ -602,7 +644,12 @@ struct SubscriptionSectionView: View {
                             }
                             .foregroundColor(.secondary)
                         }
-                        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.05))
+                        .buttonStyle(HoverPillButtonStyle(
+                            horizontalPadding: 6,
+                            verticalPadding: 4,
+                            cornerRadius: 6,
+                            baseOpacity: 0.05
+                        ))
                     }
                 }
             }
@@ -694,7 +741,12 @@ struct SubscriptionSectionView: View {
                         }
                         .foregroundColor(.accentColor)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.06))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 5,
+                        verticalPadding: 2,
+                        cornerRadius: 4,
+                        baseOpacity: 0.06
+                    ))
 
                     Button {
                         selectedDayKey = nil
@@ -730,7 +782,8 @@ struct SubscriptionSectionView: View {
         MetricWell(horizontalPadding: 9, verticalPadding: 8, cornerRadius: 9) {
             VStack(alignment: .leading, spacing: 6) {
                 if !model.entries.isEmpty {
-                    Text(prefersChinese ? "\(model.year) 年明细 (\(model.entries.count))" : "\(model.year) Entries (\(model.entries.count))")
+                    Text(prefersChinese ? "\(model.year) 年明细 (\(model.entries.count))" :
+                        "\(model.year) Entries (\(model.entries.count))")
                         .font(ZType.microSemibold)
                         .foregroundColor(.secondary)
                     VStack(spacing: 5) {
@@ -830,7 +883,10 @@ struct SubscriptionSectionView: View {
 
     private func entryComposer(mode: ComposerMode) -> some View {
         let trimmedDate = draftDateText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedDate = trimmedDate.isEmpty ? nil : SubscriptionFmt.parseDateKey(trimmedDate, calendar: snapshot.calendar)
+        let parsedDate = trimmedDate.isEmpty ? nil : SubscriptionFmt.parseDateKey(
+            trimmedDate,
+            calendar: snapshot.calendar
+        )
         let isDateInvalid = !trimmedDate.isEmpty && parsedDate == nil
         let parsedAmount = SubscriptionFmt.parseAmount(draftAmount)
         let canSave = parsedAmount != nil && !isDateInvalid
@@ -852,7 +908,7 @@ struct SubscriptionSectionView: View {
             ) {
                 customAgentInput = ""
                 showCustomAgentField = true
-            },
+            }
         ]
 
         let cycleMenuItems: [NativeMenuItem] = BillingCycle.allCases.map { cycle in
@@ -1059,7 +1115,12 @@ struct SubscriptionSectionView: View {
                     }
                     .font(ZType.microMedium)
                     .foregroundColor(.secondary)
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 5, baseOpacity: 0.06))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 3,
+                        cornerRadius: 5,
+                        baseOpacity: 0.06
+                    ))
 
                     Button {
                         saveComposer(mode: mode)
@@ -1119,7 +1180,8 @@ struct SubscriptionSectionView: View {
             get: {
                 if let key = SubscriptionFmt.parseDateKey(draftDateText, calendar: snapshot.calendar)
                     ?? lastValidDraftDate,
-                   let date = SubscriptionFmt.date(from: key, calendar: snapshot.calendar) {
+                   let date = SubscriptionFmt.date(from: key, calendar: snapshot.calendar)
+                {
                     return date
                 }
                 return snapshot.generatedAt
@@ -1138,7 +1200,7 @@ struct SubscriptionSectionView: View {
         let today = cal.startOfDay(for: snapshot.generatedAt)
         let pStart = cal.startOfDay(for: period.calendarStartDate)
         let pEnd = cal.startOfDay(for: period.calendarEndDate)
-        if today >= pStart && today <= pEnd {
+        if today >= pStart, today <= pEnd {
             return SubscriptionFmt.dateKey(from: today, calendar: cal)
         }
         return SubscriptionFmt.dateKey(from: pStart, calendar: cal)
@@ -1298,7 +1360,7 @@ struct SubscriptionSectionView: View {
                 startDate: resolvedDate
             )
             store.addSubscription(item, for: agentID)
-        case .ledgerEdit(let originalAgentID, let originalID):
+        case let .ledgerEdit(originalAgentID, originalID):
             let item = AgentSubscription(
                 id: originalID,
                 amount: signedAmount,
@@ -1310,7 +1372,8 @@ struct SubscriptionSectionView: View {
         }
 
         if editingSubscriptions, let resolvedDate,
-           let date = SubscriptionFmt.date(from: resolvedDate, calendar: snapshot.calendar) {
+           let date = SubscriptionFmt.date(from: resolvedDate, calendar: snapshot.calendar)
+        {
             heatmapYear = snapshot.calendar.component(.year, from: date)
             selectedDayKey = resolvedDate
         }
@@ -1318,7 +1381,7 @@ struct SubscriptionSectionView: View {
     }
 
     private func deleteLedgerEntry(_ entry: SubscriptionLedgerEntry) {
-        if case .ledgerEdit(_, let editingID) = composerMode, editingID == entry.id {
+        if case let .ledgerEdit(_, editingID) = composerMode, editingID == entry.id {
             closeComposer()
         }
         store.removeSubscription(id: entry.id, for: entry.agentID)
@@ -1521,7 +1584,10 @@ struct SubscriptionSectionView: View {
                                 .background(
                                     Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
                                 )
-                            if let dateText = sub.formattedStartDate(referenceYear: refYear, calendar: snapshot.calendar) {
+                            if let dateText = sub.formattedStartDate(
+                                referenceYear: refYear,
+                                calendar: snapshot.calendar
+                            ) {
                                 Text(dateText)
                                     .font(ZType.micro.monospacedDigit())
                                     .foregroundColor(.secondary)
@@ -1566,7 +1632,7 @@ struct SubscriptionSectionView: View {
         var candidates: [String] = []
         for id in InstalledAgentDetector.knownSpecs.keys.sorted() {
             guard !existing.contains(id), inventory.isInstalled(id) else { continue }
-            if id == "mcode" && (existing.contains("micode") || inventory.isInstalled("micode")) {
+            if id == "mcode", existing.contains("micode") || inventory.isInstalled("micode") {
                 continue
             }
             candidates.append(id)
@@ -1603,7 +1669,8 @@ struct SubscriptionSectionView: View {
             }
         }
         if items.count > 1,
-           let total = SubscriptionFmt.periodTotal(for: items) {
+           let total = SubscriptionFmt.periodTotal(for: items)
+        {
             lines.append("\(L("Period total")): \(total)")
         }
         if periodTokens > 0 {
@@ -1618,7 +1685,7 @@ struct SubscriptionSectionView: View {
 /// Activates the accessory app and promotes the popover window to key so
 /// TextFields inside edit mode accept keyboard input immediately.
 private struct KeyWindowActivator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context _: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
@@ -1627,7 +1694,7 @@ private struct KeyWindowActivator: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_: NSView, context _: Context) {}
 }
 
 private struct NativeMenuItem {
@@ -1639,7 +1706,7 @@ private struct NativeMenuItem {
     init(title: String, isSelected: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.isSelected = isSelected
-        self.isSeparator = false
+        isSeparator = false
         self.action = action
     }
 
@@ -1648,10 +1715,10 @@ private struct NativeMenuItem {
     }
 
     private init(separator: Bool) {
-        self.title = ""
-        self.isSelected = false
-        self.isSeparator = separator
-        self.action = {}
+        title = ""
+        isSelected = false
+        isSeparator = separator
+        action = {}
     }
 }
 
@@ -1662,7 +1729,7 @@ private final class NativeMenuActionTarget: NSObject {
         self.handler = handler
     }
 
-    @objc func invoke(_ sender: Any?) {
+    @objc func invoke(_: Any?) {
         handler()
     }
 }
@@ -1702,13 +1769,13 @@ private final class NativeMenuAnchorBox {
 private struct NativeMenuAnchorOverlay: NSViewRepresentable {
     let anchorBox: NativeMenuAnchorBox
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context _: Context) -> NSView {
         let view = NSView(frame: .zero)
         anchorBox.view = view
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: NSView, context _: Context) {
         anchorBox.view = nsView
     }
 }

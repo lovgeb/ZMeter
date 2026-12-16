@@ -61,7 +61,7 @@ final class T3Reader {
         "codebuddy-code": "codebuddy",
         "glm-acp-agent": "glm",
         "qwen-code": "qwen",
-        "qoder": "qoder",
+        "qoder": "qoder"
     ]
     private static let providerSuffixes = ["-acp", "-code", "-agent", "-cli"]
 
@@ -97,7 +97,7 @@ final class T3Reader {
     }()
 
     init(dbURL: URL? = nil, cacheName: String? = "t3-v1.json") {
-        self.customDBURL = dbURL
+        customDBURL = dbURL
         self.cacheName = cacheName
     }
 
@@ -116,7 +116,8 @@ final class T3Reader {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,
-               let loaded = ReaderDiskCache.load(CachedDaily.self, name: cacheName) {
+               let loaded = ReaderDiskCache.load(CachedDaily.self, name: cacheName)
+            {
                 dailyCache = loaded
             }
         }
@@ -150,27 +151,27 @@ final class T3Reader {
     private func queryHosted(using db: ReadOnlySQLite) -> [HostedAgent]? {
         var sessions: [(provider: String, model: String?, updated: Date)] = []
         let sessionsOK = db.query("""
-            SELECT provider, updated_at, json_extract(payload_json, '$.model')
-            FROM orchestration_v2_projection_provider_sessions
-            """) { stmt in
-                guard let provider = ReadOnlySQLite.text(stmt, 0),
-                      let updated = date(stmt, 1) else { return }
-                sessions.append((provider, ReadOnlySQLite.text(stmt, 2), updated))
-            }
+        SELECT provider, updated_at, json_extract(payload_json, '$.model')
+        FROM orchestration_v2_projection_provider_sessions
+        """) { stmt in
+            guard let provider = ReadOnlySQLite.text(stmt, 0),
+                  let updated = date(stmt, 1) else { return }
+            sessions.append((provider, ReadOnlySQLite.text(stmt, 2), updated))
+        }
         guard sessionsOK else { return nil }
 
         var turns: [String: Date] = [:]
         let turnsOK = db.query("""
-            SELECT pth.provider, MAX(t.completed_at), MAX(t.started_at)
-            FROM orchestration_v2_projection_provider_turns t
-            JOIN orchestration_v2_projection_provider_threads pth
-              ON t.provider_thread_id = pth.provider_thread_id
-            GROUP BY pth.provider
-            """) { stmt in
-                guard let provider = ReadOnlySQLite.text(stmt, 0) else { return }
-                let latest = [date(stmt, 1), date(stmt, 2)].compactMap { $0 }.max()
-                if let latest { turns[provider] = latest }
-            }
+        SELECT pth.provider, MAX(t.completed_at), MAX(t.started_at)
+        FROM orchestration_v2_projection_provider_turns t
+        JOIN orchestration_v2_projection_provider_threads pth
+          ON t.provider_thread_id = pth.provider_thread_id
+        GROUP BY pth.provider
+        """) { stmt in
+            guard let provider = ReadOnlySQLite.text(stmt, 0) else { return }
+            let latest = [date(stmt, 1), date(stmt, 2)].compactMap { $0 }.max()
+            if let latest { turns[provider] = latest }
+        }
         guard turnsOK else { return nil }
 
         // newest session per provider+model pair
@@ -222,33 +223,34 @@ final class T3Reader {
     /// its thread belongs to (a mid-session switch attributes later turns to
     /// the session's current model — turn rows don't name one).
     private static let turnSQL = """
-        SELECT pth.provider,
-               json_extract(ps.payload_json, '$.model'),
-               t.started_at,
-               json_extract(t.payload_json, '$.turnTokenUsage.inputTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.outputTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.cachedInputTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.cacheCreationTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.reasoningTokens')
-        FROM orchestration_v2_projection_provider_turns t
-        JOIN orchestration_v2_projection_provider_threads pth
-          ON t.provider_thread_id = pth.provider_thread_id
-        LEFT JOIN orchestration_v2_projection_provider_sessions ps
-          ON pth.provider_session_id = ps.provider_session_id
-        """
+    SELECT pth.provider,
+           json_extract(ps.payload_json, '$.model'),
+           t.started_at,
+           json_extract(t.payload_json, '$.turnTokenUsage.inputTokens'),
+           json_extract(t.payload_json, '$.turnTokenUsage.outputTokens'),
+           json_extract(t.payload_json, '$.turnTokenUsage.cachedInputTokens'),
+           json_extract(t.payload_json, '$.turnTokenUsage.cacheCreationTokens'),
+           json_extract(t.payload_json, '$.turnTokenUsage.reasoningTokens')
+    FROM orchestration_v2_projection_provider_turns t
+    JOIN orchestration_v2_projection_provider_threads pth
+      ON t.provider_thread_id = pth.provider_thread_id
+    LEFT JOIN orchestration_v2_projection_provider_sessions ps
+      ON pth.provider_session_id = ps.provider_session_id
+    """
 
     /// Watermarked: idle databases cost one indexed aggregate per refresh.
     private func queryDaily(using db: ReadOnlySQLite) -> [String: [String: DayModelUsage]] {
         var watermark = (count: 0, maxWatermark: "")
         let countOK = db.query("""
-            SELECT COUNT(*), COALESCE(MAX(COALESCE(completed_at, started_at)), '')
-            FROM orchestration_v2_projection_provider_turns
-            """) { stmt in
-                watermark = (Int(sqlite3_column_int64(stmt, 0)), ReadOnlySQLite.text(stmt, 1) ?? "")
-            }
+        SELECT COUNT(*), COALESCE(MAX(COALESCE(completed_at, started_at)), '')
+        FROM orchestration_v2_projection_provider_turns
+        """) { stmt in
+            watermark = (Int(sqlite3_column_int64(stmt, 0)), ReadOnlySQLite.text(stmt, 1) ?? "")
+        }
         guard countOK else { return dailyCache?.daily ?? [:] }
         if let cached = dailyCache,
-           cached.count == watermark.count, cached.maxWatermark == watermark.maxWatermark {
+           cached.count == watermark.count, cached.maxWatermark == watermark.maxWatermark
+        {
             return cached.daily
         }
 

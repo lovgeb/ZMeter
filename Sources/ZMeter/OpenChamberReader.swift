@@ -24,7 +24,7 @@ final class OpenChamberReader {
     private let customDBURL: URL?
 
     init(dbURL: URL? = nil) {
-        self.customDBURL = dbURL
+        customDBURL = dbURL
     }
 
     private var dbURL: URL {
@@ -54,13 +54,13 @@ final class OpenChamberReader {
     private func queryHosted(using db: ReadOnlySQLite) -> [HostedAgent]? {
         var sessions: [(model: String?, updated: Date)] = []
         let ok = db.query("""
-            SELECT json_extract(model, '$.id'), time_updated
-            FROM session_v2
-            ORDER BY time_updated DESC LIMIT 25
-            """) { stmt in
-                let updated = Date(timeIntervalSince1970: Double(ReadOnlySQLite.int64(stmt, 1)) / 1000)
-                sessions.append((ReadOnlySQLite.text(stmt, 0), updated))
-            }
+        SELECT json_extract(model, '$.id'), time_updated
+        FROM session_v2
+        ORDER BY time_updated DESC LIMIT 25
+        """) { stmt in
+            let updated = Date(timeIntervalSince1970: Double(ReadOnlySQLite.int64(stmt, 1)) / 1000)
+            sessions.append((ReadOnlySQLite.text(stmt, 0), updated))
+        }
         guard ok, let newest = sessions.first?.updated else { return nil }
 
         var hosted: [HostedAgent] = []

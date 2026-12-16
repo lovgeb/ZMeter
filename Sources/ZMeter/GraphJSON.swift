@@ -85,7 +85,8 @@ enum QuotaParser {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if key.isEmpty { return "" }
         if key == "z.ai" || key == "zai" || key == "bigmodel"
-            || key.hasPrefix("zhipu") || key.contains("z.ai") || key.contains("zhipu") {
+            || key.hasPrefix("zhipu") || key.contains("z.ai") || key.contains("zhipu")
+        {
             return "z.ai"
         }
         if key == "google-one" || key == "google_one" || key == "google one"
@@ -93,7 +94,8 @@ enum QuotaParser {
             || key == "google-ai-ultra" || key == "google_ai_ultra"
             || key == "antigravity"
             || key.hasPrefix("google-one") || key.hasPrefix("google_one")
-            || key.hasPrefix("google-antigravity") || key.hasPrefix("google-ai-") {
+            || key.hasPrefix("google-antigravity") || key.hasPrefix("google-ai-")
+        {
             return "google-one"
         }
         if key == "anthropic" || key == "claude" {
@@ -189,7 +191,7 @@ enum QuotaParser {
             for item in source {
                 let key = item.canonicalKey
                 if let existing = byKey[key] {
-                    if !existing.hasWindowQuota && item.hasWindowQuota {
+                    if !existing.hasWindowQuota, item.hasWindowQuota {
                         byKey[key] = item
                     }
                 } else {
@@ -278,12 +280,14 @@ enum OmpUsageParser {
             let windowId: String?
             let modelFamily: String?
         }
+
         struct Window: Decodable {
             let id: String?
             let label: String?
             let durationMs: Double?
             let resetsAt: FlexibleDateValue?
         }
+
         struct Amount: Decodable {
             let remainingFraction: Double?
             let usedFraction: Double?
@@ -357,7 +361,8 @@ enum OmpUsageParser {
             let kind = classifyWindow(limit)
             let displayLabel = metricDisplayLabel(for: limit, kind: kind)
             let resetsAt = limit.window?.resetsAt?.date
-            let windowTag = (limit.window?.label ?? limit.scope?.windowId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let windowTag = (limit.window?.label ?? limit.scope?.windowId ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let dedupKey = "\(displayLabel.lowercased())|\(windowTag)"
             guard seenKeys.insert(dedupKey).inserted else { continue }
 
@@ -428,7 +433,8 @@ enum OmpUsageParser {
               let unit = amount.unit?.trimmingCharacters(in: .whitespacesAndNewlines),
               !unit.isEmpty,
               unit.lowercased() != "percent",
-              unit.lowercased() != "unknown" else {
+              unit.lowercased() != "unknown" else
+        {
             return nil
         }
         if let rem = amount.remaining, let total = amount.limit, total > 0 {
@@ -446,7 +452,7 @@ enum OmpUsageParser {
             limit.window?.label,
             limit.scope?.windowId,
             limit.id,
-            limit.label,
+            limit.label
         ]
         .compactMap { $0?.lowercased() }
 
@@ -454,13 +460,15 @@ enum OmpUsageParser {
             if text.contains("5h") || text.contains("5-hour") || text.contains("5 hour") || text.contains("session") {
                 return .session
             }
-            if text.contains("7d") || text.contains("7-day") || text.contains("7 day") || text.contains("weekly") || text.contains("week") {
+            if text.contains("7d") || text.contains("7-day") || text.contains("7 day") || text
+                .contains("weekly") || text.contains("week")
+            {
                 return .weekly
             }
         }
         if let duration = limit.window?.durationMs {
-            if duration >= 14_400_000 && duration <= 21_600_000 { return .session }
-            if duration >= 518_400_000 && duration <= 691_200_000 { return .weekly }
+            if duration >= 14_400_000, duration <= 21_600_000 { return .session }
+            if duration >= 518_400_000, duration <= 691_200_000 { return .weekly }
         }
         return nil
     }
@@ -495,7 +503,7 @@ enum OmpUsageParser {
             if kind == .session { return "5h" }
             if kind == .weekly { return "Weekly" }
         }
-        if !rawLabel.isEmpty && !windowLabel.isEmpty && lowerLabel != windowLabel.lowercased() {
+        if !rawLabel.isEmpty, !windowLabel.isEmpty, lowerLabel != windowLabel.lowercased() {
             if lowerLabel.contains("argon") { return "Argon" }
             if lowerLabel.contains("claude & gpt") { return "Claude & GPT" }
             return "\(rawLabel) · \(windowLabel)"
@@ -631,7 +639,8 @@ enum AgyUsageParser {
         let tokens = [bucket.window, bucket.id, bucket.name].compactMap { $0?.lowercased() }
         for text in tokens {
             if text.contains("5h") || text.contains("5-hour") || text.contains("5 hour")
-                || text.contains("five hour") || text.contains("session") {
+                || text.contains("five hour") || text.contains("session")
+            {
                 return .session
             }
             if text.contains("weekly") || text.contains("week") || text.contains("7d") || text.contains("7-day") {
@@ -663,7 +672,7 @@ enum AgyUsageParser {
         let bucketName = (bucket.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let isSecondary = secondaryKeywords.contains { lowerId.contains($0) || lowerGroup.contains($0) }
 
-        if (lowerId.contains("gemini") || lowerGroup.contains("gemini")) && !isSecondary {
+        if lowerId.contains("gemini") || lowerGroup.contains("gemini"), !isSecondary {
             if kind == .session { return "5h" }
             if kind == .weekly { return "Weekly" }
             return !bucketName.isEmpty ? bucketName : groupName
@@ -677,14 +686,13 @@ enum AgyUsageParser {
             }
         }
 
-        let windowText: String
-        switch kind {
-        case .session: windowText = "5h"
-        case .weekly: windowText = "Weekly"
-        case .other: windowText = bucketName
+        let windowText: String = switch kind {
+        case .session: "5h"
+        case .weekly: "Weekly"
+        case .other: bucketName
         }
 
-        if !groupName.isEmpty && !windowText.isEmpty {
+        if !groupName.isEmpty, !windowText.isEmpty {
             return "\(groupName) · \(windowText)"
         }
         return !groupName.isEmpty ? groupName : windowText
@@ -713,8 +721,8 @@ struct HourlyJSON: Decodable {
 // Shapes for `tokscale graph --no-spinner` JSON output (all clients).
 
 struct GraphJSON: Decodable {
-    // fields are var so SnapshotBuilder can fold merged-in clients
-    // (AutoClaw, DevEco, T3, Antigravity) into the decoded payload
+    /// fields are var so SnapshotBuilder can fold merged-in clients
+    /// (AutoClaw, DevEco, T3, Antigravity) into the decoded payload
     struct Summary: Decodable {
         var totalTokens: Int
     }
@@ -767,7 +775,8 @@ struct Bucket {
     var reasoning = 0
 
     mutating func add(tokens: Int, input: Int, output: Int,
-                      cacheRead: Int, reasoning: Int = 0) {
+                      cacheRead: Int, reasoning: Int = 0)
+    {
         self.tokens += tokens
         self.input += input
         self.output += output
@@ -867,38 +876,38 @@ enum TimePeriod: String, CaseIterable, Identifiable, Equatable {
 
     var shortLabel: String {
         switch self {
-        case .day: return L("Day")
-        case .week: return L("Week (tab)")
-        case .month: return L("Month (tab)")
-        case .year: return L("Year")
+        case .day: L("Day")
+        case .week: L("Week (tab)")
+        case .month: L("Month (tab)")
+        case .year: L("Year")
         }
     }
 
     var displayTitle: String {
         switch self {
-        case .day: return L("Today")
-        case .week: return L("This Week")
-        case .month: return L("This Month")
-        case .year: return L("This Year")
+        case .day: L("Today")
+        case .week: L("This Week")
+        case .month: L("This Month")
+        case .year: L("This Year")
         }
     }
 
     var next: TimePeriod {
         switch self {
-        case .day: return .week
-        case .week: return .month
-        case .month: return .year
-        case .year: return .day
+        case .day: .week
+        case .week: .month
+        case .month: .year
+        case .year: .day
         }
     }
 
     static func fromEnv(_ raw: String?) -> TimePeriod {
         switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "day", "today": return .day
-        case "week": return .week
-        case "month", "30d", "last30days", "recent": return .month
-        case "year": return .year
-        default: return .month
+        case "day", "today": .day
+        case "week": .week
+        case "month", "30d", "last30days", "recent": .month
+        case "year": .year
+        default: .month
         }
     }
 }
@@ -1191,7 +1200,8 @@ enum SnapshotBuilder {
                       deveco: DevecoSummary? = nil, t3: T3Summary? = nil,
                       antigravity: AntigravitySummary? = nil,
                       now: Date = Date(),
-                      calendar: Calendar = .current) -> UsageSnapshot {
+                      calendar: Calendar = .current) -> UsageSnapshot
+    {
         var json = json
         var indexByDate: [String: Int] = [:]
         indexByDate.reserveCapacity(json.contributions.count)
@@ -1263,7 +1273,7 @@ enum SnapshotBuilder {
                         )
                     }
                 }
-                if date >= weekStartKey && date <= todayKey {
+                if date >= weekStartKey, date <= todayKey {
                     week.add(tokens: tokens, input: row.tokens.input,
                              output: row.tokens.output, cacheRead: row.tokens.cacheRead,
                              reasoning: row.tokens.reasoning)
@@ -1359,7 +1369,8 @@ enum SnapshotBuilder {
                  startKey: String, endKey: String,
                  calendarStartDate: Date, calendarEndDate: Date,
                  spanDays: Int, slotKeys: [String], prevStartKey: String, prevEndKey: String,
-                 matcher: @escaping (String) -> Bool) {
+                 matcher: @escaping (String) -> Bool)
+            {
                 self.period = period
                 self.offset = offset
                 self.granularity = granularity
@@ -1408,7 +1419,8 @@ enum SnapshotBuilder {
 
                 slotModels[slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
                 slotAgents[slot, default: [:]][client, default: ModelAgg()].add(rawRow)
-                slotAgentModels[client, default: [:]][slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+                slotAgentModels[client, default: [:]][slot, default: [:]][canonicalModel, default: ModelAgg()]
+                    .add(rawRow)
 
                 modelTotals[canonicalModel, default: ModelAgg()].add(rawRow)
                 modelClients[canonicalModel, default: []].insert(client)
@@ -1549,7 +1561,7 @@ enum SnapshotBuilder {
                 let pWeekEnd = weekCalendar.date(byAdding: .day, value: 6, to: pWeekStart)!
                 let pStartKey = formatter.string(from: pWeekStart)
                 let pEndKey = formatter.string(from: pWeekEnd)
-                let pSlotKeys = (0..<7).map {
+                let pSlotKeys = (0 ..< 7).map {
                     formatter.string(from: weekCalendar.date(byAdding: .day, value: $0, to: pWeekStart)!)
                 }
                 let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pWeekEnd
@@ -1571,7 +1583,10 @@ enum SnapshotBuilder {
                     matcher: { $0 >= pStartKey && $0 <= effectiveEndKey }
                 )
             case .month:
-                let currentMonthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: startOfToday))!
+                let currentMonthStart = calendar.date(from: calendar.dateComponents(
+                    [.year, .month],
+                    from: startOfToday
+                ))!
                 let pMonthStart = calendar.date(byAdding: .month, value: clampedOffset, to: currentMonthStart)!
                 let pMonthDays = calendar.range(of: .day, in: .month, for: pMonthStart)?.count ?? 30
                 let pMonthEnd = calendar.date(byAdding: .day, value: pMonthDays - 1, to: pMonthStart)!
@@ -1579,7 +1594,7 @@ enum SnapshotBuilder {
                 let pMonthKey = String(pStartKey.prefix(7))
                 let dayOfMonth = max(1, calendar.component(.day, from: now))
                 let effectiveSpan = (clampedOffset == 0) ? min(dayOfMonth, pMonthDays) : pMonthDays
-                let pSlotKeys = (1...effectiveSpan).map { String(format: "%@-%02d", pMonthKey, $0) }
+                let pSlotKeys = (1 ... effectiveSpan).map { String(format: "%@-%02d", pMonthKey, $0) }
                 let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pMonthEnd
                 let effectiveEndKey = formatter.string(from: effectiveEndDate)
                 let prevMonthStart = calendar.date(byAdding: .month, value: -1, to: pMonthStart)!
@@ -1604,7 +1619,7 @@ enum SnapshotBuilder {
                 let pStartKey = formatter.string(from: pYearStart)
                 let dayOfYear = max(1, calendar.ordinality(of: .day, in: .year, for: startOfToday) ?? 1)
                 let effectiveSpan = (clampedOffset == 0) ? min(dayOfYear, pYearDays) : pYearDays
-                let pSlotKeys = (0..<effectiveSpan).map {
+                let pSlotKeys = (0 ..< effectiveSpan).map {
                     formatter.string(from: calendar.date(byAdding: .day, value: $0, to: pYearStart)!)
                 }
                 let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pYearEnd
@@ -1725,23 +1740,23 @@ enum SnapshotBuilder {
                 // `Totals` add below carries only tokens/messages, so
                 // without this the footer's in/out/cache/reasoning would
                 // count AutoClaw alone
-                if date >= weekStartKey && date <= todayKey {
+                if date >= weekStartKey, date <= todayKey {
                     week.addBreakdown(input: row.tokens.input, output: row.tokens.output,
                                       cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning)
                 }
-                if date.hasPrefix(monthKey) && date <= todayKey {
+                if date.hasPrefix(monthKey), date <= todayKey {
                     month.addBreakdown(input: row.tokens.input, output: row.tokens.output,
                                        cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning)
                 }
-                if date >= recentStartKey && date <= todayKey {
+                if date >= recentStartKey, date <= todayKey {
                     dayModels[date, default: [:]][namedRow.modelId, default: ModelAgg()].add(namedRow)
                     modelClients[namedRow.modelId, default: []].insert(client)
                     dayAgents[date, default: [:]][client, default: 0] += row.tokens.total
                 }
             }
 
-            if date >= weekStartKey && date <= todayKey { add(contribution.totals, to: &week) }
-            if date.hasPrefix(monthKey) && date <= todayKey { add(contribution.totals, to: &month) }
+            if date >= weekStartKey, date <= todayKey { add(contribution.totals, to: &week) }
+            if date.hasPrefix(monthKey), date <= todayKey { add(contribution.totals, to: &month) }
             for pAcc in matchingPeriods {
                 pAcc.addDayTotals(contribution.totals, on: date)
             }
@@ -1769,7 +1784,7 @@ enum SnapshotBuilder {
         for (clientID, daily) in [
             (autoclawID, autoclaw?.daily),
             (devecoID, deveco?.daily),
-            (antigravityID, antigravity?.daily),
+            (antigravityID, antigravity?.daily)
         ] {
             guard let daily else { continue }
             for (date, models) in daily {
@@ -1978,7 +1993,7 @@ enum SnapshotBuilder {
             endKey = formatter.string(from: pWeekEnd)
             calendarStartDate = pWeekStart
             calendarEndDate = pWeekEnd
-            slotKeys = (0..<7).map {
+            slotKeys = (0 ..< 7).map {
                 formatter.string(from: weekCalendar.date(byAdding: .day, value: $0, to: pWeekStart)!)
             }
             let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pWeekEnd
@@ -2013,7 +2028,7 @@ enum SnapshotBuilder {
             calendarStartDate = pMonthStart
             calendarEndDate = pMonthEnd
             spanDays = effectiveSpan
-            slotKeys = (1...effectiveSpan).map { String(format: "%@-%02d", pMonthKey, $0) }
+            slotKeys = (1 ... effectiveSpan).map { String(format: "%@-%02d", pMonthKey, $0) }
             prevStartKey = formatter.string(from: prevMonthStart)
             prevEndKey = formatter.string(from: prevMonthEnd)
             effectiveEndKey = effEndKey
@@ -2037,7 +2052,7 @@ enum SnapshotBuilder {
             calendarStartDate = pYearStart
             calendarEndDate = pYearEnd
             spanDays = effectiveSpan
-            slotKeys = (0..<effectiveSpan).map {
+            slotKeys = (0 ..< effectiveSpan).map {
                 formatter.string(from: calendar.date(byAdding: .day, value: $0, to: pYearStart)!)
             }
             prevStartKey = formatter.string(from: prevYearStart)
@@ -2062,10 +2077,10 @@ enum SnapshotBuilder {
 
         for day in days {
             let date = day.date
-            if date >= prevStartKey && date <= prevEndKey {
+            if date >= prevStartKey, date <= prevEndKey {
                 previousTokens += day.totals.tokens
             }
-            guard date >= startKey && date <= effectiveEndKey else { continue }
+            guard date >= startKey, date <= effectiveEndKey else { continue }
             bucket.tokens += day.totals.tokens
             bucket.messages += day.totals.messages
             if day.totals.tokens > 0 {
@@ -2084,7 +2099,8 @@ enum SnapshotBuilder {
                 let canonicalModel = row.canonicalModel
                 slotModels[date, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
                 slotAgents[date, default: [:]][client, default: ModelAgg()].add(rawRow)
-                slotAgentModels[client, default: [:]][date, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+                slotAgentModels[client, default: [:]][date, default: [:]][canonicalModel, default: ModelAgg()]
+                    .add(rawRow)
                 modelTotals[canonicalModel, default: ModelAgg()].add(rawRow)
                 modelClients[canonicalModel, default: []].insert(client)
                 agentTotals[client, default: ModelAgg()].add(rawRow)
@@ -2105,7 +2121,8 @@ enum SnapshotBuilder {
                     )
                     subAgents[source, default: [:]][client, default: ModelAgg()].add(rawRow)
                     subModels[source, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-                    subAgentModels[source, default: [:]][client, default: [:]][canonicalModel, default: 0] += rawRow.tokens.total
+                    subAgentModels[source, default: [:]][client, default: [:]][canonicalModel, default: 0] += rawRow
+                        .tokens.total
                 }
             }
         }
@@ -2236,7 +2253,8 @@ enum SnapshotBuilder {
                                       client: String,
                                       providerId: String? = nil,
                                       indexByDate: inout [String: Int],
-                                      into json: inout GraphJSON) {
+                                      into json: inout GraphJSON)
+    {
         var totalTokens = 0
         for (date, models) in daily.sorted(by: { $0.key < $1.key }) {
             var rows: [GraphJSON.ClientRow] = []

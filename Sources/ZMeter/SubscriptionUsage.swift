@@ -10,18 +10,18 @@ enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
     var displayName: String {
         switch self {
         case .zhipuGLM:
-            return prefersChinese ? "智谱 GLM" : "Zhipu GLM"
+            prefersChinese ? "智谱 GLM" : "Zhipu GLM"
         case .googleOne:
-            return "Google One"
+            "Google One"
         }
     }
 
     var color: Color {
         switch self {
         case .zhipuGLM:
-            return Color(red: 0.23, green: 0.38, blue: 0.90)
+            Color(red: 0.23, green: 0.38, blue: 0.90)
         case .googleOne:
-            return Color(red: 0.05, green: 0.65, blue: 0.60)
+            Color(red: 0.05, green: 0.65, blue: 0.60)
         }
     }
 
@@ -53,10 +53,8 @@ enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
             return .googleOne
         }
 
-        if providerTokens.contains(where: isZhipuProvider) {
-            if providerTokens.count == 1 || isGLMModel(raw, canon) {
-                return .zhipuGLM
-            }
+        if providerTokens.contains(where: isZhipuProvider), providerTokens.count == 1 || isGLMModel(raw, canon) {
+            return .zhipuGLM
         }
 
         if c == "zcode" {
@@ -64,10 +62,10 @@ enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
         }
 
         if providerTokens.isEmpty {
-            if (c == "autoclaw" || c == "deveco" || c == "t3") && isGLMModel(raw, canon) {
+            if c == "autoclaw" || c == "deveco" || c == "t3", isGLMModel(raw, canon) {
                 return .zhipuGLM
             }
-            if c == "t3" && (canon.hasPrefix("gemini") || canon.hasPrefix("claude")) {
+            if c == "t3", canon.hasPrefix("gemini") || canon.hasPrefix("claude") {
                 return .googleOne
             }
         }

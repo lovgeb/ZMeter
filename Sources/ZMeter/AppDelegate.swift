@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return formatter
     }()
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    func applicationDidFinishLaunching(_: Notification) {
         store.onUpdate = { [weak self] in self?.updateTitle() }
         setupStatusItem()
         setupPopover()
@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if ProcessInfo.processInfo.environment["ZMETER_POPOVER"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self, !self.popover.isShown else { return }
-                self.showPopover()
+                showPopover()
             }
         }
 
@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    func applicationWillTerminate(_: Notification) {
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
         appearanceObservation?.invalidate()
@@ -91,7 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let targetFrame = NSRect(x: 0, y: 0, width: contentWidth, height: button.bounds.height)
         if abs(hosting.frame.origin.x - targetFrame.origin.x) > 0.5
             || abs(hosting.frame.width - targetFrame.width) > 0.5
-            || abs(hosting.frame.height - targetFrame.height) > 0.5 {
+            || abs(hosting.frame.height - targetFrame.height) > 0.5
+        {
             hosting.frame = targetFrame
         }
         hosting.autoresizingMask = [.height]
@@ -139,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let buttonWindow = button.window {
             let rectInWindow = button.convert(button.bounds, to: nil)
             let screenRect = buttonWindow.convertToScreen(rectInWindow)
-            if screenRect.width > 0 && screenRect.height > 0 {
+            if screenRect.width > 0, screenRect.height > 0 {
                 let anchor = ensurePopoverAnchorWindow()
                 anchor.setFrame(screenRect, display: false)
                 anchor.orderFrontRegardless()
@@ -192,9 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ? (prefersChinese ? "停用登录启动" : "Disable Launch at Login")
             : (prefersChinese ? "启用登录启动" : "Enable Launch at Login")
         let login = NSMenuItem(title: loginTitle,
-            action: #selector(toggleLogin),
-            keyEquivalent: ""
-        )
+                               action: #selector(toggleLogin),
+                               keyEquivalent: "")
         login.target = self
         login.isEnabled = true
         menu.addItem(login)
@@ -205,7 +205,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menu.addItem(tui)
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: L("Quit ZMeter"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(
+            title: L("Quit ZMeter"),
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
         menu.addItem(quit)
 
         statusMenu = menu
@@ -245,22 +249,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    func popoverWillShow(_ notification: Notification) {
+    func popoverWillShow(_: Notification) {
         syncPopoverContentAppearance()
         store.isPopoverOpen = true
         store.refreshInstalledAgentsIfNeeded(force: false)
         installOutsideClickDismiss()
     }
 
-    func popoverWillClose(_ notification: Notification) {
+    func popoverWillClose(_: Notification) {
         if let event = NSApp.currentEvent,
            event.type == .leftMouseDown,
-           event.window === statusItem?.button?.window {
+           event.window === statusItem?.button?.window
+        {
             suppressedToggleEventNumber = event.eventNumber
         }
     }
 
-    func popoverDidClose(_ notification: Notification) {
+    func popoverDidClose(_: Notification) {
         store.isPopoverOpen = false
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
@@ -294,7 +299,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func openDebugWindow() {
         store.isPopoverOpen = true
-        debugLog("opening debug window (ZMETER_WINDOW=\(ProcessInfo.processInfo.environment["ZMETER_WINDOW"] ?? "nil"))")
+        debugLog(
+            "opening debug window (ZMETER_WINDOW=\(ProcessInfo.processInfo.environment["ZMETER_WINDOW"] ?? "nil"))"
+        )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 480),
             styleMask: [.titled, .closable],
@@ -314,7 +321,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             .frame(maxWidth: .infinity)
             .background(Color.secondary.opacity(0.12))
         let dashboard = DashboardView().environmentObject(store)
-        let hosting = NSHostingController(rootView: AnyView(VStack(spacing: 0) { preview; dashboard }))
+        let hosting = NSHostingController(rootView: AnyView(VStack(spacing: 0) { preview
+            dashboard
+        }))
         window.contentViewController = hosting
         debugHosting = hosting
         window.center()
@@ -386,12 +395,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         lines.append(
             "\(L("Week", chinese: chinese)) \(Fmt.tokens(snapshot.week.tokens)) · "
-            + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
-            + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
+                + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
+                + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
         )
         if !statusBarQuotas.isEmpty {
             lines.append("")
-            lines.append(statusBarStyle == .rings ? ringStyle.legend(chinese: chinese) : L("Bars legend", chinese: chinese))
+            lines.append(statusBarStyle == .rings ? ringStyle.legend(chinese: chinese) : L(
+                "Bars legend",
+                chinese: chinese
+            ))
         }
         for quota in activeQuotas {
             lines.append("")
@@ -402,7 +414,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     return chinese ? "剩 \(pct)%" : "\(pct)% left"
                 } ?? (metric.remainingLabel ?? "")
                 guard !value.isEmpty else { continue }
-                lines.append("\(metric.label) \(value)" + resetsSuffix(metric.resetsAt, chinese: chinese, calendar: calendar))
+                lines.append("\(metric.label) \(value)" + resetsSuffix(
+                    metric.resetsAt,
+                    chinese: chinese,
+                    calendar: calendar
+                ))
             }
         }
         return lines.joined(separator: "\n")

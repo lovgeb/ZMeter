@@ -123,7 +123,7 @@ struct DashboardView: View {
             )
             CardHairline()
 
-            if isSnapshot && unclipped {
+            if isSnapshot, unclipped {
                 scrollableBody(period: activePeriod)
             } else {
                 ScrollViewReader { scrollProxy in
@@ -200,7 +200,8 @@ struct DashboardView: View {
         .onChange(of: store.installedAgentInventory) { inventory in
             if let agent = selectedModelAgent,
                let inventory,
-               !inventory.isInstalled(agent) {
+               !inventory.isInstalled(agent)
+            {
                 selectedModelAgent = nil
             }
         }
@@ -211,7 +212,8 @@ struct DashboardView: View {
         hoveredAgentTile = nil
         if let agent = selectedModelAgent,
            let snapshot = store.snapshot,
-           snapshot.period(period, offset: offset).modelsByAgent[agent] == nil {
+           snapshot.period(period, offset: offset).modelsByAgent[agent] == nil
+        {
             selectedModelAgent = nil
         }
     }
@@ -408,7 +410,11 @@ struct DashboardView: View {
                                 clientID: agent.id,
                                 isSelected: selectedModelAgent == agent.id,
                                 isClickable: target != nil,
-                                tooltip: liveTooltip(agent, todayTotal: snapshot?.today.tokens ?? 0, clickable: target != nil),
+                                tooltip: liveTooltip(
+                                    agent,
+                                    todayTotal: snapshot?.today.tokens ?? 0,
+                                    clickable: target != nil
+                                ),
                                 onTap: target.map { resolved in
                                     { focusAgentFromLive(agent.id, target: resolved) }
                                 },
@@ -575,7 +581,7 @@ struct DashboardView: View {
 
     private static let shortEnglishMonths = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     ]
 
     static func dockCostPeriodTag(
@@ -679,7 +685,8 @@ struct DashboardView: View {
             lines.append("\(L("Last refreshed")) \(Self.resetTimeFormatter.string(from: lastRefresh))")
         }
         if !activeAgents.isEmpty {
-            let names = activeAgents.prefix(6).map { "\(AgentStyle.displayName(for: $0.id)) \(Fmt.tokens($0.today.tokens))" }
+            let names = activeAgents.prefix(6)
+                .map { "\(AgentStyle.displayName(for: $0.id)) \(Fmt.tokens($0.today.tokens))" }
             lines.append(names.joined(separator: " · "))
         } else if let snapshot, snapshot.today.tokens > 0 {
             lines.append("\(L("today")) \(Fmt.tokens(snapshot.today.tokens))")
@@ -720,7 +727,7 @@ struct DashboardView: View {
     private func liveTooltip(_ live: LiveAgent, todayTotal: Int, clickable: Bool) -> String {
         var lines = [AgentStyle.displayName(for: live.id)]
         var todayLine = "\(L("today")) \(Fmt.tokens(live.today.tokens))"
-        if todayTotal > 0 && live.today.tokens > 0 {
+        if todayTotal > 0, live.today.tokens > 0 {
             let share = Self.shareText(live.today.tokens, of: todayTotal)
             todayLine += prefersChinese ? "（占今日 \(share)）" : " (\(share) of today)"
         }
@@ -798,7 +805,9 @@ struct DashboardView: View {
                 }
                 if !store.subscriptions.isEmpty {
                     Section(L("Subscription ledger")) {
-                        Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " + L("Cost heatmap image (PNG)")) {
+                        Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " +
+                            L("Cost heatmap image (PNG)"))
+                        {
                             if let url = SubscriptionLedgerExporter.saveImage(
                                 year: activeYear,
                                 subscriptions: store.subscriptions,
@@ -853,7 +862,12 @@ struct DashboardView: View {
             }
             .font(ZType.microSemibold)
             .foregroundColor(.accentColor)
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.08))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 6,
+                verticalPadding: 2,
+                cornerRadius: 4,
+                baseOpacity: 0.08
+            ))
             Button {
                 store.dismissExportNotice()
             } label: {
@@ -862,7 +876,12 @@ struct DashboardView: View {
                     .foregroundColor(.secondary)
                     .frame(width: 18, height: 18)
             }
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                cornerRadius: 4,
+                baseOpacity: 0
+            ))
             .help(L("Dismiss"))
         }
         .padding(.horizontal, 10)
@@ -891,7 +910,12 @@ struct DashboardView: View {
             }
             .font(ZType.microSemibold)
             .foregroundColor(warningColor)
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.10))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 6,
+                verticalPadding: 2,
+                cornerRadius: 4,
+                baseOpacity: 0.10
+            ))
             Button {
                 store.dismissError()
             } label: {
@@ -900,7 +924,12 @@ struct DashboardView: View {
                     .foregroundColor(.secondary)
                     .frame(width: 18, height: 18)
             }
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                cornerRadius: 4,
+                baseOpacity: 0
+            ))
             .help(L("Dismiss"))
         }
         .padding(.horizontal, 10)
@@ -912,7 +941,6 @@ struct DashboardView: View {
                 .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.24), lineWidth: 0.5)
         )
     }
-
 
     @ViewBuilder
     private func otherQuotaRow(_ quota: ProviderQuota) -> some View {
@@ -1177,7 +1205,7 @@ struct DashboardView: View {
         let allKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
             var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
                 ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
-                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
+                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare)
             ]
             if reasoning > 0 {
                 list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
@@ -1192,7 +1220,7 @@ struct DashboardView: View {
         let coreKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
             var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
                 ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
-                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
+                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare)
             ]
             if reasoning > 0 {
                 list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
@@ -1335,7 +1363,8 @@ struct DashboardView: View {
 
     static func resolvedBreakdown(for tile: TreemapTile, in period: PeriodSnapshot) -> TreemapTokenBreakdown {
         if !tile.item.isTail,
-           let liveSeg = period.modelTotals.first(where: { $0.model == tile.id }) {
+           let liveSeg = period.modelTotals.first(where: { $0.model == tile.id })
+        {
             return TreemapTokenBreakdown(segment: liveSeg)
         }
         return tile.item.breakdown ?? .zero
@@ -1388,13 +1417,16 @@ struct DashboardView: View {
             let leading: TimeFooterMetrics.Stat
             let trailing: TimeFooterMetrics.Stat?
 
-            if period.previousTokens > 0 && avg30d > 0 {
+            if period.previousTokens > 0, avg30d > 0 {
                 leading = .init(label: L("Yesterday", chinese: chinese), value: Fmt.tokens(period.previousTokens))
                 trailing = .init(label: L("30D avg", chinese: chinese), value: Fmt.tokens(avg30d))
             } else if avg30d > 0 {
                 leading = .init(label: L("30D avg", chinese: chinese), value: Fmt.tokens(avg30d))
                 trailing = peak30d.map {
-                    .init(label: L("30D peak", chinese: chinese), value: "\(Fmt.tokens($0.tokens)) (\(shortDay($0.date)))")
+                    .init(
+                        label: L("30D peak", chinese: chinese),
+                        value: "\(Fmt.tokens($0.tokens)) (\(shortDay($0.date)))"
+                    )
                 }
             } else if period.previousTokens > 0 {
                 leading = .init(label: L("Yesterday", chinese: chinese), value: Fmt.tokens(period.previousTokens))
@@ -1619,7 +1651,7 @@ struct DashboardView: View {
         if chinese {
             return "\(year)年\(month)月"
         }
-        let mName = (1...12).contains(month) ? enShortMonths[month - 1] : "\(month)"
+        let mName = (1 ... 12).contains(month) ? enShortMonths[month - 1] : "\(month)"
         return "\(mName) \(year)"
     }
 
@@ -1628,7 +1660,8 @@ struct DashboardView: View {
         if parts.count == 3,
            let year = Int(parts[0]),
            let month = Int(parts[1]),
-           let day = Int(parts[2]) {
+           let day = Int(parts[2])
+        {
             return includeYear ? "\(year)/\(month)/\(day)" : "\(month)/\(day)"
         }
         guard let parsed = isoDayInputFormatter.date(from: key) else { return key }
@@ -1686,7 +1719,7 @@ struct DashboardView: View {
 
     @ViewBuilder
     private func periodSubLabelView(_ period: PeriodSnapshot) -> some View {
-        if period.period == .day && !period.agentTotals.isEmpty {
+        if period.period == .day, !period.agentTotals.isEmpty {
             let msgsText = "\(Self.countString(period.bucket.messages)) " + L("msgs")
             let agentCount = period.agentTotals.count
             let richText = prefersChinese
@@ -1718,9 +1751,9 @@ struct DashboardView: View {
     private func periodSubLabel(_ period: PeriodSnapshot) -> String {
         switch period.period {
         case .day:
-            return "\(Self.countString(period.bucket.messages)) " + L("msgs")
+            "\(Self.countString(period.bucket.messages)) " + L("msgs")
         case .week, .month, .year:
-            return "\(period.activeDays)/\(period.spanDays) " + L("active days")
+            "\(period.activeDays)/\(period.spanDays) " + L("active days")
         }
     }
 
@@ -1750,15 +1783,21 @@ struct DashboardView: View {
         var lines = ["\(Fmt.tokens(total)) \(L("tok", chinese: chinese))"]
         var primaryParts = [
             "\(L("cache", chinese: chinese)) \(Fmt.tokens(cacheRead)) (\(shareText(cacheRead, of: total)))",
-            "\(L("in", chinese: chinese)) \(Fmt.tokens(input)) (\(shareText(input, of: total)))",
+            "\(L("in", chinese: chinese)) \(Fmt.tokens(input)) (\(shareText(input, of: total)))"
         ]
         if reasoning > 0 {
-            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(reasoning)) (\(shareText(reasoning, of: total)))")
+            primaryParts
+                .append(
+                    "\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(reasoning)) (\(shareText(reasoning, of: total)))"
+                )
         }
         primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(output)) (\(shareText(output, of: total)))")
         lines.append(primaryParts.joined(separator: " · "))
         if cacheWrite > 0 {
-            lines.append("\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(cacheWrite)) (\(shareText(cacheWrite, of: total)))")
+            lines
+                .append(
+                    "\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(cacheWrite)) (\(shareText(cacheWrite, of: total)))"
+                )
         }
         return lines.joined(separator: "\n")
     }
@@ -1768,13 +1807,13 @@ struct DashboardView: View {
         let fg: Color = isFlat
             ? .secondary
             : (pct > 0
-               ? ZColor.positive(for: colorScheme)
-               : ZColor.declineForeground(for: colorScheme))
+                ? ZColor.positive(for: colorScheme)
+                : ZColor.declineForeground(for: colorScheme))
         let bg: Color = isFlat
             ? Color.primary.opacity(0.07)
             : (pct > 0
-               ? Color.green.opacity(colorScheme == .dark ? 0.16 : 0.11)
-               : ZColor.declineBackground(for: colorScheme))
+                ? Color.green.opacity(colorScheme == .dark ? 0.16 : 0.11)
+                : ZColor.declineBackground(for: colorScheme))
         return Text("\(Self.periodDeltaPrefix(period)) \(deltaText)")
             .font(ZType.microSemibold.monospacedDigit())
             .foregroundColor(fg)
@@ -1871,7 +1910,7 @@ struct DashboardView: View {
 
     /// Card 2: By Agent — tracks each agent across the shared top period navigator,
     /// presenting agent / per-agent model composition as a size-sorted Treemap.
-    private func agentUsageCard(_ snapshot: UsageSnapshot, period: PeriodSnapshot) -> some View {
+    private func agentUsageCard(_: UsageSnapshot, period: PeriodSnapshot) -> some View {
         let visibleAgentTotals = period.agentTotals.filter { store.isAgentInstalled($0.model) }
         let activeAgent = selectedModelAgent.flatMap { id in
             (store.isAgentInstalled(id) && period.modelsByAgent[id] != nil) ? id : nil
@@ -1895,17 +1934,21 @@ struct DashboardView: View {
                         .lineLimit(1)
                         .fixedSize()
                 } else if activeAgent == nil {
-                    Text("\(visibleAgentTotals.count) \(prefersChinese ? "个 Agent" : (visibleAgentTotals.count == 1 ? "agent" : "agents")) · \(periodRangeLabel(period))")
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
+                    Text(
+                        "\(visibleAgentTotals.count) \(prefersChinese ? "个 Agent" : (visibleAgentTotals.count == 1 ? "agent" : "agents")) · \(periodRangeLabel(period))"
+                    )
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                 } else {
-                    Text("\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models")) · \(periodRangeLabel(period))")
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
+                    Text(
+                        "\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models")) · \(periodRangeLabel(period))"
+                    )
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                 }
             }
 
@@ -1951,7 +1994,12 @@ struct DashboardView: View {
                             }
                             .foregroundColor(.secondary)
                         }
-                        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.09))
+                        .buttonStyle(HoverPillButtonStyle(
+                            horizontalPadding: 6,
+                            verticalPadding: 2,
+                            cornerRadius: 4,
+                            baseOpacity: 0.09
+                        ))
                     }
 
                     if let seg, seg.tokens > 0 {
@@ -2041,7 +2089,8 @@ struct DashboardView: View {
         let ordered: [ModelSegment] = {
             guard let active = activeAgent,
                   let idx = agentTotals.firstIndex(where: { $0.model == active }),
-                  idx >= 3 else {
+                  idx >= 3 else
+            {
                 return agentTotals
             }
             var reordered = agentTotals
@@ -2052,21 +2101,57 @@ struct DashboardView: View {
 
         ViewThatFits(in: .horizontal) {
             if ordered.count <= 4 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: ordered, overflow: [], activeAgent: activeAgent)
+                agentFilterRow(
+                    period: period,
+                    allAgentTotals: agentTotals,
+                    visible: ordered,
+                    overflow: [],
+                    activeAgent: activeAgent
+                )
             }
             if ordered.count > 4 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(4)), overflow: Array(ordered.dropFirst(4)), activeAgent: activeAgent)
+                agentFilterRow(
+                    period: period,
+                    allAgentTotals: agentTotals,
+                    visible: Array(ordered.prefix(4)),
+                    overflow: Array(ordered.dropFirst(4)),
+                    activeAgent: activeAgent
+                )
             }
             if ordered.count > 3 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(3)), overflow: Array(ordered.dropFirst(3)), activeAgent: activeAgent)
+                agentFilterRow(
+                    period: period,
+                    allAgentTotals: agentTotals,
+                    visible: Array(ordered.prefix(3)),
+                    overflow: Array(ordered.dropFirst(3)),
+                    activeAgent: activeAgent
+                )
             }
             if ordered.count > 2 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(2)), overflow: Array(ordered.dropFirst(2)), activeAgent: activeAgent)
+                agentFilterRow(
+                    period: period,
+                    allAgentTotals: agentTotals,
+                    visible: Array(ordered.prefix(2)),
+                    overflow: Array(ordered.dropFirst(2)),
+                    activeAgent: activeAgent
+                )
             }
             if ordered.count > 1 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(1)), overflow: Array(ordered.dropFirst(1)), activeAgent: activeAgent)
+                agentFilterRow(
+                    period: period,
+                    allAgentTotals: agentTotals,
+                    visible: Array(ordered.prefix(1)),
+                    overflow: Array(ordered.dropFirst(1)),
+                    activeAgent: activeAgent
+                )
             }
-            agentFilterRow(period: period, allAgentTotals: agentTotals, visible: [], overflow: ordered, activeAgent: activeAgent)
+            agentFilterRow(
+                period: period,
+                allAgentTotals: agentTotals,
+                visible: [],
+                overflow: ordered,
+                activeAgent: activeAgent
+            )
         }
         .padding(.vertical, 1)
     }
@@ -2109,7 +2194,9 @@ struct DashboardView: View {
                 }
                 .buttonStyle(FilterPillButtonStyle(isSelected: isSelected))
                 .fixedSize()
-                .help("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens)) (\(Self.shareText(agentSeg.tokens, of: allAgentTokens))) · \(modelCount) \(prefersChinese ? "个模型" : (modelCount == 1 ? "model" : "models"))")
+                .help(
+                    "\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens)) (\(Self.shareText(agentSeg.tokens, of: allAgentTokens))) · \(modelCount) \(prefersChinese ? "个模型" : (modelCount == 1 ? "model" : "models"))"
+                )
             }
 
             if !overflow.isEmpty {
@@ -2128,7 +2215,10 @@ struct DashboardView: View {
                             selectAgentFilter(agentSeg.model)
                         } label: {
                             if activeAgent == agentSeg.model {
-                                Label("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens))", systemImage: "checkmark")
+                                Label(
+                                    "\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens))",
+                                    systemImage: "checkmark"
+                                )
                             } else {
                                 Text("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens))")
                             }
@@ -2287,11 +2377,12 @@ struct DashboardView: View {
         let outShare = shareText(segment.output, of: segment.tokens)
         var primaryParts = [
             "\(L("cache", chinese: chinese)) \(Fmt.tokens(segment.cacheRead)) (\(cacheShare))",
-            "\(L("in", chinese: chinese)) \(Fmt.tokens(segment.input)) (\(inShare))",
+            "\(L("in", chinese: chinese)) \(Fmt.tokens(segment.input)) (\(inShare))"
         ]
         if segment.reasoning > 0 {
             let reasonShare = shareText(segment.reasoning, of: segment.tokens)
-            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(segment.reasoning)) (\(reasonShare))")
+            primaryParts
+                .append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(segment.reasoning)) (\(reasonShare))")
         }
         primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(segment.output)) (\(outShare))")
         lines.append(primaryParts.joined(separator: " · "))
@@ -2339,7 +2430,7 @@ private struct DockAgentLogoButton: View {
                 Circle()
                     .strokeBorder(Color.accentColor, lineWidth: 1.4)
                     .frame(width: 20, height: 20)
-            } else if hovering && isClickable {
+            } else if hovering, isClickable {
                 Circle()
                     .strokeBorder(hoverRing, lineWidth: 1.1)
                     .frame(width: 20, height: 20)
@@ -2483,15 +2574,15 @@ struct LiveDot: View {
 }
 
 private struct CoreAnimationPulseRing: NSViewRepresentable {
-    func makeNSView(context: Context) -> PulseRingNSView {
+    func makeNSView(context _: Context) -> PulseRingNSView {
         PulseRingNSView(frame: NSRect(x: 0, y: 0, width: 13, height: 13))
     }
 
-    func updateNSView(_ nsView: PulseRingNSView, context: Context) {
+    func updateNSView(_ nsView: PulseRingNSView, context _: Context) {
         nsView.startAnimatingIfNeeded()
     }
 
-    static func dismantleNSView(_ nsView: PulseRingNSView, coordinator: ()) {
+    static func dismantleNSView(_ nsView: PulseRingNSView, coordinator _: ()) {
         nsView.stopAnimating()
     }
 }
@@ -2515,7 +2606,8 @@ private final class PulseRingNSView: NSView {
         layer?.addSublayer(ringLayer)
     }
 
-    required init?(coder: NSCoder) {
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 

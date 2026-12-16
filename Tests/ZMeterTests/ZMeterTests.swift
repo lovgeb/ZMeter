@@ -1,7 +1,7 @@
 import AppKit
+import SQLite3
 import SwiftUI
 import XCTest
-import SQLite3
 @testable import ZMeter
 
 final class ZMeterTests: XCTestCase {
@@ -57,11 +57,11 @@ final class ZMeterTests: XCTestCase {
         let subs: [String: [AgentSubscription]] = [
             "antigravity": [
                 AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
-                AgentSubscription(amount: 120, currency: .cny, cycle: .yearly),
+                AgentSubscription(amount: 120, currency: .cny, cycle: .yearly)
             ],
             "zcode": [
-                AgentSubscription(amount: 30, currency: .cny, cycle: .monthly),
-            ],
+                AgentSubscription(amount: 30, currency: .cny, cycle: .monthly)
+            ]
         ]
         let combined = SubscriptionFmt.combinedSummary(subs["antigravity"] ?? [])
         XCTAssertTrue(combined.contains("$20"))
@@ -78,7 +78,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(yearlyTotal?.contains("$240") == true)
     }
 
-    func testSubscriptionPersistenceLegacyMigrationAndUnlimitedEntries() {
+    func testSubscriptionPersistenceLegacyMigrationAndUnlimitedEntries() throws {
         let legacyJSON = """
         {
           "antigravity": { "amount": 20, "currency": "usd", "cycle": "monthly" },
@@ -94,10 +94,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(migrated["zero"])
 
         let suiteName = "ZMeterTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let many = (1...32).map { idx in
+        let many = (1 ... 32).map { idx in
             AgentSubscription(
                 amount: Double(idx * 10),
                 currency: .cny,
@@ -137,8 +137,8 @@ final class ZMeterTests: XCTestCase {
         SubscriptionPersistence.save([
             "codex": [
                 AgentSubscription(amount: -120, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: 0, currency: .cny, cycle: .monthly),
-            ],
+                AgentSubscription(amount: 0, currency: .cny, cycle: .monthly)
+            ]
         ], to: defaults)
         let reloadedNeg = SubscriptionPersistence.load(from: defaults)
         XCTAssertEqual(reloadedNeg["codex"]?.map(\.amount), [-120])
@@ -168,27 +168,27 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(
             SubscriptionFmt.combinedSummary([
                 AgentSubscription(amount: 140, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly)
             ]),
             "¥140\(mo) - ¥200\(mo)"
         )
         XCTAssertEqual(
             SubscriptionFmt.combinedSummary([
                 AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly)
             ]),
             "-¥200\(mo) + ¥140\(mo)"
         )
         XCTAssertEqual(
             SubscriptionFmt.combinedSummary([
                 AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: -50, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -50, currency: .cny, cycle: .monthly)
             ]),
             "-¥200\(mo) - ¥50\(mo)"
         )
         XCTAssertEqual(
             SubscriptionFmt.combinedSummary([
-                AgentSubscription(amount: -80, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -80, currency: .cny, cycle: .monthly)
             ]),
             "-¥80\(mo)"
         )
@@ -196,8 +196,8 @@ final class ZMeterTests: XCTestCase {
         let netProfitSubs: [String: [AgentSubscription]] = [
             "claude": [
                 AgentSubscription(amount: 140, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly),
-            ],
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly)
+            ]
         ]
         XCTAssertEqual(SubscriptionFmt.monthlyTotal(netProfitSubs), "-¥60\(mo)")
         XCTAssertEqual(SubscriptionFmt.yearlyTotal(netProfitSubs), "-¥720\(yr)")
@@ -205,8 +205,8 @@ final class ZMeterTests: XCTestCase {
         let breakEvenSubs: [String: [AgentSubscription]] = [
             "claude": [
                 AgentSubscription(amount: 100, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: -100, currency: .cny, cycle: .monthly),
-            ],
+                AgentSubscription(amount: -100, currency: .cny, cycle: .monthly)
+            ]
         ]
         XCTAssertEqual(SubscriptionFmt.monthlyTotal(breakEvenSubs), "¥0\(mo)")
         XCTAssertEqual(SubscriptionFmt.yearlyTotal(breakEvenSubs), "¥0\(yr)")
@@ -214,24 +214,32 @@ final class ZMeterTests: XCTestCase {
         let oneBreakEvenPlusUSD: [String: [AgentSubscription]] = [
             "claude": [
                 AgentSubscription(amount: 100, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: -100, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: -100, currency: .cny, cycle: .monthly)
             ],
             "codex": [
-                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
-            ],
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly)
+            ]
         ]
         XCTAssertEqual(SubscriptionFmt.monthlyTotal(oneBreakEvenPlusUSD), "$20\(mo)")
 
         let mixedOpposite: [String: [AgentSubscription]] = [
             "claude": [AgentSubscription(amount: 40, currency: .cny, cycle: .monthly)],
-            "codex": [AgentSubscription(amount: -20, currency: .usd, cycle: .monthly)],
+            "codex": [AgentSubscription(amount: -20, currency: .usd, cycle: .monthly)]
         ]
         let mixedMonthly = SubscriptionFmt.monthlyTotal(mixedOpposite)
         XCTAssertTrue(mixedMonthly == "¥40 - $20 \(mo)" || mixedMonthly == "-$20 + ¥40 \(mo)")
 
-        XCTAssertTrue(SubscriptionFmt.isNetIncome(["claude": [AgentSubscription(amount: -50, currency: .cny, cycle: .monthly)]]))
+        XCTAssertTrue(SubscriptionFmt.isNetIncome(["claude": [AgentSubscription(
+            amount: -50,
+            currency: .cny,
+            cycle: .monthly
+        )]]))
         XCTAssertTrue(SubscriptionFmt.isNetIncome(netProfitSubs))
-        XCTAssertFalse(SubscriptionFmt.isNetIncome(["claude": [AgentSubscription(amount: 50, currency: .cny, cycle: .monthly)]]))
+        XCTAssertFalse(SubscriptionFmt.isNetIncome(["claude": [AgentSubscription(
+            amount: 50,
+            currency: .cny,
+            cycle: .monthly
+        )]]))
         XCTAssertFalse(SubscriptionFmt.isNetIncome(breakEvenSubs))
         XCTAssertFalse(SubscriptionFmt.isNetIncome(mixedOpposite))
     }
@@ -403,7 +411,14 @@ final class ZMeterTests: XCTestCase {
 
         var ag = AntigravitySummary()
         ag.daily[todayKey] = [
-            "gemini-4-neon-high": DayModelUsage(messages: 3, input: 40, output: 10, cacheRead: 50, cacheWrite: 0, reasoning: 0)
+            "gemini-4-neon-high": DayModelUsage(
+                messages: 3,
+                input: 40,
+                output: 10,
+                cacheRead: 50,
+                cacheWrite: 0,
+                reasoning: 0
+            )
         ]
 
         let snapshot = SnapshotBuilder.build(from: base, autoclaw: ac, deveco: nil, t3: nil, antigravity: ag)
@@ -478,7 +493,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(seen, [
             "{\"n\":3,\"text\":\"third-no-newline\"}",
             "{\"n\":2,\"text\":\"second-line\"}",
-            "{\"n\":1,\"text\":\"first-line\"}",
+            "{\"n\":1,\"text\":\"first-line\"}"
         ])
 
         var stoppedEarly: [String] = []
@@ -491,7 +506,7 @@ final class ZMeterTests: XCTestCase {
         }
         XCTAssertEqual(stoppedEarly, [
             "{\"n\":3,\"text\":\"third-no-newline\"}",
-            "{\"n\":2,\"text\":\"second-line\"}",
+            "{\"n\":2,\"text\":\"second-line\"}"
         ])
     }
 
@@ -512,7 +527,8 @@ final class ZMeterTests: XCTestCase {
 
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let dayKey = localDayString(for: Date())
-        let largeUserJSON = "{\"role\":\"user\",\"summary\":{\"diffs\":\"" + String(repeating: "x", count: 2_000_000) + "\"}}"
+        let largeUserJSON = "{\"role\":\"user\",\"summary\":{\"diffs\":\"" + String(repeating: "x", count: 2_000_000) +
+            "\"}}"
         let assistant1 = "{\"role\":\"assistant\",\"modelID\":\"glm-5.3\",\"tokens\":{\"input\":100,\"output\":20,\"cache\":{\"read\":300,\"write\":10},\"reasoning\":5}}"
         let assistant2 = "{\"role\":\"assistant\",\"modelID\":\"glm-5.3\",\"tokens\":{\"input\":50,\"output\":10,\"cache\":{\"read\":100,\"write\":0},\"reasoning\":0}}"
 
@@ -654,12 +670,22 @@ final class ZMeterTests: XCTestCase {
         // Gross input 1000, cached 400 -> net input 600, output 100, cacheWrite 50, reasoning 25 => total 1175
         exec(
             "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
-            ["pt-agy", recentStamp, recentStamp, #"{"turnTokenUsage":{"inputTokens":1000,"outputTokens":100,"cachedInputTokens":400,"cacheCreationTokens":50,"reasoningTokens":25}}"#]
+            [
+                "pt-agy",
+                recentStamp,
+                recentStamp,
+                #"{"turnTokenUsage":{"inputTokens":1000,"outputTokens":100,"cachedInputTokens":400,"cacheCreationTokens":50,"reasoningTokens":25}}"#
+            ]
         )
         // claudeAgent must be excluded from T3 merge because tokscale already counts it
         exec(
             "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
-            ["pt-claude", staleStamp, staleStamp, #"{"turnTokenUsage":{"inputTokens":9999,"outputTokens":1,"cachedInputTokens":0,"cacheCreationTokens":0,"reasoningTokens":0}}"#]
+            [
+                "pt-claude",
+                staleStamp,
+                staleStamp,
+                #"{"turnTokenUsage":{"inputTokens":9999,"outputTokens":1,"cachedInputTokens":0,"cacheCreationTokens":0,"reasoningTokens":0}}"#
+            ]
         )
 
         let reader1 = T3Reader(dbURL: dbURL, cacheName: cacheName)
@@ -688,7 +714,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
-        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(
+            sqlite3_exec(db, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);", nil, nil, nil),
+            SQLITE_OK
+        )
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -702,7 +731,7 @@ final class ZMeterTests: XCTestCase {
         }
 
         insert(#"{"id":"glm-5.3"}"#, nowMs)
-        insert(#"{"id":"glm-5.3"}"#, nowMs - 60_000) // duplicate model should collapse
+        insert(#"{"id":"glm-5.3"}"#, nowMs - 60000) // duplicate model should collapse
         insert(#"{"id":"kimi-k3"}"#, nowMs - 120_000)
         insert(#"{"id":"old-model"}"#, nowMs - 2_000_000) // outside liveWindow (15m)
 
@@ -801,7 +830,7 @@ final class ZMeterTests: XCTestCase {
     func testFmtTokensFormatting() {
         XCTAssertEqual(Fmt.tokens(0), "0")
         XCTAssertEqual(Fmt.tokens(999), "999")
-        XCTAssertEqual(Fmt.tokens(1_000), "1.0K")
+        XCTAssertEqual(Fmt.tokens(1000), "1.0K")
         XCTAssertEqual(Fmt.tokens(999_949), "999.9K")
         XCTAssertEqual(Fmt.tokens(1_000_000), "1.0M")
         XCTAssertEqual(Fmt.tokens(100_000_000), "100M")
@@ -810,11 +839,35 @@ final class ZMeterTests: XCTestCase {
 
     func testStackedBarsHeightBudgetNeverOverflows() {
         var segments: [ModelSegment] = [
-            ModelSegment(model: "m-lead-1", tokens: 50_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
-            ModelSegment(model: "m-lead-2", tokens: 30_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
-            ModelSegment(model: "m-lead-3", tokens: 15_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+            ModelSegment(
+                model: "m-lead-1",
+                tokens: 50000,
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+            ),
+            ModelSegment(
+                model: "m-lead-2",
+                tokens: 30000,
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+            ),
+            ModelSegment(
+                model: "m-lead-3",
+                tokens: 15000,
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+            )
         ]
-        for i in 4...35 {
+        for i in 4 ... 35 {
             segments.append(ModelSegment(
                 model: "m-tail-\(i)", tokens: 200,
                 input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
@@ -845,7 +898,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(AgentStyle.isDark("claude"))
     }
 
-    func testAntigravityAndCliStaySeparateInDisplayAndSubscriptions() {
+    func testAntigravityAndCliStaySeparateInDisplayAndSubscriptions() throws {
         XCTAssertEqual(AgentStyle.displayName(for: "antigravity"), "Antigravity")
         XCTAssertEqual(AgentStyle.displayName(for: "antigravity-cli"), "Antigravity CLI")
 
@@ -864,7 +917,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(decoded["antigravity-cli"]?.map(\.amount), [50])
 
         let suiteName = "ZMeterTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         SubscriptionPersistence.save(decoded, to: defaults)
@@ -873,13 +926,15 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(reloaded["antigravity-cli"]?.map(\.amount), [50])
     }
 
-    func testTimePeriodBoundariesAndRollups() {
+    func testTimePeriodBoundariesAndRollups() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         calendar.firstWeekday = 2 // Monday
-        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
 
-        func contrib(_ date: String, client: String = "omp", model: String = "glm-5.3", tokens: Int) -> GraphJSON.Contribution {
+        func contrib(_ date: String, client: String = "omp", model: String = "glm-5.3", tokens: Int) -> GraphJSON
+            .Contribution
+        {
             GraphJSON.Contribution(
                 date: date,
                 totals: GraphJSON.Totals(tokens: tokens, messages: 1),
@@ -904,11 +959,11 @@ final class ZMeterTests: XCTestCase {
             summary: GraphJSON.Summary(totalTokens: 1000 + 500 + 200 + 100 + 50 + 25),
             contributions: [
                 contrib("2025-12-31", tokens: 1000), // prior year
-                contrib("2026-10-15", tokens: 500),  // same year, outside 30d
-                contrib("2026-11-12", tokens: 200),  // within 30d (Nov 10 .. Dec 9), prior month
-                contrib("2026-12-01", tokens: 100),  // same month, prior week
-                contrib("2026-12-07", tokens: 50),   // Monday of current week
-                contrib("2026-12-09", tokens: 25),   // today (Wednesday)
+                contrib("2026-10-15", tokens: 500), // same year, outside 30d
+                contrib("2026-11-12", tokens: 200), // within 30d (Nov 10 .. Dec 9), prior month
+                contrib("2026-12-01", tokens: 100), // same month, prior week
+                contrib("2026-12-07", tokens: 50), // Monday of current week
+                contrib("2026-12-09", tokens: 25) // today (Wednesday)
             ]
         )
 
@@ -944,9 +999,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(year.modelBars.count, 343)
     }
 
-    func testWeekAlwaysStartsOnMondayEvenWithSundayCalendar() {
+    func testWeekAlwaysStartsOnMondayEvenWithSundayCalendar() throws {
         var sundayCalendar = Calendar(identifier: .gregorian)
-        sundayCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        sundayCalendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         sundayCalendar.firstWeekday = 1 // Sunday
 
         func contrib(_ date: String, tokens: Int) -> GraphJSON.Contribution {
@@ -971,12 +1026,17 @@ final class ZMeterTests: XCTestCase {
                 contrib("2026-12-06", tokens: 400), // prior Sunday
                 contrib("2026-12-07", tokens: 100), // Monday
                 contrib("2026-12-13", tokens: 200), // Sunday
-                contrib("2026-12-14", tokens: 300), // next Monday
+                contrib("2026-12-14", tokens: 300) // next Monday
             ]
         )
 
         // On Sunday 2026-12-13, the week must still be Mon 12-07 .. Sun 12-13
-        let sundayNow = sundayCalendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 19))!
+        let sundayNow = try XCTUnwrap(sundayCalendar.date(from: DateComponents(
+            year: 2026,
+            month: 12,
+            day: 13,
+            hour: 19
+        )))
         let sundaySnap = SnapshotBuilder.build(from: json, now: sundayNow, calendar: sundayCalendar)
         let sundayWeek = sundaySnap.period(.week)
         XCTAssertEqual(sundayWeek.startKey, "2026-12-07")
@@ -989,7 +1049,12 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(sundayWeek.previousTokens, 400) // 12-06 (400)
 
         // On Monday 2026-12-14, a new week Mon 12-14 .. Sun 12-20 begins
-        let mondayNow = sundayCalendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9))!
+        let mondayNow = try XCTUnwrap(sundayCalendar.date(from: DateComponents(
+            year: 2026,
+            month: 12,
+            day: 14,
+            hour: 9
+        )))
         let mondaySnap = SnapshotBuilder.build(from: json, now: mondayNow, calendar: sundayCalendar)
         let mondayWeek = mondaySnap.period(.week)
         XCTAssertEqual(mondayWeek.startKey, "2026-12-14")
@@ -1002,10 +1067,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(mondayWeek.previousTokens, 100) // 12-07 (100)
     }
 
-    func testModelsByAgentPerPeriod() {
+    func testModelsByAgentPerPeriod() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
 
         func row(_ client: String, _ model: String, _ tokens: Int) -> GraphJSON.ClientRow {
             GraphJSON.ClientRow(
@@ -1024,7 +1089,7 @@ final class ZMeterTests: XCTestCase {
                     clients: [
                         row("omp", "z-ai/glm-5.3", 300),
                         row("omp", "gemini-4-neon-xhigh", 200),
-                        row("zcode", "glm-5.3", 100),
+                        row("zcode", "glm-5.3", 100)
                     ]
                 ),
                 GraphJSON.Contribution(
@@ -1032,9 +1097,9 @@ final class ZMeterTests: XCTestCase {
                     totals: GraphJSON.Totals(tokens: 400, messages: 2),
                     clients: [
                         row("omp", "glm-5.3-flash", 250),
-                        row("zcode", "glm-5.4", 150),
+                        row("zcode", "glm-5.4", 150)
                     ]
-                ),
+                )
             ]
         )
 
@@ -1102,10 +1167,10 @@ final class ZMeterTests: XCTestCase {
         """
         let entries = try JSONDecoder().decode([UsageEntry].self, from: Data(json.utf8))
         let all = QuotaParser.buildAll(from: entries)
-        let copilot = all.first { $0.provider == "Copilot" }!
-        let zai = all.first { $0.provider == "Z.ai" }!
-        let claude = all.first { $0.provider == "Claude" }!
-        let codex = all.first { $0.provider == "Codex" }!
+        let copilot = try XCTUnwrap(all.first { $0.provider == "Copilot" })
+        let zai = try XCTUnwrap(all.first { $0.provider == "Z.ai" })
+        let claude = try XCTUnwrap(all.first { $0.provider == "Claude" })
+        let codex = try XCTUnwrap(all.first { $0.provider == "Codex" })
 
         XCTAssertFalse(copilot.hasWindowQuota)
         XCTAssertTrue(zai.hasWindowQuota)
@@ -1164,40 +1229,153 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(QuotaBars.fillHeight(percent: 150, totalHeight: 15), 15, accuracy: 0.001)
     }
 
-    func testSubscriptionSourceAttribution() {
+    func testSubscriptionSourceAttribution() throws {
         // Direct classification checks: Zhipu GLM
-        XCTAssertEqual(SubscriptionSource.classify(client: "zcode", rawModelId: "glm-5.4", canonicalModelId: "glm-5.4", providerId: "zhipu"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu-coding-plan"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "claude", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "dsh", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zai-coding-cn"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "opencode", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zhipuai_coding_plan"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "custom, zai"), .zhipuGLM)
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "deepseek-v4-flash", canonicalModelId: "deepseek-v4-flash", providerId: "custom, zai"))
-        XCTAssertEqual(SubscriptionSource.classify(client: "autoclaw", rawModelId: "zai_auto", canonicalModelId: "zai_auto", providerId: nil), .zhipuGLM)
-        XCTAssertNil(SubscriptionSource.classify(client: "autoclaw", rawModelId: "qwen3.8-flash-next", canonicalModelId: "qwen3.8-flash-next", providerId: nil))
-        XCTAssertEqual(SubscriptionSource.classify(client: "deveco", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: nil), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: #"{"base_url":"https://open.bigmodel.cn/api/coding/paas/v4","default":"glm-5.1"}"#, canonicalModelId: "glm-5.1", providerId: "ollama_launch"), .zhipuGLM)
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "zcode", rawModelId: "glm-5.4", canonicalModelId: "glm-5.4", providerId: "zhipu"),
+            .zhipuGLM
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3",
+                          providerId: "zhipu-coding-plan"),
+            .zhipuGLM
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "claude", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai"),
+            .zhipuGLM
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "dsh", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash",
+                          providerId: "zai-coding-cn"),
+            .zhipuGLM
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "opencode", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash",
+                          providerId: "zhipuai_coding_plan"),
+            .zhipuGLM
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "hermes", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash",
+                          providerId: "custom, zai"),
+            .zhipuGLM
+        )
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "hermes",
+            rawModelId: "deepseek-v4-flash",
+            canonicalModelId: "deepseek-v4-flash",
+            providerId: "custom, zai"
+        ))
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "autoclaw", rawModelId: "zai_auto", canonicalModelId: "zai_auto", providerId: nil),
+            .zhipuGLM
+        )
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "autoclaw",
+            rawModelId: "qwen3.8-flash-next",
+            canonicalModelId: "qwen3.8-flash-next",
+            providerId: nil
+        ))
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "deveco", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: nil),
+            .zhipuGLM
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "hermes",
+                          rawModelId: #"{"base_url":"https://open.bigmodel.cn/api/coding/paas/v4","default":"glm-5.1"}"#,
+                          canonicalModelId: "glm-5.1", providerId: "ollama_launch"),
+            .zhipuGLM
+        )
 
         // Direct classification checks: Google One
-        XCTAssertEqual(SubscriptionSource.classify(client: "antigravity-cli", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: "google-antigravity"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google-ai-ultra"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "gemini-4-hydrogen", canonicalModelId: "gemini-4-hydrogen", providerId: "google, google_ai_ultra"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "antigravity", rawModelId: "claude-opus-5-5-high", canonicalModelId: "claude-opus-5-5", providerId: "anthropic"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "t3", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: nil), .googleOne)
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "antigravity-cli", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon",
+                          providerId: "google"),
+            .googleOne
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "omp", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5",
+                          providerId: "google-antigravity"),
+            .googleOne
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "omp", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon",
+                          providerId: "google-ai-ultra"),
+            .googleOne
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "hermes", rawModelId: "gemini-4-hydrogen", canonicalModelId: "gemini-4-hydrogen",
+                          providerId: "google, google_ai_ultra"),
+            .googleOne
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "antigravity", rawModelId: "claude-opus-5-5-high",
+                          canonicalModelId: "claude-opus-5-5",
+                          providerId: "anthropic"),
+            .googleOne
+        )
+        XCTAssertEqual(
+            SubscriptionSource
+                .classify(client: "t3", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon",
+                          providerId: nil),
+            .googleOne
+        )
 
         // Excluded third-party relays & web search
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "z-ai/glm-5.3", canonicalModelId: "glm-5.3", providerId: "qiniu"))
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "zai-org/glm-5.2", canonicalModelId: "glm-5.2", providerId: "siliconflow"))
-        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "cline-pass/glm-5.2", canonicalModelId: "glm-5.2", providerId: "clinepass"))
-        XCTAssertNil(SubscriptionSource.classify(client: "pi", rawModelId: "auto/glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "magpie"))
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.2", canonicalModelId: "glm-5.2", providerId: "wecom_glm"))
-        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "google", canonicalModelId: "google", providerId: "web"))
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "hermes",
+            rawModelId: "z-ai/glm-5.3",
+            canonicalModelId: "glm-5.3",
+            providerId: "qiniu"
+        ))
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "hermes",
+            rawModelId: "zai-org/glm-5.2",
+            canonicalModelId: "glm-5.2",
+            providerId: "siliconflow"
+        ))
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "omp",
+            rawModelId: "cline-pass/glm-5.2",
+            canonicalModelId: "glm-5.2",
+            providerId: "clinepass"
+        ))
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "pi",
+            rawModelId: "auto/glm-5.3-flash",
+            canonicalModelId: "glm-5.3-flash",
+            providerId: "magpie"
+        ))
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "hermes",
+            rawModelId: "glm-5.2",
+            canonicalModelId: "glm-5.2",
+            providerId: "wecom_glm"
+        ))
+        XCTAssertNil(SubscriptionSource.classify(
+            client: "omp",
+            rawModelId: "google",
+            canonicalModelId: "google",
+            providerId: "web"
+        ))
 
         // End-to-end SnapshotBuilder check
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
         let todayKey = "2026-12-09"
 
         func clientRow(_ client: String, _ model: String, _ providerId: String?, _ tokens: Int) -> GraphJSON.ClientRow {
@@ -1218,7 +1396,7 @@ final class ZMeterTests: XCTestCase {
                     clients: [
                         clientRow("zcode", "glm-5.4", "zhipu", 500),
                         clientRow("omp", "claude-opus-5-5", "google-antigravity", 300),
-                        clientRow("hermes", "z-ai/glm-5.3", "qiniu", 900), // untracked relay
+                        clientRow("hermes", "z-ai/glm-5.3", "qiniu", 900) // untracked relay
                     ]
                 )
             ]
@@ -1226,11 +1404,25 @@ final class ZMeterTests: XCTestCase {
         var ac = AutoClawSummary()
         ac.daily[todayKey] = [
             "zai_auto": DayModelUsage(messages: 1, input: 200, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
-            "qwen3.8-flash-next": DayModelUsage(messages: 1, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+            "qwen3.8-flash-next": DayModelUsage(
+                messages: 1,
+                input: 100,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+            )
         ]
         var ag = AntigravitySummary()
         ag.daily[todayKey] = [
-            "gemini-4-neon-high": DayModelUsage(messages: 1, input: 400, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+            "gemini-4-neon-high": DayModelUsage(
+                messages: 1,
+                input: 400,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+            )
         ]
 
         let snapshot = SnapshotBuilder.build(from: base, autoclaw: ac, antigravity: ag, now: now, calendar: calendar)
@@ -1251,11 +1443,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(day.bucket.tokens, 2400) // 1700 + 300 (autoclaw) + 400 (antigravity)
     }
 
-    func testTimePeriodDeltaPercent() {
+    func testTimePeriodDeltaPercent() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         calendar.firstWeekday = 2 // Monday
-        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
 
         func contrib(_ date: String, _ tokens: Int) -> GraphJSON.Contribution {
             GraphJSON.Contribution(
@@ -1265,7 +1457,13 @@ final class ZMeterTests: XCTestCase {
                     GraphJSON.ClientRow(
                         client: "omp",
                         modelId: "glm-5.3",
-                        tokens: GraphJSON.TokenBreakdown(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        tokens: GraphJSON.TokenBreakdown(
+                            input: tokens,
+                            output: 0,
+                            cacheRead: 0,
+                            cacheWrite: 0,
+                            reasoning: 0
+                        )
                     )
                 ]
             )
@@ -1277,20 +1475,21 @@ final class ZMeterTests: XCTestCase {
         //   (prev Fri 12-04 = 999 must be excluded from same-elapsed-week baseline)
         // - month (12-01..12-09 = 100 + 999 + 50 + 150 = 1299) vs Nov 1..9 (11-01 = 500, 11-09 = 500 = 1000) => +30%
         //   (11-15 = 8888 must be excluded from same-elapsed-month baseline)
-        // - last30Days (11-10..12-09 = 8888 + 300 + 100 + 999 + 50 + 150 = 10487) vs (10-11..11-09 = 5000 + 500 + 500 = 6000)
+        // - last30Days (11-10..12-09 = 8888 + 300 + 100 + 999 + 50 + 150 = 10487) vs (10-11..11-09 = 5000 + 500 + 500 =
+        // 6000)
         let json = GraphJSON(
             summary: GraphJSON.Summary(totalTokens: 16487),
             contributions: [
                 contrib("2026-10-10", 7777), // outside prev 30d
                 contrib("2026-10-15", 5000), // in prev 30d
-                contrib("2026-11-01", 500),  // in prev month & prev 30d
-                contrib("2026-11-09", 500),  // in prev month & prev 30d
+                contrib("2026-11-01", 500), // in prev month & prev 30d
+                contrib("2026-11-09", 500), // in prev month & prev 30d
                 contrib("2026-11-15", 8888), // in current 30d, outside prev month same-elapsed
-                contrib("2026-11-30", 300),  // Monday of prev week
-                contrib("2026-12-01", 100),  // Tuesday of prev week & current month
-                contrib("2026-12-04", 999),  // Friday of prev week (excluded from week-to-date) & current month
-                contrib("2026-12-08", 100),  // yesterday & current week (zero on 12-09? no, 12-09 has 150 -> let's test)
-                contrib("2026-12-09", 150),  // today
+                contrib("2026-11-30", 300), // Monday of prev week
+                contrib("2026-12-01", 100), // Tuesday of prev week & current month
+                contrib("2026-12-04", 999), // Friday of prev week (excluded from week-to-date) & current month
+                contrib("2026-12-08", 100), // yesterday & current week (zero on 12-09? no, 12-09 has 150 -> let's test)
+                contrib("2026-12-09", 150) // today
             ]
         )
 
@@ -1325,13 +1524,13 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(year.formattedDeltaPercent)
 
         // Month-end clamping: March 31 vs Feb 28 (non-leap 2026) + zero/flat/sub-1% formatting
-        let mar31 = calendar.date(from: DateComponents(year: 2026, month: 3, day: 31, hour: 12))!
+        let mar31 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 31, hour: 12)))
         let clampJson = GraphJSON(
             summary: GraphJSON.Summary(totalTokens: 2005),
             contributions: [
                 contrib("2026-02-28", 1000),
                 contrib("2026-03-30", 1000),
-                contrib("2026-03-31", 1005),
+                contrib("2026-03-31", 1005)
             ]
         )
         let clampSnap = SnapshotBuilder.build(from: clampJson, now: mar31, calendar: calendar)
@@ -1355,11 +1554,11 @@ final class ZMeterTests: XCTestCase {
     func testTreemapGridLayoutInvariantsAndSorting() {
         // 1. prepareItems sorts descending and collapses tail past maxNamed or below minShare
         let raw = [
-            TreemapItem(id: "m-small", label: "m-small", tokens: 5, color: .gray),     // < 1.5%
+            TreemapItem(id: "m-small", label: "m-small", tokens: 5, color: .gray), // < 1.5%
             TreemapItem(id: "m-mid", label: "m-mid", tokens: 200, color: .blue),
             TreemapItem(id: "m-big", label: "m-big", tokens: 790, color: .green),
             TreemapItem(id: "m-zero", label: "m-zero", tokens: 0, color: .red),
-            TreemapItem(id: "m-tiny", label: "m-tiny", tokens: 5, color: .orange),    // < 1.5%
+            TreemapItem(id: "m-tiny", label: "m-tiny", tokens: 5, color: .orange) // < 1.5%
         ]
         let prepared = TreemapGrid.prepareItems(raw, maxNamed: 10, minShare: 0.015, otherLabel: "Other")
         XCTAssertEqual(prepared.map(\.id), ["m-big", "m-mid", TreemapGrid.tailID])
@@ -1369,7 +1568,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(prepared.last?.tooltip?.contains("m-tiny") == true)
 
         // maxNamed cap also folds remaining items into Other
-        let many = (1...12).map { i in
+        let many = (1 ... 12).map { i in
             TreemapItem(id: "item-\(i)", label: "item-\(i)", tokens: 1000 - i * 10, color: .blue)
         }
         let capped = TreemapGrid.prepareItems(many, maxNamed: 5, minShare: 0.01, otherLabel: "Other")
@@ -1389,7 +1588,7 @@ final class ZMeterTests: XCTestCase {
         // 3. Two equal items at gap = 0 split evenly
         let equal = [
             TreemapItem(id: "a", label: "a", tokens: 100, color: .blue),
-            TreemapItem(id: "b", label: "b", tokens: 100, color: .green),
+            TreemapItem(id: "b", label: "b", tokens: 100, color: .green)
         ]
         let equalTiles = TreemapGrid.layout(equal, in: bounds, gap: 0)
         XCTAssertEqual(equalTiles.count, 2)
@@ -1403,7 +1602,7 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "2", label: "2", tokens: 260, color: .orange),
             TreemapItem(id: "3", label: "3", tokens: 120, color: .green),
             TreemapItem(id: "4", label: "4", tokens: 70, color: .pink),
-            TreemapItem(id: "5", label: "5", tokens: 50, color: .purple),
+            TreemapItem(id: "5", label: "5", tokens: 50, color: .purple)
         ]
         let gapZeroTiles = TreemapGrid.layout(multi, in: bounds, gap: 0)
         XCTAssertEqual(gapZeroTiles.count, 5)
@@ -1425,7 +1624,7 @@ final class ZMeterTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(r.width, 1)
             XCTAssertGreaterThanOrEqual(r.height, 1)
             XCTAssertTrue(bounds.contains(r))
-            for j in (i + 1)..<gappedTiles.count {
+            for j in (i + 1) ..< gappedTiles.count {
                 let inter = r.intersection(gappedTiles[j].rect)
                 XCTAssertTrue(inter.isNull || inter.width <= 0.001 || inter.height <= 0.001)
             }
@@ -1447,7 +1646,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(singleWidths[0], 300, accuracy: 0.01)
 
         // Extreme skew preserves minimum visible width and orders segments as cache -> in -> out
-        let skewed = TokenCompositionBar.segments(input: 5, output: 1, cacheRead: 9_994)
+        let skewed = TokenCompositionBar.segments(input: 5, output: 1, cacheRead: 9994)
         XCTAssertEqual(skewed.map(\.id), ["cacheRead", "input", "output"])
         let withReasoning = TokenCompositionBar.segments(input: 100, output: 50, cacheRead: 700, reasoning: 40)
         XCTAssertEqual(withReasoning.map(\.id), ["cacheRead", "input", "reasoning", "output"])
@@ -1468,10 +1667,17 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(tiny.allSatisfy { $0 >= 0 })
         XCTAssertLessThanOrEqual(tiny.reduce(0, +) + CGFloat(tiny.count - 1) * gap, 4.05)
 
-        // Effective other filters <1% residual noise, excludes reasoning, keeps >=1% cacheWrite, and handles pure-other totals
+        // Effective other filters <1% residual noise, excludes reasoning, keeps >=1% cacheWrite, and handles pure-other
+        // totals
         XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 845), 0)
-        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700, reasoning: 150), 0)
-        XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700, reasoning: 100), 50)
+        XCTAssertEqual(
+            TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700, reasoning: 150),
+            0
+        )
+        XCTAssertEqual(
+            TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700, reasoning: 100),
+            50
+        )
         XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 1000, input: 100, output: 50, cacheRead: 700), 150)
         XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 500, input: 0, output: 0, cacheRead: 0), 500)
         XCTAssertEqual(TokenCompositionBar.effectiveOther(total: 0, input: 0, output: 0, cacheRead: 0), 0)
@@ -1550,7 +1756,7 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "a7", label: "Hermes", shortLabel: "Hermes", tokens: 210, color: .pink),
             TreemapItem(id: "a8", label: "AutoClaw", shortLabel: "AutoClaw", tokens: 160, color: .green),
             TreemapItem(id: "a9", label: "DevEco", shortLabel: "DevEco", tokens: 80, color: .blue),
-            TreemapItem(id: "a10", label: "Kimi", shortLabel: "Kimi", tokens: 50, color: .yellow),
+            TreemapItem(id: "a10", label: "Kimi", shortLabel: "Kimi", tokens: 50, color: .yellow)
         ]
 
         let tiles = TreemapGrid.layoutReadable(skewed, in: bounds, maxNamed: 10, minShare: 0.015, gap: 2.5)
@@ -1567,48 +1773,91 @@ final class ZMeterTests: XCTestCase {
         // Extreme 2-item skew folds unreadable sliver into Other
         let extreme = [
             TreemapItem(id: "lead", label: "Lead", tokens: 9970, color: .blue),
-            TreemapItem(id: "tiny", label: "Tiny", tokens: 30, color: .pink),
+            TreemapItem(id: "tiny", label: "Tiny", tokens: 30, color: .pink)
         ]
         let extremeTiles = TreemapGrid.layoutReadable(extreme, in: bounds, maxNamed: 10, minShare: 0.001, gap: 2.5)
         XCTAssertEqual(extremeTiles.count, 2)
         XCTAssertTrue(extremeTiles.last?.item.isTail == true)
 
         // Short label substitution prevents mid-word truncation on narrow tiles
-        let omp = TreemapItem(id: "omp", label: "Oh My Pi", shortLabel: "OMP", tokens: 100, color: .purple, iconClientID: "omp")
+        let omp = TreemapItem(
+            id: "omp",
+            label: "Oh My Pi",
+            shortLabel: "OMP",
+            tokens: 100,
+            color: .purple,
+            iconClientID: "omp"
+        )
         XCTAssertEqual(TreemapGrid.resolvedLabel(for: omp, size: CGSize(width: 40, height: 36), tier: .compact), "OMP")
-        XCTAssertEqual(TreemapGrid.resolvedLabel(for: omp, size: CGSize(width: 120, height: 60), tier: .full), "Oh My Pi")
+        XCTAssertEqual(
+            TreemapGrid.resolvedLabel(for: omp, size: CGSize(width: 120, height: 60), tier: .full),
+            "Oh My Pi"
+        )
 
-        let agCli = TreemapItem(id: "antigravity-cli", label: "Antigravity CLI", shortLabel: "AG CLI", tokens: 100, color: .teal, iconClientID: "antigravity-cli")
-        XCTAssertEqual(TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 54, height: 66), tier: .stacked), "AG CLI")
-        XCTAssertEqual(TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 140, height: 64), tier: .full), "Antigravity CLI")
+        let agCli = TreemapItem(
+            id: "antigravity-cli",
+            label: "Antigravity CLI",
+            shortLabel: "AG CLI",
+            tokens: 100,
+            color: .teal,
+            iconClientID: "antigravity-cli"
+        )
+        XCTAssertEqual(
+            TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 54, height: 66), tier: .stacked),
+            "AG CLI"
+        )
+        XCTAssertEqual(
+            TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 140, height: 64), tier: .full),
+            "Antigravity CLI"
+        )
 
         // Narrow-tall 31×59pt tile promotes AG CLI to compact (2-line "AG\nCLI" + pct)
         // while keeping unbroken long model names at percentOnly (never mid-word truncated)
         XCTAssertEqual(TreemapGrid.effectiveLabelLayout(for: agCli, size: CGSize(width: 31, height: 59)), .compact)
-        XCTAssertEqual(TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 31, height: 59), tier: .compact), "AG CLI")
+        XCTAssertEqual(
+            TreemapGrid.resolvedLabel(for: agCli, size: CGSize(width: 31, height: 59), tier: .compact),
+            "AG CLI"
+        )
         let longModel = TreemapItem(id: "m1", label: "gemini-4-hydrogen", tokens: 100, color: .blue)
-        XCTAssertEqual(TreemapGrid.effectiveLabelLayout(for: longModel, size: CGSize(width: 31, height: 59)), .percentOnly)
+        XCTAssertEqual(
+            TreemapGrid.effectiveLabelLayout(for: longModel, size: CGSize(width: 31, height: 59)),
+            .percentOnly
+        )
 
         // Sub-10pt blank Other tail sliver folds the smallest named tile into Other when head.count > 1
         let tinyTailCase = [
             TreemapItem(id: "a", label: "Alpha", tokens: 5000, color: .blue),
             TreemapItem(id: "b", label: "Beta", tokens: 4000, color: .green),
             TreemapItem(id: "c", label: "Gamma", tokens: 960, color: .orange),
-            TreemapItem(id: "d", label: "Delta", tokens: 40, color: .pink),
+            TreemapItem(id: "d", label: "Delta", tokens: 40, color: .pink)
         ]
-        let tinyTailTiles = TreemapGrid.layoutReadable(tinyTailCase, in: bounds, maxNamed: 10, minShare: 0.015, gap: 2.5)
-        XCTAssertEqual(tinyTailTiles.reduce(0) { $0 + $1.item.tokens }, 10_000)
+        let tinyTailTiles = TreemapGrid.layoutReadable(
+            tinyTailCase,
+            in: bounds,
+            maxNamed: 10,
+            minShare: 0.015,
+            gap: 2.5
+        )
+        XCTAssertEqual(tinyTailTiles.reduce(0) { $0 + $1.item.tokens }, 10000)
         for tile in tinyTailTiles {
             if tile.item.isTail {
-                XCTAssertGreaterThanOrEqual(tile.rect.width, 10, "Tail tile rendered as sub-10pt sliver: \(tile.rect.size)")
-                XCTAssertGreaterThanOrEqual(tile.rect.height, 10, "Tail tile rendered as sub-10pt sliver: \(tile.rect.size)")
+                XCTAssertGreaterThanOrEqual(
+                    tile.rect.width,
+                    10,
+                    "Tail tile rendered as sub-10pt sliver: \(tile.rect.size)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    tile.rect.height,
+                    10,
+                    "Tail tile rendered as sub-10pt sliver: \(tile.rect.size)"
+                )
             } else {
                 XCTAssertNotEqual(TreemapGrid.effectiveLabelLayout(for: tile.item, size: tile.rect.size), .none)
             }
         }
     }
 
-    func testTreemapTileAppearanceContrastAndSeparation() {
+    func testTreemapTileAppearanceContrastAndSeparation() throws {
         let agentIDs = [
             "antigravity", "antigravity-cli", "claude", "omp", "hermes",
             "zcode", "dsh", "kimi", "codex", "autoclaw", "deveco"
@@ -1616,7 +1865,10 @@ final class ZMeterTests: XCTestCase {
         for scheme in [ColorScheme.dark, ColorScheme.light] {
             for (idx, color) in ModelColor.palette.enumerated() {
                 let app = TreemapTileAppearance.resolve(color: color, isTail: false, colorScheme: scheme)
-                let contrast = TreemapTileAppearance.wcagContrast(app.effectiveSurfaceLuminance, app.primaryTextLuminance)
+                let contrast = TreemapTileAppearance.wcagContrast(
+                    app.effectiveSurfaceLuminance,
+                    app.primaryTextLuminance
+                )
                 XCTAssertGreaterThanOrEqual(
                     contrast,
                     4.5,
@@ -1629,7 +1881,10 @@ final class ZMeterTests: XCTestCase {
                     isTail: false,
                     colorScheme: scheme
                 )
-                let contrast = TreemapTileAppearance.wcagContrast(app.effectiveSurfaceLuminance, app.primaryTextLuminance)
+                let contrast = TreemapTileAppearance.wcagContrast(
+                    app.effectiveSurfaceLuminance,
+                    app.primaryTextLuminance
+                )
                 XCTAssertGreaterThanOrEqual(
                     contrast,
                     4.5,
@@ -1638,7 +1893,10 @@ final class ZMeterTests: XCTestCase {
             }
 
             let tail = TreemapTileAppearance.resolve(color: .gray, isTail: true, colorScheme: scheme)
-            let tailContrast = TreemapTileAppearance.wcagContrast(tail.effectiveSurfaceLuminance, tail.primaryTextLuminance)
+            let tailContrast = TreemapTileAppearance.wcagContrast(
+                tail.effectiveSurfaceLuminance,
+                tail.primaryTextLuminance
+            )
             XCTAssertGreaterThanOrEqual(tailContrast, 4.5, "Tail tile contrast too low in \(scheme): \(tailContrast)")
 
             let zcode = TreemapTileAppearance.resolve(
@@ -1662,8 +1920,8 @@ final class ZMeterTests: XCTestCase {
                 isTail: false,
                 colorScheme: scheme
             )
-            let agTop = NSColor(ag.topFill).usingColorSpace(.sRGB)!
-            let agCliTop = NSColor(agCli.topFill).usingColorSpace(.sRGB)!
+            let agTop = try XCTUnwrap(NSColor(ag.topFill).usingColorSpace(.sRGB))
+            let agCliTop = try XCTUnwrap(NSColor(agCli.topFill).usingColorSpace(.sRGB))
             let dist = hypot(
                 Double(agTop.redComponent - agCliTop.redComponent),
                 hypot(
@@ -1745,7 +2003,7 @@ final class ZMeterTests: XCTestCase {
             key: "2026-12",
             tokens: 1_000_000,
             input: 100_000,
-            output: 50_000,
+            output: 50000,
             cacheRead: 700_000,
             reasoning: 100_000,
             messages: 1234,
@@ -1753,40 +2011,88 @@ final class ZMeterTests: XCTestCase {
                 MonthlyAgentRow(
                     id: "antigravity",
                     tokens: 600_000,
-                    input: 60_000,
-                    output: 30_000,
+                    input: 60000,
+                    output: 30000,
                     cacheRead: 420_000,
-                    reasoning: 60_000,
+                    reasoning: 60000,
                     messages: 800,
                     activeDays: 10,
                     models: [
-                        ModelSegment(model: "gemini-4-neon", tokens: 600_000, input: 60_000, output: 30_000, cacheRead: 420_000, cacheWrite: 30_000, reasoning: 60_000)
+                        ModelSegment(
+                            model: "gemini-4-neon",
+                            tokens: 600_000,
+                            input: 60000,
+                            output: 30000,
+                            cacheRead: 420_000,
+                            cacheWrite: 30000,
+                            reasoning: 60000
+                        )
                     ]
                 ),
                 MonthlyAgentRow(
                     id: "zcode",
                     tokens: 400_000,
-                    input: 40_000,
-                    output: 20_000,
+                    input: 40000,
+                    output: 20000,
                     cacheRead: 280_000,
-                    reasoning: 40_000,
+                    reasoning: 40000,
                     messages: nil,
                     activeDays: 8,
                     models: [
-                        ModelSegment(model: "glm-5.4", tokens: 400_000, input: 40_000, output: 20_000, cacheRead: 280_000, cacheWrite: 20_000, reasoning: 40_000)
+                        ModelSegment(
+                            model: "glm-5.4",
+                            tokens: 400_000,
+                            input: 40000,
+                            output: 20000,
+                            cacheRead: 280_000,
+                            cacheWrite: 20000,
+                            reasoning: 40000
+                        )
                     ]
-                ),
+                )
             ],
             models: [
-                ModelSegment(model: "gemini-4-neon", tokens: 600_000, input: 60_000, output: 30_000, cacheRead: 420_000, cacheWrite: 30_000, reasoning: 60_000),
-                ModelSegment(model: "glm-5.4", tokens: 400_000, input: 40_000, output: 20_000, cacheRead: 280_000, cacheWrite: 20_000, reasoning: 40_000),
+                ModelSegment(
+                    model: "gemini-4-neon",
+                    tokens: 600_000,
+                    input: 60000,
+                    output: 30000,
+                    cacheRead: 420_000,
+                    cacheWrite: 30000,
+                    reasoning: 60000
+                ),
+                ModelSegment(
+                    model: "glm-5.4",
+                    tokens: 400_000,
+                    input: 40000,
+                    output: 20000,
+                    cacheRead: 280_000,
+                    cacheWrite: 20000,
+                    reasoning: 40000
+                )
             ],
             days: [
                 DayContribution(
                     date: "2026-12-10",
                     segments: [
-                        ModelSegment(model: "antigravity", tokens: 600_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
-                        ModelSegment(model: "zcode", tokens: 400_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+                        ModelSegment(
+                            model: "antigravity",
+                            tokens: 600_000,
+                            input: 0,
+                            output: 0,
+                            cacheRead: 0,
+                            cacheWrite: 0,
+                            reasoning: 0
+                        ),
+                        ModelSegment(
+                            model: "zcode",
+                            tokens: 400_000,
+                            input: 0,
+                            output: 0,
+                            cacheRead: 0,
+                            cacheWrite: 0,
+                            reasoning: 0
+                        )
                     ],
                     totalTokens: 1_000_000
                 )
@@ -1797,12 +2103,12 @@ final class ZMeterTests: XCTestCase {
         let subs: [String: [AgentSubscription]] = [
             "antigravity": [
                 AgentSubscription(amount: 480, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: 280, currency: .cny, cycle: .monthly),
+                AgentSubscription(amount: 280, currency: .cny, cycle: .monthly)
             ],
             "zcode": [
                 AgentSubscription(amount: 375, currency: .cny, cycle: .monthly),
-                AgentSubscription(amount: -385, currency: .cny, cycle: .monthly),
-            ],
+                AgentSubscription(amount: -385, currency: .cny, cycle: .monthly)
+            ]
         ]
 
         let renderer = ImageRenderer(
@@ -1818,7 +2124,7 @@ final class ZMeterTests: XCTestCase {
             key: "2026",
             tokens: 1_500_000,
             input: 150_000,
-            output: 75_000,
+            output: 75000,
             cacheRead: 1_050_000,
             reasoning: 150_000,
             messages: 2468,
@@ -1827,27 +2133,67 @@ final class ZMeterTests: XCTestCase {
                 MonthlyAgentRow(
                     id: "claude",
                     tokens: 500_000,
-                    input: 50_000,
-                    output: 25_000,
+                    input: 50000,
+                    output: 25000,
                     cacheRead: 350_000,
-                    reasoning: 50_000,
+                    reasoning: 50000,
                     messages: 400,
                     activeDays: 12,
                     models: [
-                        ModelSegment(model: "claude-sonnet-4-6", tokens: 500_000, input: 50_000, output: 25_000, cacheRead: 350_000, cacheWrite: 25_000, reasoning: 50_000)
+                        ModelSegment(
+                            model: "claude-sonnet-4-6",
+                            tokens: 500_000,
+                            input: 50000,
+                            output: 25000,
+                            cacheRead: 350_000,
+                            cacheWrite: 25000,
+                            reasoning: 50000
+                        )
                     ]
-                ),
+                )
             ],
             models: report.models + [
-                ModelSegment(model: "claude-sonnet-4-6", tokens: 500_000, input: 50_000, output: 25_000, cacheRead: 350_000, cacheWrite: 25_000, reasoning: 50_000)
+                ModelSegment(
+                    model: "claude-sonnet-4-6",
+                    tokens: 500_000,
+                    input: 50000,
+                    output: 25000,
+                    cacheRead: 350_000,
+                    cacheWrite: 25000,
+                    reasoning: 50000
+                )
             ],
             chart: [
                 DayContribution(
                     date: "2026-12",
                     segments: [
-                        ModelSegment(model: "antigravity", tokens: 600_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
-                        ModelSegment(model: "claude", tokens: 500_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
-                        ModelSegment(model: "zcode", tokens: 400_000, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0),
+                        ModelSegment(
+                            model: "antigravity",
+                            tokens: 600_000,
+                            input: 0,
+                            output: 0,
+                            cacheRead: 0,
+                            cacheWrite: 0,
+                            reasoning: 0
+                        ),
+                        ModelSegment(
+                            model: "claude",
+                            tokens: 500_000,
+                            input: 0,
+                            output: 0,
+                            cacheRead: 0,
+                            cacheWrite: 0,
+                            reasoning: 0
+                        ),
+                        ModelSegment(
+                            model: "zcode",
+                            tokens: 400_000,
+                            input: 0,
+                            output: 0,
+                            cacheRead: 0,
+                            cacheWrite: 0,
+                            reasoning: 0
+                        )
                     ],
                     totalTokens: 1_500_000
                 )
@@ -1868,10 +2214,11 @@ final class ZMeterTests: XCTestCase {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             for (name, cg) in [
                 ("synthetic-month-other.png", renderer.cgImage),
-                ("synthetic-year-subs.png", yearRenderer.cgImage),
+                ("synthetic-year-subs.png", yearRenderer.cgImage)
             ] {
                 if let cg,
-                   let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                   let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
+                {
                     try? png.write(to: dir.appendingPathComponent(name))
                 }
             }
@@ -1911,17 +2258,32 @@ final class ZMeterTests: XCTestCase {
                 weeklyRemainingPercent: nil,
                 weeklyResetsAt: nil,
                 metrics: [
-                    QuotaMetricItem(label: "Chat", remainingPercent: nil, remainingLabel: "200 / 200 remaining", resetsAt: nil),
-                    QuotaMetricItem(label: "Completions", remainingPercent: nil, remainingLabel: "1,250 / 5,000 requests", resetsAt: nil),
-                    QuotaMetricItem(label: "Premium", remainingPercent: 8, remainingLabel: "Low balance", resetsAt: nil),
+                    QuotaMetricItem(
+                        label: "Chat",
+                        remainingPercent: nil,
+                        remainingLabel: "200 / 200 remaining",
+                        resetsAt: nil
+                    ),
+                    QuotaMetricItem(
+                        label: "Completions",
+                        remainingPercent: nil,
+                        remainingLabel: "1,250 / 5,000 requests",
+                        resetsAt: nil
+                    ),
+                    QuotaMetricItem(
+                        label: "Premium",
+                        remainingPercent: 8,
+                        remainingLabel: "Low balance",
+                        resetsAt: nil
+                    )
                 ]
-            ),
+            )
         ]
 
         let auditDir = ProcessInfo.processInfo.environment["ZMETER_AUDIT_DIR"]
         for (name, scheme, appearanceName) in [
             ("edge-dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
-            ("edge-light", ColorScheme.light, NSAppearance.Name.aqua),
+            ("edge-light", ColorScheme.light, NSAppearance.Name.aqua)
         ] {
             let root = DashboardView()
                 .environmentObject(store)
@@ -1947,7 +2309,8 @@ final class ZMeterTests: XCTestCase {
             XCTAssertGreaterThan(rep.pixelsHigh, 300)
 
             if let auditDir, !auditDir.isEmpty,
-               let png = rep.representation(using: .png, properties: [:]) {
+               let png = rep.representation(using: .png, properties: [:])
+            {
                 let dir = URL(fileURLWithPath: auditDir)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try? png.write(to: dir.appendingPathComponent("\(name).png"))
@@ -2035,11 +2398,16 @@ final class ZMeterTests: XCTestCase {
             ))
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            img.draw(in: NSRect(x: 0, y: 0, width: canvas, height: canvas), from: .zero, operation: .sourceOver, fraction: 1)
+            img.draw(
+                in: NSRect(x: 0, y: 0, width: canvas, height: canvas),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1
+            )
             NSGraphicsContext.restoreGraphicsState()
             let data = try XCTUnwrap(ctx.data)
             let bytes = data.bindMemory(to: UInt8.self, capacity: canvas * canvas * 4)
-            let opaquePixels = (0..<(canvas * canvas)).filter { bytes[$0 * 4 + 3] > 8 }.count
+            let opaquePixels = (0 ..< (canvas * canvas)).filter { bytes[$0 * 4 + 3] > 8 }.count
             XCTAssertGreaterThan(opaquePixels, 10, "Icon \(assetURL.lastPathComponent) rendered blank")
         }
     }
@@ -2132,8 +2500,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(google.plan, "AI Ultra")
         XCTAssertEqual(try XCTUnwrap(google.sessionRemainingPercent), 75.0, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(google.weeklyRemainingPercent), 20.0, accuracy: 0.01)
-        XCTAssertEqual(google.sessionResetsAt?.timeIntervalSince1970 ?? 0, 1794491569.0, accuracy: 0.1)
-        XCTAssertEqual(google.weeklyResetsAt?.timeIntervalSince1970 ?? 0, 1794624894.0, accuracy: 0.1)
+        XCTAssertEqual(google.sessionResetsAt?.timeIntervalSince1970 ?? 0, 1_794_491_569.0, accuracy: 0.1)
+        XCTAssertEqual(google.weeklyResetsAt?.timeIntervalSince1970 ?? 0, 1_794_624_894.0, accuracy: 0.1)
         // Duplicate Claude & GPT (shared) across openai/anthropic is deduplicated
         XCTAssertEqual(google.metrics.count, 4)
 
@@ -2149,7 +2517,7 @@ final class ZMeterTests: XCTestCase {
             weeklyResetsAt: nil,
             metrics: [
                 QuotaMetricItem(label: "Session", remainingPercent: 99, remainingLabel: nil, resetsAt: nil),
-                QuotaMetricItem(label: "Weekly", remainingPercent: 10, remainingLabel: nil, resetsAt: nil),
+                QuotaMetricItem(label: "Weekly", remainingPercent: 10, remainingLabel: nil, resetsAt: nil)
             ]
         )
         let copilot = ProviderQuota(
@@ -2262,7 +2630,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(mergedGoogle.sessionRemainingPercent), 96.9792, accuracy: 0.01)
     }
 
-    func testQuotaDisplaySettingsConstraintsDeduplicationAndPersistence() {
+    func testQuotaDisplaySettingsConstraintsDeduplicationAndPersistence() throws {
         let zai = ProviderQuota(
             provider: "Z.ai", plan: "GLM",
             sessionRemainingPercent: 90, sessionResetsAt: nil,
@@ -2319,7 +2687,10 @@ final class ZMeterTests: XCTestCase {
 
         // 3. Reordering moves provider left/right in menu bar
         settings.moveStatusBarProvider("claude", offset: -1, detected: detected)
-        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "claude", "google-one"])
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey),
+            ["z.ai", "claude", "google-one"]
+        )
 
         // 4. Today card strict deduplication: cannot opt in a provider already in menu bar
         settings.toggleTodayCardProvider("z.ai", detected: detected)
@@ -2333,8 +2704,13 @@ final class ZMeterTests: XCTestCase {
         // If claude was in Today card and later moves into menu bar, Today card hides it automatically
         settings.toggleStatusBarProvider("claude", detected: detected) // remove claude -> now 2
         settings.toggleTodayCardProvider("claude", detected: detected) // add claude to Today card
-        XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey), ["codex", "copilot", "claude"])
-        settings.toggleStatusBarProvider("claude", detected: detected) // re-add claude to menu bar -> Today card excludes it
+        XCTAssertEqual(
+            settings.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey),
+            ["codex", "copilot", "claude"]
+        )
+        settings
+            .toggleStatusBarProvider("claude",
+                                     detected: detected) // re-add claude to menu bar -> Today card excludes it
         XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey), ["codex", "copilot"])
 
         // 5. Removing down to 1 keeps the last active provider protected
@@ -2348,7 +2724,7 @@ final class ZMeterTests: XCTestCase {
         settings.setStyle(.bars, detected: detected)
         settings.setRingStyle(.progressiveRainbow)
         let suiteName = "ZMeterQuotaTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         QuotaDisplayPersistence.save(settings, to: defaults)
         let loaded = QuotaDisplayPersistence.load(from: defaults)
@@ -2377,7 +2753,7 @@ final class ZMeterTests: XCTestCase {
                 weeklyRemainingPercent: 40, weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "Session", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "Weekly", remainingPercent: 40, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 40, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -2386,7 +2762,7 @@ final class ZMeterTests: XCTestCase {
                 weeklyRemainingPercent: 20, weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "5h", remainingPercent: 60, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "Weekly", remainingPercent: 20, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 20, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -2395,7 +2771,7 @@ final class ZMeterTests: XCTestCase {
                 weeklyRemainingPercent: 75, weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "5h", remainingPercent: 50, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "7d", remainingPercent: 75, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "7d", remainingPercent: 75, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -2403,16 +2779,16 @@ final class ZMeterTests: XCTestCase {
                 sessionRemainingPercent: nil, sessionResetsAt: nil,
                 weeklyRemainingPercent: nil, weeklyResetsAt: nil,
                 metrics: [
-                    QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil)
                 ]
-            ),
+            )
         ]
 
         // Render StatusBarView for 1, 2, 3 providers across all ring styles and bars
         // Width must grow strictly as provider count goes 1 -> 2 -> 3
         for ringStyle in StatusBarRingStyle.allCases {
             var widths: [CGFloat] = []
-            for count in 1...3 {
+            for count in 1 ... 3 {
                 let keys = Array(["z.ai", "google-one", "claude"].prefix(count))
                 store.quotaSettings = QuotaDisplaySettings(
                     statusBarStyle: .rings,
@@ -2433,7 +2809,7 @@ final class ZMeterTests: XCTestCase {
         }
 
         var barWidths: [CGFloat] = []
-        for count in 1...3 {
+        for count in 1 ... 3 {
             let keys = Array(["z.ai", "google-one", "claude"].prefix(count))
             store.quotaSettings = QuotaDisplaySettings(
                 statusBarStyle: .bars,
@@ -2496,7 +2872,7 @@ final class ZMeterTests: XCTestCase {
         // CapsuleSegmentedPicker with expandEqually=false must maintain constant width/height across active states
         for titles in [["彩虹七段", "七色累加", "单色"], ["7-Day", "7-Fill", "Classic"]] {
             var pickerSizes: [CGSize] = []
-            for idx in 0..<titles.count {
+            for idx in 0 ..< titles.count {
                 let hosting = NSHostingView(
                     rootView: CapsuleSegmentedPicker(
                         options: StatusBarRingStyle.allCases,
@@ -2535,9 +2911,14 @@ final class ZMeterTests: XCTestCase {
             XCTAssertEqual(toggleSizes[0].height, toggleSizes[1].height, accuracy: 0.5)
         }
 
-        // Distilled Today header + settings panel + bottom Share/Settings footer render cleanly without horizontal overflow
+        // Distilled Today header + settings panel + bottom Share/Settings footer render cleanly without horizontal
+        // overflow
         let todayKey = localDayString(for: Date())
-        let yesterdayKey = localDayString(for: Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
+        let yesterdayKey = try localDayString(for: XCTUnwrap(Calendar.current.date(
+            byAdding: .day,
+            value: -1,
+            to: Date()
+        )))
         let populatedStore = Store()
         populatedStore.lastRefresh = Date()
         populatedStore.snapshot = SnapshotBuilder.build(
@@ -2551,7 +2932,13 @@ final class ZMeterTests: XCTestCase {
                             GraphJSON.ClientRow(
                                 client: "omp",
                                 modelId: "glm-5.3",
-                                tokens: GraphJSON.TokenBreakdown(input: 400_000, output: 100_000, cacheRead: 500_000, cacheWrite: 0, reasoning: 0)
+                                tokens: GraphJSON.TokenBreakdown(
+                                    input: 400_000,
+                                    output: 100_000,
+                                    cacheRead: 500_000,
+                                    cacheWrite: 0,
+                                    reasoning: 0
+                                )
                             )
                         ]
                     ),
@@ -2562,10 +2949,16 @@ final class ZMeterTests: XCTestCase {
                             GraphJSON.ClientRow(
                                 client: "omp",
                                 modelId: "glm-5.3",
-                                tokens: GraphJSON.TokenBreakdown(input: 600_000, output: 150_000, cacheRead: 700_000, cacheWrite: 50_000, reasoning: 0)
+                                tokens: GraphJSON.TokenBreakdown(
+                                    input: 600_000,
+                                    output: 150_000,
+                                    cacheRead: 700_000,
+                                    cacheWrite: 50000,
+                                    reasoning: 0
+                                )
                             )
                         ]
-                    ),
+                    )
                 ]
             )
         )
@@ -2577,7 +2970,10 @@ final class ZMeterTests: XCTestCase {
             hasCustomized: true
         )
 
-        for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (ColorScheme.light, NSAppearance.Name.aqua)] {
+        for (scheme, appearanceName) in [
+            (ColorScheme.dark, NSAppearance.Name.darkAqua),
+            (ColorScheme.light, NSAppearance.Name.aqua)
+        ] {
             let hosting = NSHostingView(
                 rootView: DashboardView(showSettingsOverride: true)
                     .environmentObject(populatedStore)
@@ -2612,7 +3008,7 @@ final class ZMeterTests: XCTestCase {
             weeklyRemainingPercent: 40, weeklyResetsAt: nil,
             metrics: [
                 QuotaMetricItem(label: "Session", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
-                QuotaMetricItem(label: "Weekly", remainingPercent: 40, remainingLabel: nil, resetsAt: nil),
+                QuotaMetricItem(label: "Weekly", remainingPercent: 40, remainingLabel: nil, resetsAt: nil)
             ]
         )
 
@@ -2664,8 +3060,8 @@ final class ZMeterTests: XCTestCase {
             XCTAssertLessThan(resolvedSecondaryAlpha, 0.9)
             let baselineOrigin = popoverWindow.frame.origin
 
-            var widthByStyle: [StatusBarQuotaStyle: CGFloat] = [
-                initialStyle: try XCTUnwrap(delegate.statusItem?.length),
+            var widthByStyle: [StatusBarQuotaStyle: CGFloat] = try [
+                initialStyle: XCTUnwrap(delegate.statusItem?.length)
             ]
             let otherStyle: StatusBarQuotaStyle = (initialStyle == .bars) ? .rings : .bars
 
@@ -2688,16 +3084,24 @@ final class ZMeterTests: XCTestCase {
 
     func testPeriodSnapshotDerivedStatsAndPerAgentMetrics() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd"
         fmt.timeZone = calendar.timeZone
         let now = Date(timeIntervalSince1970: 1_765_584_000) // 2025-12-13 UTC
-        let day1 = fmt.string(from: calendar.date(byAdding: .day, value: -3, to: now)!)
-        let day2 = fmt.string(from: calendar.date(byAdding: .day, value: -1, to: now)!)
+        let day1 = try fmt.string(from: XCTUnwrap(calendar.date(byAdding: .day, value: -3, to: now)))
+        let day2 = try fmt.string(from: XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: now)))
         let day3 = fmt.string(from: now)
 
-        func row(_ client: String, _ model: String, inTok: Int, outTok: Int, cacheR: Int, cacheW: Int = 0, reason: Int = 0) -> GraphJSON.ClientRow {
+        func row(
+            _ client: String,
+            _ model: String,
+            inTok: Int,
+            outTok: Int,
+            cacheR: Int,
+            cacheW: Int = 0,
+            reason: Int = 0
+        ) -> GraphJSON.ClientRow {
             GraphJSON.ClientRow(
                 client: client,
                 modelId: model,
@@ -2718,7 +3122,7 @@ final class ZMeterTests: XCTestCase {
                     date: day1,
                     totals: GraphJSON.Totals(tokens: 500, messages: 10),
                     clients: [
-                        row("claude", "claude-opus-4-6", inTok: 100, outTok: 50, cacheR: 300, cacheW: 50),
+                        row("claude", "claude-opus-4-6", inTok: 100, outTok: 50, cacheR: 300, cacheW: 50)
                     ]
                 ),
                 GraphJSON.Contribution(
@@ -2726,16 +3130,16 @@ final class ZMeterTests: XCTestCase {
                     totals: GraphJSON.Totals(tokens: 600, messages: 12),
                     clients: [
                         row("claude", "claude-opus-4-6", inTok: 50, outTok: 50, cacheR: 200),
-                        row("omp", "gemini-4-neon", inTok: 100, outTok: 50, cacheR: 100, cacheW: 30, reason: 20),
+                        row("omp", "gemini-4-neon", inTok: 100, outTok: 50, cacheR: 100, cacheW: 30, reason: 20)
                     ]
                 ),
                 GraphJSON.Contribution(
                     date: day3,
                     totals: GraphJSON.Totals(tokens: 500, messages: 8),
                     clients: [
-                        row("omp", "gemini-4-neon", inTok: 100, outTok: 100, cacheR: 250, reason: 50),
+                        row("omp", "gemini-4-neon", inTok: 100, outTok: 100, cacheR: 250, reason: 50)
                     ]
-                ),
+                )
             ]
         )
 
@@ -2771,19 +3175,19 @@ final class ZMeterTests: XCTestCase {
 
         let mixedNetPositive = [
             AgentSubscription(amount: 200, currency: .cny, cycle: .monthly),
-            AgentSubscription(amount: -120, currency: .cny, cycle: .monthly),
+            AgentSubscription(amount: -120, currency: .cny, cycle: .monthly)
         ]
         XCTAssertTrue(SubscriptionFmt.hasPositiveNetCost(for: mixedNetPositive))
 
         let mixedNetNegative = [
             AgentSubscription(amount: 100, currency: .cny, cycle: .monthly),
-            AgentSubscription(amount: -120, currency: .cny, cycle: .monthly),
+            AgentSubscription(amount: -120, currency: .cny, cycle: .monthly)
         ]
         XCTAssertFalse(SubscriptionFmt.hasPositiveNetCost(for: mixedNetNegative))
 
         let multiCurrencyWithOnePaid = [
             AgentSubscription(amount: -50, currency: .cny, cycle: .monthly),
-            AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
+            AgentSubscription(amount: 20, currency: .usd, cycle: .monthly)
         ]
         XCTAssertTrue(SubscriptionFmt.hasPositiveNetCost(for: multiCurrencyWithOnePaid))
     }
@@ -2808,7 +3212,8 @@ final class ZMeterTests: XCTestCase {
         if let cIdx = enTip.range(of: "cache 800")?.lowerBound,
            let iIdx = enTip.range(of: "in 100")?.lowerBound,
            let rIdx = enTip.range(of: "reasoning 20")?.lowerBound,
-           let oIdx = enTip.range(of: "out 50")?.lowerBound {
+           let oIdx = enTip.range(of: "out 50")?.lowerBound
+        {
             XCTAssertLessThan(cIdx, iIdx)
             XCTAssertLessThan(iIdx, rIdx)
             XCTAssertLessThan(rIdx, oIdx)
@@ -2834,13 +3239,16 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: true), "刚刚")
         XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: false), "now")
         XCTAssertEqual(DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: true), "3m前")
-        XCTAssertEqual(DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: false), "3m ago")
+        XCTAssertEqual(
+            DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: false),
+            "3m ago"
+        )
 
         let tailBounds = CGRect(x: 0, y: 0, width: 316, height: 140)
         let tailItems = [
             TreemapItem(id: "a", label: "Alpha", tokens: 9700, color: .blue),
             TreemapItem(id: "b", label: "Beta", tokens: 150, color: .green),
-            TreemapItem(id: "c", label: "Gamma", tokens: 150, color: .orange),
+            TreemapItem(id: "c", label: "Gamma", tokens: 150, color: .orange)
         ]
         let tiles = TreemapGrid.layoutReadable(tailItems, in: tailBounds, maxNamed: 1, minShare: 0.05)
         let tail = tiles.last
@@ -2859,10 +3267,10 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testDashboardOptimizedCardsRenderAcrossStates() {
+    func testDashboardOptimizedCardsRenderAcrossStates() throws {
         let now = Date()
         let today = localDayString(for: now)
-        let yest = localDayString(for: Calendar.current.date(byAdding: .day, value: -1, to: now)!)
+        let yest = try localDayString(for: XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: now)))
         let json = GraphJSON(
             summary: GraphJSON.Summary(totalTokens: 2_500_000),
             contributions: [
@@ -2873,8 +3281,14 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "claude",
                             modelId: "claude-opus-4-6",
-                            tokens: GraphJSON.TokenBreakdown(input: 100_000, output: 50_000, cacheRead: 1_200_000, cacheWrite: 100_000, reasoning: 50_000)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 100_000,
+                                output: 50000,
+                                cacheRead: 1_200_000,
+                                cacheWrite: 100_000,
+                                reasoning: 50000
+                            )
+                        )
                     ]
                 ),
                 GraphJSON.Contribution(
@@ -2884,10 +3298,16 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "antigravity",
                             modelId: "gemini-4-neon",
-                            tokens: GraphJSON.TokenBreakdown(input: 80_000, output: 40_000, cacheRead: 880_000, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 80000,
+                                output: 40000,
+                                cacheRead: 880_000,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
-                ),
+                )
             ]
         )
         let store = Store()
@@ -2896,24 +3316,35 @@ final class ZMeterTests: XCTestCase {
         store.subscriptions = [
             "claude": [AgentSubscription(amount: 200, currency: .cny, cycle: .monthly)],
             "codex": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly)],
-            "autoclaw": [AgentSubscription(amount: -100, currency: .cny, cycle: .monthly)],
+            "autoclaw": [AgentSubscription(amount: -100, currency: .cny, cycle: .monthly)]
         ]
 
-        let live = [
+        let live = try [
             LiveAgent(
                 id: "antigravity",
                 hour: LiveAgent.HourStat(tokens: 240_000, messages: 6),
                 lastActivity: now.addingTimeInterval(-120),
-                today: store.snapshot!.agentByID["antigravity"]!.today,
+                today: XCTUnwrap(store.snapshot?.agentByID["antigravity"]?.today),
                 models: ["gemini-4-neon"]
-            ),
+            )
         ]
 
         let variants: [(String, DashboardView)] = [
             ("live", DashboardView(unclipped: true, isSnapshot: true, overrideLiveAgents: live)),
             ("idle", DashboardView(unclipped: true, isSnapshot: true, overrideLiveAgents: [])),
-            ("drilldown", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialSelectedAgent: "claude")),
-            ("day-drilldown", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .day, initialSelectedAgent: "antigravity")),
+            (
+                "drilldown",
+                DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialSelectedAgent: "claude")
+            ),
+            (
+                "day-drilldown",
+                DashboardView(
+                    unclipped: true,
+                    isSnapshot: true,
+                    initialPeriod: .day,
+                    initialSelectedAgent: "antigravity"
+                )
+            )
         ]
 
         for (label, view) in variants {
@@ -2934,11 +3365,11 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testStatusTooltipHidesUnusedAndUninstalledAgents() {
+    func testStatusTooltipHidesUnusedAndUninstalledAgents() throws {
         let now = Date()
         let calendar = Calendar.current
         let todayKey = localDayString(for: now)
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: now))
         let yesterdayKey = localDayString(for: yesterday)
 
         let json = GraphJSON(
@@ -2951,18 +3382,36 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "antigravity-cli",
                             modelId: "gemini-4-neon",
-                            tokens: GraphJSON.TokenBreakdown(input: 100_000_000, output: 20_000_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 100_000_000,
+                                output: 20_000_000,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
                         ),
                         GraphJSON.ClientRow(
                             client: "pi",
                             modelId: "glm-5.3-flash",
-                            tokens: GraphJSON.TokenBreakdown(input: 1_000_000, output: 500_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 1_000_000,
+                                output: 500_000,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
                         ),
                         GraphJSON.ClientRow(
                             client: "claude",
                             modelId: "claude-opus-5-5",
-                            tokens: GraphJSON.TokenBreakdown(input: 400_000, output: 100_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 400_000,
+                                output: 100_000,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
                 ),
                 GraphJSON.Contribution(
@@ -2972,10 +3421,16 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "omp",
                             modelId: "glm-5.3-flash",
-                            tokens: GraphJSON.TokenBreakdown(input: 8_000_000, output: 2_000_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 8_000_000,
+                                output: 2_000_000,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
-                ),
+                )
             ]
         )
         let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
@@ -2994,7 +3449,7 @@ final class ZMeterTests: XCTestCase {
             weeklyRemainingPercent: 89,
             weeklyResetsAt: nil,
             metrics: [
-                QuotaMetricItem(label: "5h", remainingPercent: 88, remainingLabel: nil, resetsAt: nil),
+                QuotaMetricItem(label: "5h", remainingPercent: 88, remainingLabel: nil, resetsAt: nil)
             ]
         )
 
@@ -3126,7 +3581,10 @@ final class ZMeterTests: XCTestCase {
         try Data("not executable".utf8).write(to: nonExecCodex)
         try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecCodex.path)
 
-        try fm.createDirectory(at: extDir.appendingPathComponent("saoudrizwan.claude-dev-3.0.0"), withIntermediateDirectories: true)
+        try fm.createDirectory(
+            at: extDir.appendingPathComponent("saoudrizwan.claude-dev-3.0.0"),
+            withIntermediateDirectories: true
+        )
 
         let detector = InstalledAgentDetector(
             appDirs: [appsDir],
@@ -3136,9 +3594,9 @@ final class ZMeterTests: XCTestCase {
             useLaunchServices: false,
             launchServicesResolver: { bundleID in
                 switch bundleID {
-                case "com.anthropic.claudefordesktop": return trashedClaude
-                case "dev.zed.Zed": return validZed
-                default: return nil
+                case "com.anthropic.claudefordesktop": trashedClaude
+                case "dev.zed.Zed": validZed
+                default: nil
                 }
             }
         )
@@ -3194,13 +3652,19 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(
                 id: "m-top",
                 label: "m-top",
-                tokens: 5_000,
+                tokens: 5000,
                 color: .blue,
-                breakdown: TreemapTokenBreakdown(input: 1_000, output: 500, cacheRead: 3_400, cacheWrite: 50, reasoning: 50)
+                breakdown: TreemapTokenBreakdown(
+                    input: 1000,
+                    output: 500,
+                    cacheRead: 3400,
+                    cacheWrite: 50,
+                    reasoning: 50
+                )
             )
         ]
         // 12 additional items so maxNamed: 10 folds items #11-#13 into __tail__.
-        for idx in 1...12 {
+        for idx in 1 ... 12 {
             let base = 400 - idx * 20
             items.append(
                 TreemapItem(
@@ -3225,7 +3689,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(tail?.id, TreemapGrid.tailID)
 
         // Smallest 3 items (idx 10, 11, 12) were folded into tail.
-        let folded = (10...12).map { idx -> TreemapTokenBreakdown in
+        let folded = (10 ... 12).map { idx -> TreemapTokenBreakdown in
             let base = 400 - idx * 20
             return TreemapTokenBreakdown(
                 input: base / 4,
@@ -3240,10 +3704,10 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testTimeIdleFooterMetricsAndHoverBreakdown() {
+    func testTimeIdleFooterMetricsAndHoverBreakdown() throws {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
-        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 12))!
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 12)))
         let fmt = DateFormatter()
         fmt.calendar = cal
         fmt.timeZone = cal.timeZone
@@ -3258,46 +3722,70 @@ final class ZMeterTests: XCTestCase {
         }
 
         let dayWithPrevAnd30D = GraphJSON(
-            summary: GraphJSON.Summary(totalTokens: 25_000),
+            summary: GraphJSON.Summary(totalTokens: 25000),
             contributions: [
                 GraphJSON.Contribution(
                     date: "2026-12-01",
-                    totals: GraphJSON.Totals(tokens: 10_000, messages: 5),
+                    totals: GraphJSON.Totals(tokens: 10000, messages: 5),
                     clients: [
                         GraphJSON.ClientRow(
                             client: "omp",
                             modelId: "glm-5.3-flash",
-                            tokens: GraphJSON.TokenBreakdown(input: 2_000, output: 1_000, cacheRead: 7_000, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 2000,
+                                output: 1000,
+                                cacheRead: 7000,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
                 ),
                 GraphJSON.Contribution(
                     date: "2026-12-12",
-                    totals: GraphJSON.Totals(tokens: 5_000, messages: 4),
+                    totals: GraphJSON.Totals(tokens: 5000, messages: 4),
                     clients: [
                         GraphJSON.ClientRow(
                             client: "pi",
                             modelId: "glm-5.3-flash",
-                            tokens: GraphJSON.TokenBreakdown(input: 1_000, output: 500, cacheRead: 3_500, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 1000,
+                                output: 500,
+                                cacheRead: 3500,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
                 ),
                 GraphJSON.Contribution(
                     date: "2026-12-13",
-                    totals: GraphJSON.Totals(tokens: 10_000, messages: 8),
+                    totals: GraphJSON.Totals(tokens: 10000, messages: 8),
                     clients: [
                         GraphJSON.ClientRow(
                             client: "antigravity-cli",
                             modelId: "gemini-4-neon",
-                            tokens: GraphJSON.TokenBreakdown(input: 3_000, output: 1_200, cacheRead: 5_500, cacheWrite: 200, reasoning: 100)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 3000,
+                                output: 1200,
+                                cacheRead: 5500,
+                                cacheWrite: 200,
+                                reasoning: 100
+                            )
                         ),
                         GraphJSON.ClientRow(
                             client: "pi",
                             modelId: "claude-opus-5",
-                            tokens: GraphJSON.TokenBreakdown(input: 800, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 800,
+                                output: 200,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
-                ),
+                )
             ]
         )
         let snap1 = SnapshotBuilder.build(from: dayWithPrevAnd30D, now: now, calendar: cal)
@@ -3324,30 +3812,42 @@ final class ZMeterTests: XCTestCase {
 
         // .day with previousTokens == 0 falls back to 30D avg + 30D peak when older 30D data exists.
         let noPrevJson = GraphJSON(
-            summary: GraphJSON.Summary(totalTokens: 18_000),
+            summary: GraphJSON.Summary(totalTokens: 18000),
             contributions: [
                 GraphJSON.Contribution(
                     date: "2026-12-01",
-                    totals: GraphJSON.Totals(tokens: 12_000, messages: 6),
+                    totals: GraphJSON.Totals(tokens: 12000, messages: 6),
                     clients: [
                         GraphJSON.ClientRow(
                             client: "omp",
                             modelId: "glm-5.3-flash",
-                            tokens: GraphJSON.TokenBreakdown(input: 4_000, output: 1_000, cacheRead: 7_000, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 4000,
+                                output: 1000,
+                                cacheRead: 7000,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
                 ),
                 GraphJSON.Contribution(
                     date: "2026-12-13",
-                    totals: GraphJSON.Totals(tokens: 6_000, messages: 3),
+                    totals: GraphJSON.Totals(tokens: 6000, messages: 3),
                     clients: [
                         GraphJSON.ClientRow(
                             client: "pi",
                             modelId: "glm-5.3-flash",
-                            tokens: GraphJSON.TokenBreakdown(input: 2_000, output: 1_000, cacheRead: 3_000, cacheWrite: 0, reasoning: 0)
-                        ),
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 2000,
+                                output: 1000,
+                                cacheRead: 3000,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
                     ]
-                ),
+                )
             ]
         )
         let noPrevSnap = SnapshotBuilder.build(from: noPrevJson, now: now, calendar: cal)
@@ -3394,7 +3894,7 @@ final class ZMeterTests: XCTestCase {
             item: TreemapItem(
                 id: "gemini-4-neon",
                 label: "gemini-4-neon",
-                tokens: 9_900,
+                tokens: 9900,
                 color: .blue,
                 breakdown: .zero // Should prefer live segment from dayPeriod.modelTotals
             ),
@@ -3402,7 +3902,10 @@ final class ZMeterTests: XCTestCase {
             share: 0.9
         )
         let namedResolved = DashboardView.resolvedBreakdown(for: namedTile, in: dayPeriod)
-        XCTAssertEqual(namedResolved, TreemapTokenBreakdown(input: 3_000, output: 1_200, cacheRead: 5_500, cacheWrite: 200, reasoning: 100))
+        XCTAssertEqual(
+            namedResolved,
+            TreemapTokenBreakdown(input: 3000, output: 1200, cacheRead: 5500, cacheWrite: 200, reasoning: 100)
+        )
 
         let tailBreakdown = TreemapTokenBreakdown(input: 120, output: 30, cacheRead: 50, cacheWrite: 5, reasoning: 10)
         let tailTile = TreemapTile(
@@ -3420,7 +3923,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(DashboardView.resolvedBreakdown(for: tailTile, in: dayPeriod), tailBreakdown)
 
         // Note: .day with previousTokens == 0 and avg30d == 0 falls back to Top model when modelTotals is non-empty.
-        // Here we construct an empty-30d case by building a zero-day PeriodSnapshot for .day with a stubbed single model in another check:
+        // Here we construct an empty-30d case by building a zero-day PeriodSnapshot for .day with a stubbed single
+        // model in another check:
         let topModelPeriod = PeriodSnapshot(
             period: .day,
             granularity: .singleDay,
@@ -3428,14 +3932,22 @@ final class ZMeterTests: XCTestCase {
             endKey: "2026-12-13",
             spanDays: 1,
             activeDays: 1,
-            bucket: Bucket(tokens: 1_000, messages: 1, input: 600, output: 400, cacheRead: 0),
+            bucket: Bucket(tokens: 1000, messages: 1, input: 600, output: 400, cacheRead: 0),
             previousTokens: 0,
             previousStartKey: "2026-12-12",
             previousEndKey: "2026-12-12",
             modelBars: [],
             agentBars: [],
             agentModelBars: [:],
-            modelTotals: [ModelSegment(model: "gpt-test", tokens: 1_000, input: 600, output: 400, cacheRead: 0, cacheWrite: 0, reasoning: 0)],
+            modelTotals: [ModelSegment(
+                model: "gpt-test",
+                tokens: 1000,
+                input: 600,
+                output: 400,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+            )],
             modelClients: [:],
             agentTotals: [],
             modelsByAgent: [:],
@@ -3458,11 +3970,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(topModelFallback.trailing)
     }
 
-    func testHistoricalPeriodOffsetsAcrossDayWeekMonthYear() {
+    func testHistoricalPeriodOffsetsAcrossDayWeekMonthYear() throws {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         cal.firstWeekday = 2 // Monday
-        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10))!
+        let now = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10)))
 
         func contrib(_ date: String, _ tokens: Int) -> GraphJSON.Contribution {
             GraphJSON.Contribution(
@@ -3472,14 +3984,20 @@ final class ZMeterTests: XCTestCase {
                     GraphJSON.ClientRow(
                         client: "omp",
                         modelId: "glm-5.3",
-                        tokens: GraphJSON.TokenBreakdown(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                        tokens: GraphJSON.TokenBreakdown(
+                            input: tokens,
+                            output: 0,
+                            cacheRead: 0,
+                            cacheWrite: 0,
+                            reasoning: 0
+                        )
                     )
                 ]
             )
         }
 
         let json = GraphJSON(
-            summary: GraphJSON.Summary(totalTokens: 10_000),
+            summary: GraphJSON.Summary(totalTokens: 10000),
             contributions: [
                 contrib("2025-11-10", 500),
                 contrib("2025-12-20", 700),
@@ -3487,7 +4005,7 @@ final class ZMeterTests: XCTestCase {
                 contrib("2026-12-06", 200),
                 contrib("2026-12-08", 300),
                 contrib("2026-12-13", 150),
-                contrib("2026-12-14", 250),
+                contrib("2026-12-14", 250)
             ]
         )
         let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: cal)
@@ -3532,9 +4050,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(prevYear.bucket.tokens, 1200) // 500 + 700
     }
 
-    func testDatedSubscriptionsProrationAndFiltering() {
+    func testDatedSubscriptionsProrationAndFiltering() throws {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         cal.firstWeekday = 2
 
         XCTAssertEqual(SubscriptionFmt.parseDateKey("2026/12/5", calendar: cal), "2026-12-05")
@@ -3542,11 +4060,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(SubscriptionFmt.parseDateKey("2026-02-30", calendar: cal))
         XCTAssertNil(SubscriptionFmt.parseDateKey("not-a-date", calendar: cal))
 
-        let decNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9))!
+        let decNow = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9)))
         let emptyJSON = GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: [])
         let snapshot = SnapshotBuilder.build(from: emptyJSON, now: decNow, calendar: cal)
 
-        let jan2027Now = cal.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9))!
+        let jan2027Now = try XCTUnwrap(cal.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9)))
         let jan2027Snap = SnapshotBuilder.build(from: emptyJSON, now: jan2027Now, calendar: cal)
 
         let nov24 = snapshot.period(.day, offset: -20)
@@ -3559,7 +4077,7 @@ final class ZMeterTests: XCTestCase {
         let weekNov23 = snapshot.period(.week, offset: -3) // 2026-11-23 .. 2026-11-29
         let weekNov30 = snapshot.period(.week, offset: -2) // 2026-11-30 .. 2026-12-06
         let weekDec07 = snapshot.period(.week, offset: -1) // 2026-12-07 .. 2026-12-13
-        let weekDec14 = snapshot.period(.week, offset: 0)  // 2026-12-14 .. 2026-12-20
+        let weekDec14 = snapshot.period(.week, offset: 0) // 2026-12-14 .. 2026-12-20
 
         let novPeriod = snapshot.period(.month, offset: -1)
         let decPeriod = snapshot.period(.month, offset: 0)
@@ -3634,11 +4152,14 @@ final class ZMeterTests: XCTestCase {
         let subs: [String: [AgentSubscription]] = [
             "zcode": [yearly2026, dailyNov, weeklyNov, weeklyCross, weeklyDec],
             "antigravity": [monthlyDec],
-            "codex": [dailyPass],
+            "codex": [dailyPass]
         ]
         // Dec 2026: -135 + 310 + 375.2 = 550.2 CNY, plus $20 USD
         let decTotal = SubscriptionFmt.periodTotal(subs, in: decPeriod, calendar: cal)
-        XCTAssertTrue(decTotal == "¥550.2 + $20" || decTotal == "$20 + ¥550.2", "Unexpected Dec total: \(decTotal ?? "nil")")
+        XCTAssertTrue(
+            decTotal == "¥550.2 + $20" || decTotal == "$20 + ¥550.2",
+            "Unexpected Dec total: \(decTotal ?? "nil")"
+        )
         // Nov 2026: -36.78 - 249.1 - 140 + 375.2 = -50.68 CNY (no Dec entries leak into Nov)
         XCTAssertEqual(SubscriptionFmt.periodTotal(subs, in: novPeriod, calendar: cal), "-¥50.68")
         XCTAssertNil(SubscriptionFmt.periodTotal(subs, in: jan2027Period, calendar: cal))
@@ -3656,7 +4177,13 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "claude",
                             modelId: "claude-sonnet-4",
-                            tokens: GraphJSON.TokenBreakdown(input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60,
+                                output: 40,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
                         )
                     ]
                 ),
@@ -3667,17 +4194,23 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "claude",
                             modelId: "claude-sonnet-4",
-                            tokens: GraphJSON.TokenBreakdown(input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60,
+                                output: 40,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
                         )
                     ]
-                ),
+                )
             ]
         )
         let snapshot = SnapshotBuilder.build(from: base)
         let subs: [String: [AgentSubscription]] = [
             "claude": [
                 AgentSubscription(amount: -249.1, currency: .cny, cycle: .weekly, startDate: "2026-11-26"),
-                AgentSubscription(amount: 480, currency: .cny, cycle: .monthly, startDate: "2026-12-02"),
+                AgentSubscription(amount: 480, currency: .cny, cycle: .monthly, startDate: "2026-12-02")
             ]
         ]
         let csv = String(decoding: ReportExporter.csvData(for: snapshot.months, subscriptions: subs), as: UTF8.self)
@@ -3693,7 +4226,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testDashboardUnifiedPeriodAndBottomDockRender() {
+    func testDashboardUnifiedPeriodAndBottomDockRender() throws {
         let now = Date()
         let today = localDayString(for: now)
         let json = GraphJSON(
@@ -3706,7 +4239,13 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "antigravity",
                             modelId: "gemini-4-neon",
-                            tokens: GraphJSON.TokenBreakdown(input: 100_000, output: 50_000, cacheRead: 350_000, cacheWrite: 0, reasoning: 0)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 100_000,
+                                output: 50000,
+                                cacheRead: 350_000,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
                         )
                     ]
                 )
@@ -3717,27 +4256,42 @@ final class ZMeterTests: XCTestCase {
         store.lastRefresh = now
         store.subscriptions = [
             "antigravity": [
-                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today),
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today)
             ],
             "claude": [
-                AgentSubscription(amount: -80, currency: .cny, cycle: .daily, startDate: today),
-            ],
+                AgentSubscription(amount: -80, currency: .cny, cycle: .daily, startDate: today)
+            ]
         ]
 
-        let live = [
+        let live = try [
             LiveAgent(
                 id: "antigravity",
-                hour: LiveAgent.HourStat(tokens: 50_000, messages: 2),
+                hour: LiveAgent.HourStat(tokens: 50000, messages: 2),
                 lastActivity: now,
-                today: store.snapshot!.agentByID["antigravity"]!.today,
+                today: XCTUnwrap(store.snapshot?.agentByID["antigravity"]?.today),
                 models: ["gemini-4-neon"]
             )
         ]
 
         let views: [(String, DashboardView)] = [
-            ("year-live", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .year, overrideLiveAgents: live)),
-            ("prev-month-idle", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialPeriodOffset: -1, overrideLiveAgents: [])),
-            ("subs-edit", DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialEditingSubs: true)),
+            (
+                "year-live",
+                DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .year, overrideLiveAgents: live)
+            ),
+            (
+                "prev-month-idle",
+                DashboardView(
+                    unclipped: true,
+                    isSnapshot: true,
+                    initialPeriod: .month,
+                    initialPeriodOffset: -1,
+                    overrideLiveAgents: []
+                )
+            ),
+            (
+                "subs-edit",
+                DashboardView(unclipped: true, isSnapshot: true, initialPeriod: .month, initialEditingSubs: true)
+            )
         ]
 
         for (label, view) in views {
@@ -3771,7 +4325,13 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "antigravity-cli",
                             modelId: "gemini-4-neon",
-                            tokens: GraphJSON.TokenBreakdown(input: 50_000, output: 50_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 50000,
+                                output: 50000,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
                         )
                     ]
                 )
@@ -3782,8 +4342,8 @@ final class ZMeterTests: XCTestCase {
         store.snapshot = snapshot
         store.subscriptions = [
             "antigravity-cli": [
-                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today),
-            ],
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today)
+            ]
         ]
 
         let card = SubscriptionSectionView(
@@ -3811,24 +4371,24 @@ final class ZMeterTests: XCTestCase {
         }
     }
 
-    func testSubscriptionHeatmapYearAlignmentAndRedGreenTotals() {
+    func testSubscriptionHeatmapYearAlignmentAndRedGreenTotals() throws {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         cal.firstWeekday = 2
 
         let subs: [String: [AgentSubscription]] = [
             "claude": [
                 AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-01-01"),
                 AgentSubscription(amount: -220, currency: .cny, cycle: .monthly, startDate: "2026-12-14"),
-                AgentSubscription(amount: 50, currency: .cny, cycle: .daily), // undated
+                AgentSubscription(amount: 50, currency: .cny, cycle: .daily) // undated
             ],
             "antigravity": [
                 AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-10"),
-                AgentSubscription(amount: -100, currency: .cny, cycle: .weekly, startDate: "2026-12-10"),
+                AgentSubscription(amount: -100, currency: .cny, cycle: .weekly, startDate: "2026-12-10")
             ],
             "codex": [
-                AgentSubscription(amount: 30, currency: .cny, cycle: .daily, startDate: "2025-11-11"),
-            ],
+                AgentSubscription(amount: 30, currency: .cny, cycle: .daily, startDate: "2025-11-11")
+            ]
         ]
 
         let model = SubscriptionLedgerBuilder.buildYear(2026, from: subs, calendar: cal)
@@ -3843,7 +4403,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(model.weeks[0][4]?.dateKey, "2026-01-02")
 
         // 2026-12-31 is Thursday -> last column row 3 is 2026-12-31, rows 4..6 nil.
-        let lastCol = model.weeks.last!
+        let lastCol = try XCTUnwrap(model.weeks.last)
         XCTAssertEqual(lastCol[3]?.dateKey, "2026-12-31")
         XCTAssertNil(lastCol[4])
         XCTAssertNil(lastCol[6])
@@ -3871,28 +4431,28 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(model.netTotal?.contains("$20") == true)
         XCTAssertFalse(model.isNetIncome)
 
-        let years = SubscriptionLedgerBuilder.availableYears(
+        let years = try SubscriptionLedgerBuilder.availableYears(
             from: subs,
-            referenceDate: cal.date(from: DateComponents(year: 2026, month: 12, day: 14))!,
+            referenceDate: XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 14))),
             calendar: cal
         )
         XCTAssertEqual(years, [2025, 2026])
     }
 
     @MainActor
-    func testSubscriptionLedgerCSVAndPNGExport() {
+    func testSubscriptionLedgerCSVAndPNGExport() throws {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         cal.firstWeekday = 2
 
         let subs: [String: [AgentSubscription]] = [
             "claude": [
                 AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01"),
-                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly, startDate: "2026-12-14"),
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly, startDate: "2026-12-14")
             ],
             "custom,agent": [
-                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2025-10-05"),
-            ],
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2025-10-05")
+            ]
         ]
 
         let csv2026Data = SubscriptionLedgerExporter.csvData(year: 2026, subscriptions: subs, calendar: cal)
@@ -3902,7 +4462,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(csv2026.contains("2026,CNY,140,200,-60,1,1"))
         XCTAssertFalse(csv2026.contains("2025-10-05"))
 
-        let csvAll = String(decoding: SubscriptionLedgerExporter.csvData(year: nil, subscriptions: subs, calendar: cal), as: UTF8.self)
+        let csvAll = String(
+            decoding: SubscriptionLedgerExporter.csvData(year: nil, subscriptions: subs, calendar: cal),
+            as: UTF8.self
+        )
         XCTAssertTrue(csvAll.contains("2025-10-05"))
         XCTAssertTrue(csvAll.contains("\"Custom,agent\""))
 
@@ -3932,7 +4495,13 @@ final class ZMeterTests: XCTestCase {
         store.addSubscription(item1, for: "claude")
         XCTAssertEqual(store.subscriptions["claude"]?.count, 1)
 
-        let updated = AgentSubscription(id: item1.id, amount: -200, currency: .cny, cycle: .monthly, startDate: "2026-12-02")
+        let updated = AgentSubscription(
+            id: item1.id,
+            amount: -200,
+            currency: .cny,
+            cycle: .monthly,
+            startDate: "2026-12-02"
+        )
         store.updateSubscription(updated, fromAgentID: "claude", toAgentID: "codex")
         XCTAssertNil(store.subscriptions["claude"])
         XCTAssertEqual(store.subscriptions["codex"]?.first?.amount, -200)
@@ -3943,79 +4512,149 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testPeriodRangeLabelDeltaPrefixAndCaches() {
+    func testPeriodRangeLabelDeltaPrefixAndCaches() throws {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         cal.firstWeekday = 2
 
-        let jan1 = cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 9))!
+        let jan1 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 9)))
         let jan1Snap = SnapshotBuilder.build(
             from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
             now: jan1,
             calendar: cal
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.month, offset: 0), referenceDate: jan1, calendar: cal, chinese: true),
+            DashboardView.formatPeriodRangeLabel(
+                jan1Snap.period(.month, offset: 0),
+                referenceDate: jan1,
+                calendar: cal,
+                chinese: true
+            ),
             "1/1"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.year, offset: 0), referenceDate: jan1, calendar: cal, chinese: false),
+            DashboardView.formatPeriodRangeLabel(
+                jan1Snap.period(.year, offset: 0),
+                referenceDate: jan1,
+                calendar: cal,
+                chinese: false
+            ),
             "1/1"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.week, offset: 0), referenceDate: jan1, calendar: cal, chinese: false),
+            DashboardView.formatPeriodRangeLabel(
+                jan1Snap.period(.week, offset: 0),
+                referenceDate: jan1,
+                calendar: cal,
+                chinese: false
+            ),
             "2025/12/29 – 1/4"
         )
-        let jan2027 = cal.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9))!
+        let jan2027 = try XCTUnwrap(cal.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9)))
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.week, offset: 0), referenceDate: jan2027, calendar: cal, chinese: false),
+            DashboardView.formatPeriodRangeLabel(
+                jan1Snap.period(.week, offset: 0),
+                referenceDate: jan2027,
+                calendar: cal,
+                chinese: false
+            ),
             "2025/12/29 – 2026/1/4"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.week, offset: -1), referenceDate: jan1, calendar: cal, chinese: false),
+            DashboardView.formatPeriodRangeLabel(
+                jan1Snap.period(.week, offset: -1),
+                referenceDate: jan1,
+                calendar: cal,
+                chinese: false
+            ),
             "2025/12/22 – 12/28"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(jan1Snap.period(.day, offset: -1), referenceDate: jan1, calendar: cal, chinese: false),
+            DashboardView.formatPeriodRangeLabel(
+                jan1Snap.period(.day, offset: -1),
+                referenceDate: jan1,
+                calendar: cal,
+                chinese: false
+            ),
             "2025/12/31"
         )
 
-        let dec14 = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10))!
+        let dec14 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10)))
         let dec14Snap = SnapshotBuilder.build(
             from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
             now: dec14,
             calendar: cal
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.day, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.day, offset: 0),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: true
+            ),
             "12/14"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.week, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.week, offset: 0),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: true
+            ),
             "12/14 – 12/20"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.month, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.month, offset: 0),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: true
+            ),
             "12/1 – 12/14"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.month, offset: -1), referenceDate: dec14, calendar: cal, chinese: true),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.month, offset: -1),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: true
+            ),
             "2026年11月"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.month, offset: -1), referenceDate: dec14, calendar: cal, chinese: false),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.month, offset: -1),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: false
+            ),
             "Nov 2026"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.year, offset: 0), referenceDate: dec14, calendar: cal, chinese: true),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.year, offset: 0),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: true
+            ),
             "1/1 – 12/14"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.year, offset: -1), referenceDate: dec14, calendar: cal, chinese: true),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.year, offset: -1),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: true
+            ),
             "2025年"
         )
         XCTAssertEqual(
-            DashboardView.formatPeriodRangeLabel(dec14Snap.period(.year, offset: -1), referenceDate: dec14, calendar: cal, chinese: false),
+            DashboardView.formatPeriodRangeLabel(
+                dec14Snap.period(.year, offset: -1),
+                referenceDate: dec14,
+                calendar: cal,
+                chinese: false
+            ),
             "2025"
         )
 
@@ -4023,7 +4662,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: 0), chinese: true), "较昨日")
         XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: -1), chinese: true), "较前日")
         XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: 0), chinese: false), "vs yest")
-        XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: -1), chinese: false), "vs prev day")
+        XCTAssertEqual(
+            DashboardView.periodDeltaPrefix(dec14Snap.period(.day, offset: -1), chinese: false),
+            "vs prev day"
+        )
         XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.month, offset: 0), chinese: true), "较上月")
         XCTAssertEqual(DashboardView.periodDeltaPrefix(dec14Snap.period(.month, offset: -1), chinese: true), "较前月")
 
@@ -4051,7 +4693,7 @@ final class ZMeterTests: XCTestCase {
 
         let fullBleedAssets = [
             "pi.svg", "cursor.png", "droid.svg", "kiro.svg", "kilocode.svg",
-            "t3.png", "openchamber.png", "dsh.png", "kimi.png", "codex.svg",
+            "t3.png", "openchamber.png", "dsh.png", "kimi.png", "codex.svg"
         ]
         for file in fullBleedAssets {
             let url = iconsDir.appendingPathComponent(file)
@@ -4063,7 +4705,7 @@ final class ZMeterTests: XCTestCase {
 
         let cutoutAssets = [
             "antigravity.png", "omp.svg", "deveco.png", "hermes.png",
-            "cline.png", "amp.svg", "openclaw.svg",
+            "cline.png", "amp.svg", "openclaw.svg"
         ]
         for file in cutoutAssets {
             let url = iconsDir.appendingPathComponent(file)
@@ -4081,16 +4723,16 @@ final class ZMeterTests: XCTestCase {
         let today = localDayString(for: now)
         let agentIDs = [
             "antigravity", "antigravity-cli", "pi", "claude", "codex",
-            "omp", "zcode", "hermes", "deveco",
+            "omp", "zcode", "hermes", "deveco"
         ]
         let rows = agentIDs.enumerated().map { idx, id in
             GraphJSON.ClientRow(
                 client: id,
                 modelId: "gemini-4-neon",
                 tokens: GraphJSON.TokenBreakdown(
-                    input: 10_000 * (9 - idx),
-                    output: 5_000 * (9 - idx),
-                    cacheRead: 30_000 * (9 - idx),
+                    input: 10000 * (9 - idx),
+                    output: 5000 * (9 - idx),
+                    cacheRead: 30000 * (9 - idx),
                     cacheWrite: 0,
                     reasoning: 0
                 )
@@ -4114,7 +4756,7 @@ final class ZMeterTests: XCTestCase {
             agentIDs.prefix(count).enumerated().map { idx, id in
                 LiveAgent(
                     id: id,
-                    hour: idx == 0 ? LiveAgent.HourStat(tokens: 45_000, messages: 2) : nil,
+                    hour: idx == 0 ? LiveAgent.HourStat(tokens: 45000, messages: 2) : nil,
                     lastActivity: now.addingTimeInterval(Double(-idx * 60)),
                     today: store.snapshot?.agentByID[id]?.today ?? Bucket(),
                     models: ["gemini-4-neon"]
@@ -4123,9 +4765,33 @@ final class ZMeterTests: XCTestCase {
         }
 
         let scenarios: [(String, DashboardView)] = [
-            ("live-1-selected", DashboardView(unclipped: true, isSnapshot: true, initialSelectedAgent: "antigravity", overrideLiveAgents: makeLive(1))),
-            ("live-3-selected", DashboardView(unclipped: true, isSnapshot: true, initialSelectedAgent: "pi", overrideLiveAgents: makeLive(3))),
-            ("live-9-overflow", DashboardView(unclipped: true, isSnapshot: true, initialSelectedAgent: "deveco", overrideLiveAgents: makeLive(9))),
+            (
+                "live-1-selected",
+                DashboardView(
+                    unclipped: true,
+                    isSnapshot: true,
+                    initialSelectedAgent: "antigravity",
+                    overrideLiveAgents: makeLive(1)
+                )
+            ),
+            (
+                "live-3-selected",
+                DashboardView(
+                    unclipped: true,
+                    isSnapshot: true,
+                    initialSelectedAgent: "pi",
+                    overrideLiveAgents: makeLive(3)
+                )
+            ),
+            (
+                "live-9-overflow",
+                DashboardView(
+                    unclipped: true,
+                    isSnapshot: true,
+                    initialSelectedAgent: "deveco",
+                    overrideLiveAgents: makeLive(9)
+                )
+            )
         ]
 
         for (label, view) in scenarios {
@@ -4139,16 +4805,21 @@ final class ZMeterTests: XCTestCase {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.04))
                 hosting.layoutSubtreeIfNeeded()
                 let fit = hosting.fittingSize
-                XCTAssertEqual(fit.width, ZMetrics.popoverWidth, accuracy: 0.5, "Width drifted for \(label) (\(scheme))")
+                XCTAssertEqual(
+                    fit.width,
+                    ZMetrics.popoverWidth,
+                    accuracy: 0.5,
+                    "Width drifted for \(label) (\(scheme))"
+                )
                 XCTAssertGreaterThan(fit.height, 360, "Height unexpectedly small for \(label) (\(scheme))")
             }
         }
     }
 
-    func testDockCostPeriodTagsAndSummaries() {
+    func testDockCostPeriodTagsAndSummaries() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
-        let refDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12))!
+        let refDate = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12)))
         let dayKey = SubscriptionFmt.dateKey(from: refDate, calendar: cal)
 
         let json = GraphJSON(
@@ -4161,7 +4832,13 @@ final class ZMeterTests: XCTestCase {
                         GraphJSON.ClientRow(
                             client: "claude",
                             modelId: "claude-sonnet-4",
-                            tokens: GraphJSON.TokenBreakdown(input: 60_000, output: 40_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60000,
+                                output: 40000,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
                         )
                     ]
                 )
@@ -4229,7 +4906,7 @@ final class ZMeterTests: XCTestCase {
         // Mixed currencies fallback uses locale default
         let mixedSubs: [String: [AgentSubscription]] = [
             "codex": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-01")],
-            "claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01")],
+            "claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01")]
         ]
         let mixedPrevMonth = DashboardView.dockPeriodCostSummary(mixedSubs, in: monthPrev, calendar: cal, chinese: true)
         XCTAssertTrue(mixedPrevMonth.isZero)
@@ -4242,7 +4919,12 @@ final class ZMeterTests: XCTestCase {
         let rentalSubs: [String: [AgentSubscription]] = [
             "claude": [AgentSubscription(amount: -120, currency: .cny, cycle: .monthly, startDate: "2026-12-01")]
         ]
-        let rentalMonth = DashboardView.dockPeriodCostSummary(rentalSubs, in: monthCurrent, calendar: cal, chinese: true)
+        let rentalMonth = DashboardView.dockPeriodCostSummary(
+            rentalSubs,
+            in: monthCurrent,
+            calendar: cal,
+            chinese: true
+        )
         XCTAssertFalse(rentalMonth.isZero)
         XCTAssertTrue(rentalMonth.isNetIncome)
         XCTAssertEqual(rentalMonth.amount, "-¥120")
@@ -4258,16 +4940,16 @@ final class ZMeterTests: XCTestCase {
         let today = localDayString(for: now)
         let agentIDs = [
             "antigravity", "antigravity-cli", "pi", "claude", "codex",
-            "omp", "zcode", "hermes", "deveco",
+            "omp", "zcode", "hermes", "deveco"
         ]
         let rows = agentIDs.enumerated().map { idx, id in
             GraphJSON.ClientRow(
                 client: id,
                 modelId: "gemini-4-neon",
                 tokens: GraphJSON.TokenBreakdown(
-                    input: 10_000 * (9 - idx),
-                    output: 5_000 * (9 - idx),
-                    cacheRead: 30_000 * (9 - idx),
+                    input: 10000 * (9 - idx),
+                    output: 5000 * (9 - idx),
+                    cacheRead: 30000 * (9 - idx),
                     cacheWrite: 0,
                     reasoning: 0
                 )
@@ -4289,7 +4971,7 @@ final class ZMeterTests: XCTestCase {
             agentIDs.prefix(count).enumerated().map { idx, id in
                 LiveAgent(
                     id: id,
-                    hour: idx == 0 ? LiveAgent.HourStat(tokens: 45_000, messages: 2) : nil,
+                    hour: idx == 0 ? LiveAgent.HourStat(tokens: 45000, messages: 2) : nil,
                     lastActivity: now.addingTimeInterval(Double(-idx * 60)),
                     today: snapshot.agentByID[id]?.today ?? Bucket(),
                     models: ["gemini-4-neon"]
@@ -4299,12 +4981,18 @@ final class ZMeterTests: XCTestCase {
 
         let subConfigs: [(String, [String: [AgentSubscription]])] = [
             ("empty", [:]),
-            ("single-cny", ["claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today)]]),
+            (
+                "single-cny",
+                ["claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: today)]]
+            ),
             ("multi-currency", [
                 "claude": [AgentSubscription(amount: 1480.5, currency: .cny, cycle: .monthly, startDate: today)],
-                "codex": [AgentSubscription(amount: 200, currency: .usd, cycle: .monthly, startDate: today)],
+                "codex": [AgentSubscription(amount: 200, currency: .usd, cycle: .monthly, startDate: today)]
             ]),
-            ("net-income", ["claude": [AgentSubscription(amount: -320, currency: .cny, cycle: .monthly, startDate: today)]]),
+            (
+                "net-income",
+                ["claude": [AgentSubscription(amount: -320, currency: .cny, cycle: .monthly, startDate: today)]]
+            )
         ]
 
         for (subLabel, subs) in subConfigs {
@@ -4349,10 +5037,10 @@ final class ZMeterTests: XCTestCase {
         for invalid in [nil, Double.nan, Double.infinity, -Double.infinity] as [Double?] {
             let specs = QuotaRings.rainbowSegmentSpecs(weeklyPercent: invalid, gap: gap)
             XCTAssertEqual(specs.count, 7)
-            XCTAssertEqual(specs.map(\.index), Array(0..<7))
-            XCTAssertEqual(specs.map(\.colorIndex), Array(0..<7))
+            XCTAssertEqual(specs.map(\.index), Array(0 ..< 7))
+            XCTAssertEqual(specs.map(\.colorIndex), Array(0 ..< 7))
             XCTAssertTrue(specs.allSatisfy { $0.activeFraction == 0 })
-            for i in 0..<6 {
+            for i in 0 ..< 6 {
                 XCTAssertEqual(specs[i + 1].start - specs[i].end, gap, accuracy: 1e-6)
             }
         }
@@ -4483,7 +5171,7 @@ final class ZMeterTests: XCTestCase {
                 weeklyRemainingPercent: 58, weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "Session", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "Weekly", remainingPercent: 58, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 58, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -4492,7 +5180,7 @@ final class ZMeterTests: XCTestCase {
                 weeklyRemainingPercent: 25, weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "5h", remainingPercent: 60, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "Weekly", remainingPercent: 25, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 25, remainingLabel: nil, resetsAt: nil)
                 ]
             ),
             ProviderQuota(
@@ -4501,9 +5189,9 @@ final class ZMeterTests: XCTestCase {
                 weeklyRemainingPercent: 85, weeklyResetsAt: nil,
                 metrics: [
                     QuotaMetricItem(label: "5h", remainingPercent: 45, remainingLabel: nil, resetsAt: nil),
-                    QuotaMetricItem(label: "7d", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "7d", remainingPercent: 85, remainingLabel: nil, resetsAt: nil)
                 ]
-            ),
+            )
         ]
 
         let milestones: [(label: String, pct: Double?)] = [
@@ -4515,11 +5203,14 @@ final class ZMeterTests: XCTestCase {
             ("2/7", 200.0 / 7.0),
             ("1/7", 100.0 / 7.0),
             ("0%", 0),
-            ("nil", nil),
+            ("nil", nil)
         ]
 
         let storeA = Store()
-        storeA.snapshot = SnapshotBuilder.build(from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 1_234_567), contributions: []))
+        storeA.snapshot = SnapshotBuilder.build(from: GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 1_234_567),
+            contributions: []
+        ))
         storeA.quotas = quotas
         storeA.quotaSettings = QuotaDisplaySettings(
             statusBarStyle: .rings,
@@ -4592,7 +5283,7 @@ final class ZMeterTests: XCTestCase {
 
         for (name, scheme, appearanceName) in [
             ("ring-audit-dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
-            ("ring-audit-light", ColorScheme.light, NSAppearance.Name.aqua),
+            ("ring-audit-light", ColorScheme.light, NSAppearance.Name.aqua)
         ] {
             let appearance = NSAppearance(named: appearanceName)
             let wrapped = auditSheet
@@ -4644,7 +5335,8 @@ final class ZMeterTests: XCTestCase {
             XCTAssertGreaterThan(rep.pixelsHigh, 400)
 
             if let auditDir, !auditDir.isEmpty,
-               let png = rep.representation(using: .png, properties: [:]) {
+               let png = rep.representation(using: .png, properties: [:])
+            {
                 let dir = URL(fileURLWithPath: auditDir)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try? png.write(to: dir.appendingPathComponent("\(name).png"))

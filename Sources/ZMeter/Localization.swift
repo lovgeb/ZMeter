@@ -44,7 +44,7 @@ private let enMap: [String: String] = [
     "SETTINGS": "SETTINGS",
     "Settings": "Settings",
     "TOP BAR": "TOP BAR",
-    "Hover model for cache/in/out": "Hover model for cache / in / out",
+    "Hover model for cache/in/out": "Hover model for cache / in / out"
 ]
 
 private let zhMap: [String: String] = [
@@ -265,5 +265,5 @@ private let zhMap: [String: String] = [
     "Subscription ledger": "订阅费用账本",
     "Cost heatmap image (PNG)": "费用热力图图片 (PNG)",
     "Cost table (CSV)": "费用明细表格 (CSV)",
-    "Click to view Subscriptions": "点击查看订阅费用",
+    "Click to view Subscriptions": "点击查看订阅费用"
 ]

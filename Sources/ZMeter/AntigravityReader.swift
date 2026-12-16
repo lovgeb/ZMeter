@@ -40,6 +40,7 @@ final class AntigravityReader {
             let sessionId: String
             let lastModifiedMs: Int64?
         }
+
         let sessions: [Session]?
     }
 
@@ -101,9 +102,9 @@ final class AntigravityReader {
         summariesDBURL: URL? = nil,
         cacheName: String? = "antigravity-v1.json"
     ) {
-        self.customBrainRoot = brainRoot
-        self.customManifestURL = manifestURL
-        self.customSummariesDBURL = summariesDBURL
+        customBrainRoot = brainRoot
+        customManifestURL = manifestURL
+        customSummariesDBURL = summariesDBURL
         self.cacheName = cacheName
     }
 
@@ -132,7 +133,8 @@ final class AntigravityReader {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,
-               let loaded = ReaderDiskCache.load([String: CachedSession].self, name: cacheName) {
+               let loaded = ReaderDiskCache.load([String: CachedSession].self, name: cacheName)
+            {
                 cache = loaded
             }
         }
@@ -197,12 +199,14 @@ final class AntigravityReader {
                cached.mtime == mtimeSec,
                cached.size == size,
                cached.minTimestamp == minTimestamp,
-               !(mtime >= hourStart && cached.hourStamp != nowHourStamp) {
+               !(mtime >= hourStart && cached.hourStamp != nowHourStamp)
+            {
                 entry = cached
             } else if let cached = cache[sessionID],
                       cached.minTimestamp == minTimestamp,
                       UInt64(size) > cached.offset,
-                      cached.offset > 0 {
+                      cached.offset > 0
+            {
                 entry = tailParse(
                     transcriptURL,
                     existing: cached,
@@ -287,7 +291,8 @@ final class AntigravityReader {
             return cached.watermarks
         }
         guard let data = try? Data(contentsOf: url),
-              let manifest = try? JSONDecoder().decode(ManifestFile.self, from: data) else {
+              let manifest = try? JSONDecoder().decode(ManifestFile.self, from: data) else
+        {
             return [:]
         }
         var map: [String: Date] = [:]
@@ -326,7 +331,8 @@ final class AntigravityReader {
 
         let newOffset = JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
             guard lineData.range(of: Self.inputNeedle) != nil
-                    || lineData.range(of: Self.outputNeedle) != nil else {
+                || lineData.range(of: Self.outputNeedle) != nil else
+            {
                 return true
             }
             guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
@@ -343,7 +349,8 @@ final class AntigravityReader {
             let step = input + output + cacheRead
             guard step > 0,
                   let ts = entry["created_at"] as? String,
-                  let date = iso.date(from: ts) ?? isoWithFraction.date(from: ts) else {
+                  let date = iso.date(from: ts) ?? isoWithFraction.date(from: ts) else
+            {
                 return true
             }
 
@@ -402,11 +409,11 @@ final class AntigravityReader {
     /// executions or thinking phases keep Antigravity lit on the working card.
     private func hasActiveRunningSession() -> Bool {
         let sql = """
-            SELECT 1 FROM conversation_summaries
-            WHERE (status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle = 1)
-              AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
-            LIMIT 1
-            """
+        SELECT 1 FROM conversation_summaries
+        WHERE (status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle = 1)
+          AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
+        LIMIT 1
+        """
         return ReadOnlySQLite.withDatabase(at: summariesDBURL.path, tempPrefix: "agy-sum") { db in
             db.exists(sql) ? true : nil
         } ?? false

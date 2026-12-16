@@ -10,11 +10,11 @@ extension TokscaleError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .binaryNotFound:
-            return "tokscale CLI not found — install with: npm install -g tokscale"
-        case .executionFailed(let code, let message):
-            return "tokscale exited with \(code): \(message.prefix(200))"
+            "tokscale CLI not found — install with: npm install -g tokscale"
+        case let .executionFailed(code, message):
+            "tokscale exited with \(code): \(message.prefix(200))"
         case .invalidOutput:
-            return "tokscale returned unexpected output"
+            "tokscale returned unexpected output"
         }
     }
 }
@@ -115,12 +115,12 @@ final class TokscaleService {
             let agyQuotas = agyQuota.map { [$0] } ?? []
 
             switch tokscaleResult {
-            case .success(let tokQuotas):
+            case let .success(tokQuotas):
                 let merged = QuotaParser.merge(tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas)
                 let liveKeys = Set(merged.map(\.canonicalKey))
                 let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
                 completion(.success(QuotaFetchResult(quotas: merged, unavailableProviders: unavailable)))
-            case .failure(let error):
+            case let .failure(error):
                 if !ompQuotas.isEmpty || !agyQuotas.isEmpty || !ompUnavailable.isEmpty {
                     let merged = QuotaParser.merge(tokscale: [], omp: ompQuotas, agy: agyQuotas)
                     let liveKeys = Set(merged.map(\.canonicalKey))
@@ -203,7 +203,7 @@ final class TokscaleService {
             }
 
             let clients = combined.clients
-            var slots = Array<HourlyJSON.Entry?>(repeating: nil, count: clients.count)
+            var slots = [HourlyJSON.Entry?](repeating: nil, count: clients.count)
             let slotLock = NSLock()
             let semaphore = DispatchSemaphore(value: 3)
             let group = DispatchGroup()
@@ -256,7 +256,8 @@ final class TokscaleService {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let model = json["model"] as? [String: Any],
               let main = model["main"] as? [String: Any],
-              let key = main["apiKey"] as? String, !key.isEmpty else {
+              let key = main["apiKey"] as? String, !key.isEmpty else
+        {
             return nil
         }
         return key
@@ -398,7 +399,8 @@ final class TokscaleService {
             return cached
         }
         if let saved = UserDefaults.standard.string(forKey: Self.defaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+           FileManager.default.isExecutableFile(atPath: saved)
+        {
             cachedBinary = saved
             pathLock.unlock()
             return saved
@@ -410,7 +412,7 @@ final class TokscaleService {
             "/opt/homebrew/bin/tokscale",
             "/usr/local/bin/tokscale",
             home + "/.npm-global/bin/tokscale",
-            home + "/.volta/bin/tokscale",
+            home + "/.volta/bin/tokscale"
         ]
         let found = standardCandidates.first { FileManager.default.isExecutableFile(atPath: $0) }
             ?? shellWhich("tokscale")
@@ -430,7 +432,8 @@ final class TokscaleService {
             return cached
         }
         if let saved = UserDefaults.standard.string(forKey: Self.ompDefaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+           FileManager.default.isExecutableFile(atPath: saved)
+        {
             cachedOmpBinary = saved
             pathLock.unlock()
             return saved
@@ -443,7 +446,7 @@ final class TokscaleService {
             "/usr/local/bin/omp",
             home + "/bin/omp",
             home + "/.local/bin/omp",
-            home + "/.bun/bin/omp",
+            home + "/.bun/bin/omp"
         ]
         let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
             ?? shellWhich("omp")
@@ -471,7 +474,8 @@ final class TokscaleService {
             return cached
         }
         if let saved = UserDefaults.standard.string(forKey: Self.agyDefaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+           FileManager.default.isExecutableFile(atPath: saved)
+        {
             cachedAgyBinary = saved
             pathLock.unlock()
             return saved
@@ -483,7 +487,7 @@ final class TokscaleService {
             "/opt/homebrew/bin/agy",
             "/usr/local/bin/agy",
             home + "/.local/bin/agy",
-            home + "/bin/agy",
+            home + "/bin/agy"
         ]
         let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
             ?? shellWhich("agy")
@@ -570,7 +574,7 @@ final class TokscaleService {
     private func trimmingLeadingNoise(_ data: Data) -> Data {
         let candidates = [
             data.firstIndex(of: UInt8(ascii: "{")),
-            data.firstIndex(of: UInt8(ascii: "[")),
+            data.firstIndex(of: UInt8(ascii: "["))
         ].compactMap { $0 }
         guard let start = candidates.min() else { return data }
         return Data(data[start...])

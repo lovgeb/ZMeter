@@ -10,7 +10,7 @@ struct QuotaSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var onDone: (() -> Void)? = nil
+    var onDone: (() -> Void)?
 
     private struct MenuBarCandidate: Identifiable {
         var id: String { key }
@@ -237,8 +237,8 @@ struct QuotaSettingsView: View {
                 if !store.unavailableQuotaProviders.isEmpty {
                     let list = store.unavailableQuotaProviders.joined(separator: " · ")
                     Text(prefersChinese
-                         ? "\(list)：omp 暂无实时配额数据"
-                         : "\(list): no live quota from omp")
+                        ? "\(list)：omp 暂无实时配额数据"
+                        : "\(list): no live quota from omp")
                         .font(ZType.micro)
                         .foregroundColor(.secondary.opacity(0.76))
                 }
@@ -393,7 +393,12 @@ struct QuotaSettingsView: View {
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundColor(idx == 0 ? .secondary.opacity(0.3) : .secondary)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 4,
+                        verticalPadding: 3,
+                        cornerRadius: 4,
+                        baseOpacity: 0.04
+                    ))
                     .disabled(idx == 0)
                     .help(L("Move up"))
 
@@ -409,7 +414,12 @@ struct QuotaSettingsView: View {
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundColor(idx == selectedCount - 1 ? .secondary.opacity(0.3) : .secondary)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 4,
+                        verticalPadding: 3,
+                        cornerRadius: 4,
+                        baseOpacity: 0.04
+                    ))
                     .disabled(idx == selectedCount - 1)
                     .help(L("Move down"))
                 }
@@ -491,6 +501,6 @@ struct QuotaSettingsView: View {
             weeklyRemainingPercent: 45,
             weeklyResetsAt: nil,
             metrics: []
-        ),
+        )
     ]
 }

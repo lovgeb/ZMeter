@@ -5,46 +5,46 @@ import SwiftUI
 enum AgentStyle {
     static func displayName(for id: String) -> String {
         switch id {
-        case "claude": return "Claude Code"
-        case "codex": return "Codex"
-        case "zcode": return "ZCode"
-        case "hermes": return "Hermes"
-        case "opencode": return "OpenCode"
-        case "opencodereview": return "OpenCode Review"
-        case "omp": return "Oh My Pi"
-        case "mcode": return "MiMo Code"
-        case "micode": return "MiMo Code"
-        case "gemini": return "Gemini CLI"
-        case "cursor": return "Cursor"
-        case "amp": return "Amp"
-        case "droid": return "Droid"
-        case "kiro": return "Kiro"
-        case "copilot": return "Copilot"
-        case "goose": return "Goose"
-        case "crush": return "Crush"
-        case "qwen": return "Qwen Code"
-        case "kimi": return "Kimi"
-        case "trae": return "Trae"
-        case "augment": return "Augment"
-        case "warp": return "Warp"
-        case "zed": return "Zed"
-        case "cline": return "Cline"
-        case "roocode": return "Roo Code"
-        case "kilo": return "Kilo"
-        case "kilocode": return "Kilo Code"
-        case "codebuddy": return "CodeBuddy"
-        case "grok": return "Grok"
-        case "jcode": return "Jcode"
-        case "autoclaw": return "AutoClaw"
-        case "deveco": return "DevEco"
-        case "t3": return "T3 Code"
-        case "openchamber": return "OpenChamber"
-        case "dsh": return "DeepSeek Harness"
-        case "glm": return "GLM"
-        case "antigravity": return "Antigravity"
-        case "antigravity-cli": return "Antigravity CLI"
+        case "claude": "Claude Code"
+        case "codex": "Codex"
+        case "zcode": "ZCode"
+        case "hermes": "Hermes"
+        case "opencode": "OpenCode"
+        case "opencodereview": "OpenCode Review"
+        case "omp": "Oh My Pi"
+        case "mcode": "MiMo Code"
+        case "micode": "MiMo Code"
+        case "gemini": "Gemini CLI"
+        case "cursor": "Cursor"
+        case "amp": "Amp"
+        case "droid": "Droid"
+        case "kiro": "Kiro"
+        case "copilot": "Copilot"
+        case "goose": "Goose"
+        case "crush": "Crush"
+        case "qwen": "Qwen Code"
+        case "kimi": "Kimi"
+        case "trae": "Trae"
+        case "augment": "Augment"
+        case "warp": "Warp"
+        case "zed": "Zed"
+        case "cline": "Cline"
+        case "roocode": "Roo Code"
+        case "kilo": "Kilo"
+        case "kilocode": "Kilo Code"
+        case "codebuddy": "CodeBuddy"
+        case "grok": "Grok"
+        case "jcode": "Jcode"
+        case "autoclaw": "AutoClaw"
+        case "deveco": "DevEco"
+        case "t3": "T3 Code"
+        case "openchamber": "OpenChamber"
+        case "dsh": "DeepSeek Harness"
+        case "glm": "GLM"
+        case "antigravity": "Antigravity"
+        case "antigravity-cli": "Antigravity CLI"
         default:
-            return id.prefix(1).uppercased() + id.dropFirst()
+            id.prefix(1).uppercased() + id.dropFirst()
         }
     }
 
@@ -52,28 +52,28 @@ enum AgentStyle {
     /// falling back to mid-word tail truncation (e.g., "Oh My Pi" → "OMP").
     static func shortName(for id: String) -> String {
         switch id {
-        case "claude": return "Claude"
-        case "omp": return "OMP"
-        case "antigravity": return "AG"
-        case "antigravity-cli": return "AG CLI"
-        case "opencodereview": return "OC Rev"
-        case "dsh": return "DSH"
-        case "gemini": return "Gemini"
-        case "mcode", "micode": return "MiMo"
-        case "qwen": return "Qwen"
-        case "roocode": return "Roo"
-        case "kilocode": return "Kilo"
-        case "codebuddy": return "Buddy"
-        case "openchamber": return "Chamber"
-        case "t3": return "T3"
+        case "claude": "Claude"
+        case "omp": "OMP"
+        case "antigravity": "AG"
+        case "antigravity-cli": "AG CLI"
+        case "opencodereview": "OC Rev"
+        case "dsh": "DSH"
+        case "gemini": "Gemini"
+        case "mcode", "micode": "MiMo"
+        case "qwen": "Qwen"
+        case "roocode": "Roo"
+        case "kilocode": "Kilo"
+        case "codebuddy": "Buddy"
+        case "openchamber": "Chamber"
+        case "t3": "T3"
         default:
-            return displayName(for: id)
+            displayName(for: id)
         }
     }
 
     static func initials(for id: String) -> String {
         let words = id.split { !$0.isLetter && !$0.isNumber }
-        let letters = words.compactMap { $0.first }.prefix(2)
+        let letters = words.compactMap(\.first).prefix(2)
         let result = String(letters).uppercased()
         return result.isEmpty ? "?" : String(result.prefix(2))
     }
@@ -86,7 +86,7 @@ enum AgentStyle {
         (0.96, 0.62, 0.04), // amber
         (0.55, 0.36, 0.96), // violet
         (0.93, 0.28, 0.60), // pink
-        (0.39, 0.45, 0.55), // slate
+        (0.39, 0.45, 0.55) // slate
     ]
 
     /// Per-agent theme colors — one distinct hue per client so legend dots,
@@ -96,34 +96,35 @@ enum AgentStyle {
     /// the 30-day window regularly runs omp/claude/zcode/antigravity/hermes/
     /// dsh/codebuddy/antigravity-cli/kimi/cline/autoclaw/deveco side by side.
     private static let named: [String: (Double, Double, Double)] = [
-        "claude": (0.85, 0.47, 0.34),        // clay
-        "zcode": (0.07, 0.07, 0.09),         // black
-        "hermes": (0.93, 0.28, 0.60),        // rose
-        "opencode": (0.13, 0.77, 0.37),      // green
-        "autoclaw": (0.13, 0.77, 0.37),      // green
-        "codex": (0.55, 0.58, 0.64),         // slate
-        "gemini": (0.26, 0.52, 0.96),        // blue
-        "opencodereview": (0.96, 0.62, 0.04),// amber
-        "antigravity": (0.02, 0.62, 0.80),   // cyan (logo's teal-blue side)
-        "omp": (0.55, 0.36, 0.96),           // violet
-        "pi": (0.86, 0.22, 0.24),            // vermilion crimson (distinct from Hermes rose)
-        "mcode": (0.93, 0.28, 0.60),         // pink
-        "cline": (0.39, 0.45, 0.55),         // slate
-        "codebuddy": (0.39, 0.40, 0.95),     // indigo
-        "kimi": (0.98, 0.75, 0.14),          // yellow
-        "copilot": (0.12, 0.62, 0.85),       // cyan
-        "qwen": (0.49, 0.27, 0.93),          // deep violet
-        "kiro": (0.56, 0.27, 1.00),          // light purple
-        "droid": (0.13, 0.65, 0.30),         // forest green
-        "warp": (0.00, 0.64, 1.00),          // sky
-        "cursor": (0.40, 0.45, 0.52),        // cool steel
-        "trae": (0.90, 0.30, 0.30),          // red
-        "deveco": (0.04, 0.35, 0.96),        // HarmonyOS blue
-        "dsh": (0.20, 0.22, 0.26),           // whale navy (icon ink)
-        "antigravity-cli": (0.06, 0.48, 0.46), // deep teal (distinct from cyan desktop app & high-contrast with white ink)
-        "t3": (0.30, 0.27, 0.58),            // night purple (icon's indigo sky)
-        "openchamber": (0.32, 0.32, 0.36),   // graphite (monochrome cube icon)
-        "glm": (0.13, 0.20, 0.42),           // navy (GLM brand blue, darkened to hold its own)
+        "claude": (0.85, 0.47, 0.34), // clay
+        "zcode": (0.07, 0.07, 0.09), // black
+        "hermes": (0.93, 0.28, 0.60), // rose
+        "opencode": (0.13, 0.77, 0.37), // green
+        "autoclaw": (0.13, 0.77, 0.37), // green
+        "codex": (0.55, 0.58, 0.64), // slate
+        "gemini": (0.26, 0.52, 0.96), // blue
+        "opencodereview": (0.96, 0.62, 0.04), // amber
+        "antigravity": (0.02, 0.62, 0.80), // cyan (logo's teal-blue side)
+        "omp": (0.55, 0.36, 0.96), // violet
+        "pi": (0.86, 0.22, 0.24), // vermilion crimson (distinct from Hermes rose)
+        "mcode": (0.93, 0.28, 0.60), // pink
+        "cline": (0.39, 0.45, 0.55), // slate
+        "codebuddy": (0.39, 0.40, 0.95), // indigo
+        "kimi": (0.98, 0.75, 0.14), // yellow
+        "copilot": (0.12, 0.62, 0.85), // cyan
+        "qwen": (0.49, 0.27, 0.93), // deep violet
+        "kiro": (0.56, 0.27, 1.00), // light purple
+        "droid": (0.13, 0.65, 0.30), // forest green
+        "warp": (0.00, 0.64, 1.00), // sky
+        "cursor": (0.40, 0.45, 0.52), // cool steel
+        "trae": (0.90, 0.30, 0.30), // red
+        "deveco": (0.04, 0.35, 0.96), // HarmonyOS blue
+        "dsh": (0.20, 0.22, 0.26), // whale navy (icon ink)
+        "antigravity-cli": (0.06, 0.48,
+                            0.46), // deep teal (distinct from cyan desktop app & high-contrast with white ink)
+        "t3": (0.30, 0.27, 0.58), // night purple (icon's indigo sky)
+        "openchamber": (0.32, 0.32, 0.36), // graphite (monochrome cube icon)
+        "glm": (0.13, 0.20, 0.42) // navy (GLM brand blue, darkened to hold its own)
     ]
 
     /// Very light theme colors need a hairline border to stay visible on
@@ -140,10 +141,10 @@ enum AgentStyle {
     }
 
     static func swatchBorder(for id: String, colorScheme: ColorScheme) -> Color {
-        if colorScheme == .light && isLight(id) {
+        if colorScheme == .light, isLight(id) {
             return Color.secondary.opacity(0.45)
         }
-        if colorScheme == .dark && isDark(id) {
+        if colorScheme == .dark, isDark(id) {
             return Color.white.opacity(0.35)
         }
         return .clear
@@ -195,7 +196,7 @@ enum AgentBrand {
         "google": "#4285f4", "meta": "#0081fb", "mistral": "#fa520f",
         "doubao": "#3370ff", "wenxin": "#2932e1", "cohere": "#39594d",
         "perplexity": "#1fb8cd", "openrouter": "#6467f2", "liquid": "#27272a",
-        "nova": "#ff9900", "longcat": "#f59e0b",
+        "nova": "#ff9900", "longcat": "#f59e0b"
     ]
 
     /// Mono glyphs tinted white over the brand-color disc.
@@ -204,7 +205,7 @@ enum AgentBrand {
         "zai", "deepseek", "hunyuan", "nvidia", "sensenova",
         "stepfun", "minimax", "spark", "ling", "google",
         "meta", "mistral", "doubao", "wenxin", "cohere",
-        "perplexity", "openrouter", "liquid", "nova", "longcat",
+        "perplexity", "openrouter", "liquid", "nova", "longcat"
     ]
 
     /// Icons that carry their own design and fill the disc as-is.
@@ -213,7 +214,7 @@ enum AgentBrand {
         "cursor", "warp", "amp", "pi", "kimi", "cline", "jcode", "micode",
         "gjc", "grok", "hermes", "roocode", "mux", "crush", "goose", "zed",
         "trae", "openclaw", "omp", "deveco", "antigravity", "dsh",
-        "t3", "openchamber",
+        "t3", "openchamber"
     ]
 
     /// Full icons with no opaque background of their own — backed with a
@@ -222,7 +223,7 @@ enum AgentBrand {
     static let backgroundFills: [String: Color] = [
         "cline": .white, "hermes": .white, "mux": .black, "amp": .black,
         "omp": Color(hex: "#0f0a14"),
-        "antigravity-cli": Color(hex: "#132026"),
+        "antigravity-cli": Color(hex: "#132026")
     ]
 
     static func color(for id: String) -> Color {
@@ -269,9 +270,9 @@ enum AgentIcon {
 
     static func assetID(for id: String) -> String {
         switch id {
-        case "antigravity-cli": return "antigravity"
-        case "mcode": return "micode"
-        default: return id
+        case "antigravity-cli": "antigravity"
+        case "mcode": "micode"
+        default: id
         }
     }
 
@@ -335,9 +336,9 @@ enum AgentIcon {
         // scan in one known 8-bit RGBA layout — NSBitmapImageRep's byte
         // order varies (16bpc reps put alpha elsewhere) and broke cropping
         var minX = canvas, minY = canvas, maxX = -1, maxY = -1
-        for y in 0..<canvas {
+        for y in 0 ..< canvas {
             let row = y * canvas * 4
-            for x in 0..<canvas where bytes[row + x * 4 + 3] > 8 {
+            for x in 0 ..< canvas where bytes[row + x * 4 + 3] > 8 {
                 if x < minX { minX = x }
                 if x > maxX { maxX = x }
                 if y < minY { minY = y }
@@ -361,10 +362,10 @@ enum AgentIcon {
         let probeRadius2 = pow(0.94 * (Double(rawSide) / 2.0), 2)
         var circleTotal = 0
         var circleOpaque = 0
-        for y in minY...maxY {
+        for y in minY ... maxY {
             let row = y * canvas * 4
             let dy = Double(y) - rawCY
-            for x in minX...maxX {
+            for x in minX ... maxX {
                 let dx = Double(x) - rawCX
                 if dx * dx + dy * dy <= probeRadius2 {
                     circleTotal += 1
@@ -405,10 +406,10 @@ enum AgentIcon {
         let cx = CGFloat(cropX) + CGFloat(cropW) / 2
         let cy = CGFloat(cropY) + CGFloat(cropH) / 2
         var maxR2 = 0.0
-        for y in minY...maxY {
+        for y in minY ... maxY {
             let row = y * canvas * 4
             let dy = CGFloat(y) + 0.5 - cy
-            for x in minX...maxX where bytes[row + x * 4 + 3] > 8 {
+            for x in minX ... maxX where bytes[row + x * 4 + 3] > 8 {
                 let dx = CGFloat(x) + 0.5 - cx
                 let r2 = Double(dx * dx + dy * dy)
                 if r2 > maxR2 { maxR2 = r2 }
@@ -468,7 +469,7 @@ enum AgentIcon {
 
     private static let appDirs: [URL] = [
         URL(fileURLWithPath: "/Applications"),
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
     ]
 
     private static let bundleIDs: [String: [String]] = [
@@ -485,7 +486,7 @@ enum AgentIcon {
         "antigravity-cli": ["com.google.antigravity"],
         "t3": ["com.t3tools.t3code"],
         "openchamber": ["dev.openchamber.desktop"],
-        "dsh": ["com.deepseek.dsh"],
+        "dsh": ["com.deepseek.dsh"]
     ]
 
     private static let appNames: [String: [String]] = [
@@ -502,7 +503,7 @@ enum AgentIcon {
         "mcode": ["mimo", "mimo code"],
         "codebuddy": ["codebuddy"],
         "opencodereview": ["opencodereview", "opencode review"],
-        "t3": ["t3 code", "t3"],
+        "t3": ["t3 code", "t3"]
     ]
 
     private static func installedApps() -> [(name: String, path: String)] {
@@ -531,11 +532,10 @@ enum AgentIcon {
         // Loosen the match progressively: "CodeBuddy.app" → "CodeBuddy CN.app".
         for mode in [MatchMode.exact, .prefix, .contains] {
             for app in apps {
-                let hit: Bool
-                switch mode {
-                case .exact: hit = wanted.contains(app.name)
-                case .prefix: hit = wanted.contains { app.name.hasPrefix($0) }
-                case .contains: hit = wanted.contains { app.name.contains($0) }
+                let hit: Bool = switch mode {
+                case .exact: wanted.contains(app.name)
+                case .prefix: wanted.contains { app.name.hasPrefix($0) }
+                case .contains: wanted.contains { app.name.contains($0) }
                 }
                 if hit {
                     return NSWorkspace.shared.icon(forFile: app.path)
@@ -556,7 +556,7 @@ struct AgentIconView: View {
     /// Optional hairline ring for pale icons on light/dark cards.
     /// Automatically skipped for `antigravity-cli`, which carries its own
     /// teal rim and terminal badge.
-    var ringColor: Color? = nil
+    var ringColor: Color?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -589,7 +589,9 @@ struct AgentIconView: View {
                             .clipShape(Circle())
                     } else {
                         let defaultDiscFill: Color = colorScheme == .dark ? Color(white: 0.96) : .white
-                        Circle().fill(AgentBrand.backgroundFills[clientID] ?? AgentBrand.backgroundFills[resolvedID] ?? defaultDiscFill)
+                        Circle()
+                            .fill(AgentBrand.backgroundFills[clientID] ?? AgentBrand
+                                .backgroundFills[resolvedID] ?? defaultDiscFill)
                         let markScale = AgentIcon.markFit(clientID) * (isAntigravityCLI ? 0.84 : 0.90)
                         Image(nsImage: image)
                             .resizable()
@@ -664,18 +666,18 @@ enum ModelColor {
     /// once they sit far apart in rank. Mid-tone shades read on both the
     /// light and dark card backgrounds.
     static let palette: [Color] = [
-        Color(red: 0.19, green: 0.45, blue: 0.88),  // refined sapphire blue (WCAG AA on white)
-        Color(red: 0.94, green: 0.54, blue: 0.14),  // luminous warm amber (no mud brown)
-        Color(red: 0.11, green: 0.64, blue: 0.48),  // mineral jade emerald
-        Color(red: 0.84, green: 0.30, blue: 0.52),  // berry rose
-        Color(red: 0.48, green: 0.38, blue: 0.88),  // iris violet
-        Color(red: 0.09, green: 0.59, blue: 0.70),  // ocean teal
-        Color(red: 0.85, green: 0.36, blue: 0.28),  // terracotta coral
-        Color(red: 0.36, green: 0.62, blue: 0.28),  // botanical sage
-        Color(red: 0.42, green: 0.50, blue: 0.62),  // titanium slate
-        Color(red: 0.76, green: 0.54, blue: 0.18),  // antique ochre
-        Color(red: 0.68, green: 0.34, blue: 0.76),  // orchid plum
-        Color(red: 0.32, green: 0.40, blue: 0.84),  // periwinkle indigo
+        Color(red: 0.19, green: 0.45, blue: 0.88), // refined sapphire blue (WCAG AA on white)
+        Color(red: 0.94, green: 0.54, blue: 0.14), // luminous warm amber (no mud brown)
+        Color(red: 0.11, green: 0.64, blue: 0.48), // mineral jade emerald
+        Color(red: 0.84, green: 0.30, blue: 0.52), // berry rose
+        Color(red: 0.48, green: 0.38, blue: 0.88), // iris violet
+        Color(red: 0.09, green: 0.59, blue: 0.70), // ocean teal
+        Color(red: 0.85, green: 0.36, blue: 0.28), // terracotta coral
+        Color(red: 0.36, green: 0.62, blue: 0.28), // botanical sage
+        Color(red: 0.42, green: 0.50, blue: 0.62), // titanium slate
+        Color(red: 0.76, green: 0.54, blue: 0.18), // antique ochre
+        Color(red: 0.68, green: 0.34, blue: 0.76), // orchid plum
+        Color(red: 0.32, green: 0.40, blue: 0.84) // periwinkle indigo
     ]
 
     /// One color per model, assigned by usage rank over a largest-first
@@ -738,33 +740,33 @@ enum ModelVendor: CaseIterable, Equatable {
 
     var iconID: String {
         switch self {
-        case .googleGemini: return "gemini"
-        case .google: return "google"
-        case .anthropic: return "claude"
-        case .openai: return "codex"
-        case .zhipu: return "zai"
-        case .deepseek: return "deepseek"
-        case .alibaba: return "qwen"
-        case .moonshot: return "kimi"
-        case .tencent: return "hunyuan"
-        case .nvidia: return "nvidia"
-        case .sensetime: return "sensenova"
-        case .stepfun: return "stepfun"
-        case .minimax: return "minimax"
-        case .iflytek: return "spark"
-        case .antgroup: return "ling"
-        case .xiaomi: return "micode"
-        case .xai: return "grok"
-        case .meta: return "meta"
-        case .mistral: return "mistral"
-        case .bytedance: return "doubao"
-        case .baidu: return "wenxin"
-        case .cohere: return "cohere"
-        case .perplexity: return "perplexity"
-        case .openrouter: return "openrouter"
-        case .liquid: return "liquid"
-        case .amazon: return "nova"
-        case .meituan: return "longcat"
+        case .googleGemini: "gemini"
+        case .google: "google"
+        case .anthropic: "claude"
+        case .openai: "codex"
+        case .zhipu: "zai"
+        case .deepseek: "deepseek"
+        case .alibaba: "qwen"
+        case .moonshot: "kimi"
+        case .tencent: "hunyuan"
+        case .nvidia: "nvidia"
+        case .sensetime: "sensenova"
+        case .stepfun: "stepfun"
+        case .minimax: "minimax"
+        case .iflytek: "spark"
+        case .antgroup: "ling"
+        case .xiaomi: "micode"
+        case .xai: "grok"
+        case .meta: "meta"
+        case .mistral: "mistral"
+        case .bytedance: "doubao"
+        case .baidu: "wenxin"
+        case .cohere: "cohere"
+        case .perplexity: "perplexity"
+        case .openrouter: "openrouter"
+        case .liquid: "liquid"
+        case .amazon: "nova"
+        case .meituan: "longcat"
         }
     }
 
@@ -809,7 +811,8 @@ enum ModelVendor: CaseIterable, Equatable {
             || token.hasPrefix("chatgpt")
             || matchesCodePrefix(token, "o1")
             || matchesCodePrefix(token, "o3")
-            || matchesCodePrefix(token, "o4") {
+            || matchesCodePrefix(token, "o4")
+        {
             return .openai
         }
         if token.hasPrefix("glm")
@@ -818,28 +821,33 @@ enum ModelVendor: CaseIterable, Equatable {
             || token.hasPrefix("zhipu")
             || token == "zai"
             || token.hasPrefix("zai_")
-            || token.hasPrefix("zai-") {
+            || token.hasPrefix("zai-")
+        {
             return .zhipu
         }
         if token.hasPrefix("deepseek")
             || token.hasPrefix("dsv")
-            || token.hasPrefix("ds-") {
+            || token.hasPrefix("ds-")
+        {
             return .deepseek
         }
         if token.hasPrefix("qwen")
             || token.hasPrefix("qwq")
-            || token.hasPrefix("qvq") {
+            || token.hasPrefix("qvq")
+        {
             return .alibaba
         }
         if token.hasPrefix("kimi")
             || token.hasPrefix("moonshot")
             || matchesCodePrefix(token, "k2")
-            || matchesCodePrefix(token, "k3") {
+            || matchesCodePrefix(token, "k3")
+        {
             return .moonshot
         }
         if token.hasPrefix("hunyuan")
             || token.hasPrefix("hy3")
-            || token.hasPrefix("hy4") {
+            || token.hasPrefix("hy4")
+        {
             return .tencent
         }
         if token.hasPrefix("nemotron") || token.contains("-nemotron") {
@@ -851,7 +859,8 @@ enum ModelVendor: CaseIterable, Equatable {
         if token.hasPrefix("astron") || token.hasPrefix("spark") { return .iflytek }
         if token.hasPrefix("ling-")
             || token.hasPrefix("ring-")
-            || token.hasPrefix("bailing") {
+            || token.hasPrefix("bailing")
+        {
             return .antgroup
         }
         if token.hasPrefix("mimo") { return .xiaomi }
@@ -864,19 +873,22 @@ enum ModelVendor: CaseIterable, Equatable {
             || token.hasPrefix("pixtral")
             || token.hasPrefix("magistral")
             || token.hasPrefix("ministral")
-            || token.hasPrefix("voxtral") {
+            || token.hasPrefix("voxtral")
+        {
             return .mistral
         }
         if token.hasPrefix("doubao")
             || token.hasPrefix("seed-")
-            || token.hasPrefix("skylark") {
+            || token.hasPrefix("skylark")
+        {
             return .bytedance
         }
         if token.hasPrefix("ernie") || token.hasPrefix("wenxin") { return .baidu }
         if token.hasPrefix("command") || token.hasPrefix("aya-") { return .cohere }
         if token.hasPrefix("sonar")
             || token.hasPrefix("perplexity")
-            || token == "r1-1776" {
+            || token == "r1-1776"
+        {
             return .perplexity
         }
         if token.hasPrefix("lfm") { return .liquid }
@@ -887,33 +899,33 @@ enum ModelVendor: CaseIterable, Equatable {
 
     private static func resolveByNamespace(_ ns: String) -> ModelVendor? {
         switch ns {
-        case "google": return .google
-        case "anthropic": return .anthropic
-        case "openai": return .openai
-        case "z-ai", "zhipu", "bigmodel", "zai": return .zhipu
-        case "deepseek": return .deepseek
-        case "alibaba", "qwen", "dashscope": return .alibaba
-        case "moonshot", "moonshotai": return .moonshot
-        case "tencent", "hunyuan": return .tencent
-        case "nvidia": return .nvidia
-        case "sensetime", "sensenova": return .sensetime
-        case "stepfun": return .stepfun
-        case "minimax": return .minimax
-        case "iflytek", "xfyun": return .iflytek
-        case "inclusionai", "antgroup": return .antgroup
-        case "xiaomi": return .xiaomi
-        case "x-ai", "xai": return .xai
-        case "meta", "meta-llama": return .meta
-        case "mistral", "mistralai": return .mistral
-        case "bytedance", "volcengine", "doubao": return .bytedance
-        case "baidu": return .baidu
-        case "cohere": return .cohere
-        case "perplexity": return .perplexity
-        case "openrouter": return .openrouter
-        case "liquid": return .liquid
-        case "amazon", "aws": return .amazon
-        case "meituan": return .meituan
-        default: return nil
+        case "google": .google
+        case "anthropic": .anthropic
+        case "openai": .openai
+        case "z-ai", "zhipu", "bigmodel", "zai": .zhipu
+        case "deepseek": .deepseek
+        case "alibaba", "qwen", "dashscope": .alibaba
+        case "moonshot", "moonshotai": .moonshot
+        case "tencent", "hunyuan": .tencent
+        case "nvidia": .nvidia
+        case "sensetime", "sensenova": .sensetime
+        case "stepfun": .stepfun
+        case "minimax": .minimax
+        case "iflytek", "xfyun": .iflytek
+        case "inclusionai", "antgroup": .antgroup
+        case "xiaomi": .xiaomi
+        case "x-ai", "xai": .xai
+        case "meta", "meta-llama": .meta
+        case "mistral", "mistralai": .mistral
+        case "bytedance", "volcengine", "doubao": .bytedance
+        case "baidu": .baidu
+        case "cohere": .cohere
+        case "perplexity": .perplexity
+        case "openrouter": .openrouter
+        case "liquid": .liquid
+        case "amazon", "aws": .amazon
+        case "meituan": .meituan
+        default: nil
         }
     }
 }
@@ -939,11 +951,11 @@ struct StackedBars: View {
     var usesThemeColors: Bool = false
     /// Rank-assigned model colors from ModelColor.assign; nil stacks by agent
     /// theme colors instead.
-    var modelColors: [String: Color]? = nil
-    var hoveredDayDate: String? = nil
-    var highlightedSeries: String? = nil
-    var dateLabel: ((String) -> String)? = nil
-    var onHoverDay: ((DayContribution?) -> Void)? = nil
+    var modelColors: [String: Color]?
+    var hoveredDayDate: String?
+    var highlightedSeries: String?
+    var dateLabel: ((String) -> String)?
+    var onHoverDay: ((DayContribution?) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -962,7 +974,10 @@ struct StackedBars: View {
                     ZStack(alignment: .bottom) {
                         if isHovered {
                             RoundedRectangle(cornerRadius: 3)
-                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.85 : 0.70), lineWidth: 1.25)
+                                .strokeBorder(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.85 : 0.70),
+                                    lineWidth: 1.25
+                                )
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         VStack(spacing: 1) {
@@ -988,7 +1003,9 @@ struct StackedBars: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .transaction { $0.animation = nil }
                     .accessibilityElement()
-                    .accessibilityLabel("\(dateLabel?(day.date) ?? day.date), \(Fmt.tokens(day.totalTokens)) \(L("tok"))")
+                    .accessibilityLabel(
+                        "\(dateLabel?(day.date) ?? day.date), \(Fmt.tokens(day.totalTokens)) \(L("tok"))"
+                    )
                     .help(Self.tooltip(day, displayName: displayName, dateLabel: dateLabel))
                 }
             }
@@ -997,7 +1014,7 @@ struct StackedBars: View {
             .onContinuousHover(coordinateSpace: .local) { phase in
                 guard let onHoverDay else { return }
                 switch phase {
-                case .active(let location):
+                case let .active(location):
                     guard !days.isEmpty, geo.size.width > 0 else { return }
                     let idx = min(max(Int(location.x / geo.size.width * CGFloat(days.count)), 0), days.count - 1)
                     let target = days[idx]
@@ -1126,11 +1143,10 @@ struct StackedBars: View {
         let surplusSum = surpluses.reduce(0, +)
 
         return entries.enumerated().map { index, entry in
-            let height: CGFloat
-            if surplusSum > 0 {
-                height = minSliceHeight + extra * (surpluses[index] / surplusSum)
+            let height: CGFloat = if surplusSum > 0 {
+                minSliceHeight + extra * (surpluses[index] / surplusSum)
             } else {
-                height = usable / CGFloat(entries.count)
+                usable / CGFloat(entries.count)
             }
             return RenderedSlice(
                 id: entry.id,
@@ -1143,7 +1159,8 @@ struct StackedBars: View {
     }
 
     static func tooltip(_ day: DayContribution, displayName: (String) -> String,
-                        dateLabel: ((String) -> String)? = nil) -> String {
+                        dateLabel: ((String) -> String)? = nil) -> String
+    {
         let stamp = dateLabel?(day.date) ?? day.date
         var lines = ["\(stamp) · \(Fmt.tokens(day.totalTokens)) \(L("tok"))"]
         for segment in day.segments.prefix(4) {
@@ -1175,11 +1192,11 @@ struct TreemapTokenBreakdown: Equatable {
     }
 
     init(segment: ModelSegment) {
-        self.input = segment.input
-        self.output = segment.output
-        self.cacheRead = segment.cacheRead
-        self.cacheWrite = segment.cacheWrite
-        self.reasoning = segment.reasoning
+        input = segment.input
+        output = segment.output
+        cacheRead = segment.cacheRead
+        cacheWrite = segment.cacheWrite
+        reasoning = segment.reasoning
     }
 
     static func sum(_ items: [TreemapTokenBreakdown]) -> TreemapTokenBreakdown {
@@ -1199,15 +1216,15 @@ struct TreemapTokenBreakdown: Equatable {
 struct TreemapItem: Identifiable {
     let id: String
     let label: String
-    var shortLabel: String? = nil
+    var shortLabel: String?
     let tokens: Int
     let color: Color
     var borderColor: Color = .clear
     var isTail: Bool = false
-    var iconClientID: String? = nil
-    var detail: String? = nil
-    var tooltip: String? = nil
-    var breakdown: TreemapTokenBreakdown? = nil
+    var iconClientID: String?
+    var detail: String?
+    var tooltip: String?
+    var breakdown: TreemapTokenBreakdown?
 }
 
 /// Proportional horizontal token-kind strip (cache / input / reasoning / output / other).
@@ -1254,7 +1271,7 @@ struct TokenCompositionBar: View {
             ("input", max(0, input), ModelColor.input),
             ("reasoning", max(0, reasoning), ModelColor.reasoning),
             ("output", max(0, output), ModelColor.output),
-            ("other", max(0, other), otherColor),
+            ("other", max(0, other), otherColor)
         ].filter { $0.1 > 0 }
 
         let total = raw.reduce(0) { $0 + $1.1 }
@@ -1264,7 +1281,9 @@ struct TokenCompositionBar: View {
         }
     }
 
-    static func widths(for segments: [Segment], totalWidth: CGFloat, gap: CGFloat = 1.5, minSegmentWidth: CGFloat = 3) -> [CGFloat] {
+    static func widths(for segments: [Segment], totalWidth: CGFloat, gap: CGFloat = 1.5,
+                       minSegmentWidth: CGFloat = 3) -> [CGFloat]
+    {
         guard !segments.isEmpty, totalWidth > 0 else { return [] }
         if segments.count == 1 { return [totalWidth] }
         let totalGap = CGFloat(segments.count - 1) * gap
@@ -1520,7 +1539,9 @@ struct TreemapTileAppearance {
             var worstSurface = topRGB.composited(over: darkBackdrop)
             var textRGB = RGB(r: 1, g: 1, b: 1, a: whiteTextAlpha).composited(over: worstSurface)
             var guardSteps = 0
-            while wcagContrast(worstSurface.relativeLuminance, textRGB.relativeLuminance) < 5.0 && topV > 0.16 && guardSteps < 18 {
+            while wcagContrast(worstSurface.relativeLuminance, textRGB.relativeLuminance) < 5.0, topV > 0.16,
+                  guardSteps < 18
+            {
                 topV = max(0.16, topV - 0.025)
                 botV = topV * 0.72
                 topRGB = hsbRGB(h: hue, s: sTop, v: topV, a: topAlpha)
@@ -1542,7 +1563,8 @@ struct TreemapTileAppearance {
                 rimMid: rimBase.opacity(isHovered ? 0.38 : 0.16),
                 rimBottom: Color.black.opacity(0.30),
                 innerTopGlint: Color.white.opacity(isHovered ? 0.26 : 0.14),
-                glowColor: isHovered ? Color(hue: hue, saturation: isNeutral ? 0.12 : sTop, brightness: 0.75).opacity(0.34) : .clear,
+                glowColor: isHovered ? Color(hue: hue, saturation: isNeutral ? 0.12 : sTop, brightness: 0.75)
+                    .opacity(0.34) : .clear,
                 primaryText: Color.white.opacity(whiteTextAlpha),
                 secondaryText: Color.white.opacity(0.78),
                 tertiaryText: Color.white.opacity(0.66),
@@ -1576,13 +1598,19 @@ struct TreemapTileAppearance {
             var vInk = isNeutral ? 0.16 : clamp(0.40 - 0.14 * pureHueLuma, 0.22, 0.42)
             var inkRGB = hsbRGB(h: hue, s: sInk, v: vInk)
             var guardSteps = 0
-            while wcagContrast(worstSurface.relativeLuminance, inkRGB.relativeLuminance) < 5.5 && vInk > 0.10 && guardSteps < 15 {
+            while wcagContrast(worstSurface.relativeLuminance, inkRGB.relativeLuminance) < 5.5, vInk > 0.10,
+                  guardSteps < 15
+            {
                 vInk = max(0.10, vInk - 0.03)
                 inkRGB = hsbRGB(h: hue, s: sInk, v: vInk)
                 guardSteps += 1
             }
 
-            let rimColor = Color(hue: hue, saturation: isNeutral ? 0.12 : min(sat * 0.72, 0.62), brightness: isNeutral ? 0.42 : 0.60)
+            let rimColor = Color(
+                hue: hue,
+                saturation: isNeutral ? 0.12 : min(sat * 0.72, 0.62),
+                brightness: isNeutral ? 0.42 : 0.60
+            )
             let primaryInk = inkRGB.color
 
             return TreemapTileAppearance(
@@ -1593,7 +1621,11 @@ struct TreemapTileAppearance {
                 rimMid: rimColor.opacity(isHovered ? 0.50 : (increasedContrast ? 0.40 : 0.21)),
                 rimBottom: rimColor.opacity(isHovered ? 0.62 : (increasedContrast ? 0.48 : 0.26)),
                 innerTopGlint: Color.white.opacity(isHovered ? 0.75 : 0.60),
-                glowColor: isHovered ? Color(hue: hue, saturation: isNeutral ? 0.12 : min(sat * 0.65, 0.55), brightness: 0.65).opacity(0.22) : .clear,
+                glowColor: isHovered ? Color(
+                    hue: hue,
+                    saturation: isNeutral ? 0.12 : min(sat * 0.65, 0.55),
+                    brightness: 0.65
+                ).opacity(0.22) : .clear,
                 primaryText: primaryInk,
                 secondaryText: primaryInk.opacity(0.78),
                 tertiaryText: primaryInk.opacity(0.66),
@@ -1611,13 +1643,13 @@ struct TreemapGrid: View {
     static let tailID = "__tail__"
 
     let items: [TreemapItem]
-    var highlightedID: String? = nil
+    var highlightedID: String?
     var maxNamedTiles: Int = 10
     var minShare: Double = 0.015
     var gap: CGFloat = 2.5
-    var tapHint: String? = nil
-    var onHoverTile: ((TreemapTile?) -> Void)? = nil
-    var onTapTile: ((TreemapTile) -> Void)? = nil
+    var tapHint: String?
+    var onHoverTile: ((TreemapTile?) -> Void)?
+    var onTapTile: ((TreemapTile) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -1626,19 +1658,19 @@ struct TreemapGrid: View {
     static func labelLayout(for size: CGSize) -> TreemapLabelLayout {
         let w = size.width
         let h = size.height
-        if w >= 102 && h >= 44 {
+        if w >= 102, h >= 44 {
             return .full
         }
-        if w >= 50 && h >= 58 {
+        if w >= 50, h >= 58 {
             return .stacked
         }
-        if w >= 36 && h >= 32 {
+        if w >= 36, h >= 32 {
             return .compact
         }
-        if w >= 54 && h >= 18 {
+        if w >= 54, h >= 18 {
             return .inlineStrip
         }
-        if w >= 20 && h >= 15 {
+        if w >= 20, h >= 15 {
             return .percentOnly
         }
         return .none
@@ -1746,7 +1778,7 @@ struct TreemapGrid: View {
         let widestWord = words
             .map { (String($0) as NSString).size(withAttributes: attrs).width }
             .max() ?? fullWidth
-        if widestWord * minScale <= availW && fullWidth * minScale <= availW * 1.85 {
+        if widestWord * minScale <= availW, fullWidth * minScale <= availW * 1.85 {
             return item.label
         }
         return short
@@ -1775,7 +1807,12 @@ struct TreemapGrid: View {
         let displayLabel = Self.resolvedLabel(for: tile.item, size: tile.rect.size, tier: layoutTier)
 
         ZStack(alignment: (layoutTier == .percentOnly || layoutTier == .none) ? .center : .topLeading) {
-            tileSurface(appearance: appearance, shape: shape, size: tile.rect.size, isDirectlyHovered: isDirectlyHovered)
+            tileSurface(
+                appearance: appearance,
+                shape: shape,
+                size: tile.rect.size,
+                isDirectlyHovered: isDirectlyHovered
+            )
 
             switch layoutTier {
             case .full:
@@ -1871,7 +1908,7 @@ struct TreemapGrid: View {
                     .padding(.horizontal, 2)
 
             case .none:
-                if tile.item.isTail && w >= 10 && h >= 10 {
+                if tile.item.isTail, w >= 10, h >= 10 {
                     Text("…")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundColor(appearance.tertiaryText)
@@ -1897,7 +1934,6 @@ struct TreemapGrid: View {
         .help(tileTooltip(tile, pctText: pctText, tappable: tappable))
     }
 
-    @ViewBuilder
     private func tileSurface(
         appearance: TreemapTileAppearance,
         shape: RoundedRectangle,
@@ -1973,8 +2009,8 @@ struct TreemapGrid: View {
         let tailBreakdowns = tailItems.compactMap(\.breakdown)
         let tailBreakdown: TreemapTokenBreakdown? =
             (!tailItems.isEmpty && tailBreakdowns.count == tailItems.count)
-            ? TreemapTokenBreakdown.sum(tailBreakdowns)
-            : nil
+                ? TreemapTokenBreakdown.sum(tailBreakdowns)
+                : nil
         var lines = ["\(otherLabel) (\(tailItems.count)) · \(Fmt.tokens(tailTokens))"]
         for entry in tailItems.prefix(6) {
             lines.append("\(entry.label): \(Fmt.tokens(entry.tokens))")
@@ -2017,7 +2053,7 @@ struct TreemapGrid: View {
         var tailItems: [TreemapItem] = []
         for (index, item) in sorted.enumerated() {
             let share = Double(item.tokens) / Double(total)
-            if index < maxNamed && (index == 0 || share >= minShare) {
+            if index < maxNamed, index == 0 || share >= minShare {
                 head.append(item)
             } else {
                 tailItems.append(item)
@@ -2055,7 +2091,7 @@ struct TreemapGrid: View {
         var tailItems: [TreemapItem] = []
         for (index, item) in sorted.enumerated() {
             let share = Double(item.tokens) / Double(total)
-            if index < maxNamed && (index == 0 || share >= minShare) {
+            if index < maxNamed, index == 0 || share >= minShare {
                 head.append(item)
             } else {
                 tailItems.append(item)
@@ -2214,7 +2250,6 @@ private struct OptionalTapModifier: ViewModifier {
     let enabled: Bool
     let action: () -> Void
 
-    @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
             content.onTapGesture(perform: action)
