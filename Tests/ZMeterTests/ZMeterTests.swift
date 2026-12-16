@@ -4652,4 +4652,130 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    func testReadOnlySQLiteSpacePathAndWALCopyFallback() throws {
+        let root = try makeTempDir()
+        let spacedDir = root.appending(component: "Application Support Space", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: spacedDir, withIntermediateDirectories: true)
+        let dbURL = spacedDir.appending(component: "usage data.db")
+        let dbPath = dbURL.path(percentEncoded: false)
+        XCTAssertTrue(dbPath.contains("Application Support Space/usage data.db"))
+        XCTAssertFalse(dbPath.contains("%20"))
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE items (id INTEGER, name TEXT);", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "INSERT INTO items VALUES (1, 'spaced-ok');", nil, nil, nil), SQLITE_OK)
+
+        var directName: String?
+        let directOK = ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "space-direct") { ro in
+            ro.query("SELECT name FROM items WHERE id = 1") { stmt in
+                directName = ReadOnlySQLite.text(stmt, 0)
+            } ? true : nil
+        }
+        XCTAssertEqual(directOK, true)
+        XCTAssertEqual(directName, "spaced-ok")
+
+        var attempts = 0
+        var fallbackName: String?
+        let fallbackOK = ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "space-fallback") { ro -> Bool? in
+            attempts += 1
+            if attempts == 1 { return nil }
+            _ = ro.query("SELECT name FROM items WHERE id = 1") { stmt in
+                fallbackName = ReadOnlySQLite.text(stmt, 0)
+            }
+            return true
+        }
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(fallbackOK, true)
+        XCTAssertEqual(fallbackName, "spaced-ok")
+    }
+
+    func testInstalledAgentDetectorSpacedPathsMultiSegmentPlistAndTrailingSlashFreeMtimeKeys() throws {
+        let root = try makeTempDir()
+        let appsDir = root.appending(component: "My Apps Dir", directoryHint: .isDirectory)
+        let binDir = root.appending(component: "My Bin Dir", directoryHint: .isDirectory)
+        let fm = FileManager.default
+        try fm.createDirectory(at: appsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+
+        let appURL = appsDir.appending(component: "Zed.app", directoryHint: .isDirectory)
+        try fm.createDirectory(at: appURL.appending(component: "Contents", directoryHint: .isDirectory), withIntermediateDirectories: true)
+        let plistURL = appURL.appending(path: "Contents/Info.plist")
+        let plistPath = plistURL.path(percentEncoded: false)
+        XCTAssertTrue(plistPath.hasSuffix("/My Apps Dir/Zed.app/Contents/Info.plist"))
+        XCTAssertFalse(plistPath.contains("%20"))
+        XCTAssertFalse(plistPath.contains("%2F"))
+
+        let plistData = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleIdentifier": "dev.zed.Zed"],
+            format: .xml,
+            options: 0
+        )
+        try plistData.write(to: plistURL)
+
+        let agyBin = binDir.appending(component: "agy")
+        try Data("#!/bin/sh\n".utf8).write(to: agyBin)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agyBin.path(percentEncoded: false))
+
+        let detector = InstalledAgentDetector(
+            appDirs: [appsDir],
+            extraPathDirs: [binDir.path(percentEncoded: false)],
+            extensionDirs: [],
+            useLoginShellPATH: false,
+            useLaunchServices: false
+        )
+
+        let inventory = detector.scanSync()
+        XCTAssertTrue(inventory.isInstalled("zed"))
+        XCTAssertTrue(inventory.isInstalled("antigravity-cli"))
+        XCTAssertFalse(detector.applicationsDirectoryChanged(since: inventory))
+
+        XCTAssertEqual(inventory.applicationsDirectoryMtimes.count, 1)
+        let mtimeKey = try XCTUnwrap(inventory.applicationsDirectoryMtimes.keys.first)
+        XCTAssertFalse(mtimeKey.hasSuffix("/"))
+        XCTAssertTrue(mtimeKey.hasSuffix("/My Apps Dir"))
+        XCTAssertFalse(mtimeKey.contains("%20"))
+    }
+
+    func testTokscaleServiceConfigureProcessSpacePathAndTrailingSlashFreePATH() throws {
+        let root = try makeTempDir()
+        let binDir = root.appending(component: "Node Tools", directoryHint: .isDirectory)
+        let binaryURL = binDir.appending(component: "tokscale")
+        let binaryPath = binaryURL.path(percentEncoded: false)
+
+        let service = TokscaleService()
+        let process = Process()
+        service.configureProcess(process, argv: [binaryPath, "graph"], extraEnvironment: [:])
+
+        XCTAssertEqual(process.executableURL?.path(percentEncoded: false), binaryPath)
+        XCTAssertEqual(process.arguments, ["graph"])
+
+        let pathEntries = try XCTUnwrap(process.environment?["PATH"]).split(separator: ":").map(String.init)
+        let firstEntry = try XCTUnwrap(pathEntries.first)
+        XCTAssertFalse(firstEntry.hasSuffix("/"))
+        XCTAssertTrue(firstEntry.hasSuffix("/Node Tools"))
+        XCTAssertFalse(firstEntry.contains("%20"))
+
+        let inheritedPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let inheritedEntries = inheritedPath.split(separator: ":").map(String.init)
+        if let existingDir = inheritedEntries.first(where: { !$0.isEmpty && !$0.hasSuffix("/") && $0 != "/" }) {
+            let dedupProcess = Process()
+            service.configureProcess(dedupProcess, argv: [existingDir + "/tool"], extraEnvironment: [:])
+            let updatedEntries = try XCTUnwrap(dedupProcess.environment?["PATH"]).split(separator: ":").map(String.init)
+            XCTAssertEqual(updatedEntries, inheritedEntries)
+            XCTAssertFalse(updatedEntries.contains(existingDir + "/"))
+        }
+
+        let npxCLIPath = URL(filePath: "/opt/My Node/bin/npx")
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "lib/node_modules/npm/bin/npx-cli.js")
+            .path(percentEncoded: false)
+        XCTAssertEqual(npxCLIPath, "/opt/My Node/lib/node_modules/npm/bin/npx-cli.js")
+        XCTAssertFalse(npxCLIPath.contains("%20"))
+        XCTAssertFalse(npxCLIPath.contains("%2F"))
+    }
 }

@@ -94,9 +94,9 @@ final class AutoClawReader {
     private var traceRoots: [URL] {
         if let customTraceRoots { return customTraceRoots }
         let support = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support")
+            .appending(path: "Library/Application Support")
         return ["AutoClaw", "AutoClaw-official"].map {
-            support.appendingPathComponent($0).appendingPathComponent("accounts")
+            support.appending(component: $0).appending(component: "accounts")
         }
     }
 
@@ -133,7 +133,7 @@ final class AutoClawReader {
                 at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
             ) else { continue }
             for account in accountDirs {
-                let traces = account.appendingPathComponent("runtime/traces")
+                let traces = account.appending(path: "runtime/traces")
                 guard let runDirs = try? fm.contentsOfDirectory(
                     at: traces, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
                 ) else { continue }
@@ -148,7 +148,7 @@ final class AutoClawReader {
                         let mtime = values?.contentModificationDate ?? .distantPast
                         let mtimeSec = mtime.timeIntervalSince1970
                         let size = values?.fileSize ?? 0
-                        let key = file.path
+                        let key = file.path(percentEncoded: false)
                         seenPaths.insert(key)
 
                         let entry: CachedFile

@@ -168,11 +168,11 @@ enum JSONLStream {
 enum ReaderDiskCache {
     static var cacheDir: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Caches/ZMeter", isDirectory: true)
+            .appending(path: "Library/Caches/ZMeter", directoryHint: .isDirectory)
     }
 
     static func load<T: Decodable>(_ type: T.Type, name: String) -> T? {
-        let url = cacheDir.appendingPathComponent(name)
+        let url = cacheDir.appending(component: name)
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
@@ -180,10 +180,10 @@ enum ReaderDiskCache {
     static func save<T: Encodable>(_ value: T, name: String) {
         let dir = cacheDir
         let fm = FileManager.default
-        if !fm.fileExists(atPath: dir.path) {
+        if !fm.fileExists(atPath: dir.path(percentEncoded: false)) {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        try? data.write(to: dir.appending(component: name), options: .atomic)
     }
 }

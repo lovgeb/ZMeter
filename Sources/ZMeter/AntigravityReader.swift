@@ -109,17 +109,17 @@ final class AntigravityReader {
 
     private var brainRoot: URL {
         customBrainRoot ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".gemini/antigravity/brain")
+            .appending(path: ".gemini/antigravity/brain")
     }
 
     private var tokscaleManifestURL: URL {
         customManifestURL ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/tokscale/antigravity-cache/manifest.json")
+            .appending(path: ".config/tokscale/antigravity-cache/manifest.json")
     }
 
     private var summariesDBURL: URL {
         customSummariesDBURL ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".gemini/antigravity/conversation_summaries.db")
+            .appending(path: ".gemini/antigravity/conversation_summaries.db")
     }
 
     func summary(completion: @escaping (AntigravitySummary) -> Void) {
@@ -169,8 +169,8 @@ final class AntigravityReader {
             guard isDir else { continue }
 
             let sessionID = dir.lastPathComponent
-            let transcriptURL = dir.appendingPathComponent(".system_generated/logs/transcript.jsonl")
-            guard fm.fileExists(atPath: transcriptURL.path) else { continue }
+            let transcriptURL = dir.appending(path: ".system_generated/logs/transcript.jsonl")
+            guard fm.fileExists(atPath: transcriptURL.path(percentEncoded: false)) else { continue }
 
             let values = try? transcriptURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             let mtime = values?.contentModificationDate ?? .distantPast
@@ -276,7 +276,7 @@ final class AntigravityReader {
 
     private func loadTokscaleWatermarks() -> [String: Date] {
         let url = tokscaleManifestURL
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
             manifestCache = nil
             return [:]
         }
@@ -407,7 +407,7 @@ final class AntigravityReader {
               AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
             LIMIT 1
             """
-        return ReadOnlySQLite.withDatabase(at: summariesDBURL.path, tempPrefix: "agy-sum") { db in
+        return ReadOnlySQLite.withDatabase(at: summariesDBURL.path(percentEncoded: false), tempPrefix: "agy-sum") { db in
             db.exists(sql) ? true : nil
         } ?? false
     }

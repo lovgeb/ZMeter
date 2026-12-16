@@ -40,7 +40,7 @@ final class OmpReader {
 
     private var sessionRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".omp/agent/sessions")
+            .appending(path: ".omp/agent/sessions")
     }
 
     func summary(completion: @escaping (OmpSummary) -> Void) {
@@ -69,7 +69,7 @@ final class OmpReader {
             let mtime = values?.contentModificationDate ?? .distantPast
             guard mtime >= cutoff else { continue }
             let size = values?.fileSize ?? 0
-            activeKeys.insert(file.path)
+            activeKeys.insert(file.path(percentEncoded: false))
             candidates.append((file, mtime, size))
         }
         candidates.sort { $0.mtime > $1.mtime }
@@ -80,7 +80,7 @@ final class OmpReader {
             if let anchor = newestReplyDate, item.mtime < anchor.addingTimeInterval(-Self.liveWindow) {
                 break
             }
-            let key = item.url.path
+            let key = item.url.path(percentEncoded: false)
             let latest: LatestReply?
             if let cached = cache[key], cached.mtime == item.mtime, cached.size == item.size {
                 latest = cached.latest

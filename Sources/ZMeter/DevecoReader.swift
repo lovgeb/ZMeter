@@ -72,7 +72,7 @@ final class DevecoReader {
 
     private var dbURL: URL {
         customDBURL ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/share/deveco/deveco.db")
+            .appending(path: ".local/share/deveco/deveco.db")
     }
 
     func summary(completion: @escaping (DevecoSummary) -> Void) {
@@ -90,7 +90,7 @@ final class DevecoReader {
             }
         }
 
-        let path = dbURL.path
+        let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
             if !cache.isEmpty {
                 cache.removeAll()

@@ -45,7 +45,7 @@ final class ReadOnlySQLite {
         guard let copied = makeCopy(of: path, tempPrefix: tempPrefix) else { return nil }
         defer { try? FileManager.default.removeItem(at: copied.dir) }
 
-        guard let handle = openReadOnly(at: copied.dbURL.path) else { return nil }
+        guard let handle = openReadOnly(at: copied.dbURL.path(percentEncoded: false)) else { return nil }
         let db = ReadOnlySQLite(handle)
         let result = body(db)
         db.close()
@@ -114,19 +114,19 @@ final class ReadOnlySQLite {
 
     private static func makeCopy(of path: String, tempPrefix: String) -> (dir: URL, dbURL: URL)? {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zmeter-\(tempPrefix)-\(UUID().uuidString)", isDirectory: true)
-        let dbFileName = URL(fileURLWithPath: path).lastPathComponent
+            .appending(component: "zmeter-\(tempPrefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let dbFileName = URL(filePath: path).lastPathComponent
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             for suffix in ["", "-wal", "-shm"] {
-                let source = URL(fileURLWithPath: path + suffix)
-                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                let source = URL(filePath: path + suffix)
+                guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else { continue }
                 try FileManager.default.copyItem(
                     at: source,
-                    to: dir.appendingPathComponent(dbFileName + suffix)
+                    to: dir.appending(component: dbFileName + suffix)
                 )
             }
-            return (dir, dir.appendingPathComponent(dbFileName))
+            return (dir, dir.appending(component: dbFileName))
         } catch {
             try? FileManager.default.removeItem(at: dir)
             return nil
