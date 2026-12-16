@@ -4652,4 +4652,378 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    @MainActor
+    func testStoreSnapshotRebuildRunsOffMainThreadAndCoalescesSingleFlight() {
+        let todayKey = localDayString(for: Date())
+        let lock = NSLock()
+        var buildCount = 0
+        var ranOnMainThread = false
+        let firstBuildStarted = DispatchSemaphore(value: 0)
+        let allowFirstBuildToFinish = DispatchSemaphore(value: 0)
+
+        let store = Store { baseJSON, autoclaw, deveco, t3, antigravity in
+            let isMain = Thread.isMainThread
+            lock.lock()
+            buildCount += 1
+            let currentBuild = buildCount
+            if isMain { ranOnMainThread = true }
+            lock.unlock()
+
+            if currentBuild == 1 {
+                firstBuildStarted.signal()
+                _ = allowFirstBuildToFinish.wait(timeout: .now() + 5)
+            }
+            return SnapshotBuilder.build(
+                from: baseJSON,
+                autoclaw: autoclaw,
+                deveco: deveco,
+                t3: t3,
+                antigravity: antigravity
+            )
+        }
+
+        let settled = expectation(description: "Coalesced background snapshot settled")
+        var didFulfill = false
+        store.onUpdate = { [weak store] in
+            guard let store, !didFulfill else { return }
+            if store.isDebugExportReady && store.snapshot?.today.tokens == 500 {
+                didFulfill = true
+                settled.fulfill()
+            }
+        }
+
+        func makeBaseGraph(tokens: Int) -> GraphJSON {
+            GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: tokens),
+                contributions: [
+                    GraphJSON.Contribution(
+                        date: todayKey,
+                        totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                        clients: [
+                            GraphJSON.ClientRow(
+                                client: "claude",
+                                modelId: "claude-opus-4-6",
+                                tokens: GraphJSON.TokenBreakdown(
+                                    input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                                )
+                            )
+                        ]
+                    )
+                ]
+            )
+        }
+
+        // Cold start dispatches immediately off @MainActor.
+        store.applyBaseJSON(makeBaseGraph(tokens: 100))
+        XCTAssertEqual(firstBuildStarted.wait(timeout: .now() + 2), .success)
+        XCTAssertFalse(store.isDebugExportReady)
+
+        // Rapid sequential updates arrive while build #1 is in flight.
+        store.applyBaseJSON(makeBaseGraph(tokens: 150))
+
+        var ac = AutoClawSummary()
+        ac.daily[todayKey] = [
+            "zai_auto": DayModelUsage(messages: 1, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        store.applyAutoClawSummary(ac)
+
+        var dv = DevecoSummary()
+        dv.daily[todayKey] = [
+            "glm-5": DayModelUsage(messages: 1, input: 50, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        store.applyDevecoSummary(dv)
+
+        var t3 = T3Summary()
+        t3.daily[todayKey] = [
+            "claude-sonnet": DayModelUsage(messages: 1, input: 75, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        store.applyT3Summary(t3)
+
+        var ag = AntigravitySummary()
+        ag.daily[todayKey] = [
+            "gemini-4-neon-high": DayModelUsage(messages: 1, input: 125, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        store.applyAntigravitySummary(ag)
+        store.applyOmpSummary(OmpSummary())
+        store.applyInstalledAgentInventory(
+            InstalledAgentInventory(
+                installedKnownIDs: ["claude", "autoclaw", "deveco", "t3", "antigravity"],
+                checkedDynamicIDs: [:],
+                installedAppNames: [],
+                applicationsDirectoryMtimes: [:],
+                scannedAt: Date()
+            )
+        )
+
+        // Debug export gate must remain closed while a build is active or pending.
+        XCTAssertFalse(store.isDebugExportReady)
+
+        allowFirstBuildToFinish.signal()
+        wait(for: [settled], timeout: 5.0)
+
+        lock.lock()
+        let finalBuildCount = buildCount
+        let finalRanOnMain = ranOnMainThread
+        lock.unlock()
+
+        XCTAssertFalse(finalRanOnMain, "SnapshotBuilder.build must never run on the main thread")
+        XCTAssertEqual(finalBuildCount, 2, "Overlapping reader updates during build #1 must coalesce into one follow-up build")
+        XCTAssertEqual(store.snapshot?.today.tokens, 500)
+        XCTAssertEqual(store.snapshot?.all.tokens, 500)
+        XCTAssertTrue(store.isDebugExportReady)
+        let agentIDs = Set((store.snapshot?.agents ?? []).map(\.id))
+        XCTAssertTrue(agentIDs.isSuperset(of: ["claude", "autoclaw", "deveco", "t3", "antigravity"]))
+    }
+
+    @MainActor
+    func testStoreSteadyStateRefreshCoalescesWithoutImmediateBypass() {
+        let todayKey = localDayString(for: Date())
+        let lock = NSLock()
+        var buildCount = 0
+        var ranOnMainThread = false
+
+        let store = Store { baseJSON, autoclaw, deveco, t3, antigravity in
+            let isMain = Thread.isMainThread
+            lock.lock()
+            buildCount += 1
+            if isMain { ranOnMainThread = true }
+            lock.unlock()
+            return SnapshotBuilder.build(
+                from: baseJSON,
+                autoclaw: autoclaw,
+                deveco: deveco,
+                t3: t3,
+                antigravity: antigravity
+            )
+        }
+
+        func makeBaseGraph(tokens: Int) -> GraphJSON {
+            GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: tokens),
+                contributions: [
+                    GraphJSON.Contribution(
+                        date: todayKey,
+                        totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                        clients: [
+                            GraphJSON.ClientRow(
+                                client: "claude",
+                                modelId: "claude-opus-4-6",
+                                tokens: GraphJSON.TokenBreakdown(
+                                    input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                                )
+                            )
+                        ]
+                    )
+                ]
+            )
+        }
+
+        let initialReady = expectation(description: "Cold start snapshot ready")
+        var didInitialFulfill = false
+        store.onUpdate = { [weak store] in
+            guard let store, !didInitialFulfill else { return }
+            if store.snapshot?.today.tokens == 100 {
+                didInitialFulfill = true
+                initialReady.fulfill()
+            }
+        }
+        store.applyBaseJSON(makeBaseGraph(tokens: 100))
+        wait(for: [initialReady], timeout: 5.0)
+
+        let steadyReady = expectation(description: "Steady state coalesced snapshot ready")
+        var didSteadyFulfill = false
+        store.onUpdate = { [weak store] in
+            guard let store, !didSteadyFulfill else { return }
+            if store.snapshot?.today.tokens == 350 {
+                didSteadyFulfill = true
+                steadyReady.fulfill()
+            }
+        }
+
+        store.applyBaseJSON(makeBaseGraph(tokens: 200))
+        var ac = AutoClawSummary()
+        ac.daily[todayKey] = [
+            "zai_auto": DayModelUsage(messages: 1, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        store.applyAutoClawSummary(ac)
+        var ag = AntigravitySummary()
+        ag.daily[todayKey] = [
+            "gemini-4-neon-high": DayModelUsage(messages: 1, input: 50, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        store.applyAntigravitySummary(ag)
+
+        // Steady-state baseJSON must NOT bypass the 60 ms coalesce window.
+        lock.lock()
+        let countBeforeCoalesce = buildCount
+        lock.unlock()
+        XCTAssertEqual(countBeforeCoalesce, 1)
+
+        wait(for: [steadyReady], timeout: 5.0)
+
+        lock.lock()
+        let finalBuildCount = buildCount
+        let finalRanOnMain = ranOnMainThread
+        lock.unlock()
+        XCTAssertFalse(finalRanOnMain)
+        XCTAssertEqual(finalBuildCount, 2)
+        XCTAssertEqual(store.snapshot?.today.tokens, 350)
+    }
+
+    @MainActor
+    func testStoreDiscardsStaleSnapshotRevisions() {
+        let todayKey = localDayString(for: Date())
+        let store = Store()
+
+        func makeSnapshot(tokens: Int) -> UsageSnapshot {
+            let graph = GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: tokens),
+                contributions: [
+                    GraphJSON.Contribution(
+                        date: todayKey,
+                        totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                        clients: [
+                            GraphJSON.ClientRow(
+                                client: "claude",
+                                modelId: "claude-opus-4-6",
+                                tokens: GraphJSON.TokenBreakdown(
+                                    input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                                )
+                            )
+                        ]
+                    )
+                ]
+            )
+            return SnapshotBuilder.build(from: graph)
+        }
+
+        let newer = makeSnapshot(tokens: 250)
+        let stale = makeSnapshot(tokens: 100)
+
+        XCTAssertTrue(store.applyBuiltSnapshot(newer, revision: 2))
+        XCTAssertEqual(store.snapshot?.today.tokens, 250)
+
+        XCTAssertFalse(store.applyBuiltSnapshot(stale, revision: 1))
+        XCTAssertFalse(store.applyBuiltSnapshot(stale, revision: 2))
+        XCTAssertEqual(store.snapshot?.today.tokens, 250)
+    }
+
+    @MainActor
+    func testStoreFlushUpdatesMainThreadSubMillisecondBenchmark() {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let clients = ["claude", "codex", "opencode"]
+        let models = ["claude-opus-4-6", "gpt-5.4", "glm-5.3"]
+
+        var contributions: [GraphJSON.Contribution] = []
+        contributions.reserveCapacity(180)
+        var ac = AutoClawSummary()
+        var ag = AntigravitySummary()
+        var grandTotal = 0
+
+        for dayOffset in 0..<180 {
+            guard let date = calendar.date(byAdding: .day, value: -dayOffset, to: today) else { continue }
+            let dayKey = localDayString(for: date)
+            var rows: [GraphJSON.ClientRow] = []
+            var dayTokens = 0
+            for (idx, client) in clients.enumerated() {
+                let tokens = 1_000 + dayOffset * 10 + idx * 100
+                dayTokens += tokens
+                rows.append(
+                    GraphJSON.ClientRow(
+                        client: client,
+                        modelId: models[idx % models.count],
+                        tokens: GraphJSON.TokenBreakdown(
+                            input: tokens / 2,
+                            output: tokens / 4,
+                            cacheRead: tokens - (tokens / 2) - (tokens / 4),
+                            cacheWrite: 0,
+                            reasoning: 0
+                        )
+                    )
+                )
+            }
+            grandTotal += dayTokens
+            contributions.append(
+                GraphJSON.Contribution(
+                    date: dayKey,
+                    totals: GraphJSON.Totals(tokens: dayTokens, messages: clients.count),
+                    clients: rows
+                )
+            )
+            ac.daily[dayKey] = [
+                "zai_auto": DayModelUsage(messages: 2, input: 400, output: 200, cacheRead: 400, cacheWrite: 0, reasoning: 0)
+            ]
+            ag.daily[dayKey] = [
+                "gemini-4-neon-high": DayModelUsage(messages: 2, input: 300, output: 150, cacheRead: 350, cacheWrite: 0, reasoning: 0)
+            ]
+        }
+
+        let largeGraph = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: grandTotal),
+            contributions: contributions
+        )
+
+        let lock = NSLock()
+        var ranOnMainThread = false
+        let store = Store { baseJSON, autoclaw, deveco, t3, antigravity in
+            if Thread.isMainThread {
+                lock.lock()
+                ranOnMainThread = true
+                lock.unlock()
+            }
+            return SnapshotBuilder.build(
+                from: baseJSON,
+                autoclaw: autoclaw,
+                deveco: deveco,
+                t3: t3,
+                antigravity: antigravity
+            )
+        }
+
+        // Warm up with initial snapshot so steady-state flush path is measured.
+        let warmup = expectation(description: "Warm-up multi-month snapshot built")
+        var didWarmup = false
+        store.onUpdate = { [weak store] in
+            guard let store, !didWarmup, store.snapshot != nil else { return }
+            didWarmup = true
+            warmup.fulfill()
+        }
+        store.applyAutoClawSummary(ac)
+        store.applyAntigravitySummary(ag)
+        store.applyBaseJSON(largeGraph)
+        wait(for: [warmup], timeout: 10.0)
+
+        var dispatchDurations: [TimeInterval] = []
+        for iteration in 0..<5 {
+            let iterDone = expectation(description: "Benchmark rebuild \(iteration) finished")
+            var fulfilled = false
+            store.onUpdate = {
+                guard !fulfilled else { return }
+                fulfilled = true
+                iterDone.fulfill()
+            }
+            store.applyBaseJSON(largeGraph)
+            let start = CFAbsoluteTimeGetCurrent()
+            store.flushUpdates()
+            let elapsed = CFAbsoluteTimeGetCurrent() - start
+            dispatchDurations.append(elapsed)
+            wait(for: [iterDone], timeout: 10.0)
+        }
+
+        dispatchDurations.sort()
+        let medianElapsed = dispatchDurations[dispatchDurations.count / 2]
+
+        lock.lock()
+        let finalRanOnMain = ranOnMainThread
+        lock.unlock()
+
+        XCTAssertFalse(finalRanOnMain)
+        XCTAssertGreaterThanOrEqual(store.snapshot?.months.count ?? 0, 6)
+        XCTAssertLessThan(
+            medianElapsed,
+            0.001,
+            "Main-thread flushUpdates dispatch should stay below 1 ms (measured median: \(medianElapsed * 1000) ms)"
+        )
+    }
 }
