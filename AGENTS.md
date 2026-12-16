@@ -15,3 +15,11 @@
   2. `make checksum`：对 `.build/ZMeter.app.zip` 计算 SHA-256 摘要并写入 `.build/SHA256SUMS.txt`。
   3. 校验生成的摘要：`cd .build && shasum -a 256 -c SHA256SUMS.txt`。
 - 推送 `v*` 标签触发发布前，确保 `Resources/Info.plist` 中的 `CFBundleShortVersionString` 与标签版本号（去掉前缀 `v`）一致，且 `CFBundleVersion` 为非空整数。
+
+## 提交前代码格式与静态检查
+
+- 首次配置本地开发环境时，运行 `make install-hooks` 安装 `.pre-commit-config.yaml` 中的 Git pre-commit 钩子，确保每次提交前自动检查暂存的 `.swift` 文件。
+- 提交或发起 Pull Request 前，**必须运行以下与 CI 完全一致的检查命令并全部通过**：
+  1. 运行 `make format`（`swiftformat Sources Tests`）按 `.swiftformat` 规则自动格式化 Swift 代码。
+  2. 运行 `make format-check`（`swiftformat --lint -- Sources Tests`）确认无未格式化代码。
+  3. 运行 `make lint`（`swiftlint lint --strict --baseline .swiftlint-baseline.json`）确认无新增 SwiftLint 违规（包括 force unwrap、行内/行尾分号与超长行等）。

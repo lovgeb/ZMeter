@@ -1,0 +1,15 @@
+repos:
+  - repo: local
+    hooks:
+      - id: swiftformat
+        name: SwiftFormat (lint)
+        entry: swiftformat --lint --
+        language: system
+        types: [swift]
+        files: ^(Sources|Tests)/.*\.swift$
+      - id: swiftlint
+        name: SwiftLint (strict)
+        entry: swiftlint lint --strict --baseline .swiftlint-baseline.json
+        language: system
+        types: [swift]
+        files: ^(Sources|Tests)/.*\.swift$

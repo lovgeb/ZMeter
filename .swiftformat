@@ -1,0 +1,9 @@
+--swiftversion 5.9
+--indent 4
+--trim-whitespace always
+--import-grouping alpha
+--max-width 120
+--semicolons never
+--trailing-commas never
+--guard-else same-line
+--exclude .build
