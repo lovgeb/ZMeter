@@ -68,7 +68,7 @@ struct QuotaSettingsView: View {
                 Text(L("SETTINGS"))
                     .font(ZType.section)
                     .tracking(ZType.sectionTracking)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     let close = {
@@ -86,7 +86,7 @@ struct QuotaSettingsView: View {
                 } label: {
                     Text(L("Done"))
                         .font(ZType.microSemibold)
-                        .foregroundColor(.white)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(Color.accentColor.opacity(0.92)))
@@ -98,7 +98,7 @@ struct QuotaSettingsView: View {
             HStack(alignment: .center, spacing: 8) {
                 Text(L("Launch at Login"))
                     .font(ZType.rowTitle)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 6)
                 Toggle("", isOn: Binding(
                     get: { store.launchAtLogin },
@@ -117,11 +117,11 @@ struct QuotaSettingsView: View {
                 HStack(alignment: .center, spacing: 6) {
                     Text(L("MENU BAR"))
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
                         .font(ZType.microMedium.monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(
@@ -133,7 +133,7 @@ struct QuotaSettingsView: View {
                 HStack(alignment: .center, spacing: 8) {
                     Text(L("Style"))
                         .font(ZType.rowTitle)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                     Spacer(minLength: 4)
                     CapsuleSegmentedToggle(
                         leftTitle: L("Rings"),
@@ -155,7 +155,7 @@ struct QuotaSettingsView: View {
                 HStack(alignment: .center, spacing: 8) {
                     Text(L("Inner ring"))
                         .font(ZType.rowTitle)
-                        .foregroundColor(settings.statusBarStyle == .rings ? .primary : .secondary)
+                        .foregroundStyle(settings.statusBarStyle == .rings ? .primary : .secondary)
                     Spacer(minLength: 4)
                     CapsuleSegmentedPicker(
                         options: StatusBarRingStyle.allCases,
@@ -179,7 +179,7 @@ struct QuotaSettingsView: View {
                 if candidates.isEmpty {
                     Text(L("No 5h/weekly quota detected"))
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .padding(.vertical, 2)
                 } else {
                     VStack(spacing: 4) {
@@ -202,18 +202,18 @@ struct QuotaSettingsView: View {
                 HStack(alignment: .center, spacing: 6) {
                     Text(L("TOP BAR"))
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Text(L("Auto-hidden if shown in menu bar"))
                         .font(ZType.micro)
-                        .foregroundColor(.secondary.opacity(0.85))
+                        .foregroundStyle(Color.secondary.opacity(0.85))
                         .lineLimit(1)
                 }
 
                 if allDetectedWithMetrics.isEmpty {
                     Text(L("No additional subscriptions detected"))
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .padding(.vertical, 2)
                 } else {
                     VStack(spacing: 4) {
@@ -233,14 +233,14 @@ struct QuotaSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Auto-detected via tokscale & omp"))
                     .font(ZType.micro)
-                    .foregroundColor(.secondary.opacity(0.82))
+                    .foregroundStyle(Color.secondary.opacity(0.82))
                 if !store.unavailableQuotaProviders.isEmpty {
                     let list = store.unavailableQuotaProviders.joined(separator: " · ")
                     Text(prefersChinese
                          ? "\(list)：omp 暂无实时配额数据"
                          : "\(list): no live quota from omp")
                         .font(ZType.micro)
-                        .foregroundColor(.secondary.opacity(0.76))
+                        .foregroundStyle(Color.secondary.opacity(0.76))
                 }
             }
         }
@@ -284,11 +284,11 @@ struct QuotaSettingsView: View {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: "circle.circle")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .frame(width: 11, alignment: .center)
                     Text(candidate.legend() + orderSuffix)
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 .opacity(style == .rings && ringStyle == candidate ? 1 : 0)
@@ -306,7 +306,7 @@ struct QuotaSettingsView: View {
                 .frame(width: 11, height: 10, alignment: .center)
                 Text(L("Bars legend") + orderSuffix)
                     .font(ZType.micro)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .opacity(style == .bars ? 1 : 0)
@@ -352,7 +352,7 @@ struct QuotaSettingsView: View {
                 HStack(alignment: .center, spacing: 7) {
                     Image(systemName: item.isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 13))
-                        .foregroundColor(
+                        .foregroundStyle(
                             item.isSelected
                                 ? Color.accentColor
                                 : Color.secondary.opacity(atCapacity ? 0.35 : 0.7)
@@ -360,11 +360,11 @@ struct QuotaSettingsView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.displayName)
                             .font(item.isSelected ? ZType.rowTitleBold : ZType.rowTitle)
-                            .foregroundColor(atCapacity ? .secondary : .primary)
+                            .foregroundStyle(atCapacity ? .secondary : .primary)
                             .lineLimit(1)
                         Text(windowSubtitle(for: item.quota))
                             .font(ZType.micro.monospacedDigit())
-                            .foregroundColor(item.quota == nil ? ZColor.warning(for: colorScheme) : .secondary)
+                            .foregroundStyle(item.quota == nil ? ZColor.warning(for: colorScheme) : Color.secondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
@@ -378,7 +378,7 @@ struct QuotaSettingsView: View {
             if atCapacity {
                 Text(L("Max 3"))
                     .font(ZType.micro)
-                    .foregroundColor(.secondary.opacity(0.75))
+                    .foregroundStyle(Color.secondary.opacity(0.75))
             } else if let idx = selectedIndex, selectedCount > 1 {
                 HStack(spacing: 2) {
                     Button {
@@ -391,7 +391,7 @@ struct QuotaSettingsView: View {
                     } label: {
                         Image(systemName: "chevron.up")
                             .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(idx == 0 ? .secondary.opacity(0.3) : .secondary)
+                            .foregroundStyle(idx == 0 ? Color.secondary.opacity(0.3) : Color.secondary)
                     }
                     .buttonStyle(HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04))
                     .disabled(idx == 0)
@@ -407,7 +407,7 @@ struct QuotaSettingsView: View {
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(idx == selectedCount - 1 ? .secondary.opacity(0.3) : .secondary)
+                            .foregroundStyle(idx == selectedCount - 1 ? Color.secondary.opacity(0.3) : Color.secondary)
                     }
                     .buttonStyle(HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04))
                     .disabled(idx == selectedCount - 1)
@@ -427,11 +427,11 @@ struct QuotaSettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(quota.provider)
                     .font(ZType.rowTitle)
-                    .foregroundColor(isShownInMenuBar ? .secondary : .primary)
+                    .foregroundStyle(isShownInMenuBar ? .secondary : .primary)
                     .lineLimit(1)
                 Text(metricsSummary(for: quota))
                     .font(ZType.micro.monospacedDigit())
-                    .foregroundColor(.secondary.opacity(isShownInMenuBar ? 0.75 : 0.9))
+                    .foregroundStyle(Color.secondary.opacity(isShownInMenuBar ? 0.75 : 0.9))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -439,7 +439,7 @@ struct QuotaSettingsView: View {
             if isShownInMenuBar {
                 Text(L("In menu bar"))
                     .font(ZType.microMedium)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(

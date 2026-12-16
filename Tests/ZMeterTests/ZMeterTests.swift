@@ -4544,7 +4544,7 @@ final class ZMeterTests: XCTestCase {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Weekly 7-Day Progression (17pt & 34pt)")
                     .font(ZType.section)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 ForEach([StatusBarRingStyle.rainbowSegments, .progressiveRainbow], id: \.self) { style in
                     HStack(alignment: .center, spacing: 10) {
                         Text(style == .rainbowSegments ? "Scheme A" : "Scheme B")
@@ -4560,7 +4560,7 @@ final class ZMeterTests: XCTestCase {
                                     .frame(width: 34, height: 34)
                                 Text(step.label)
                                     .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             .frame(width: 36)
                         }
@@ -4573,7 +4573,7 @@ final class ZMeterTests: XCTestCase {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Settings · Scheme A")
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     QuotaSettingsView()
                         .environmentObject(storeA)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
@@ -4581,7 +4581,7 @@ final class ZMeterTests: XCTestCase {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Settings · Scheme B")
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     QuotaSettingsView()
                         .environmentObject(storeB)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)

@@ -135,12 +135,12 @@ struct SubscriptionSectionView: View {
             Text(L("SUBSCRIPTIONS"))
                 .font(ZType.section)
                 .tracking(ZType.sectionTracking)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             Spacer()
             if !editingSubscriptions {
                 Text(periodHeaderLabel)
                     .font(ZType.micro.monospacedDigit())
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             if editingSubscriptions {
@@ -154,7 +154,7 @@ struct SubscriptionSectionView: View {
                 } label: {
                     Text(L("Done"))
                         .font(ZType.microSemibold)
-                        .foregroundColor(.white)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
@@ -174,7 +174,7 @@ struct SubscriptionSectionView: View {
                 } label: {
                     Text(L("Edit"))
                         .font(ZType.microMedium)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
                 .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 2.5, cornerRadius: 5, baseOpacity: 0.045))
             }
@@ -200,10 +200,10 @@ struct SubscriptionSectionView: View {
                     HStack(alignment: .center, spacing: 7) {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 13))
-                            .foregroundColor(.accentColor)
+                            .foregroundStyle(Color.accentColor)
                         Text(L("Set subscriptions per agent"))
                             .font(ZType.rowTitle)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
@@ -220,16 +220,16 @@ struct SubscriptionSectionView: View {
                                 .frame(width: 24, height: 24)
                             Image(systemName: "creditcard")
                                 .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                         }
                         VStack(alignment: .leading, spacing: 1.5) {
                             Text(L("No subscriptions in this period"))
                                 .font(ZType.rowTitle)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Text(periodHeaderLabel)
                                 .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary.opacity(0.75))
+                                .foregroundStyle(Color.secondary.opacity(0.75))
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -260,14 +260,14 @@ struct SubscriptionSectionView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(periodTotal)
                                 .font(ZType.cardHero)
-                                .foregroundColor(isNetIncome ? ZColor.positive(for: colorScheme) : .primary)
+                                .foregroundStyle(isNetIncome ? ZColor.positive(for: colorScheme) : Color.primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Spacer(minLength: 4)
                             if period.period != .day, let dailyAvg {
                                 Text("\(L("Daily avg")) \(dailyAvg)")
                                     .font(ZType.microMedium.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                         }
@@ -275,7 +275,7 @@ struct SubscriptionSectionView: View {
                         HStack(alignment: .center, spacing: 6) {
                             Text("\(countLabel) · \(usageLabel)")
                                 .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             if unusedPaidCount > 0 {
@@ -283,7 +283,7 @@ struct SubscriptionSectionView: View {
                                      ? "\(unusedPaidCount) 项\(L("unused"))"
                                      : "\(unusedPaidCount) \(L("unused"))")
                                     .font(ZType.microSemibold.monospacedDigit())
-                                    .foregroundColor(ZColor.warning(for: colorScheme).opacity(0.92))
+                                    .foregroundStyle(ZColor.warning(for: colorScheme).opacity(0.92))
                                     .lineLimit(1)
                                     .fixedSize()
                             }
@@ -341,14 +341,14 @@ struct SubscriptionSectionView: View {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.accentColor)
+                    .foregroundStyle(Color.accentColor)
                 Text(L("Add subscription / rental"))
                     .font(ZType.captionMedium)
-                    .foregroundColor(.primary.opacity(0.88))
+                    .foregroundStyle(Color.primary.opacity(0.88))
                 Spacer(minLength: 0)
                 Text(L("Quick record"))
                     .font(ZType.micro)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -386,7 +386,7 @@ struct SubscriptionSectionView: View {
 
                     Text(prefersChinese ? "\(String(model.year))年" : "\(String(model.year))")
                         .font(ZType.rowMetric)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(minWidth: 42, alignment: .center)
 
                     Button {
@@ -490,7 +490,7 @@ struct SubscriptionSectionView: View {
                              ? "\(model.expenseCount) 笔订阅 · \(model.rentalCount) 笔出租"
                              : "\(model.expenseCount) sub · \(model.rentalCount) rental")
                             .font(ZType.micro.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         Spacer(minLength: 4)
                         if !model.entries.isEmpty || !model.undatedEntries.isEmpty {
                             Button {
@@ -507,7 +507,7 @@ struct SubscriptionSectionView: View {
                                     Image(systemName: showAllLedgerRows ? "chevron.up" : "chevron.down")
                                         .font(.system(size: 7.5, weight: .bold))
                                 }
-                                .foregroundColor(.accentColor)
+                                .foregroundStyle(Color.accentColor)
                             }
                             .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.06))
                         }
@@ -529,7 +529,7 @@ struct SubscriptionSectionView: View {
                          ? "另有 \(model.undatedEntries.count) 笔未设日期常驻订阅"
                          : "\(model.undatedEntries.count) undated evergreen entries")
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Button(L("View")) {
                         if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
@@ -539,7 +539,7 @@ struct SubscriptionSectionView: View {
                         }
                     }
                     .font(ZType.microMedium)
-                    .foregroundColor(.accentColor)
+                    .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 2)
@@ -559,7 +559,7 @@ struct SubscriptionSectionView: View {
                             Text(L("Add entry"))
                                 .font(ZType.microSemibold)
                         }
-                        .foregroundColor(.accentColor)
+                        .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.08))
 
@@ -581,7 +581,7 @@ struct SubscriptionSectionView: View {
                                 Text(L("Export image"))
                                     .font(ZType.microMedium)
                             }
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         }
                         .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.05))
 
@@ -600,7 +600,7 @@ struct SubscriptionSectionView: View {
                                 Text(L("Export table"))
                                     .font(ZType.microMedium)
                             }
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         }
                         .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.05))
                     }
@@ -616,7 +616,7 @@ struct SubscriptionSectionView: View {
                 .frame(width: 8, height: 8)
             Text(label)
                 .font(ZType.micro)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -629,26 +629,26 @@ struct SubscriptionSectionView: View {
             if let day {
                 Text(day.dateKey)
                     .font(ZType.microSemibold.monospacedDigit())
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                 if let exp = day.expenseTotal {
                     Text("\(L("Subscription")) \(exp)")
                         .font(ZType.microMedium.monospacedDigit())
-                        .foregroundColor(expenseColor)
+                        .foregroundStyle(expenseColor)
                 }
                 if let rent = day.rentalTotal {
                     Text("\(L("Rental")) \(rent)")
                         .font(ZType.microMedium.monospacedDigit())
-                        .foregroundColor(rentalColor)
+                        .foregroundStyle(rentalColor)
                 }
                 if !day.hasEntries {
                     Text(L("No entries"))
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text(L("Click a cell to view or record"))
                     .font(ZType.micro)
-                    .foregroundColor(.secondary.opacity(0.85))
+                    .foregroundStyle(Color.secondary.opacity(0.85))
             }
             Spacer(minLength: 0)
         }
@@ -660,11 +660,11 @@ struct SubscriptionSectionView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(ZType.micro)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
             Text(value)
                 .font(ZType.subStat)
-                .foregroundColor(color)
+                .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
@@ -681,7 +681,7 @@ struct SubscriptionSectionView: View {
                 HStack(alignment: .center, spacing: 6) {
                     Text(day.dateKey)
                         .font(ZType.captionSemibold.monospacedDigit())
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                     Spacer(minLength: 4)
                     Button {
                         openLedgerAdd(dateKey: day.dateKey)
@@ -692,7 +692,7 @@ struct SubscriptionSectionView: View {
                             Text(prefersChinese ? "在 \(shortDay(day.dateKey)) 记一笔" : "Add on \(shortDay(day.dateKey))")
                                 .font(ZType.microMedium)
                         }
-                        .foregroundColor(.accentColor)
+                        .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.06))
 
@@ -701,7 +701,7 @@ struct SubscriptionSectionView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .frame(width: 16, height: 16)
                     }
                     .buttonStyle(.plain)
@@ -710,7 +710,7 @@ struct SubscriptionSectionView: View {
                 if day.entries.isEmpty {
                     Text(L("No entries on this day"))
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 } else {
                     VStack(spacing: 5) {
                         ForEach(day.entries) { entry in
@@ -732,7 +732,7 @@ struct SubscriptionSectionView: View {
                 if !model.entries.isEmpty {
                     Text(prefersChinese ? "\(model.year) 年明细 (\(model.entries.count))" : "\(model.year) Entries (\(model.entries.count))")
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     VStack(spacing: 5) {
                         ForEach(model.entries) { entry in
                             ledgerEntryRow(entry, showDate: true, expenseColor: expenseColor, rentalColor: rentalColor)
@@ -746,7 +746,7 @@ struct SubscriptionSectionView: View {
                     }
                     Text("\(L("Undated")) (\(model.undatedEntries.count))")
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     VStack(spacing: 5) {
                         ForEach(model.undatedEntries) { entry in
                             ledgerEntryRow(entry, showDate: true, expenseColor: expenseColor, rentalColor: rentalColor)
@@ -777,11 +777,11 @@ struct SubscriptionSectionView: View {
                 HStack(spacing: 4) {
                     Text(AgentStyle.displayName(for: entry.agentID))
                         .font(ZType.captionSemibold)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text(sub.isIncome ? L("Rental") : L("Subscription"))
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(badgeColor)
+                        .foregroundStyle(badgeColor)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 0.5)
                         .background(Capsule().fill(badgeColor.opacity(colorScheme == .dark ? 0.18 : 0.11)))
@@ -789,7 +789,7 @@ struct SubscriptionSectionView: View {
                 if showDate {
                     Text(entry.dateKey ?? L("Undated"))
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -797,7 +797,7 @@ struct SubscriptionSectionView: View {
 
             Text(sub.formatted)
                 .font(ZType.captionSemibold.monospacedDigit())
-                .foregroundColor(badgeColor)
+                .foregroundStyle(badgeColor)
                 .lineLimit(1)
 
             Button {
@@ -805,7 +805,7 @@ struct SubscriptionSectionView: View {
             } label: {
                 Image(systemName: "pencil")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 18, height: 18)
                     .contentShape(Rectangle())
             }
@@ -817,7 +817,7 @@ struct SubscriptionSectionView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 11.5))
-                    .foregroundColor(.secondary.opacity(0.78))
+                    .foregroundStyle(Color.secondary.opacity(0.78))
                     .frame(width: 18, height: 18)
                     .contentShape(Rectangle())
             }
@@ -886,12 +886,12 @@ struct SubscriptionSectionView: View {
                             )
                             Text(AgentStyle.displayName(for: draftAgentID))
                                 .font(ZType.microSemibold)
-                                .foregroundColor(.primary)
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 7, weight: .bold))
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 7)
                         .frame(height: 22)
@@ -939,7 +939,7 @@ struct SubscriptionSectionView: View {
                         } label: {
                             Image(systemName: "calendar")
                                 .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(showComposerDatePicker ? .accentColor : .secondary)
+                                .foregroundStyle(showComposerDatePicker ? Color.accentColor : Color.secondary)
                                 .frame(width: 18, height: 22)
                                 .contentShape(Rectangle())
                         }
@@ -949,7 +949,7 @@ struct SubscriptionSectionView: View {
                         TextField("YYYY-MM-DD", text: draftDateBinding)
                             .textFieldStyle(.plain)
                             .font(ZType.microMedium.monospacedDigit())
-                            .foregroundColor(isDateInvalid ? ZColor.warning(for: colorScheme) : .primary)
+                            .foregroundStyle(isDateInvalid ? ZColor.warning(for: colorScheme) : Color.primary)
                             .frame(width: 72, height: 22)
                             .help(L("Start date"))
                     }
@@ -976,7 +976,7 @@ struct SubscriptionSectionView: View {
                         } label: {
                             Text(draftCurrency.symbol)
                                 .font(ZType.microSemibold)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .frame(width: 18, height: 22)
                                 .contentShape(Rectangle())
                         }
@@ -986,10 +986,10 @@ struct SubscriptionSectionView: View {
                         TextField("0", text: draftAmountBinding)
                             .textFieldStyle(.plain)
                             .font(ZType.rowTitle.monospacedDigit())
-                            .foregroundColor(
+                            .foregroundStyle(
                                 draftIsIncome
                                     ? SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
-                                    : .primary
+                                    : Color.primary
                             )
                             .multilineTextAlignment(.trailing)
                             .frame(width: 54, height: 22)
@@ -1005,7 +1005,7 @@ struct SubscriptionSectionView: View {
                                     .font(.system(size: 6.5, weight: .bold))
                                     .opacity(0.75)
                             }
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
                             .frame(minWidth: 34, minHeight: 18, maxHeight: 18)
                             .background(
@@ -1047,18 +1047,18 @@ struct SubscriptionSectionView: View {
                     if isDateInvalid {
                         Text(L("Invalid date"))
                             .font(ZType.micro)
-                            .foregroundColor(ZColor.warning(for: colorScheme))
+                            .foregroundStyle(ZColor.warning(for: colorScheme))
                     } else {
                         Text(mode.isEditingExisting ? L("Update entry") : L("Record entry"))
                             .font(ZType.micro)
-                            .foregroundColor(.secondary.opacity(0.8))
+                            .foregroundStyle(Color.secondary.opacity(0.8))
                     }
                     Spacer(minLength: 4)
                     Button(L("Cancel")) {
                         closeComposer()
                     }
                     .font(ZType.microMedium)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 5, baseOpacity: 0.06))
 
                     Button {
@@ -1066,7 +1066,7 @@ struct SubscriptionSectionView: View {
                     } label: {
                         Text(L("Save"))
                             .font(ZType.microSemibold)
-                            .foregroundColor(.white)
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3.5)
                             .background(
@@ -1412,11 +1412,11 @@ struct SubscriptionSectionView: View {
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(AgentStyle.displayName(for: id))
                     .font(ZType.rowTitleBold)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(usage.text)
                     .font(ZType.micro.monospacedDigit())
-                    .foregroundColor(usage.color)
+                    .foregroundStyle(usage.color)
                     .lineLimit(1)
             }
 
@@ -1425,13 +1425,13 @@ struct SubscriptionSectionView: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(isProrated ? allocatedText : sub.formatted)
                     .font(ZType.rowMetric)
-                    .foregroundColor(item.allocatedAmount < -0.005 ? incomeColor : .primary)
+                    .foregroundStyle(item.allocatedAmount < -0.005 ? incomeColor : Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 if !metaLine.isEmpty {
                     Text(metaLine)
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(sub.isIncome && !isProrated ? incomeColor.opacity(0.9) : .secondary)
+                        .foregroundStyle(sub.isIncome && !isProrated ? incomeColor.opacity(0.9) : Color.secondary)
                         .lineLimit(1)
                 }
             }
@@ -1465,11 +1465,11 @@ struct SubscriptionSectionView: View {
                     HStack(alignment: .center, spacing: 5) {
                         Text(AgentStyle.displayName(for: id))
                             .font(ZType.rowTitleBold)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(slotCountLabel)
                             .font(ZType.microMedium.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 0.5)
                             .background(
@@ -1479,7 +1479,7 @@ struct SubscriptionSectionView: View {
                     }
                     Text(usage.text)
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(usage.color)
+                        .foregroundStyle(usage.color)
                         .lineLimit(1)
                 }
 
@@ -1488,13 +1488,13 @@ struct SubscriptionSectionView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(netPeriodTotal)
                         .font(ZType.rowMetric)
-                        .foregroundColor(isNetIncome ? incomeColor : .primary)
+                        .foregroundStyle(isNetIncome ? incomeColor : Color.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                     if isNetIncome {
                         Text(L("Net income"))
                             .font(ZType.microMedium)
-                            .foregroundColor(incomeColor.opacity(0.9))
+                            .foregroundStyle(incomeColor.opacity(0.9))
                     }
                 }
             }
@@ -1515,7 +1515,7 @@ struct SubscriptionSectionView: View {
                         HStack(alignment: .center, spacing: 5) {
                             Text("#\(index + 1)")
                                 .font(ZType.microMedium.monospacedDigit())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(
@@ -1524,12 +1524,12 @@ struct SubscriptionSectionView: View {
                             if let dateText = sub.formattedStartDate(referenceYear: refYear, calendar: snapshot.calendar) {
                                 Text(dateText)
                                     .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             if sub.isIncome {
                                 Text(L("Rental income"))
                                     .font(ZType.microMedium)
-                                    .foregroundColor(incomeColor)
+                                    .foregroundStyle(incomeColor)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
                                     .background(
@@ -1541,11 +1541,11 @@ struct SubscriptionSectionView: View {
                                 if isProrated {
                                     Text(sub.formatted)
                                         .font(ZType.micro.monospacedDigit())
-                                        .foregroundColor(.secondary.opacity(0.85))
+                                        .foregroundStyle(Color.secondary.opacity(0.85))
                                 }
                                 Text(isProrated ? allocText : sub.formatted)
                                     .font(ZType.captionMedium.monospacedDigit())
-                                    .foregroundColor(sub.isIncome ? incomeColor : .primary.opacity(0.76))
+                                    .foregroundStyle(sub.isIncome ? incomeColor : Color.primary.opacity(0.76))
                             }
                         }
                     }

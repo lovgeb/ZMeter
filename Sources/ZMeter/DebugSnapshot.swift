@@ -344,7 +344,7 @@ enum DebugSnapshot {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Providers (1–3) · All Styles")
                     .font(ZType.captionSemibold)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 ForEach(1...3, id: \.self) { count in
                     let slice = Array(samples.prefix(count))
                     HStack(spacing: 10) {
@@ -378,7 +378,7 @@ enum DebugSnapshot {
             VStack(alignment: .leading, spacing: 8) {
                 Text("7-Day Weekly Progression (17pt & 34pt)")
                     .font(ZType.captionSemibold)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 ForEach([StatusBarRingStyle.rainbowSegments, .progressiveRainbow], id: \.self) { style in
                     HStack(alignment: .center, spacing: 10) {
                         Text(style == .rainbowSegments ? "Scheme A" : "Scheme B")
@@ -394,7 +394,7 @@ enum DebugSnapshot {
                                     .frame(width: 34, height: 34)
                                 Text(step.label)
                                     .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             .frame(width: 38)
                         }
