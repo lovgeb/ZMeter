@@ -1002,13 +1002,33 @@ enum SubscriptionLedgerExporter {
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current
     ) -> URL? {
-        ExportPipeline.save(
-            name: "ZMeter-subscriptions-\(year).png",
-            type: .png,
-            logPrefix: errorLogPrefix
-        ) {
-            imageData(year: year, subscriptions: subscriptions, calendar: calendar)
-        }
+        saveImage(
+            year: year,
+            subscriptions: subscriptions,
+            calendar: calendar,
+            chooseURL: { ExportPipeline.savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) },
+            renderPNG: { renderPNGData(year: year, subscriptions: subscriptions, calendar: calendar) },
+            writeData: { try $0.write(to: $1) },
+            onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
+        )
+    }
+
+    @discardableResult
+    static func saveImage(
+        year: Int,
+        subscriptions: [String: [AgentSubscription]],
+        calendar: Calendar = .current,
+        chooseURL: () -> URL?,
+        renderPNG: () -> Result<Data, ReportExportError>,
+        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
+        onError: (Error) -> Void
+    ) -> URL? {
+        ExportPipeline.saveImage(
+            chooseURL: chooseURL,
+            renderPNG: renderPNG,
+            writeData: writeData,
+            onError: onError
+        )
     }
 
     @discardableResult
@@ -1027,20 +1047,34 @@ enum SubscriptionLedgerExporter {
         }
     }
 
+    static func renderPNGData(
+        year: Int,
+        subscriptions: [String: [AgentSubscription]],
+        calendar: Calendar = .current,
+        generatedAt: Date = Date()
+    ) -> Result<Data, ReportExportError> {
+        let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
+        let clientIDs = Array(
+            Set(model.agentSummaries.map(\.agentID)).union(model.entries.map(\.agentID))
+        )
+        AgentIcon.prewarmSync(clientIDs: clientIDs)
+        return ExportPipeline.renderPNGResult(
+            SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
+        )
+    }
+
     static func imageData(
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
         generatedAt: Date = Date()
     ) -> Data? {
-        let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
-        let clientIDs = Array(
-            Set(model.agentSummaries.map(\.agentID)).union(model.entries.map(\.agentID))
-        )
-        AgentIcon.prewarmSync(clientIDs: clientIDs)
-        return ExportPipeline.renderPNG(
-            SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
-        )
+        try? renderPNGData(
+            year: year,
+            subscriptions: subscriptions,
+            calendar: calendar,
+            generatedAt: generatedAt
+        ).get()
     }
 
     static func csvData(

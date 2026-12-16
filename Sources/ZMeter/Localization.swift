@@ -353,5 +353,27 @@ private let zhMap: [String: String] = [
     "Run a scan to inspect your local agent sessions.": "点击开始扫描以查看本地 Agent 会话用量。",
     "Scan now": "立即扫描",
     "Show details": "展开详情",
-    "Hide details": "收起详情"
+    "Hide details": "收起详情",
+    "Tokens": "Token",
+    "Could not render the report image. Please try exporting again.": "无法渲染报表图片，请重试导出。",
+    "Could not encode the report image as PNG. Please try exporting again.": "无法将报表图片编码为 PNG，请重试导出。"
 ]
+
+/// Typed errors surfaced when rendering or encoding an exported report image fails.
+enum ReportExportError: LocalizedError, Equatable {
+    case imageRenderFailed
+    case pngEncodingFailed
+
+    var errorDescription: String? {
+        localizedDescription(chinese: prefersChinese)
+    }
+
+    func localizedDescription(chinese: Bool) -> String {
+        switch self {
+        case .imageRenderFailed:
+            return L("Could not render the report image. Please try exporting again.", chinese: chinese)
+        case .pngEncodingFailed:
+            return L("Could not encode the report image as PNG. Please try exporting again.", chinese: chinese)
+        }
+    }
+}

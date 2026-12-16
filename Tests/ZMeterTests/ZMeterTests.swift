@@ -10001,4 +10001,289 @@ final class ZMeterTests: XCTestCase {
             XCTAssertNotEqual(L(key, chinese: true), key, "Missing Chinese translation for \(key)")
         }
     }
+
+    func testReportProjectionYearlyRunningRegularAndLeapYear() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        // Day 59 of regular 365-day year (Feb 28, 2025)
+        let feb28Regular = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 2, day: 28, hour: 12)))
+        let regular = try XCTUnwrap(ReportProjection.calculate(
+            tokens: 590_000,
+            key: "2025",
+            at: feb28Regular,
+            calendar: calendar
+        ))
+        XCTAssertFalse(regular.isMonth)
+        XCTAssertEqual(regular.span, ReportPeriodSpan(elapsed: 59, total: 365))
+        XCTAssertEqual(regular.projectedTotal, 3_650_000)
+        XCTAssertEqual(regular.paceTokens, Int((590_000.0 / (59.0 / (365.0 / 12.0))).rounded()))
+        XCTAssertTrue(regular.formattedLine(chinese: false).contains("/mo"))
+        XCTAssertTrue(regular.formattedLine(chinese: false).contains("≈3.65M for the year")
+            || regular.formattedLine(chinese: false).contains("≈\(Fmt.tokens(3_650_000)) for the year"))
+        XCTAssertTrue(regular.formattedLine(chinese: true).contains("月均"))
+        XCTAssertTrue(regular.formattedLine(chinese: true).contains("按当前节奏全年约 \(Fmt.tokens(3_650_000))"))
+
+        // Day 59 of leap 366-day year (Feb 28, 2024)
+        let feb28Leap = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 2, day: 28, hour: 12)))
+        let leap = try XCTUnwrap(ReportProjection.calculate(
+            tokens: 590_000,
+            key: "2024",
+            at: feb28Leap,
+            calendar: calendar
+        ))
+        XCTAssertEqual(leap.span, ReportPeriodSpan(elapsed: 59, total: 366))
+        XCTAssertEqual(leap.projectedTotal, 3_660_000)
+        XCTAssertEqual(leap.paceTokens, Int((590_000.0 / (59.0 / (366.0 / 12.0))).rounded()))
+    }
+
+    func testReportProjectionFinishedPeriodsOmitRunningSuffix() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12)))
+
+        let finishedMonth = try XCTUnwrap(ReportProjection.calculate(
+            tokens: 300_000,
+            key: "2026-04",
+            at: now,
+            calendar: calendar
+        ))
+        XCTAssertTrue(finishedMonth.isMonth)
+        XCTAssertEqual(finishedMonth.span, ReportPeriodSpan(elapsed: 30, total: 30))
+        XCTAssertEqual(finishedMonth.paceTokens, 10_000)
+        XCTAssertNil(finishedMonth.projectedTotal)
+        XCTAssertEqual(finishedMonth.formattedLine(chinese: false), "\(Fmt.tokens(10_000))/day")
+        XCTAssertEqual(finishedMonth.formattedLine(chinese: true), "日均 \(Fmt.tokens(10_000))")
+
+        let finishedYear = try XCTUnwrap(ReportProjection.calculate(
+            tokens: 1_200_000,
+            key: "2025",
+            at: now,
+            calendar: calendar
+        ))
+        XCTAssertFalse(finishedYear.isMonth)
+        XCTAssertEqual(finishedYear.span, ReportPeriodSpan(elapsed: 365, total: 365))
+        XCTAssertEqual(finishedYear.paceTokens, 100_000)
+        XCTAssertNil(finishedYear.projectedTotal)
+        XCTAssertEqual(finishedYear.formattedLine(chinese: false), "\(Fmt.tokens(100_000))/mo")
+        XCTAssertEqual(finishedYear.formattedLine(chinese: true), "月均 \(Fmt.tokens(100_000))")
+
+        XCTAssertNil(ReportProjection.calculate(tokens: 0, key: "2025", at: now, calendar: calendar))
+    }
+
+    @MainActor
+    func testReportCSVSummaryAndPerAgentIncludeCacheWriteAndReasoningInBothLocales() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12)))
+
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 500),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-05",
+                    totals: GraphJSON.Totals(tokens: 500, messages: 4),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 50, output: 60, cacheRead: 70, cacheWrite: 25, reasoning: 45
+                            )
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "codex",
+                            modelId: "gpt-5",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 80, output: 40, cacheRead: 50, cacheWrite: 15, reasoning: 65
+                            )
+                        ),
+                    ]
+                )
+            ]
+        )
+
+        let snapshot = SnapshotBuilder.build(from: base, now: now, calendar: calendar)
+        let month = try XCTUnwrap(snapshot.months.first)
+        let year = try XCTUnwrap(snapshot.years.first)
+        XCTAssertEqual(month.cacheWrite, 40)
+        XCTAssertEqual(month.reasoning, 110)
+        XCTAssertEqual(year.cacheWrite, 40)
+        XCTAssertEqual(year.reasoning, 110)
+
+        let enMonthCSV = String(
+            decoding: ReportExporter.csvData(for: snapshot.months, generatedAt: now, calendar: calendar, chinese: false),
+            as: UTF8.self
+        )
+        XCTAssertTrue(enMonthCSV.hasPrefix("\u{FEFF}"))
+        XCTAssertTrue(enMonthCSV.contains("\r\n"))
+        XCTAssertTrue(enMonthCSV.contains("Month,Total tokens,Input,Output,Cache read,Cache write,Reasoning,Messages,Active days"))
+        XCTAssertTrue(enMonthCSV.contains("2026-12,500,130,100,120,40,110,4,1"))
+        XCTAssertTrue(enMonthCSV.contains("Month,Agent,Total tokens,Input,Output,Cache read,Cache write,Reasoning,Messages,Active days"))
+        XCTAssertTrue(enMonthCSV.contains("2026-12,Claude Code,250,50,60,70,25,45,,1"))
+        XCTAssertTrue(enMonthCSV.contains("2026-12,Codex,250,80,40,50,15,65,,1"))
+
+        let zhMonthCSV = String(
+            decoding: ReportExporter.csvData(for: snapshot.months, generatedAt: now, calendar: calendar, chinese: true),
+            as: UTF8.self
+        )
+        XCTAssertTrue(zhMonthCSV.contains("月份,总Token,输入,输出,缓存读,缓存写,推理,调用次数,活跃天数"))
+        XCTAssertTrue(zhMonthCSV.contains("月份,Agent,总Token,输入,输出,缓存读,缓存写,推理,调用次数,活跃天数"))
+
+        let enYearCSV = String(
+            decoding: ReportExporter.yearCSVData(for: snapshot.years, generatedAt: now, calendar: calendar, chinese: false),
+            as: UTF8.self
+        )
+        XCTAssertTrue(enYearCSV.contains("YEARLY TOTALS\r\nYear,Total tokens,Input,Output,Cache read,Cache write,Reasoning,Messages,Active days"))
+        XCTAssertTrue(enYearCSV.contains("2026,500,130,100,120,40,110,4,1"))
+
+        let zhYearCSV = String(
+            decoding: ReportExporter.yearCSVData(for: snapshot.years, generatedAt: now, calendar: calendar, chinese: true),
+            as: UTF8.self
+        )
+        XCTAssertTrue(zhYearCSV.contains("年度汇总\r\n年份,总Token,输入,输出,缓存读,缓存写,推理,调用次数,活跃天数"))
+    }
+
+    @MainActor
+    func testReportCSVAndCardShareZeroUsageSubscribedAgentsAndHistoricalFilter() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12)))
+
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 200),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-10-15",
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-05",
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                ),
+            ]
+        )
+
+        let snapshot = SnapshotBuilder.build(from: base, now: now, calendar: calendar)
+        let decReport = try XCTUnwrap(snapshot.months.first { $0.key == "2026-12" })
+        let octReport = try XCTUnwrap(snapshot.months.first { $0.key == "2026-10" })
+
+        let subs: [String: [AgentSubscription]] = [
+            "claude": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly)],
+            "cursor": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly)],
+            "codex": [AgentSubscription(amount: 30, currency: .usd, cycle: .monthly, startDate: "2026-10-01")],
+        ]
+
+        // Running month (2026-12): undated zero-usage "cursor" appears in card rows and CSV;
+        // "codex" (dated Oct 2026 monthly) does not fall in Dec 2026.
+        let decFiltered = ReportSubscriptionScope.filteredSubscriptions(
+            for: decReport,
+            from: subs,
+            at: now,
+            calendar: calendar
+        )
+        let decRows = ReportSubscriptionScope.agentRows(for: decReport, filteredSubscriptions: decFiltered)
+        XCTAssertEqual(decRows.active.map(\.id), ["claude"])
+        XCTAssertEqual(decRows.extraSubscribed.map(\.id), ["cursor"])
+        XCTAssertNil(decFiltered["codex"])
+
+        // Finished historical month (2026-10): undated zero-usage "cursor" stays excluded,
+        // while dated "codex" (startDate 2026-10-01) is included.
+        let octFiltered = ReportSubscriptionScope.filteredSubscriptions(
+            for: octReport,
+            from: subs,
+            at: now,
+            calendar: calendar
+        )
+        let octRows = ReportSubscriptionScope.agentRows(for: octReport, filteredSubscriptions: octFiltered)
+        XCTAssertNil(octFiltered["cursor"])
+        XCTAssertEqual(octRows.extraSubscribed.map(\.id), ["codex"])
+
+        let csv = String(
+            decoding: ReportExporter.csvData(
+                for: snapshot.months,
+                subscriptions: subs,
+                generatedAt: now,
+                calendar: calendar,
+                chinese: false
+            ),
+            as: UTF8.self
+        )
+        let lines = csv.components(separatedBy: "\r\n")
+        let cursorSummary = SubscriptionFmt.combinedSummary(subs["cursor"] ?? [])
+        let codexSummary = SubscriptionFmt.combinedSummary(subs["codex"] ?? [])
+
+        XCTAssertTrue(lines.contains("2026-12,\(AgentStyle.displayName(for: "cursor")),0,0,0,0,0,0,,0,\(cursorSummary)"))
+        XCTAssertFalse(lines.contains { $0.hasPrefix("2026-12,\(AgentStyle.displayName(for: "codex")),") })
+        XCTAssertTrue(lines.contains("2026-10,\(AgentStyle.displayName(for: "codex")),0,0,0,0,0,0,,0,\(codexSummary)"))
+        XCTAssertFalse(lines.contains { $0.hasPrefix("2026-10,\(AgentStyle.displayName(for: "cursor")),") })
+    }
+
+    func testReportExporterCSVRowEscapesCarriageReturn() {
+        let row = ReportExporter.csvRow(["plain", "a\rb", "c\r\nd", "e,f", "g\"h"])
+        XCTAssertEqual(row, "plain,\"a\rb\",\"c\r\nd\",\"e,f\",\"g\"\"h\"")
+    }
+
+    @MainActor
+    func testSaveImageReportsLocalizedErrorOnRenderAndEncodingFailure() {
+        let report = MonthReport(key: "2026-12")
+        let dummyURL = URL(filePath: "/tmp/zmeter-test-output.png")
+
+        var capturedRenderError: Error?
+        let renderResult = ReportExporter.saveImage(
+            report,
+            chooseURL: { dummyURL },
+            renderPNG: { .failure(.imageRenderFailed) },
+            onError: { capturedRenderError = $0 }
+        )
+        XCTAssertNil(renderResult)
+        XCTAssertEqual(capturedRenderError as? ReportExportError, .imageRenderFailed)
+        XCTAssertFalse(ReportExportError.imageRenderFailed.localizedDescription(chinese: false).isEmpty)
+        XCTAssertFalse(ReportExportError.imageRenderFailed.localizedDescription(chinese: true).isEmpty)
+        XCTAssertFalse((capturedRenderError?.localizedDescription ?? "").isEmpty)
+
+        var capturedEncodeError: Error?
+        let encodeResult = ReportExporter.saveImage(
+            report,
+            chooseURL: { dummyURL },
+            renderPNG: { .failure(.pngEncodingFailed) },
+            onError: { capturedEncodeError = $0 }
+        )
+        XCTAssertNil(encodeResult)
+        XCTAssertEqual(capturedEncodeError as? ReportExportError, .pngEncodingFailed)
+        XCTAssertFalse(ReportExportError.pngEncodingFailed.localizedDescription(chinese: false).isEmpty)
+        XCTAssertFalse(ReportExportError.pngEncodingFailed.localizedDescription(chinese: true).isEmpty)
+
+        var capturedLedgerError: Error?
+        let ledgerResult = SubscriptionLedgerExporter.saveImage(
+            year: 2026,
+            subscriptions: [:],
+            chooseURL: { dummyURL },
+            renderPNG: { .failure(.imageRenderFailed) },
+            onError: { capturedLedgerError = $0 }
+        )
+        XCTAssertNil(ledgerResult)
+        XCTAssertEqual(capturedLedgerError as? ReportExportError, .imageRenderFailed)
+
+        XCTAssertEqual(L("Tokens", chinese: false), "Tokens")
+        XCTAssertEqual(L("Tokens", chinese: true), "Token")
+    }
 }

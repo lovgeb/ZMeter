@@ -7,17 +7,32 @@ import UniformTypeIdentifiers
 @MainActor
 enum ExportPipeline {
     /// Renders a SwiftUI view into PNG data at the requested display scale
+    /// (defaults to 2x for sharp shareable report cards), surfacing typed
+    /// render or encoding failures.
+    static func renderPNGResult<Content: View>(
+        _ content: Content,
+        scale: CGFloat = 2
+    ) -> Result<Data, ReportExportError> {
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = scale
+        guard let image = renderer.nsImage,
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else {
+            return .failure(.imageRenderFailed)
+        }
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            return .failure(.pngEncodingFailed)
+        }
+        return .success(png)
+    }
+
+    /// Renders a SwiftUI view into PNG data at the requested display scale
     /// (defaults to 2x for sharp shareable report cards).
     static func renderPNG<Content: View>(
         _ content: Content,
         scale: CGFloat = 2
     ) -> Data? {
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = scale
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+        try? renderPNGResult(content, scale: scale).get()
     }
 
     /// Presents a macOS save panel, activating the accessory app so the sheet
@@ -68,6 +83,33 @@ enum ExportPipeline {
         guard let url = savePanel(name: name, type: type) else { return nil }
         guard let data = makeData() else { return nil }
         return write(data, to: url, logPrefix: logPrefix)
+    }
+
+    /// Presents a save panel (or custom chooser), renders PNG data with typed
+    /// error reporting, and writes it to disk.
+    @discardableResult
+    static func saveImage(
+        chooseURL: () -> URL?,
+        renderPNG: () -> Result<Data, ReportExportError>,
+        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
+        onError: (Error) -> Void
+    ) -> URL? {
+        guard let url = chooseURL() else { return nil }
+        let png: Data
+        switch renderPNG() {
+        case .success(let encoded):
+            png = encoded
+        case .failure(let error):
+            onError(error)
+            return nil
+        }
+        do {
+            try writeData(png, url)
+            return url
+        } catch {
+            onError(error)
+            return nil
+        }
     }
 }
 

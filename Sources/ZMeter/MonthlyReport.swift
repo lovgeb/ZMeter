@@ -14,6 +14,7 @@ struct MonthlyAgentRow: Identifiable {
     var input = 0
     var output = 0
     var cacheRead = 0
+    var cacheWrite = 0
     var reasoning = 0
     var messages: Int?
     var activeDays = 0
@@ -48,6 +49,7 @@ struct MonthReport: Identifiable {
     var input = 0
     var output = 0
     var cacheRead = 0
+    var cacheWrite = 0
     var reasoning = 0
     var messages = 0
     var agents: [MonthlyAgentRow] = []
@@ -78,6 +80,7 @@ struct YearReport: Identifiable {
     var input = 0
     var output = 0
     var cacheRead = 0
+    var cacheWrite = 0
     var reasoning = 0
     var messages = 0
     var activeDays = 0
@@ -104,6 +107,7 @@ protocol ReportData {
     var input: Int { get }
     var output: Int { get }
     var cacheRead: Int { get }
+    var cacheWrite: Int { get }
     var reasoning: Int { get }
     var messages: Int { get }
     var activeDays: Int { get }
@@ -147,6 +151,7 @@ struct MonthlyAgentAcc {
     var input = 0
     var output = 0
     var cacheRead = 0
+    var cacheWrite = 0
     var reasoning = 0
     var messages = 0
     var hasMessages = false
@@ -198,6 +203,7 @@ enum MonthlyBuilder {
                         input: acc.input,
                         output: acc.output,
                         cacheRead: acc.cacheRead,
+                        cacheWrite: acc.cacheWrite,
                         reasoning: acc.reasoning,
                         messages: acc.hasMessages ? acc.messages : nil,
                         activeDays: acc.dayTokens.count,
@@ -253,6 +259,7 @@ enum MonthlyBuilder {
                 input: agents.reduce(0) { $0 + $1.input },
                 output: agents.reduce(0) { $0 + $1.output },
                 cacheRead: agents.reduce(0) { $0 + $1.cacheRead },
+                cacheWrite: agents.reduce(0) { $0 + $1.cacheWrite },
                 reasoning: agents.reduce(0) { $0 + $1.reasoning },
                 messages: monthMessages[key] ?? 0,
                 agents: agents,
@@ -277,6 +284,7 @@ enum YearlyBuilder {
         var input = 0
         var output = 0
         var cacheRead = 0
+        var cacheWrite = 0
         var reasoning = 0
         var messages = 0
         var hasMessages = false
@@ -299,6 +307,7 @@ enum YearlyBuilder {
                 report.input += month.input
                 report.output += month.output
                 report.cacheRead += month.cacheRead
+                report.cacheWrite += month.cacheWrite
                 report.reasoning += month.reasoning
                 report.messages += month.messages
                 report.activeDays += month.activeDays
@@ -319,6 +328,7 @@ enum YearlyBuilder {
                     acc.input += agent.input
                     acc.output += agent.output
                     acc.cacheRead += agent.cacheRead
+                    acc.cacheWrite += agent.cacheWrite
                     acc.reasoning += agent.reasoning
                     // partial-message sources stay honest: a year only
                     // reports counts if at least one month really knows
@@ -367,6 +377,7 @@ enum YearlyBuilder {
                         input: acc.input,
                         output: acc.output,
                         cacheRead: acc.cacheRead,
+                        cacheWrite: acc.cacheWrite,
                         reasoning: acc.reasoning,
                         messages: acc.hasMessages ? acc.messages : nil,
                         activeDays: agentDays[id] ?? 0,
@@ -413,19 +424,168 @@ enum YearlyBuilder {
     }
 }
 
-/// Days in the period a report key names ("2026-10" → 31, "2025" → 365).
-private func periodLength(_ key: String) -> Int? {
-    let parts = key.split(separator: "-").compactMap { Int($0) }
-    let calendar = Calendar.current
-    if parts.count == 2,
-       let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1)) {
-        return calendar.range(of: .day, in: .month, for: start)?.count
+// MARK: - Shared Projection & Subscription Helpers
+
+/// Elapsed vs total calendar days in a monthly or yearly report period.
+struct ReportPeriodSpan: Equatable {
+    let elapsed: Int
+    let total: Int
+
+    var isRunning: Bool { elapsed < total }
+}
+
+/// Shared pace and running-period projection math used by report cards and tests.
+struct ReportProjection: Equatable {
+    let isMonth: Bool
+    let span: ReportPeriodSpan
+    let paceTokens: Int
+    let projectedTotal: Int?
+
+    /// Days in the period a report key names ("2026-10" → 31, "2025" → 365, "2024" → 366).
+    static func periodLength(for key: String, calendar: Calendar = .current) -> Int? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        if parts.count == 2,
+           let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1)) {
+            return calendar.range(of: .day, in: .month, for: start)?.count
+        }
+        if parts.count == 1,
+           let start = calendar.date(from: DateComponents(year: parts[0], month: 1, day: 1)) {
+            return calendar.range(of: .day, in: .year, for: start)?.count
+        }
+        return nil
     }
-    if parts.count == 1,
-       let start = calendar.date(from: DateComponents(year: parts[0], month: 1, day: 1)) {
-        return calendar.range(of: .day, in: .year, for: start)?.count
+
+    /// How far the period has lived: finished months/years are fully elapsed,
+    /// the running one stops at `generatedAt`.
+    static func periodSpan(
+        for key: String,
+        at generatedAt: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ReportPeriodSpan? {
+        guard let total = periodLength(for: key, calendar: calendar) else { return nil }
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        let now = calendar.dateComponents([.year, .month], from: generatedAt)
+        let running = parts.count == 2
+            ? parts[0] == now.year && parts[1] == now.month
+            : parts.first == now.year
+        guard running else { return ReportPeriodSpan(elapsed: total, total: total) }
+        let elapsed = parts.count == 2
+            ? calendar.component(.day, from: generatedAt)
+            : (calendar.ordinality(of: .day, in: .year, for: generatedAt) ?? total)
+        return ReportPeriodSpan(elapsed: min(max(elapsed, 1), total), total: total)
     }
-    return nil
+
+    static func isRunningPeriod(
+        for key: String,
+        at generatedAt: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        periodSpan(for: key, at: generatedAt, calendar: calendar)?.isRunning ?? false
+    }
+
+    /// Computes exact daily (monthly report) or monthly-equivalent (yearly report) pace,
+    /// and linear calendar-day end-of-period projection when the period is still running.
+    static func calculate(
+        tokens: Int,
+        key: String,
+        at generatedAt: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ReportProjection? {
+        guard tokens > 0, let span = periodSpan(for: key, at: generatedAt, calendar: calendar) else {
+            return nil
+        }
+        let isMonth = key.contains("-")
+        let divisor: Double = isMonth
+            ? Double(span.elapsed)
+            : Double(span.elapsed) / (Double(span.total) / 12.0)
+        let paceTokens = Int((Double(tokens) / divisor).rounded())
+        let projectedTotal: Int? = span.isRunning
+            ? Int((Double(tokens) * Double(span.total) / Double(span.elapsed)).rounded())
+            : nil
+        return ReportProjection(
+            isMonth: isMonth,
+            span: span,
+            paceTokens: paceTokens,
+            projectedTotal: projectedTotal
+        )
+    }
+
+    func formattedLine(chinese: Bool = prefersChinese) -> String {
+        var text: String
+        if isMonth {
+            text = chinese
+                ? "日均 \(Fmt.tokens(paceTokens))"
+                : "\(Fmt.tokens(paceTokens))/day"
+        } else {
+            text = chinese
+                ? "月均 \(Fmt.tokens(paceTokens))"
+                : "\(Fmt.tokens(paceTokens))/mo"
+        }
+        if let projection = projectedTotal {
+            text += chinese
+                ? (isMonth ? " · 按当前节奏月底约 \(Fmt.tokens(projection))"
+                           : " · 按当前节奏全年约 \(Fmt.tokens(projection))")
+                : (isMonth ? " · ≈\(Fmt.tokens(projection)) by month end"
+                           : " · ≈\(Fmt.tokens(projection)) for the year")
+        }
+        return text
+    }
+}
+
+/// Active and zero-usage subscribed agent rows for a single report period.
+struct ReportAgentRowSet {
+    let active: [MonthlyAgentRow]
+    let extraSubscribed: [MonthlyAgentRow]
+
+    var all: [MonthlyAgentRow] { active + extraSubscribed }
+}
+
+/// Shared subscription filtering and zero-usage agent row builder so PNG cards
+/// and CSV exports always report identical agent lists and subscriptions.
+enum ReportSubscriptionScope {
+    static func filteredSubscriptions(
+        for report: some ReportData,
+        from subscriptions: [String: [AgentSubscription]],
+        at generatedAt: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [String: [AgentSubscription]] {
+        let activeIDs = Set(report.agents.map(\.id))
+        let includeAllConfigured = ReportProjection.isRunningPeriod(
+            for: report.key,
+            at: generatedAt,
+            calendar: calendar
+        )
+        let window = ReportExporter.periodWindow(forReportKey: report.key, calendar: calendar)
+        var result: [String: [AgentSubscription]] = [:]
+        for (id, items) in subscriptions {
+            let active = items.filter { sub in
+                guard sub.isValid else { return false }
+                if sub.startDate == nil && !includeAllConfigured && !activeIDs.contains(id) {
+                    return false
+                }
+                if let window {
+                    return sub.allocatedAmount(for: window, calendar: calendar) != nil
+                }
+                return true
+            }
+            if !active.isEmpty {
+                result[id] = active
+            }
+        }
+        return result
+    }
+
+    static func agentRows(
+        for report: some ReportData,
+        filteredSubscriptions subs: [String: [AgentSubscription]]
+    ) -> ReportAgentRowSet {
+        let activeIDs = Set(report.agents.map(\.id))
+        let extraSubAgents: [MonthlyAgentRow] = subs.keys
+            .filter { !activeIDs.contains($0) }
+            .sorted { AgentStyle.displayName(for: $0) < AgentStyle.displayName(for: $1) }
+            .map { MonthlyAgentRow(id: $0) }
+        return ReportAgentRowSet(active: report.agents, extraSubscribed: extraSubAgents)
+    }
 }
 
 /// The shareable report card (monthly and yearly). Rendered through
@@ -516,36 +676,16 @@ struct ReportCardView<D: ReportData>: View {
         }
     }
 
-    private var isCurrentRunningPeriod: Bool {
-        guard let span = periodSpan else { return false }
-        return span.elapsed < span.total
-    }
-
     private var reportPeriodWindow: PeriodSnapshot? {
         ReportExporter.periodWindow(forReportKey: data.key)
     }
 
     private var reportSubscriptions: [String: [AgentSubscription]] {
-        let activeIDs = Set(data.agents.map(\.id))
-        let includeAllConfigured = isCurrentRunningPeriod
-        let window = reportPeriodWindow
-        var result: [String: [AgentSubscription]] = [:]
-        for (id, items) in subscriptions {
-            let active = items.filter { sub in
-                guard sub.isValid else { return false }
-                if sub.startDate == nil && !includeAllConfigured && !activeIDs.contains(id) {
-                    return false
-                }
-                if let window {
-                    return sub.allocatedAmount(for: window) != nil
-                }
-                return true
-            }
-            if !active.isEmpty {
-                result[id] = active
-            }
-        }
-        return result
+        ReportSubscriptionScope.filteredSubscriptions(
+            for: data,
+            from: subscriptions,
+            at: generatedAt
+        )
     }
 
     private func statRow(subs: [String: [AgentSubscription]]) -> some View {
@@ -769,7 +909,7 @@ struct ReportCardView<D: ReportData>: View {
         var base = previous
         var paced = false
         if let span = periodSpan, span.elapsed < span.total,
-           let prevDays = periodLength(prev.key) {
+           let prevDays = ReportProjection.periodLength(for: prev.key) {
             now = current / Double(span.elapsed)
             base = previous / Double(prevDays)
             paced = true
@@ -785,7 +925,7 @@ struct ReportCardView<D: ReportData>: View {
     /// the baseline's own active-day ratio ("vs 10月 31/31") — a percentage
     /// change in active days against a partial month says nothing useful
     private var activeDaysDelta: String? {
-        guard let prev = data.prev, let days = periodLength(prev.key) else { return nil }
+        guard let prev = data.prev, let days = ReportProjection.periodLength(for: prev.key) else { return nil }
         return "\(prevLabel) \(prev.activeDays)/\(days)"
     }
 
@@ -802,26 +942,10 @@ struct ReportCardView<D: ReportData>: View {
 
     // MARK: period span
 
-    private struct PeriodSpan {
-        let elapsed: Int
-        let total: Int
-    }
-
     /// how far the period has lived: finished months/years are fully
     /// elapsed, the running one stops at today
-    private var periodSpan: PeriodSpan? {
-        guard let total = periodLength(data.key) else { return nil }
-        let calendar = Calendar.current
-        let parts = data.key.split(separator: "-").compactMap { Int($0) }
-        let now = calendar.dateComponents([.year, .month], from: generatedAt)
-        let running = parts.count == 2
-            ? parts[0] == now.year && parts[1] == now.month
-            : parts.first == now.year
-        guard running else { return PeriodSpan(elapsed: total, total: total) }
-        let elapsed = parts.count == 2
-            ? calendar.component(.day, from: generatedAt)
-            : (calendar.ordinality(of: .day, in: .year, for: generatedAt) ?? total)
-        return PeriodSpan(elapsed: min(max(elapsed, 1), total), total: total)
+    private var periodSpan: ReportPeriodSpan? {
+        ReportProjection.periodSpan(for: data.key, at: generatedAt)
     }
 
     private var activeDaysText: String {
@@ -832,29 +956,7 @@ struct ReportCardView<D: ReportData>: View {
     /// one quiet line of derived context — per-day (or per-month) token pace;
     /// while the period is still running, add where the pace lands by its end
     private var derivedLine: String? {
-        guard data.tokens > 0, let span = periodSpan else { return nil }
-        let isMonth = data.key.contains("-")
-        let divisor = isMonth ? Double(span.elapsed) : Double(max(span.elapsed / 30, 1))
-        let paceTokens = Int((Double(data.tokens) / divisor).rounded())
-        var text: String
-        if isMonth {
-            text = prefersChinese
-                ? "日均 \(Fmt.tokens(paceTokens))"
-                : "\(Fmt.tokens(paceTokens))/day"
-        } else {
-            text = prefersChinese
-                ? "月均 \(Fmt.tokens(paceTokens))"
-                : "\(Fmt.tokens(paceTokens))/mo"
-        }
-        if span.elapsed < span.total {
-            let projection = Int((Double(data.tokens) / divisor * (isMonth ? Double(span.total) : 12)).rounded())
-            text += prefersChinese
-                ? (isMonth ? " · 按当前节奏月底约 \(Fmt.tokens(projection))"
-                           : " · 按当前节奏全年约 \(Fmt.tokens(projection))")
-                : (isMonth ? " · ≈\(Fmt.tokens(projection)) by month end"
-                           : " · ≈\(Fmt.tokens(projection)) for the year")
-        }
-        return text
+        ReportProjection.calculate(tokens: data.tokens, key: data.key, at: generatedAt)?.formattedLine()
     }
 
     private func chart(colors: [String: Color]) -> some View {
@@ -923,7 +1025,7 @@ struct ReportCardView<D: ReportData>: View {
         let calendar = Calendar.current
         let parts = data.key.split(separator: "-").compactMap { Int($0) }
         var keys: [String] = []
-        if parts.count == 2, let total = periodLength(data.key) {
+        if parts.count == 2, let total = ReportProjection.periodLength(for: data.key) {
             let span = max(periodSpan?.elapsed ?? total, maxExistingDay(Set(existing.keys)))
             for day in 1...span {
                 keys.append(String(format: "%04d-%02d-%02d", parts[0], parts[1], day))
@@ -1038,12 +1140,9 @@ struct ReportCardView<D: ReportData>: View {
         let daysWidth: CGFloat = hasSubs ? 72 : 82
         let subWidth: CGFloat = 134
 
-        let activeIDs = Set(data.agents.map(\.id))
-        let extraSubAgents: [MonthlyAgentRow] = subs.keys
-            .filter { !activeIDs.contains($0) }
-            .sorted { AgentStyle.displayName(for: $0) < AgentStyle.displayName(for: $1) }
-            .map { MonthlyAgentRow(id: $0) }
-        let allRows = data.agents + extraSubAgents
+        let rowSet = ReportSubscriptionScope.agentRows(for: data, filteredSubscriptions: subs)
+        let extraSubAgents = rowSet.extraSubscribed
+        let allRows = rowSet.all
 
         let countText: String = {
             if extraSubAgents.isEmpty {
@@ -1068,7 +1167,7 @@ struct ReportCardView<D: ReportData>: View {
                         .tracking(prefersChinese ? 0 : 0.4)
                         .foregroundStyle(sub)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    tableHead("Token", tokenWidth)
+                    tableHead(L("Tokens"), tokenWidth)
                     tableHead(L("msgs"), msgsWidth)
                     tableHead(L("active days"), daysWidth)
                     if hasSubs {
@@ -1225,7 +1324,7 @@ struct ReportCardView<D: ReportData>: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     tableHead(L("token share"), 146)
                     tableHead(L("top agent"), 114, alignment: .leading)
-                    tableHead("Token", 74)
+                    tableHead(L("Tokens"), 74)
                 }
                 .padding(.bottom, 4)
                 .overlay(alignment: .bottom) {
@@ -1386,13 +1485,31 @@ enum ReportExporter {
 
     @discardableResult
     static func saveImage(_ data: some ReportData, subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        ExportPipeline.save(
-            name: "ZMeter-\(data.key).png",
-            type: .png,
-            logPrefix: errorLogPrefix
-        ) {
-            imageData(for: data, subscriptions: subscriptions)
-        }
+        saveImage(
+            data,
+            subscriptions: subscriptions,
+            chooseURL: { ExportPipeline.savePanel(name: "ZMeter-\(data.key).png", type: .png) },
+            renderPNG: { renderPNGData(for: data, subscriptions: subscriptions) },
+            writeData: { try $0.write(to: $1) },
+            onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
+        )
+    }
+
+    @discardableResult
+    static func saveImage(
+        _ data: some ReportData,
+        subscriptions: [String: [AgentSubscription]] = [:],
+        chooseURL: () -> URL?,
+        renderPNG: () -> Result<Data, ReportExportError>,
+        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
+        onError: (Error) -> Void
+    ) -> URL? {
+        ExportPipeline.saveImage(
+            chooseURL: chooseURL,
+            renderPNG: renderPNG,
+            writeData: writeData,
+            onError: onError
+        )
     }
 
     @discardableResult
@@ -1417,41 +1534,62 @@ enum ReportExporter {
         }
     }
 
-    private static func imageData(for data: some ReportData,
-                                  subscriptions: [String: [AgentSubscription]] = [:]) -> Data? {
+    private static func renderPNGData(for data: some ReportData,
+                                      subscriptions: [String: [AgentSubscription]] = [:]) -> Result<Data, ReportExportError> {
         let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
         AgentIcon.prewarmSync(clientIDs: clientIDs)
-        return ExportPipeline.renderPNG(
+        return ExportPipeline.renderPNGResult(
             ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
         )
+    }
+
+    private static func imageData(for data: some ReportData,
+                                  subscriptions: [String: [AgentSubscription]] = [:]) -> Data? {
+        try? renderPNGData(for: data, subscriptions: subscriptions).get()
     }
 
     // MARK: CSV
 
     /// One UTF-8-BOM CRLF file per cadence so Excel/Numbers open it cleanly.
     static func csvData(for months: [MonthReport],
-                        subscriptions: [String: [AgentSubscription]] = [:]) -> Data {
+                        subscriptions: [String: [AgentSubscription]] = [:],
+                        generatedAt: Date = Date(),
+                        calendar: Calendar = .current,
+                        chinese: Bool = prefersChinese) -> Data {
         let lines = reportCSVLines(
             months,
             periodHeader: (en: "Month", zh: "月份"),
             summarySection: (en: "MONTHLY TOTALS", zh: "月度汇总"),
-            subscriptions: subscriptions
+            subscriptions: subscriptions,
+            generatedAt: generatedAt,
+            calendar: calendar,
+            chinese: chinese
         )
         return CSVEncoding.encode(lines: lines)
     }
 
     static func yearCSVData(for years: [YearReport],
-                            subscriptions: [String: [AgentSubscription]] = [:]) -> Data {
+                            subscriptions: [String: [AgentSubscription]] = [:],
+                            generatedAt: Date = Date(),
+                            calendar: Calendar = .current,
+                            chinese: Bool = prefersChinese) -> Data {
         let lines = reportCSVLines(
             years,
             periodHeader: (en: "Year", zh: "年份"),
             summarySection: (en: "YEARLY TOTALS", zh: "年度汇总"),
-            subscriptions: subscriptions
+            subscriptions: subscriptions,
+            generatedAt: generatedAt,
+            calendar: calendar,
+            chinese: chinese
         )
         return CSVEncoding.encode(lines: lines)
     }
 
-    static func periodWindow(forReportKey key: String, calendar: Calendar = .current) -> PeriodSnapshot? {
+    nonisolated static func csvRow(_ fields: [String]) -> String {
+        CSVEncoding.row(fields)
+    }
+
+    nonisolated static func periodWindow(forReportKey key: String, calendar: Calendar = .current) -> PeriodSnapshot? {
         if key.contains("-") {
             let parts = key.split(separator: "-")
             guard parts.count == 2,
@@ -1522,47 +1660,57 @@ enum ReportExporter {
         _ reports: [D],
         periodHeader: (en: String, zh: String),
         summarySection: (en: String, zh: String),
-        subscriptions: [String: [AgentSubscription]]
+        subscriptions: [String: [AgentSubscription]],
+        generatedAt: Date,
+        calendar: Calendar,
+        chinese: Bool
     ) -> [String] {
-        let zh = prefersChinese
+        let zh = chinese
         let periodCol = zh ? periodHeader.zh : periodHeader.en
-        let hasSubs = subscriptions.values.contains { subs in subs.contains(where: \.isValid) }
+        let subsByReport = reports.map {
+            ReportSubscriptionScope.filteredSubscriptions(
+                for: $0,
+                from: subscriptions,
+                at: generatedAt,
+                calendar: calendar
+            )
+        }
+        let hasSubs = subsByReport.contains { !$0.isEmpty }
         var lines: [String] = []
 
         lines.append(zh ? summarySection.zh : summarySection.en)
         lines.append(CSVEncoding.row(zh
-            ? [periodCol, "总Token", "输入", "输出", "缓存读", "调用次数", "活跃天数"]
-            : [periodCol, "Total tokens", "Input", "Output", "Cache read", "Messages", "Active days"]))
+            ? [periodCol, "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
+            : [periodCol, "Total tokens", "Input", "Output", "Cache read", "Cache write", "Reasoning", "Messages", "Active days"]))
         for report in reports {
             lines.append(CSVEncoding.row([
                 report.key, "\(report.tokens)", "\(report.input)", "\(report.output)",
-                "\(report.cacheRead)", "\(report.messages)", "\(report.activeDays)",
+                "\(report.cacheRead)", "\(report.cacheWrite)", "\(report.reasoning)",
+                "\(report.messages)", "\(report.activeDays)",
             ]))
         }
 
         lines.append("")
         lines.append(zh ? "按Agent汇总" : "PER-AGENT TOTALS")
         var agentHeader = zh
-            ? [periodCol, "Agent", "总Token", "输入", "输出", "缓存读", "调用次数", "活跃天数"]
-            : [periodCol, "Agent", "Total tokens", "Input", "Output", "Cache read", "Messages", "Active days"]
+            ? [periodCol, "Agent", "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
+            : [periodCol, "Agent", "Total tokens", "Input", "Output", "Cache read", "Cache write", "Reasoning", "Messages", "Active days"]
         if hasSubs { agentHeader.append(zh ? "订阅" : "Subscription") }
         lines.append(CSVEncoding.row(agentHeader))
-        for report in reports {
-            let window = periodWindow(forReportKey: report.key)
-            for agent in report.agents {
+        for (report, reportSubs) in zip(reports, subsByReport) {
+            let rows = ReportSubscriptionScope.agentRows(
+                for: report,
+                filteredSubscriptions: reportSubs
+            ).all
+            for agent in rows {
                 var row = [
                     report.key, AgentStyle.displayName(for: agent.id),
-                    "\(agent.tokens)", "\(agent.input)", "\(agent.output)", "\(agent.cacheRead)",
+                    "\(agent.tokens)", "\(agent.input)", "\(agent.output)",
+                    "\(agent.cacheRead)", "\(agent.cacheWrite)", "\(agent.reasoning)",
                     agent.messages.map(String.init) ?? "", "\(agent.activeDays)",
                 ]
                 if hasSubs {
-                    let activeSubs = (subscriptions[agent.id] ?? []).filter { sub in
-                        guard sub.isValid else { return false }
-                        if let window {
-                            return sub.allocatedAmount(for: window) != nil
-                        }
-                        return true
-                    }
+                    let activeSubs = reportSubs[agent.id] ?? []
                     row.append(SubscriptionFmt.combinedSummary(activeSubs))
                 }
                 lines.append(CSVEncoding.row(row))
