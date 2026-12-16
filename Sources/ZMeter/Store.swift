@@ -61,7 +61,34 @@ final class Store: ObservableObject {
     @Published var subscriptions: [String: [AgentSubscription]] = SubscriptionPersistence.load()
     @Published var isPopoverOpen = false
     @Published var loading = false
-    @Published var errorMessage: String?
+    @Published var lastError: ScanError? {
+        didSet {
+            guard !isSyncingError else { return }
+            isSyncingError = true
+            errorMessage = lastError?.summary
+            isSyncingError = false
+        }
+    }
+    @Published var errorMessage: String? {
+        didSet {
+            guard !isSyncingError else { return }
+            isSyncingError = true
+            if let message = errorMessage, !message.isEmpty {
+                if lastError?.summary != message {
+                    lastError = ScanError(
+                        kind: .general,
+                        title: L("Usage scan failed"),
+                        summary: message,
+                        remediationCommand: nil,
+                        technicalDetails: nil
+                    )
+                }
+            } else {
+                lastError = nil
+            }
+            isSyncingError = false
+        }
+    }
     @Published var isBinaryMissing: Bool = ProcessInfo.processInfo.environment["ZMETER_SETUP"] == "1"
     @Published var prerequisites: PrerequisiteStatus?
     @Published var isCheckingPrerequisites = false
@@ -76,6 +103,8 @@ final class Store: ObservableObject {
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
 
     let notificationManager = QuotaNotificationManager()
+
+    private var isSyncingError = false
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
     var statusBarQuotas: [ProviderQuota] {
@@ -276,7 +305,7 @@ final class Store: ObservableObject {
                     if let tokError = error as? TokscaleError, tokError == .binaryNotFound {
                         self.isBinaryMissing = true
                     }
-                    self.errorMessage = error.localizedDescription
+                    self.lastError = ScanError.from(error)
                     let info = QuotaErrorCategory.categorize(error)
                     ZMeterLogger.shared.error(
                         "Graph refresh failed: \(info.message)",
@@ -322,7 +351,7 @@ final class Store: ObservableObject {
     }
 
     func dismissError() {
-        errorMessage = nil
+        lastError = nil
     }
 
     // MARK: - Setup & Keychain credentials
@@ -484,6 +513,8 @@ final class Store: ObservableObject {
                 return L("tokscale CLI not found — install it first", chinese: chinese)
             case .invalidOutput:
                 return L("Quota check returned unexpected output", chinese: chinese)
+            case .timedOut:
+                return L("Quota request timed out", chinese: chinese)
             case .executionFailed(let code, let rawMessage):
                 let lower = rawMessage.lowercased()
                 let authKeywords = [
@@ -1220,7 +1251,8 @@ final class Store: ObservableObject {
             }
             launchAtLogin = service.status == .enabled
         } catch {
-            errorMessage = error.localizedDescription
+            lastError = ScanError.launchAtLoginFailed(error)
+            onUpdate?()
         }
     }
 

@@ -9667,4 +9667,173 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(en.secondaryHint, "Hover or select model for cache / in / out")
         XCTAssertEqual(zh.secondaryHint, "悬停或选择模型查看缓存 / 输入 / 输出")
     }
+
+    func testTokscaleErrorAndScanErrorLocalizationAndFullStderr() {
+        let longStderr = (1...12)
+            .map { "line \($0): failed to parse ~/.claude/projects/session-\($0).jsonl: unexpected EOF while reading token record" }
+            .joined(separator: "\n")
+        XCTAssertGreaterThan(longStderr.count, 400)
+
+        let binaryEN = ScanError.from(.binaryNotFound, chinese: false)
+        XCTAssertEqual(binaryEN.kind, .binaryNotFound)
+        XCTAssertEqual(binaryEN.title, "tokscale CLI not found")
+        XCTAssertEqual(binaryEN.summary, "Install tokscale so ZMeter can scan your local agent sessions.")
+        XCTAssertEqual(binaryEN.remediationCommand, "npm install -g tokscale")
+        XCTAssertNil(binaryEN.technicalDetails)
+
+        let binaryZH = ScanError.from(.binaryNotFound, chinese: true)
+        XCTAssertEqual(binaryZH.title, "未找到 tokscale CLI")
+        XCTAssertEqual(binaryZH.summary, "请先安装 tokscale，以便 ZMeter 扫描本地 Agent 会话。")
+        XCTAssertEqual(binaryZH.remediationCommand, "npm install -g tokscale")
+
+        let timeoutError = TokscaleError.timedOut(tool: "tokscale", seconds: 30, stderr: longStderr)
+        XCTAssertNotEqual(timeoutError, TokscaleError.executionFailed(exitCode: -1, message: "tokscale timed out after 30s"))
+        XCTAssertEqual(timeoutError.localizedDescription(chinese: false), "tokscale timed out after 30s")
+        XCTAssertEqual(timeoutError.localizedDescription(chinese: true), "tokscale 扫描超时（30 秒）")
+
+        let timeoutEN = ScanError.from(timeoutError, chinese: false)
+        XCTAssertEqual(timeoutEN.kind, .timedOut(tool: "tokscale", seconds: 30))
+        XCTAssertEqual(timeoutEN.title, "Usage scan timed out")
+        XCTAssertEqual(timeoutEN.summary, "tokscale did not finish within 30 seconds.")
+        XCTAssertNil(timeoutEN.remediationCommand)
+        XCTAssertTrue(timeoutEN.technicalDetails?.contains(longStderr) == true)
+
+        let timeoutZH = ScanError.from(timeoutError, chinese: true)
+        XCTAssertEqual(timeoutZH.title, "用量扫描超时")
+        XCTAssertEqual(timeoutZH.summary, "tokscale 在 30 秒内未完成扫描。")
+        XCTAssertTrue(timeoutZH.technicalDetails?.contains(longStderr) == true)
+
+        let execError = TokscaleError.executionFailed(exitCode: 1, message: longStderr)
+        XCTAssertTrue(execError.localizedDescription(chinese: false).contains(longStderr))
+        XCTAssertTrue(execError.localizedDescription(chinese: true).contains(longStderr))
+
+        let execEN = ScanError.from(execError, chinese: false)
+        XCTAssertEqual(execEN.kind, .executionFailed(exitCode: 1))
+        XCTAssertEqual(execEN.title, "Usage scan failed")
+        XCTAssertEqual(execEN.summary, "ZMeter could not read local agent sessions from tokscale.")
+        XCTAssertTrue(execEN.technicalDetails?.hasPrefix("tokscale exited with code 1\n") == true)
+        XCTAssertTrue(execEN.technicalDetails?.contains(longStderr) == true)
+
+        let execZH = ScanError.from(execError, chinese: true)
+        XCTAssertEqual(execZH.title, "用量扫描失败")
+        XCTAssertEqual(execZH.summary, "ZMeter 无法从 tokscale 读取本地 Agent 会话。")
+
+        let invalidEN = ScanError.from(.invalidOutput, chinese: false)
+        XCTAssertEqual(invalidEN.kind, .invalidOutput)
+        XCTAssertEqual(invalidEN.title, "Unexpected scan output")
+        XCTAssertEqual(invalidEN.summary, "tokscale returned data that ZMeter could not parse.")
+
+        let invalidZH = ScanError.from(.invalidOutput, chinese: true)
+        XCTAssertEqual(invalidZH.title, "扫描返回格式异常")
+        XCTAssertEqual(invalidZH.summary, "tokscale 返回了 ZMeter 无法解析的数据。")
+    }
+
+    @MainActor
+    func testStoreErrorSynchronizationAndStatusTooltipSummary() {
+        let store = Store()
+        XCTAssertNil(store.lastError)
+        XCTAssertNil(store.errorMessage)
+
+        let binaryError = ScanError.from(.binaryNotFound, chinese: false)
+        store.lastError = binaryError
+        XCTAssertEqual(store.errorMessage, binaryError.summary)
+
+        store.dismissError()
+        XCTAssertNil(store.lastError)
+        XCTAssertNil(store.errorMessage)
+
+        store.errorMessage = "Custom failure summary"
+        XCTAssertEqual(store.lastError?.summary, "Custom failure summary")
+        XCTAssertEqual(store.lastError?.kind, .general)
+
+        store.errorMessage = nil
+        XCTAssertNil(store.lastError)
+
+        let tooltipEN = AppDelegate.statusTooltip(
+            snapshot: nil,
+            installedInventory: nil,
+            statusBarQuotas: [],
+            activeQuotas: [],
+            statusBarStyle: .rings,
+            lastError: ScanError.from(.timedOut(tool: "tokscale", seconds: 30), chinese: false),
+            errorMessage: nil,
+            chinese: false
+        )
+        XCTAssertEqual(tooltipEN, "tokscale did not finish within 30 seconds.")
+
+        let tooltipZH = AppDelegate.statusTooltip(
+            snapshot: nil,
+            installedInventory: nil,
+            statusBarQuotas: [],
+            activeQuotas: [],
+            statusBarStyle: .rings,
+            lastError: ScanError.from(.binaryNotFound, chinese: true),
+            errorMessage: nil,
+            chinese: true
+        )
+        XCTAssertEqual(tooltipZH, "请先安装 tokscale，以便 ZMeter 扫描本地 Agent 会话。")
+
+        let tooltipFallback = AppDelegate.statusTooltip(
+            snapshot: nil,
+            installedInventory: nil,
+            statusBarQuotas: [],
+            activeQuotas: [],
+            statusBarStyle: .rings,
+            lastError: nil,
+            errorMessage: nil,
+            chinese: false
+        )
+        XCTAssertEqual(tooltipFallback, "Waiting for first refresh…")
+    }
+
+    @MainActor
+    func testDashboardRecoveryCardIdleStateAndCachedBannerRenderCleanly() {
+        let states: [(name: String, configure: (Store) -> Void)] = [
+            ("binary-not-found", { store in
+                store.snapshot = nil
+                store.loading = false
+                store.lastError = ScanError.from(.binaryNotFound, chinese: false)
+            }),
+            ("execution-failed-retrying", { store in
+                store.snapshot = nil
+                store.loading = true
+                store.lastError = ScanError.from(
+                    .executionFailed(exitCode: 1, message: "Error: failed to parse session log: unexpected EOF"),
+                    chinese: false
+                )
+            }),
+            ("idle-empty", { store in
+                store.snapshot = nil
+                store.loading = false
+                store.lastError = nil
+            }),
+            ("cached-banner-error", { store in
+                store.snapshot = SnapshotBuilder.build(
+                    from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: [])
+                )
+                store.loading = false
+                store.lastError = ScanError.from(.timedOut(tool: "tokscale", seconds: 30, stderr: "partial stderr"), chinese: false)
+            }),
+        ]
+
+        for (_, configure) in states {
+            let store = Store()
+            configure(store)
+            for (scheme, appearanceName) in [
+                (ColorScheme.dark, NSAppearance.Name.darkAqua),
+                (ColorScheme.light, NSAppearance.Name.aqua),
+            ] {
+                let root = DashboardView(unclipped: true, isSnapshot: true)
+                    .environmentObject(store)
+                    .environment(\.colorScheme, scheme)
+                let hosting = NSHostingView(rootView: root)
+                hosting.appearance = NSAppearance(named: appearanceName)
+                hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 600)
+                hosting.layoutSubtreeIfNeeded()
+                let fit = hosting.fittingSize
+                XCTAssertEqual(ceil(fit.width), ZMetrics.popoverWidth, accuracy: 2.0)
+                XCTAssertGreaterThan(fit.height, 100)
+            }
+        }
+    }
 }

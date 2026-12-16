@@ -413,6 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusBarStyle: store.quotaSettings.statusBarStyle,
             ringStyle: store.quotaSettings.ringStyle,
             providerStyles: store.quotaSettings.providerStyles,
+            lastError: store.lastError,
             errorMessage: store.errorMessage,
             quotaHealth: store.quotaHealth,
             lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch
@@ -431,7 +432,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusBarStyle: StatusBarQuotaStyle,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         providerStyles: [String: StatusBarProviderStyle] = [:],
-        errorMessage: String?,
+        lastError: ScanError? = nil,
+        errorMessage: String? = nil,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         chinese: Bool = prefersChinese,
@@ -454,6 +456,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         guard let snapshot else {
+            if let lastError, !lastError.summary.isEmpty {
+                return lastError.summary
+            }
             if !warningLines.isEmpty {
                 return warningLines.joined(separator: "\n")
             }
