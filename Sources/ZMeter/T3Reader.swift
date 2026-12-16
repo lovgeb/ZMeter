@@ -34,7 +34,7 @@ struct HostedAgent {
 struct T3Summary {
     var hosted: [HostedAgent] = []
     /// day key → model id → usage for the merge providers only
-    var daily: [String: [String: DayModelUsage]] = [:]
+    var daily: DailyUsageTable = [:]
     var lastActivity: Date? { hosted.map(\.lastActivity).max() }
 }
 
@@ -47,7 +47,7 @@ final class T3Reader {
     private struct CachedDaily: Codable {
         var count: Int
         var maxWatermark: String
-        var daily: [String: [String: DayModelUsage]]
+        var daily: DailyUsageTable
     }
 
     /// ACP driver id → the client that actually runs the turns. Unknown
@@ -76,25 +76,7 @@ final class T3Reader {
     private var dailyCache: CachedDaily?
     private var cacheLoaded = false
 
-    private let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    private let isoWithFraction: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        return formatter
-    }()
-
-    private let iso: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        return formatter
-    }()
+    private let dates = ReaderDateParsers()
 
     init(dbURL: URL? = nil, cacheName: String? = "t3-v1.json") {
         self.customDBURL = dbURL
@@ -134,7 +116,7 @@ final class T3Reader {
             return T3Summary()
         }
 
-        dayFormatter.timeZone = Calendar.current.timeZone
+        dates.syncTimeZone(Calendar.current.timeZone)
         return ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { db in
             guard let hosted = queryHosted(using: db) else { return nil }
             return T3Summary(hosted: hosted, daily: queryDaily(using: db))
@@ -238,7 +220,7 @@ final class T3Reader {
         """
 
     /// Watermarked: idle databases cost one indexed aggregate per refresh.
-    private func queryDaily(using db: ReadOnlySQLite) -> [String: [String: DayModelUsage]] {
+    private func queryDaily(using db: ReadOnlySQLite) -> DailyUsageTable {
         var watermark = (count: 0, maxWatermark: "")
         let countOK = db.query("""
             SELECT COUNT(*), COALESCE(MAX(COALESCE(completed_at, started_at)), '')
@@ -252,7 +234,7 @@ final class T3Reader {
             return cached.daily
         }
 
-        var daily: [String: [String: DayModelUsage]] = [:]
+        var daily: DailyUsageTable = [:]
         let ok = db.query(Self.turnSQL) { stmt in
             guard let provider = ReadOnlySQLite.text(stmt, 0),
                   !Self.isTokscaleVisible(provider),
@@ -270,7 +252,7 @@ final class T3Reader {
                 reasoning: ReadOnlySQLite.int(stmt, 7)
             )
             let model = (ReadOnlySQLite.text(stmt, 1)?.lowercased()) ?? "unknown"
-            daily[dayFormatter.string(from: date), default: [:]][model, default: DayModelUsage()].add(usage)
+            daily[dates.dayKey(for: date), default: [:]][model, default: DayModelUsage()].add(usage)
         }
         guard ok else { return dailyCache?.daily ?? [:] }
         let updated = CachedDaily(count: watermark.count, maxWatermark: watermark.maxWatermark, daily: daily)
@@ -289,6 +271,6 @@ final class T3Reader {
     /// T3 stamps are UTC ISO strings with fractional seconds ("…T12:19:50.998Z").
     private func date(_ stmt: OpaquePointer, _ index: Int32) -> Date? {
         guard let stamp = ReadOnlySQLite.text(stmt, index) else { return nil }
-        return isoWithFraction.date(from: stamp) ?? iso.date(from: stamp)
+        return dates.parseISO8601(stamp)
     }
 }

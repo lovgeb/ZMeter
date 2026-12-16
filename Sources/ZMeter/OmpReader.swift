@@ -26,17 +26,7 @@ final class OmpReader {
     private let queue = DispatchQueue(label: "zmeter.omp", qos: .utility)
     private var cache: [String: (mtime: Date, size: Int, latest: LatestReply?)] = [:]
 
-    private let iso: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    private let isoWithoutFraction: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
+    private let dates = ReaderDateParsers()
 
     private var sessionRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -85,7 +75,7 @@ final class OmpReader {
             if let cached = cache[key], cached.mtime == item.mtime, cached.size == item.size {
                 latest = cached.latest
             } else {
-                latest = parse(item.url, iso: iso, isoWithoutFraction: isoWithoutFraction)
+                latest = parse(item.url)
                 cache[key] = (item.mtime, item.size, latest)
             }
             if let latest {
@@ -108,11 +98,7 @@ final class OmpReader {
         return merged
     }
 
-    private func parse(
-        _ file: URL,
-        iso: ISO8601DateFormatter,
-        isoWithoutFraction: ISO8601DateFormatter
-    ) -> LatestReply? {
+    private func parse(_ file: URL) -> LatestReply? {
         // the session's newest reply that spent tokens names the model it
         // runs now; web-search calls log zero-token entries under the
         // search engine's name ("brave", "exa", …), which are not models
@@ -121,7 +107,7 @@ final class OmpReader {
             guard lineData.range(of: Self.usageNeedle) != nil,
                   let root = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
                   let stamp = root["timestamp"] as? String,
-                  let date = iso.date(from: stamp) ?? isoWithoutFraction.date(from: stamp),
+                  let date = dates.parseISO8601(stamp),
                   let message = root["message"] as? [String: Any],
                   let model = message["model"] as? String,
                   let usage = message["usage"] as? [String: Any] else {

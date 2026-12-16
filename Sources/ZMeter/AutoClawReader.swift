@@ -1,15 +1,8 @@
 import Foundation
 
-/// Activity in the current local hour. tokscale's hourly split cannot see
-/// this client, so the working-now card's "this hour" line is counted here.
-struct AutoClawHourStats: Equatable {
-    var tokens = 0
-    var messages = 0
-}
-
 struct AutoClawSummary {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
-    var daily: [String: [String: DayModelUsage]] = [:]
+    var daily: DailyUsageTable = [:]
     var lastActivity: Date?
     /// Newest transcript-file mtime. A run can stretch far past the active
     /// window between model calls (long tool executions) while still
@@ -17,7 +10,7 @@ struct AutoClawSummary {
     /// "working now" signal.
     var lastWrite: Date?
     /// nil when no usage landed in the current local hour.
-    var currentHour: AutoClawHourStats?
+    var currentHour: ReaderHourStats?
 
     var allTokens: Int {
         daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
@@ -46,7 +39,7 @@ final class AutoClawReader {
         var mtime: Double
         var size: Int
         var offset: UInt64
-        var daily: [String: [String: DayModelUsage]]
+        var daily: DailyUsageTable
         var last: Double?
         var hourTokens: Int
         var hourMessages: Int
@@ -62,29 +55,7 @@ final class AutoClawReader {
     private var cache: [String: CachedFile] = [:]
     private var cacheLoaded = false
 
-    private let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    private let hourFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH"
-        return formatter
-    }()
-
-    private let isoWithFraction: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    private let isoWithoutFraction: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
+    private let dates = ReaderDateParsers()
 
     init(traceRoots: [URL]? = nil, cacheName: String? = "autoclaw-v1.json") {
         self.customTraceRoots = traceRoots
@@ -116,11 +87,10 @@ final class AutoClawReader {
         }
 
         let calendar = Calendar.current
-        dayFormatter.timeZone = calendar.timeZone
-        hourFormatter.timeZone = calendar.timeZone
+        dates.syncTimeZone(calendar.timeZone)
 
         let now = Date()
-        let nowHourStamp = hourFormatter.string(from: now)
+        let nowHourStamp = dates.hourStamp(for: now)
         let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
 
         var merged = AutoClawSummary()
@@ -155,42 +125,28 @@ final class AutoClawReader {
                         if let cached = cache[key], cached.mtime == mtimeSec, cached.size == size,
                            !(mtime >= hourStart && cached.hourStamp != nowHourStamp) {
                             entry = cached
-                        } else if let cached = cache[key],
-                                  UInt64(size) > cached.offset,
-                                  cached.offset > 0 {
-                            entry = tailParse(
-                                file,
-                                existing: cached,
-                                mtimeSec: mtimeSec,
-                                size: size,
-                                now: now,
-                                nowHourStamp: nowHourStamp,
-                                calendar: calendar,
-                                dayFormatter: dayFormatter,
-                                isoWithFraction: isoWithFraction,
-                                isoWithoutFraction: isoWithoutFraction
-                            )
-                            cache[key] = entry
-                            dirty = true
                         } else {
+                            let existing = cache[key].flatMap { cached -> CachedFile? in
+                                guard UInt64(size) > cached.offset, cached.offset > 0 else {
+                                    return nil
+                                }
+                                return cached
+                            }
                             entry = tailParse(
                                 file,
-                                existing: nil,
+                                existing: existing,
                                 mtimeSec: mtimeSec,
                                 size: size,
                                 now: now,
                                 nowHourStamp: nowHourStamp,
-                                calendar: calendar,
-                                dayFormatter: dayFormatter,
-                                isoWithFraction: isoWithFraction,
-                                isoWithoutFraction: isoWithoutFraction
+                                calendar: calendar
                             )
                             cache[key] = entry
                             dirty = true
                         }
 
-                        let hour: AutoClawHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
-                            ? AutoClawHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
+                        let hour: ReaderHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
+                            ? ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
                             : nil
                         let last = entry.last.map { Date(timeIntervalSince1970: $0) }
                         merge(entry.daily, hour: hour, last: last, mtime: mtime, into: &merged)
@@ -218,10 +174,7 @@ final class AutoClawReader {
         size: Int,
         now: Date,
         nowHourStamp: String,
-        calendar: Calendar,
-        dayFormatter: DateFormatter,
-        isoWithFraction: ISO8601DateFormatter,
-        isoWithoutFraction: ISO8601DateFormatter
+        calendar: Calendar
     ) -> CachedFile {
         var daily = existing?.daily ?? [:]
         var lastSec = existing?.last
@@ -242,7 +195,7 @@ final class AutoClawReader {
                   let body = payload["data"] as? [String: Any],
                   let usage = body["usage"] as? [String: Any],
                   let ts = entry["committedAt"] as? String,
-                  let date = isoWithFraction.date(from: ts) ?? isoWithoutFraction.date(from: ts) else {
+                  let date = dates.parseISO8601(ts) else {
                 return true
             }
 
@@ -254,7 +207,7 @@ final class AutoClawReader {
             let rawModel = ((body["model"] as? [String: Any])?["model"] as? String)
                 .flatMap { $0.isEmpty ? nil : $0 } ?? "unknown"
 
-            let dayKey = dayFormatter.string(from: date)
+            let dayKey = dates.dayKey(for: date)
             let row = DayModelUsage(
                 messages: 1,
                 input: input,
@@ -289,23 +242,16 @@ final class AutoClawReader {
     }
 
     private func merge(
-        _ daily: [String: [String: DayModelUsage]],
-        hour: AutoClawHourStats?,
+        _ daily: DailyUsageTable,
+        hour: ReaderHourStats?,
         last: Date?,
         mtime: Date,
         into summary: inout AutoClawSummary
     ) {
-        for (key, models) in daily {
-            var target = summary.daily[key] ?? [:]
-            for (model, usage) in models {
-                target[model, default: DayModelUsage()].add(usage)
-            }
-            summary.daily[key] = target
-        }
+        DayModelUsage.merge(daily, into: &summary.daily)
         if let hour {
-            var current = summary.currentHour ?? AutoClawHourStats()
-            current.tokens += hour.tokens
-            current.messages += hour.messages
+            var current = summary.currentHour ?? ReaderHourStats()
+            current.add(hour)
             summary.currentHour = current
         }
         if let last, last > (summary.lastActivity ?? .distantPast) {

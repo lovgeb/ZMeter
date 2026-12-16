@@ -1,20 +1,13 @@
 import Foundation
 
-/// Activity in the current local hour for Antigravity Desktop sessions not
-/// yet captured in tokscale's cache.
-struct AntigravityHourStats: Equatable {
-    var tokens = 0
-    var messages = 0
-}
-
 struct AntigravitySummary {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
-    var daily: [String: [String: DayModelUsage]] = [:]
+    var daily: DailyUsageTable = [:]
     var lastActivity: Date?
     /// Newest transcript-file mtime (or active summary DB heartbeat).
     var lastWrite: Date?
     /// nil when no uncached usage landed in the current local hour.
-    var currentHour: AntigravityHourStats?
+    var currentHour: ReaderHourStats?
     /// Models from uncached sessions active within `liveWindow`, newest first.
     var liveModels: [String] = []
 }
@@ -49,7 +42,7 @@ final class AntigravityReader {
         var offset: UInt64
         var minTimestamp: Double?
         var lastModel: String?
-        var daily: [String: [String: DayModelUsage]]
+        var daily: DailyUsageTable
         var last: Double?
         var latestModelDate: Double?
         var latestModel: String?
@@ -71,29 +64,7 @@ final class AntigravityReader {
     private var cacheLoaded = false
     private var manifestCache: (mtime: Date, size: Int, watermarks: [String: Date])?
 
-    private let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    private let hourFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH"
-        return formatter
-    }()
-
-    private let iso: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-
-    private let isoWithFraction: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
+    private let dates = ReaderDateParsers()
 
     init(
         brainRoot: URL? = nil,
@@ -152,11 +123,10 @@ final class AntigravityReader {
 
         let watermarks = loadTokscaleWatermarks()
         let calendar = Calendar.current
-        dayFormatter.timeZone = calendar.timeZone
-        hourFormatter.timeZone = calendar.timeZone
+        dates.syncTimeZone(calendar.timeZone)
 
         let now = Date()
-        let nowHourStamp = hourFormatter.string(from: now)
+        let nowHourStamp = dates.hourStamp(for: now)
         let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
 
         var merged = AntigravitySummary()
@@ -199,38 +169,24 @@ final class AntigravityReader {
                cached.minTimestamp == minTimestamp,
                !(mtime >= hourStart && cached.hourStamp != nowHourStamp) {
                 entry = cached
-            } else if let cached = cache[sessionID],
-                      cached.minTimestamp == minTimestamp,
-                      UInt64(size) > cached.offset,
-                      cached.offset > 0 {
-                entry = tailParse(
-                    transcriptURL,
-                    existing: cached,
-                    mtimeSec: mtimeSec,
-                    size: size,
-                    minTimestamp: minTimestamp,
-                    now: now,
-                    nowHourStamp: nowHourStamp,
-                    calendar: calendar,
-                    dayFormatter: dayFormatter,
-                    iso: iso,
-                    isoWithFraction: isoWithFraction
-                )
-                cache[sessionID] = entry
-                dirty = true
             } else {
+                let existing = cache[sessionID].flatMap { cached -> CachedSession? in
+                    guard cached.minTimestamp == minTimestamp,
+                          UInt64(size) > cached.offset,
+                          cached.offset > 0 else {
+                        return nil
+                    }
+                    return cached
+                }
                 entry = tailParse(
                     transcriptURL,
-                    existing: nil,
+                    existing: existing,
                     mtimeSec: mtimeSec,
                     size: size,
                     minTimestamp: minTimestamp,
                     now: now,
                     nowHourStamp: nowHourStamp,
-                    calendar: calendar,
-                    dayFormatter: dayFormatter,
-                    iso: iso,
-                    isoWithFraction: isoWithFraction
+                    calendar: calendar
                 )
                 cache[sessionID] = entry
                 dirty = true
@@ -239,8 +195,8 @@ final class AntigravityReader {
             if mtime > (merged.lastWrite ?? .distantPast) {
                 merged.lastWrite = mtime
             }
-            let hour: AntigravityHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
-                ? AntigravityHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
+            let hour: ReaderHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
+                ? ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
                 : nil
             let last = entry.last.map { Date(timeIntervalSince1970: $0) }
             merge(entry.daily, hour: hour, last: last, into: &merged)
@@ -310,10 +266,7 @@ final class AntigravityReader {
         minTimestamp: Double?,
         now: Date,
         nowHourStamp: String,
-        calendar: Calendar,
-        dayFormatter: DateFormatter,
-        iso: ISO8601DateFormatter,
-        isoWithFraction: ISO8601DateFormatter
+        calendar: Calendar
     ) -> CachedSession {
         var daily = existing?.daily ?? [:]
         var lastSec = existing?.last
@@ -343,7 +296,7 @@ final class AntigravityReader {
             let step = input + output + cacheRead
             guard step > 0,
                   let ts = entry["created_at"] as? String,
-                  let date = iso.date(from: ts) ?? isoWithFraction.date(from: ts) else {
+                  let date = dates.parseISO8601(ts) else {
                 return true
             }
 
@@ -357,7 +310,7 @@ final class AntigravityReader {
                 ?? lastModel
                 ?? "unknown"
 
-            let dayKey = dayFormatter.string(from: date)
+            let dayKey = dates.dayKey(for: date)
             let usage = DayModelUsage(
                 messages: 1,
                 input: input,
@@ -413,22 +366,15 @@ final class AntigravityReader {
     }
 
     private func merge(
-        _ daily: [String: [String: DayModelUsage]],
-        hour: AntigravityHourStats?,
+        _ daily: DailyUsageTable,
+        hour: ReaderHourStats?,
         last: Date?,
         into summary: inout AntigravitySummary
     ) {
-        for (day, models) in daily {
-            var target = summary.daily[day] ?? [:]
-            for (model, usage) in models {
-                target[model, default: DayModelUsage()].add(usage)
-            }
-            summary.daily[day] = target
-        }
+        DayModelUsage.merge(daily, into: &summary.daily)
         if let hour {
-            var current = summary.currentHour ?? AntigravityHourStats()
-            current.tokens += hour.tokens
-            current.messages += hour.messages
+            var current = summary.currentHour ?? ReaderHourStats()
+            current.add(hour)
             summary.currentHour = current
         }
         if let last, last > (summary.lastActivity ?? .distantPast) {
