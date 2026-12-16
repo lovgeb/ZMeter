@@ -25,22 +25,88 @@ struct QuotaFetchResult {
     let unavailableProviders: [String]
 }
 
+/// Where the active Z.ai / Zhipu GLM API key was resolved from.
+enum APIKeySource: String, Equatable {
+    case keychain
+    case environment
+    case localConfig
+    case none
+
+    func displayLabel(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .keychain:
+            return L("Keychain", chinese: chinese)
+        case .environment:
+            return L("Environment", chinese: chinese)
+        case .localConfig:
+            return L("Local Config", chinese: chinese)
+        case .none:
+            return L("Not configured", chinese: chinese)
+        }
+    }
+}
+
+/// Snapshot of local CLI and credential prerequisites needed by ZMeter.
+struct PrerequisiteStatus: Equatable {
+    let tokscalePath: String?
+    let hasNpx: Bool
+    let ompPath: String?
+    let apiKeySource: APIKeySource
+
+    var hasTokscale: Bool { tokscalePath != nil }
+    var hasTokscaleOrNpx: Bool { hasTokscale || hasNpx }
+    var hasOmp: Bool { ompPath != nil }
+    var hasAPIKey: Bool { apiKeySource != .none }
+    var needsTokscaleSetup: Bool { !hasTokscaleOrNpx }
+}
+
 /// Runs the tokscale CLI (and optionally `omp usage` / `agy usage`) and converts JSON into app models.
 /// GUI apps get a minimal PATH, so binaries are resolved via common install
 /// locations first and otherwise through a login shell, then cached in UserDefaults.
 final class TokscaleService {
-    private static let defaultsKey = "tokscalePath"
+    static let defaultsKey = "tokscalePath"
     private static let ompDefaultsKey = "ompPath"
     private static let agyDefaultsKey = "agyPath"
 
     private let graphQueue = DispatchQueue(label: "zmeter.tokscale.graph", qos: .utility)
     private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
+    private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     private let pathLock = NSLock()
     private var cachedBinary: String?
     private var cachedNpx: (node: String, cli: String)?
     private var cachedOmpBinary: String?
     private var cachedAgyBinary: String?
+
+    private let keychain: APIKeyStoring
+    private let environmentProvider: () -> [String: String]
+    private let localConfigURL: URL
+    private let defaults: UserDefaults
+    private let fileManager: FileManager
+    private let standardTokscaleCandidates: [String]?
+    private let standardOmpCandidates: [String]?
+    private let shellWhichOverride: ((String) -> String?)?
+
+    init(
+        keychain: APIKeyStoring = KeychainStore.shared,
+        environmentProvider: @escaping () -> [String: String] = { ProcessInfo.processInfo.environment },
+        localConfigURL: URL? = nil,
+        defaults: UserDefaults = .standard,
+        fileManager: FileManager = .default,
+        standardTokscaleCandidates: [String]? = nil,
+        standardOmpCandidates: [String]? = nil,
+        shellWhichOverride: ((String) -> String?)? = nil
+    ) {
+        self.keychain = keychain
+        self.environmentProvider = environmentProvider
+        self.localConfigURL = localConfigURL ?? fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent(".zcode/cli/config.json")
+        self.defaults = defaults
+        self.fileManager = fileManager
+        self.standardTokscaleCandidates = standardTokscaleCandidates
+        self.standardOmpCandidates = standardOmpCandidates
+        self.shellWhichOverride = shellWhichOverride
+    }
 
     private let hourKeyFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -68,6 +134,7 @@ final class TokscaleService {
             var extraEnv: [String: String] = [:]
             if let apiKey = resolveAPIKey() {
                 extraEnv["GLM_API_KEY"] = apiKey
+                extraEnv["ZAI_API_KEY"] = apiKey
             }
 
             let group = DispatchGroup()
@@ -241,25 +308,120 @@ final class TokscaleService {
         return json.entries.first { $0.hour == hourKey && $0.tokens > 0 }
     }
 
-    /// GLM_API_KEY / ZAI_API_KEY from the environment, else the key zcode itself
-    /// uses (~/.zcode/cli/config.json), so no manual setup is required.
-    private func resolveAPIKey() -> String? {
-        let env = ProcessInfo.processInfo.environment
+    /// Resolves the Z.ai / Zhipu GLM API key in priority order:
+    /// 1. macOS Keychain (`KeychainStore.glmAccount`)
+    /// 2. `GLM_API_KEY` / `ZAI_API_KEY` process environment variables
+    /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`)
+    func resolveAPIKeyWithSource() -> (key: String?, source: APIKeySource) {
+        if let keychainKey = keychain.readKey(account: KeychainStore.glmAccount),
+           !keychainKey.isEmpty {
+            return (keychainKey, .keychain)
+        }
+        let env = environmentProvider()
         for key in ["GLM_API_KEY", "ZAI_API_KEY"] {
-            if let value = env[key], !value.isEmpty {
-                return value
+            if let raw = env[key] {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    return (value, .environment)
+                }
             }
         }
-        let configURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".zcode/cli/config.json")
-        guard let data = try? Data(contentsOf: configURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let model = json["model"] as? [String: Any],
-              let main = model["main"] as? [String: Any],
-              let key = main["apiKey"] as? String, !key.isEmpty else {
-            return nil
+        if let data = try? Data(contentsOf: localConfigURL),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let model = json["model"] as? [String: Any],
+           let main = model["main"] as? [String: Any],
+           let rawKey = main["apiKey"] as? String {
+            let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty {
+                return (key, .localConfig)
+            }
         }
-        return key
+        return (nil, .none)
+    }
+
+    func currentAPIKeySource() -> APIKeySource {
+        resolveAPIKeyWithSource().source
+    }
+
+    func hasKeychainAPIKey() -> Bool {
+        keychain.readKey(account: KeychainStore.glmAccount) != nil
+    }
+
+    @discardableResult
+    func saveAPIKeyToKeychain(_ value: String) -> Bool {
+        keychain.saveKey(value, account: KeychainStore.glmAccount)
+    }
+
+    @discardableResult
+    func deleteAPIKeyFromKeychain() -> Bool {
+        keychain.deleteKey(account: KeychainStore.glmAccount)
+    }
+
+    private func resolveAPIKey() -> String? {
+        resolveAPIKeyWithSource().key
+    }
+
+    /// Checks whether `tokscale`, `npx`, `omp`, and an API key source are available.
+    func checkPrerequisites(forceRefresh: Bool = false) -> PrerequisiteStatus {
+        if forceRefresh {
+            invalidateBinaryCaches()
+        }
+        let tokscale = resolveTokscale()
+        let hasNpx: Bool
+        if tokscale == nil || shellWhichOverride != nil {
+            hasNpx = resolveNpxFallback() != nil
+        } else {
+            pathLock.lock()
+            hasNpx = cachedNpx != nil
+            pathLock.unlock()
+        }
+        let omp = resolveOmp()
+        let apiKeySource = currentAPIKeySource()
+        return PrerequisiteStatus(
+            tokscalePath: tokscale,
+            hasNpx: hasNpx,
+            ompPath: omp,
+            apiKeySource: apiKeySource
+        )
+    }
+
+    func checkPrerequisites(
+        forceRefresh: Bool = false,
+        completion: @escaping (PrerequisiteStatus) -> Void
+    ) {
+        prerequisiteQueue.async { [self] in
+            let status = checkPrerequisites(forceRefresh: forceRefresh)
+            completion(status)
+        }
+    }
+
+    /// Persists a user-selected `tokscale` executable path after validating it.
+    @discardableResult
+    func setCustomTokscalePath(_ path: String) -> Bool {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, fileManager.isExecutableFile(atPath: trimmed) else {
+            return false
+        }
+        pathLock.lock()
+        cachedBinary = trimmed
+        cachedNpx = nil
+        defaults.set(trimmed, forKey: Self.defaultsKey)
+        pathLock.unlock()
+        return true
+    }
+
+    func invalidateBinaryCaches() {
+        pathLock.lock()
+        if let cached = cachedBinary, !fileManager.isExecutableFile(atPath: cached) {
+            cachedBinary = nil
+            defaults.removeObject(forKey: Self.defaultsKey)
+        }
+        cachedNpx = nil
+        if let cachedOmp = cachedOmpBinary, !fileManager.isExecutableFile(atPath: cachedOmp) {
+            cachedOmpBinary = nil
+            defaults.removeObject(forKey: Self.ompDefaultsKey)
+        }
+        pathLock.unlock()
     }
 
     // MARK: - Process plumbing
@@ -304,7 +466,7 @@ final class TokscaleService {
         } catch {
             // Cached path can go stale (e.g. node version bump); invalidate both caches and retry once.
             pathLock.lock()
-            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+            defaults.removeObject(forKey: Self.defaultsKey)
             cachedBinary = nil
             cachedNpx = nil
             pathLock.unlock()
@@ -393,72 +555,72 @@ final class TokscaleService {
 
     private func resolveTokscale() -> String? {
         pathLock.lock()
-        if let cached = cachedBinary, FileManager.default.isExecutableFile(atPath: cached) {
+        if let cached = cachedBinary, fileManager.isExecutableFile(atPath: cached) {
             pathLock.unlock()
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.defaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+        if let saved = defaults.string(forKey: Self.defaultsKey),
+           fileManager.isExecutableFile(atPath: saved) {
             cachedBinary = saved
             pathLock.unlock()
             return saved
         }
         pathLock.unlock()
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let standardCandidates = [
+        let home = fileManager.homeDirectoryForCurrentUser.path
+        let candidates = standardTokscaleCandidates ?? [
             "/opt/homebrew/bin/tokscale",
             "/usr/local/bin/tokscale",
             home + "/.npm-global/bin/tokscale",
             home + "/.volta/bin/tokscale",
         ]
-        let found = standardCandidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("tokscale")
+        let found = candidates.first { fileManager.isExecutableFile(atPath: $0) }
+            ?? lookupShellBinary("tokscale")
         guard let found else { return nil }
 
         pathLock.lock()
         cachedBinary = found
-        UserDefaults.standard.set(found, forKey: Self.defaultsKey)
+        defaults.set(found, forKey: Self.defaultsKey)
         pathLock.unlock()
         return found
     }
 
     private func resolveOmp() -> String? {
         pathLock.lock()
-        if let cached = cachedOmpBinary, FileManager.default.isExecutableFile(atPath: cached) {
+        if let cached = cachedOmpBinary, fileManager.isExecutableFile(atPath: cached) {
             pathLock.unlock()
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.ompDefaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+        if let saved = defaults.string(forKey: Self.ompDefaultsKey),
+           fileManager.isExecutableFile(atPath: saved) {
             cachedOmpBinary = saved
             pathLock.unlock()
             return saved
         }
         pathLock.unlock()
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = [
+        let home = fileManager.homeDirectoryForCurrentUser.path
+        let candidates = standardOmpCandidates ?? [
             "/opt/homebrew/bin/omp",
             "/usr/local/bin/omp",
             home + "/bin/omp",
             home + "/.local/bin/omp",
             home + "/.bun/bin/omp",
         ]
-        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("omp")
+        let found = candidates.first { fileManager.isExecutableFile(atPath: $0) }
+            ?? lookupShellBinary("omp")
         guard let found else { return nil }
 
         pathLock.lock()
         cachedOmpBinary = found
-        UserDefaults.standard.set(found, forKey: Self.ompDefaultsKey)
+        defaults.set(found, forKey: Self.ompDefaultsKey)
         pathLock.unlock()
         return found
     }
 
     private func refreshOmpBinaryAfterFailure() -> String? {
         pathLock.lock()
-        UserDefaults.standard.removeObject(forKey: Self.ompDefaultsKey)
+        defaults.removeObject(forKey: Self.ompDefaultsKey)
         cachedOmpBinary = nil
         pathLock.unlock()
         return resolveOmp()
@@ -507,24 +669,31 @@ final class TokscaleService {
     /// Last-resort path when the global binary is missing: run via node + npx.
     private func resolveNpxFallback() -> (node: String, cli: String)? {
         pathLock.lock()
-        if let cached = cachedNpx, FileManager.default.isExecutableFile(atPath: cached.node) {
+        if let cached = cachedNpx, fileManager.isExecutableFile(atPath: cached.node) {
             pathLock.unlock()
             return cached
         }
         pathLock.unlock()
 
-        guard let node = shellWhich("node"), let npx = shellWhich("npx") else { return nil }
+        guard let node = lookupShellBinary("node"), let npx = lookupShellBinary("npx") else { return nil }
         let cli = URL(fileURLWithPath: npx)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("lib/node_modules/npm/bin/npx-cli.js")
             .path
-        guard FileManager.default.fileExists(atPath: cli) else { return nil }
+        guard fileManager.fileExists(atPath: cli) else { return nil }
 
         pathLock.lock()
         cachedNpx = (node, cli)
         pathLock.unlock()
         return (node, cli)
+    }
+
+    private func lookupShellBinary(_ command: String) -> String? {
+        if let shellWhichOverride {
+            return shellWhichOverride(command)
+        }
+        return shellWhich(command)
     }
 
     private func shellWhich(_ command: String) -> String? {

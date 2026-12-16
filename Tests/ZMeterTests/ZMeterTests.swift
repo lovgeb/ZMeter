@@ -4652,4 +4652,200 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    private final class InMemoryAPIKeyStore: APIKeyStoring {
+        private var storage: [String: String] = [:]
+
+        func readKey(account: String) -> String? {
+            guard let raw = storage[account]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else {
+                return nil
+            }
+            return raw
+        }
+
+        @discardableResult
+        func saveKey(_ value: String, account: String) -> Bool {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            storage[account] = trimmed
+            return true
+        }
+
+        @discardableResult
+        func deleteKey(account: String) -> Bool {
+            storage.removeValue(forKey: account)
+            return true
+        }
+    }
+
+    func testAPIKeyResolutionPrecedence() throws {
+        let dir = try makeTempDir()
+        let configURL = dir.appendingPathComponent("config.json")
+        let configJSON = """
+        {
+          "model": {
+            "main": {
+              "apiKey": "local-config-key"
+            }
+          }
+        }
+        """
+        try configJSON.write(to: configURL, atomically: true, encoding: .utf8)
+
+        let keychain = InMemoryAPIKeyStore()
+        var env: [String: String] = [:]
+        let suiteName = "ZMeterTests.APIKey.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = TokscaleService(
+            keychain: keychain,
+            environmentProvider: { env },
+            localConfigURL: configURL,
+            defaults: defaults,
+            standardTokscaleCandidates: [],
+            standardOmpCandidates: [],
+            shellWhichOverride: { _ in nil }
+        )
+
+        // 1. Falls back to ~/.zcode/cli/config.json when Keychain and env are empty
+        let fromConfig = service.resolveAPIKeyWithSource()
+        XCTAssertEqual(fromConfig.key, "local-config-key")
+        XCTAssertEqual(fromConfig.source, .localConfig)
+
+        // 2. ZAI_API_KEY overrides local config
+        env["ZAI_API_KEY"] = "env-zai-key"
+        let fromZaiEnv = service.resolveAPIKeyWithSource()
+        XCTAssertEqual(fromZaiEnv.key, "env-zai-key")
+        XCTAssertEqual(fromZaiEnv.source, .environment)
+
+        // 3. GLM_API_KEY takes precedence over ZAI_API_KEY
+        env["GLM_API_KEY"] = "env-glm-key"
+        let fromGlmEnv = service.resolveAPIKeyWithSource()
+        XCTAssertEqual(fromGlmEnv.key, "env-glm-key")
+        XCTAssertEqual(fromGlmEnv.source, .environment)
+
+        // 4. Keychain takes highest precedence over env and local config
+        XCTAssertTrue(service.saveAPIKeyToKeychain("  keychain-secret-key \n"))
+        XCTAssertTrue(service.hasKeychainAPIKey())
+        let fromKeychain = service.resolveAPIKeyWithSource()
+        XCTAssertEqual(fromKeychain.key, "keychain-secret-key")
+        XCTAssertEqual(fromKeychain.source, .keychain)
+
+        // 5. Deleting Keychain key falls back cleanly to environment
+        XCTAssertTrue(service.deleteAPIKeyFromKeychain())
+        XCTAssertFalse(service.hasKeychainAPIKey())
+        let afterDelete = service.resolveAPIKeyWithSource()
+        XCTAssertEqual(afterDelete.key, "env-glm-key")
+        XCTAssertEqual(afterDelete.source, .environment)
+
+        // 6. Missing everywhere returns .none
+        env.removeAll()
+        try FileManager.default.removeItem(at: configURL)
+        let missing = service.resolveAPIKeyWithSource()
+        XCTAssertNil(missing.key)
+        XCTAssertEqual(missing.source, .none)
+    }
+
+    func testPrerequisiteStatusAndCustomTokscaleBinary() throws {
+        let dir = try makeTempDir()
+        let fakeBinary = dir.appendingPathComponent("tokscale")
+        try "#!/bin/sh\necho ok\n".write(to: fakeBinary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBinary.path)
+
+        let nonExecFile = dir.appendingPathComponent("readme.txt")
+        try "not executable".write(to: nonExecFile, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecFile.path)
+
+        let keychain = InMemoryAPIKeyStore()
+        let suiteName = "ZMeterTests.Prereq.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = TokscaleService(
+            keychain: keychain,
+            environmentProvider: { [:] },
+            localConfigURL: dir.appendingPathComponent("missing.json"),
+            defaults: defaults,
+            standardTokscaleCandidates: [],
+            standardOmpCandidates: [],
+            shellWhichOverride: { _ in nil }
+        )
+
+        let initial = service.checkPrerequisites(forceRefresh: true)
+        XCTAssertNil(initial.tokscalePath)
+        XCTAssertFalse(initial.hasTokscale)
+        XCTAssertFalse(initial.hasNpx)
+        XCTAssertFalse(initial.hasOmp)
+        XCTAssertEqual(initial.apiKeySource, .none)
+        XCTAssertTrue(initial.needsTokscaleSetup)
+
+        XCTAssertFalse(service.setCustomTokscalePath(nonExecFile.path))
+        XCTAssertTrue(service.setCustomTokscalePath(fakeBinary.path))
+        XCTAssertEqual(defaults.string(forKey: TokscaleService.defaultsKey), fakeBinary.path)
+
+        let afterCustom = service.checkPrerequisites(forceRefresh: false)
+        XCTAssertEqual(afterCustom.tokscalePath, fakeBinary.path)
+        XCTAssertTrue(afterCustom.hasTokscale)
+        XCTAssertFalse(afterCustom.needsTokscaleSetup)
+    }
+
+    @MainActor
+    func testConciseQuotaErrorMessagesAndSetupLocalization() {
+        let authEn = Store.conciseQuotaErrorMessage(
+            from: TokscaleError.executionFailed(exitCode: 1, message: "HTTP 401 Unauthorized: invalid api key"),
+            apiKeySource: .keychain,
+            chinese: false
+        )
+        XCTAssertEqual(authEn, "Quota authentication failed — check your API key")
+
+        let authZh = Store.conciseQuotaErrorMessage(
+            from: TokscaleError.executionFailed(exitCode: 1, message: "403 Forbidden"),
+            apiKeySource: .keychain,
+            chinese: true
+        )
+        XCTAssertEqual(authZh, "配额鉴权失败 — 请检查 API Key")
+
+        let timeoutEn = Store.conciseQuotaErrorMessage(
+            from: TokscaleError.executionFailed(exitCode: -1, message: "tokscale timed out after 15s"),
+            apiKeySource: .environment,
+            chinese: false
+        )
+        XCTAssertEqual(timeoutEn, "Quota request timed out")
+
+        let missingEn = Store.conciseQuotaErrorMessage(
+            from: TokscaleError.binaryNotFound,
+            apiKeySource: .none,
+            chinese: false
+        )
+        XCTAssertEqual(missingEn, "tokscale CLI not found — install it first")
+
+        let keys = [
+            "SETUP REQUIRED",
+            "Not found",
+            "Copy",
+            "Copied",
+            "Install in Terminal",
+            "Choose Binary…",
+            "Re-check",
+            "Provider API Keys",
+            "Optional for quota",
+            "PROVIDERS & KEYS",
+            "Z.ai / Zhipu GLM",
+            "Keychain",
+            "Environment",
+            "Local Config",
+            "Not configured",
+            "Save & Test",
+            "Clear",
+        ]
+        for key in keys {
+            let en = L(key, chinese: false)
+            let zh = L(key, chinese: true)
+            XCTAssertFalse(en.isEmpty, "Empty EN for \(key)")
+            XCTAssertFalse(zh.isEmpty, "Empty ZH for \(key)")
+            XCTAssertNotEqual(en, zh, "Missing ZH translation for \(key)")
+        }
+    }
 }
