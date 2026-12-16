@@ -44,6 +44,21 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(ModelName.canonical("k3.1-pro-highspeed"), "k3.1-pro-highspeed")
         XCTAssertEqual(ModelName.canonical("openrouter/auto"), "openrouter/auto")
         XCTAssertEqual(ModelName.canonical(#"{"default":"z-ai/glm-5.3-flash"}"#), "glm-5.3-flash")
+
+        // Dated-pin boundary cases
+        XCTAssertEqual(ModelName.canonical("model-123"), "model-123")
+        XCTAssertEqual(ModelName.canonical("model-12345"), "model-12345")
+        XCTAssertEqual(ModelName.canonical("model-1234567"), "model-1234567")
+        XCTAssertEqual(ModelName.canonical("model-123456789"), "model-123456789")
+        XCTAssertEqual(ModelName.canonical("model0731"), "model0731")
+        XCTAssertEqual(ModelName.canonical("model20260902"), "model20260902")
+        XCTAssertEqual(ModelName.canonical("-0731"), "-0731")
+        XCTAssertEqual(ModelName.canonical("-20260902"), "-20260902")
+        XCTAssertEqual(ModelName.canonical(""), "")
+        XCTAssertEqual(ModelName.canonical("   "), "   ")
+        XCTAssertEqual(ModelName.canonical("z-ai/glm-5.3-flash-20260902-high"), "glm-5.3-flash")
+        XCTAssertEqual(ModelName.canonical("model-0731-1017"), "model-0731")
+        XCTAssertEqual(ModelName.canonical("  ~Z-AI/GLM-5.3-Flash-0731  "), "glm-5.3-flash")
     }
 
     func testSubscriptionsFormattingAndTotals() {
@@ -1194,6 +1209,19 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.2", canonicalModelId: "glm-5.2", providerId: "wecom_glm"))
         XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "google", canonicalModelId: "google", providerId: "web"))
 
+        // Multi-provider precedence: Google One wins over Zhipu regardless of token order
+        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu, google"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "google, zhipu"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai-coding-cn, google-ai-ultra"), .googleOne)
+
+        // Nil, empty, and whitespace/comma-only providerId handling & client fast paths
+        XCTAssertEqual(SubscriptionSource.classify(client: "autoclaw", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "t3", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: " , \n\t , "), .googleOne)
+        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "))
+        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "deepseek-v4", canonicalModelId: "deepseek-v4", providerId: " , zai , "), .zhipuGLM)
+        XCTAssertEqual(SubscriptionSource.classify(client: "  Gemini  ", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu"), .googleOne)
+        XCTAssertEqual(SubscriptionSource.classify(client: "ANTIGRAVITY-CLI", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu"), .googleOne)
+
         // End-to-end SnapshotBuilder check
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -1249,6 +1277,26 @@ final class ZMeterTests: XCTestCase {
 
         XCTAssertEqual(day.trackedSubscriptionTokens, 1400)
         XCTAssertEqual(day.bucket.tokens, 2400) // 1700 + 300 (autoclaw) + 400 (antigravity)
+
+        // Zero-token rows keep subscriptionSource as nil
+        let zeroTokenJSON = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 500),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 500, messages: 2),
+                    clients: [
+                        clientRow("zcode", "glm-5.4", "zhipu", 500),
+                        clientRow("zcode", "glm-5.4", "zhipu", 0),
+                    ]
+                )
+            ]
+        )
+        let zeroSnapshot = SnapshotBuilder.build(from: zeroTokenJSON, now: now, calendar: calendar)
+        let rows = zeroSnapshot.dailyContributions.first?.rows ?? []
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].subscriptionSource, .zhipuGLM)
+        XCTAssertNil(rows[1].subscriptionSource)
     }
 
     func testTimePeriodDeltaPercent() {
@@ -4650,6 +4698,133 @@ final class ZMeterTests: XCTestCase {
                 try? png.write(to: dir.appendingPathComponent("\(name).png"))
             }
             window.close()
+        }
+    }
+
+    func testSnapshotBuilderAndPeriodLookupPerformance() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.firstWeekday = 2
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12))!
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = calendar.timeZone
+
+        let rowTemplates: [(client: String, model: String, provider: String?, tokens: Int)] = [
+            ("zcode", "glm-5.4-20260902", "zhipu", 1_200),
+            ("omp", "z-ai/glm-5.3-flash-0731", "zhipu-coding-plan", 950),
+            ("hermes", "glm-5.3-flash", "custom, zai", 700),
+            ("hermes", "deepseek-v4-flash-0731", "custom, zai", 600),
+            ("antigravity", "antigravity/gemini-4-hydrogen-tiered-high", "anthropic", 1_100),
+            ("omp", "claude-opus-5-5-medium", "google-antigravity", 850),
+            ("hermes", "gemini-4-neon-xhigh", "zhipu, google", 500),
+            ("autoclaw", "zai_auto", " , ", 400),
+            ("t3", "gemini-4-argon-trial", nil, 300),
+            ("hermes", "z-ai/glm-5.3", "qiniu", 900),
+            ("omp", "openrouter/auto", "openrouter", 450),
+            ("zcode", "glm-5.4", "zhipu", 0),
+        ]
+
+        var contributions: [GraphJSON.Contribution] = []
+        contributions.reserveCapacity(180)
+        var grandTotal = 0
+
+        for dayOffset in -179...0 {
+            let date = calendar.date(byAdding: .day, value: dayOffset, to: now)!
+            let key = formatter.string(from: date)
+            let scale = 1 + (abs(dayOffset) % 3)
+            var dayTotal = 0
+            var rows: [GraphJSON.ClientRow] = []
+            rows.reserveCapacity(rowTemplates.count)
+
+            for template in rowTemplates {
+                let input = template.tokens * scale
+                let output = template.tokens > 0 ? 100 * scale : 0
+                let cacheRead = template.tokens > 0 ? 50 * scale : 0
+                let breakdown = GraphJSON.TokenBreakdown(
+                    input: input,
+                    output: output,
+                    cacheRead: cacheRead,
+                    cacheWrite: 0,
+                    reasoning: 0
+                )
+                dayTotal += breakdown.total
+                rows.append(GraphJSON.ClientRow(
+                    client: template.client,
+                    modelId: template.model,
+                    providerId: template.provider,
+                    tokens: breakdown
+                ))
+            }
+
+            grandTotal += dayTotal
+            contributions.append(GraphJSON.Contribution(
+                date: key,
+                totals: GraphJSON.Totals(tokens: dayTotal, messages: rows.count),
+                clients: rows
+            ))
+        }
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: grandTotal),
+            contributions: contributions
+        )
+
+        let baseline = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
+        for day in baseline.dailyContributions {
+            for row in day.rows where row.tokens.total == 0 {
+                XCTAssertNil(row.subscriptionSource)
+            }
+        }
+
+        let currentMonth = baseline.period(.month, offset: 0)
+        let rebuiltMonth = SnapshotBuilder.buildPeriodSnapshot(
+            period: .month,
+            offset: 0,
+            days: baseline.dailyContributions,
+            now: now,
+            calendar: calendar
+        )
+        XCTAssertEqual(currentMonth.bucket.tokens, rebuiltMonth.bucket.tokens)
+        XCTAssertEqual(currentMonth.bucket.messages, rebuiltMonth.bucket.messages)
+        XCTAssertEqual(currentMonth.bucket.input, rebuiltMonth.bucket.input)
+        XCTAssertEqual(currentMonth.bucket.output, rebuiltMonth.bucket.output)
+        XCTAssertEqual(currentMonth.bucket.cacheRead, rebuiltMonth.bucket.cacheRead)
+        XCTAssertEqual(currentMonth.bucket.reasoning, rebuiltMonth.bucket.reasoning)
+        XCTAssertEqual(currentMonth.activeDays, rebuiltMonth.activeDays)
+        XCTAssertEqual(currentMonth.previousTokens, rebuiltMonth.previousTokens)
+        XCTAssertEqual(currentMonth.trackedSubscriptionTokens, rebuiltMonth.trackedSubscriptionTokens)
+        XCTAssertEqual(currentMonth.modelTotals.map(\.model), rebuiltMonth.modelTotals.map(\.model))
+        XCTAssertEqual(currentMonth.modelTotals.map(\.tokens), rebuiltMonth.modelTotals.map(\.tokens))
+        XCTAssertEqual(currentMonth.agentTotals.map(\.model), rebuiltMonth.agentTotals.map(\.model))
+        XCTAssertEqual(currentMonth.agentTotals.map(\.tokens), rebuiltMonth.agentTotals.map(\.tokens))
+        for source in SubscriptionSource.allCases {
+            XCTAssertEqual(currentMonth.subscription(source).bucket.tokens, rebuiltMonth.subscription(source).bucket.tokens)
+            XCTAssertEqual(currentMonth.subscription(source).agents.map(\.model), rebuiltMonth.subscription(source).agents.map(\.model))
+            XCTAssertEqual(currentMonth.subscription(source).models.map(\.model), rebuiltMonth.subscription(source).models.map(\.model))
+        }
+
+        let expectedPrevMonth = baseline.period(.month, offset: -1)
+        let expectedTwoMonthsAgo = baseline.period(.month, offset: -2)
+        let expectedPrevWeek = baseline.period(.week, offset: -1)
+        XCTAssertGreaterThan(expectedPrevMonth.bucket.tokens, 0)
+        XCTAssertGreaterThan(expectedTwoMonthsAgo.bucket.tokens, 0)
+        XCTAssertGreaterThan(expectedPrevWeek.bucket.tokens, 0)
+        XCTAssertEqual(
+            expectedPrevMonth.trackedSubscriptionTokens,
+            expectedPrevMonth.subscription(.zhipuGLM).bucket.tokens
+                + expectedPrevMonth.subscription(.googleOne).bucket.tokens
+        )
+
+        measure {
+            let built = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
+            let prevMonth = built.period(.month, offset: -1)
+            let twoMonthsAgo = built.period(.month, offset: -2)
+            let prevWeek = built.period(.week, offset: -1)
+            XCTAssertEqual(prevMonth.bucket.tokens, expectedPrevMonth.bucket.tokens)
+            XCTAssertEqual(prevMonth.trackedSubscriptionTokens, expectedPrevMonth.trackedSubscriptionTokens)
+            XCTAssertEqual(twoMonthsAgo.bucket.tokens, expectedTwoMonthsAgo.bucket.tokens)
+            XCTAssertEqual(prevWeek.bucket.tokens, expectedPrevWeek.bucket.tokens)
         }
     }
 }

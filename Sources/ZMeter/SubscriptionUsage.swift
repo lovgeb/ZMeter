@@ -37,24 +37,54 @@ enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
         providerId: String?
     ) -> SubscriptionSource? {
         let c = client.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let raw = rawModelId.lowercased()
-        let canon = canonicalModelId.lowercased()
-
-        let providerTokens: [String] = (providerId ?? "")
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
 
         if c == "antigravity" || c == "antigravity-cli" || c == "gemini" {
             return .googleOne
         }
 
-        if providerTokens.contains(where: isGoogleProvider) {
-            return .googleOne
+        var providerTokenCount = 0
+        var hasZhipuProvider = false
+
+        if let providerId, !providerId.isEmpty {
+            var segmentStart = providerId.startIndex
+            while segmentStart <= providerId.endIndex {
+                let segmentEnd = providerId[segmentStart...].firstIndex(of: ",") ?? providerId.endIndex
+                let trimmed = trimmedSlice(providerId[segmentStart..<segmentEnd])
+                if !trimmed.isEmpty {
+                    providerTokenCount += 1
+                    let token = trimmed.lowercased()
+                    if isGoogleProvider(token) {
+                        return .googleOne
+                    }
+                    if !hasZhipuProvider && isZhipuProvider(token) {
+                        hasZhipuProvider = true
+                    }
+                }
+                if segmentEnd == providerId.endIndex {
+                    break
+                }
+                segmentStart = providerId.index(after: segmentEnd)
+            }
         }
 
-        if providerTokens.contains(where: isZhipuProvider) {
-            if providerTokens.count == 1 || isGLMModel(raw, canon) {
+        var lowerRaw: String?
+        func rawLower() -> String {
+            if let cached = lowerRaw { return cached }
+            let value = rawModelId.lowercased()
+            lowerRaw = value
+            return value
+        }
+
+        var lowerCanon: String?
+        func canonLower() -> String {
+            if let cached = lowerCanon { return cached }
+            let value = canonicalModelId.lowercased()
+            lowerCanon = value
+            return value
+        }
+
+        if hasZhipuProvider {
+            if providerTokenCount == 1 || isGLMModel(raw: rawLower, canon: canonLower) {
                 return .zhipuGLM
             }
         }
@@ -63,20 +93,41 @@ enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
             return .zhipuGLM
         }
 
-        if providerTokens.isEmpty {
-            if (c == "autoclaw" || c == "deveco" || c == "t3") && isGLMModel(raw, canon) {
+        if providerTokenCount == 0 {
+            if (c == "autoclaw" || c == "deveco" || c == "t3") && isGLMModel(raw: rawLower, canon: canonLower) {
                 return .zhipuGLM
             }
-            if c == "t3" && (canon.hasPrefix("gemini") || canon.hasPrefix("claude")) {
-                return .googleOne
+            if c == "t3" {
+                let canon = canonLower()
+                if canon.hasPrefix("gemini") || canon.hasPrefix("claude") {
+                    return .googleOne
+                }
             }
         }
 
-        if raw.contains("bigmodel.cn") {
+        if rawLower().contains("bigmodel.cn") {
             return .zhipuGLM
         }
 
         return nil
+    }
+
+    private static func trimmedSlice(_ slice: Substring) -> Substring {
+        let scalars = slice.unicodeScalars
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end, CharacterSet.whitespacesAndNewlines.contains(scalars[start]) {
+            start = scalars.index(after: start)
+        }
+        while end > start {
+            let prev = scalars.index(before: end)
+            if CharacterSet.whitespacesAndNewlines.contains(scalars[prev]) {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return slice[start..<end]
     }
 
     private static func isGoogleProvider(_ p: String) -> Bool {
@@ -105,13 +156,13 @@ enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
             || p.hasPrefix("zai_")
     }
 
-    private static func isGLMModel(_ raw: String, _ canon: String) -> Bool {
-        canon.hasPrefix("glm")
-            || canon.hasPrefix("zai")
-            || canon.contains("glm-")
-            || raw.contains("glm")
-            || raw.hasPrefix("zai")
-            || raw.contains("bigmodel.cn")
+    private static func isGLMModel(raw: () -> String, canon: () -> String) -> Bool {
+        let c = canon()
+        if c.hasPrefix("glm") || c.hasPrefix("zai") || c.contains("glm-") {
+            return true
+        }
+        let r = raw()
+        return r.contains("glm") || r.hasPrefix("zai") || r.contains("bigmodel.cn")
     }
 }
 

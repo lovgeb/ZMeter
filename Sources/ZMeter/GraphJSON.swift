@@ -1074,6 +1074,23 @@ struct NormalizedClientRow {
     let rawModelId: String
     let providerId: String?
     let tokens: GraphJSON.TokenBreakdown
+    let subscriptionSource: SubscriptionSource?
+
+    init(
+        client: String,
+        canonicalModel: String,
+        rawModelId: String,
+        providerId: String?,
+        tokens: GraphJSON.TokenBreakdown,
+        subscriptionSource: SubscriptionSource? = nil
+    ) {
+        self.client = client
+        self.canonicalModel = canonicalModel
+        self.rawModelId = rawModelId
+        self.providerId = providerId
+        self.tokens = tokens
+        self.subscriptionSource = subscriptionSource
+    }
 
     var asClientRow: GraphJSON.ClientRow {
         GraphJSON.ClientRow(
@@ -1394,7 +1411,12 @@ enum SnapshotBuilder {
                 }
             }
 
-            func addRow(_ rawRow: GraphJSON.ClientRow, canonicalModel: String, on date: String) {
+            func addRow(
+                _ rawRow: GraphJSON.ClientRow,
+                canonicalModel: String,
+                subscriptionSource: SubscriptionSource?,
+                on date: String
+            ) {
                 bucket.addBreakdown(
                     input: rawRow.tokens.input,
                     output: rawRow.tokens.output,
@@ -1416,12 +1438,7 @@ enum SnapshotBuilder {
                 agentTotals[client, default: ModelAgg()].add(rawRow)
                 agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
 
-                if let source = SubscriptionSource.classify(
-                    client: client,
-                    rawModelId: rawRow.modelId,
-                    canonicalModelId: canonicalModel,
-                    providerId: rawRow.providerId
-                ) {
+                if let source = subscriptionSource {
                     let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
                     subAcc.add(client: client, model: canonicalModel, row: rawRow)
                     subscriptions[source] = subAcc
@@ -1674,6 +1691,7 @@ enum SnapshotBuilder {
 
         var dailyContributions: [NormalizedDay] = []
         dailyContributions.reserveCapacity(json.contributions.count)
+        var canonicalModelCache: [String: String] = [:]
 
         for contribution in json.contributions.sorted(by: { $0.date < $1.date }) {
             let date = contribution.date
@@ -1693,14 +1711,31 @@ enum SnapshotBuilder {
                 }
                 // aggregate under the canonical name so provider variants
                 // (z-ai/glm-5.3-flash, gemini-3.8-flash-tiered, …) merge
+                let canonicalModel: String
+                if let cached = canonicalModelCache[row.modelId] {
+                    canonicalModel = cached
+                } else {
+                    let computed = ModelName.canonical(row.modelId)
+                    canonicalModelCache[row.modelId] = computed
+                    canonicalModel = computed
+                }
                 var namedRow = row
-                namedRow.modelId = ModelName.canonical(row.modelId)
+                namedRow.modelId = canonicalModel
+                let subscriptionSource: SubscriptionSource? = row.tokens.total > 0
+                    ? SubscriptionSource.classify(
+                        client: client,
+                        rawModelId: row.modelId,
+                        canonicalModelId: canonicalModel,
+                        providerId: row.providerId
+                    )
+                    : nil
                 normalizedRows.append(NormalizedClientRow(
                     client: client,
-                    canonicalModel: namedRow.modelId,
+                    canonicalModel: canonicalModel,
                     rawModelId: row.modelId,
                     providerId: row.providerId,
-                    tokens: row.tokens
+                    tokens: row.tokens,
+                    subscriptionSource: subscriptionSource
                 ))
                 // all.tokens is overwritten from json.summary below; the
                 // in/out/cacheRead breakdown accumulates here per row and
@@ -1714,7 +1749,12 @@ enum SnapshotBuilder {
                 agents[client]?.add(namedRow, on: date)
                 accumulateMonth(namedRow, client: client, date: date)
                 for pAcc in matchingPeriods {
-                    pAcc.addRow(row, canonicalModel: namedRow.modelId, on: date)
+                    pAcc.addRow(
+                        row,
+                        canonicalModel: canonicalModel,
+                        subscriptionSource: subscriptionSource,
+                        on: date
+                    )
                 }
                 if date == todayKey {
                     today.add(tokens: row.tokens.total, input: row.tokens.input,
@@ -2090,12 +2130,7 @@ enum SnapshotBuilder {
                 agentTotals[client, default: ModelAgg()].add(rawRow)
                 agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
 
-                if let source = SubscriptionSource.classify(
-                    client: client,
-                    rawModelId: row.rawModelId,
-                    canonicalModelId: canonicalModel,
-                    providerId: row.providerId
-                ) {
+                if let source = row.subscriptionSource {
                     subBuckets[source, default: Bucket()].add(
                         tokens: rawRow.tokens.total,
                         input: rawRow.tokens.input,
