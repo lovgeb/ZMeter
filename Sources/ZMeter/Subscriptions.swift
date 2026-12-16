@@ -293,14 +293,100 @@ enum SubscriptionFmt {
         return (value < 0 ? "-" : "") + currency.symbol + num
     }
 
+    private static func isValidThousandsGrouped(_ text: Substring, separator: Character) -> Bool {
+        let groups = text.split(separator: separator, omittingEmptySubsequences: false)
+        guard groups.count >= 2,
+              let first = groups.first,
+              (1...3).contains(first.count),
+              first.first != "0" else {
+            return false
+        }
+        return groups.dropFirst().allSatisfy { $0.count == 3 }
+    }
+
     static func parseAmount(_ raw: String) -> Double? {
-        let normalized = raw
+        var text = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "−", with: "-")
             .replacingOccurrences(of: "－", with: "-")
-            .replacingOccurrences(of: ",", with: ".")
-        guard !normalized.isEmpty,
-              let value = Double(normalized),
+        guard !text.isEmpty else { return nil }
+
+        let isNegative: Bool
+        if text.hasPrefix("-") {
+            isNegative = true
+            text.removeFirst()
+        } else if text.hasPrefix("+") {
+            isNegative = false
+            text.removeFirst()
+        } else {
+            isNegative = false
+        }
+        guard !text.isEmpty else { return nil }
+
+        guard text.allSatisfy({ ($0.isASCII && $0.isNumber) || $0 == "." || $0 == "," }) else {
+            return nil
+        }
+
+        let hasDot = text.contains(".")
+        let hasComma = text.contains(",")
+        let normalizedMagnitude: String
+
+        if hasDot && hasComma {
+            guard let lastDot = text.lastIndex(of: "."),
+                  let lastComma = text.lastIndex(of: ",") else {
+                return nil
+            }
+            if lastDot > lastComma {
+                guard text.firstIndex(of: ".") == lastDot else { return nil }
+                let intPart = text[..<lastDot]
+                let fracPart = text[text.index(after: lastDot)...]
+                guard !fracPart.isEmpty,
+                      isValidThousandsGrouped(intPart, separator: ",") else {
+                    return nil
+                }
+                normalizedMagnitude = String(intPart).replacingOccurrences(of: ",", with: "") + "." + String(fracPart)
+            } else {
+                guard text.firstIndex(of: ",") == lastComma else { return nil }
+                let intPart = text[..<lastComma]
+                let fracPart = text[text.index(after: lastComma)...]
+                guard !fracPart.isEmpty,
+                      isValidThousandsGrouped(intPart, separator: ".") else {
+                    return nil
+                }
+                normalizedMagnitude = String(intPart).replacingOccurrences(of: ".", with: "") + "." + String(fracPart)
+            }
+        } else if hasComma {
+            let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+            if parts.count == 2 {
+                let intPart = parts[0]
+                let fracPart = parts[1]
+                guard !fracPart.isEmpty else { return nil }
+                if isValidThousandsGrouped(text[...], separator: ",") {
+                    normalizedMagnitude = String(intPart) + String(fracPart)
+                } else if fracPart.count <= 2 || intPart == "0" {
+                    normalizedMagnitude = String(intPart) + "." + String(fracPart)
+                } else {
+                    return nil
+                }
+            } else {
+                guard isValidThousandsGrouped(text[...], separator: ",") else { return nil }
+                normalizedMagnitude = text.replacingOccurrences(of: ",", with: "")
+            }
+        } else if hasDot {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count == 2 {
+                guard !parts[1].isEmpty else { return nil }
+                normalizedMagnitude = text
+            } else {
+                guard isValidThousandsGrouped(text[...], separator: ".") else { return nil }
+                normalizedMagnitude = text.replacingOccurrences(of: ".", with: "")
+            }
+        } else {
+            normalizedMagnitude = text
+        }
+
+        let normalized = (isNegative ? "-" : "") + normalizedMagnitude
+        guard let value = Double(normalized),
               value.isFinite,
               abs(value) >= 0.005 else {
             return nil

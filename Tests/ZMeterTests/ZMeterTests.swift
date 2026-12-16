@@ -158,12 +158,36 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(SubscriptionFmt.parseAmount("−50"), -50)
         XCTAssertEqual(SubscriptionFmt.parseAmount("－99.5"), -99.5)
         XCTAssertEqual(SubscriptionFmt.parseAmount("-19,9"), -19.9)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("19,95"), 19.95)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("0,125"), 0.125)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("-0,125"), -0.125)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("1,200"), 1200)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("-1,200"), -1200)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("1,200.50"), 1200.5)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("-1,200.50"), -1200.5)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("1,000,000"), 1_000_000)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("1,000,000.75"), 1_000_000.75)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("1.200,50"), 1200.5)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("-1.200,50"), -1200.5)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("1.000.000"), 1_000_000)
+        XCTAssertEqual(SubscriptionFmt.parseAmount("1.000.000,75"), 1_000_000.75)
         XCTAssertNil(SubscriptionFmt.parseAmount(""))
         XCTAssertNil(SubscriptionFmt.parseAmount("-"))
         XCTAssertNil(SubscriptionFmt.parseAmount("0"))
         XCTAssertNil(SubscriptionFmt.parseAmount("-0"))
         XCTAssertNil(SubscriptionFmt.parseAmount("0.001"))
         XCTAssertNil(SubscriptionFmt.parseAmount("-0.001"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1,23,456"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("12,34.50"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1,2345"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1234,567"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1.2.3"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1,,000"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1,200."))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1.200,"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("0,000.50"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("1,200.50.25"))
+        XCTAssertNil(SubscriptionFmt.parseAmount("abc"))
 
         XCTAssertEqual(
             SubscriptionFmt.combinedSummary([
@@ -3187,6 +3211,118 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(fallback.contains("claude"))
         XCTAssertFalse(fallback.contains("antigravity"))
+    }
+
+    func testSubscriptionComposerCustomAgentResolutionAndValidation() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        // Custom agent closed uses normalized draftAgentID.
+        XCTAssertEqual(
+            SubscriptionSectionView.resolvedComposerAgentID(
+                draftAgentID: "  Claude ",
+                showCustomAgentField: false,
+                customAgentInput: "cursor-pro"
+            ),
+            "claude"
+        )
+
+        // Custom agent open resolves trimmed, lowercased customAgentInput directly without Apply.
+        XCTAssertEqual(
+            SubscriptionSectionView.resolvedComposerAgentID(
+                draftAgentID: "claude",
+                showCustomAgentField: true,
+                customAgentInput: "  Cursor-Pro \n"
+            ),
+            "cursor-pro"
+        )
+
+        // Custom agent open with blank/whitespace input resolves empty.
+        XCTAssertEqual(
+            SubscriptionSectionView.resolvedComposerAgentID(
+                draftAgentID: "claude",
+                showCustomAgentField: true,
+                customAgentInput: "   "
+            ),
+            ""
+        )
+
+        // Valid unapplied custom agent + thousands-separated amount + valid date can save.
+        let validCustom = SubscriptionSectionView.validateComposer(
+            draftAgentID: "claude",
+            showCustomAgentField: true,
+            customAgentInput: " Cursor-Pro ",
+            draftAmount: "1,200.50",
+            draftDateText: "2026-12-15",
+            calendar: cal
+        )
+        XCTAssertEqual(validCustom.resolvedAgentID, "cursor-pro")
+        XCTAssertEqual(validCustom.parsedAmount, 1200.5)
+        XCTAssertEqual(validCustom.parsedDate, "2026-12-15")
+        XCTAssertFalse(validCustom.isDateInvalid)
+        XCTAssertFalse(validCustom.isAmountInvalid)
+        XCTAssertFalse(validCustom.isCustomAgentMissing)
+        XCTAssertTrue(validCustom.canSave)
+        XCTAssertNil(validCustom.primaryIssue)
+
+        // Empty amount disables Save without flagging isAmountInvalid.
+        let emptyAmount = SubscriptionSectionView.validateComposer(
+            draftAgentID: "claude",
+            showCustomAgentField: false,
+            customAgentInput: "",
+            draftAmount: "",
+            draftDateText: "2026-12-15",
+            calendar: cal
+        )
+        XCTAssertFalse(emptyAmount.canSave)
+        XCTAssertFalse(emptyAmount.isAmountInvalid)
+        XCTAssertNil(emptyAmount.primaryIssue)
+
+        // Invalid non-empty amount (e.g. "0") flags isAmountInvalid and reports .invalidAmount.
+        let invalidAmount = SubscriptionSectionView.validateComposer(
+            draftAgentID: "claude",
+            showCustomAgentField: true,
+            customAgentInput: "cursor-pro",
+            draftAmount: "0",
+            draftDateText: "2026-12-15",
+            calendar: cal
+        )
+        XCTAssertFalse(invalidAmount.canSave)
+        XCTAssertTrue(invalidAmount.isAmountInvalid)
+        XCTAssertFalse(invalidAmount.isCustomAgentMissing)
+        XCTAssertEqual(invalidAmount.primaryIssue, .invalidAmount)
+        XCTAssertEqual(invalidAmount.primaryIssue?.localizationKey, "Invalid amount")
+
+        // Open custom agent field with blank text disables Save and reports .missingCustomAgent.
+        let missingCustomAgent = SubscriptionSectionView.validateComposer(
+            draftAgentID: "claude",
+            showCustomAgentField: true,
+            customAgentInput: "  ",
+            draftAmount: "20",
+            draftDateText: "2026-12-15",
+            calendar: cal
+        )
+        XCTAssertFalse(missingCustomAgent.canSave)
+        XCTAssertTrue(missingCustomAgent.isCustomAgentMissing)
+        XCTAssertFalse(missingCustomAgent.isAmountInvalid)
+        XCTAssertEqual(missingCustomAgent.primaryIssue, .missingCustomAgent)
+        XCTAssertEqual(missingCustomAgent.primaryIssue?.localizationKey, "Enter agent name")
+
+        // Priority order: invalidDate > invalidAmount > missingCustomAgent.
+        let allInvalid = SubscriptionSectionView.validateComposer(
+            draftAgentID: "claude",
+            showCustomAgentField: true,
+            customAgentInput: "",
+            draftAmount: "1,23,456",
+            draftDateText: "2026-02-30",
+            calendar: cal
+        )
+        XCTAssertFalse(allInvalid.canSave)
+        XCTAssertTrue(allInvalid.isDateInvalid)
+        XCTAssertTrue(allInvalid.isAmountInvalid)
+        XCTAssertTrue(allInvalid.isCustomAgentMissing)
+        XCTAssertEqual(allInvalid.primaryIssue, .invalidDate)
+        XCTAssertEqual(allInvalid.primaryIssue?.localizationKey, "Invalid date")
     }
 
     func testTreemapTailAggregatesTokenBreakdown() {
