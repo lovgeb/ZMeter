@@ -75,13 +75,26 @@ final class Store: ObservableObject {
         installedAgentInventory?.isInstalled(clientID) ?? true
     }
 
+    typealias SnapshotBuildHandler = (
+        GraphJSON,
+        AutoClawSummary?,
+        DevecoSummary?,
+        T3Summary?,
+        AntigravitySummary?
+    ) -> UsageSnapshot
+
     var onUpdate: (() -> Void)?
 
     private let service = TokscaleService()
+    private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
+    private let snapshotBuilder: SnapshotBuildHandler
     private var inflight = false
     private var quotaInflight = false
     private var hourlyInflight = false
     private var installedScanInflight = false
+    private var snapshotRebuildInflight = false
+    private var snapshotRevision: UInt64 = 0
+    private var appliedSnapshotRevision: UInt64 = 0
     private var lastQuotaFetch: Date?
     private var lastHourlyFetch: Date?
     private var lastInstalledScan: Date?
@@ -111,6 +124,26 @@ final class Store: ObservableObject {
     private let quotaTTL: TimeInterval = 300
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
     private let installedAgentsTTL: TimeInterval = 300
+
+    init(snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot) {
+        self.snapshotBuilder = snapshotBuilder
+    }
+
+    nonisolated private static func buildDefaultSnapshot(
+        from baseJSON: GraphJSON,
+        autoclaw: AutoClawSummary?,
+        deveco: DevecoSummary?,
+        t3: T3Summary?,
+        antigravity: AntigravitySummary?
+    ) -> UsageSnapshot {
+        SnapshotBuilder.build(
+            from: baseJSON,
+            autoclaw: autoclaw,
+            deveco: deveco,
+            t3: t3,
+            antigravity: antigravity
+        )
+    }
 
     deinit {
         refreshTimer?.invalidate()
@@ -201,18 +234,7 @@ final class Store: ObservableObject {
                 self.loading = false
                 switch result {
                 case .success(let json):
-                    self.baseJSON = json
-                    self.errorMessage = nil
-                    self.lastRefresh = Date()
-                    self.scheduleFlush(needsSnapshotRebuild: true, immediate: true)
-                    if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                        let agentSummary = (self.snapshot?.agents ?? [])
-                            .map { "\($0.id)=\($0.today.tokens)" }
-                            .joined(separator: " ")
-                        print("[ZMeter] today total=\(self.snapshot?.today.tokens ?? 0) "
-                            + "week=\(self.snapshot?.week.tokens ?? 0) month=\(self.snapshot?.month.tokens ?? 0) "
-                            + "all=\(self.snapshot?.all.tokens ?? 0) agents: \(agentSummary)")
-                    }
+                    self.applyBaseJSON(json)
                 case .failure(let error):
                     self.errorMessage = error.localizedDescription
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
@@ -247,23 +269,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.installedScanInflight = false
-                self.installedScanArrived = true
-                self.lastInstalledScan = Date()
-                if force || self.installedAgentInventory != inventory {
-                    AgentIcon.invalidateInstalledAppsCache()
-                    self.installedAgentInventory = inventory
-                    let prewarmIDs = Array(
-                        Set((self.snapshot?.agents.map(\.id) ?? []) + self.liveAgents.map(\.id) + Array(self.subscriptions.keys))
-                    )
-                    AgentIcon.prewarm(clientIDs: prewarmIDs)
-                    if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                        let installed = inventory.installedKnownIDs.sorted().joined(separator: ", ")
-                        print("[ZMeter] installed agents: \(installed)")
-                    }
-                    self.scheduleFlush()
-                } else {
-                    self.checkDebugExport()
-                }
+                self.applyInstalledAgentInventory(inventory, force: force)
             }
         }
     }
@@ -405,7 +411,7 @@ final class Store: ObservableObject {
         if needsSnapshotRebuild {
             pendingSnapshotRebuild = true
         }
-        if immediate || (pendingSnapshotRebuild && snapshot == nil) {
+        if immediate || (pendingSnapshotRebuild && snapshot == nil && !snapshotRebuildInflight) {
             flushWorkItem?.cancel()
             flushWorkItem = nil
             flushUpdates()
@@ -419,47 +425,159 @@ final class Store: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: item)
     }
 
-    private func flushUpdates() {
+    func flushUpdates() {
+        flushWorkItem?.cancel()
         flushWorkItem = nil
         if pendingSnapshotRebuild {
-            pendingSnapshotRebuild = false
-            rebuildSnapshot()
+            if !snapshotRebuildInflight {
+                startSnapshotRebuild()
+                return
+            }
+            recomputeWorking()
+            checkDebugExport()
+            onUpdate?()
         } else {
             checkDebugExport()
             recomputeWorking()
+            onUpdate?()
         }
-        onUpdate?()
     }
 
     /// Re-applies the AutoClaw / DevEco / T3 / Antigravity merges over the
-    /// last tokscale payload; called when any input changes so the panel
-    /// updates as soon as any side is ready.
-    private func rebuildSnapshot() {
-        guard let baseJSON else { return }
-        snapshot = SnapshotBuilder.build(
-            from: baseJSON,
-            autoclaw: autoclaw,
-            deveco: deveco,
-            t3: t3,
-            antigravity: antigravity
-        )
-        // all readers deliver concurrently — hold the debug export until
-        // each has landed at least once so no client is missing
-        if let inventory = installedAgentInventory,
-           inventory.needsCheck(for: snapshot?.agents.map(\.id) ?? []) {
-            refreshInstalledAgentsIfNeeded(force: false)
+    /// last tokscale payload on a serial background queue; single-flight
+    /// coalescing guarantees at most one build runs at a time and any inputs
+    /// arriving mid-build trigger one coalesced follow-up pass.
+    private func startSnapshotRebuild() {
+        guard !snapshotRebuildInflight else { return }
+        guard let baseJSON else {
+            pendingSnapshotRebuild = false
+            recomputeWorking()
+            checkDebugExport()
+            onUpdate?()
+            return
+        }
+        pendingSnapshotRebuild = false
+        snapshotRebuildInflight = true
+        snapshotRevision &+= 1
+        let revision = snapshotRevision
+        let autoclaw = self.autoclaw
+        let deveco = self.deveco
+        let t3 = self.t3
+        let antigravity = self.antigravity
+        let builder = self.snapshotBuilder
+
+        snapshotQueue.async { [weak self] in
+            let built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.completeSnapshotRebuild(built, revision: revision)
+            }
+        }
+    }
+
+    private func completeSnapshotRebuild(_ built: UsageSnapshot, revision: UInt64) {
+        snapshotRebuildInflight = false
+        let applied = applyBuiltSnapshot(built, revision: revision)
+        if pendingSnapshotRebuild {
+            flushWorkItem?.cancel()
+            flushWorkItem = nil
+            startSnapshotRebuild()
         }
         checkDebugExport()
+        if applied {
+            onUpdate?()
+        }
+    }
+
+    @discardableResult
+    func applyBuiltSnapshot(_ built: UsageSnapshot, revision: UInt64) -> Bool {
+        guard revision > appliedSnapshotRevision else { return false }
+        appliedSnapshotRevision = revision
+        snapshot = built
+        if let inventory = installedAgentInventory,
+           inventory.needsCheck(for: built.agents.map(\.id)) {
+            refreshInstalledAgentsIfNeeded(force: false)
+        }
         recomputeWorking()
+        if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+            let agentSummary = built.agents
+                .map { "\($0.id)=\($0.today.tokens)" }
+                .joined(separator: " ")
+            print("[ZMeter] today total=\(built.today.tokens) "
+                + "week=\(built.week.tokens) month=\(built.month.tokens) "
+                + "all=\(built.all.tokens) agents: \(agentSummary)")
+        }
+        return true
+    }
+
+    func applyBaseJSON(_ json: GraphJSON) {
+        baseJSON = json
+        errorMessage = nil
+        lastRefresh = Date()
+        scheduleFlush(needsSnapshotRebuild: true)
+    }
+
+    func applyAutoClawSummary(_ summary: AutoClawSummary) {
+        autoclaw = summary
+        autoclawArrived = true
+        scheduleFlush(needsSnapshotRebuild: true)
+    }
+
+    func applyOmpSummary(_ summary: OmpSummary) {
+        omp = summary
+        scheduleFlush()
+    }
+
+    func applyT3Summary(_ summary: T3Summary) {
+        t3 = summary
+        t3Arrived = true
+        scheduleFlush(needsSnapshotRebuild: true)
+    }
+
+    func applyDevecoSummary(_ summary: DevecoSummary) {
+        deveco = summary.daily.isEmpty ? nil : summary
+        devecoArrived = true
+        scheduleFlush(needsSnapshotRebuild: true)
+    }
+
+    func applyAntigravitySummary(_ summary: AntigravitySummary) {
+        antigravity = summary.daily.isEmpty && summary.lastWrite == nil ? nil : summary
+        antigravityArrived = true
+        scheduleFlush(needsSnapshotRebuild: true)
+    }
+
+    func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory, force: Bool = false) {
+        installedScanArrived = true
+        lastInstalledScan = Date()
+        if force || installedAgentInventory != inventory {
+            AgentIcon.invalidateInstalledAppsCache()
+            installedAgentInventory = inventory
+            let prewarmIDs = Array(
+                Set((snapshot?.agents.map(\.id) ?? []) + liveAgents.map(\.id) + Array(subscriptions.keys))
+            )
+            AgentIcon.prewarm(clientIDs: prewarmIDs)
+            if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+                let installed = inventory.installedKnownIDs.sorted().joined(separator: ", ")
+                print("[ZMeter] installed agents: \(installed)")
+            }
+            scheduleFlush()
+        } else {
+            checkDebugExport()
+        }
+    }
+
+    var isDebugExportReady: Bool {
+        let readersSettled = autoclawArrived && omp != nil && devecoArrived && t3Arrived && antigravityArrived && installedScanArrived
+        return readersSettled && !snapshotRebuildInflight && !pendingSnapshotRebuild
     }
 
     private func checkDebugExport() {
-        let readersSettled = autoclawArrived && omp != nil && devecoArrived && t3Arrived && antigravityArrived && installedScanArrived
+        let ready = isDebugExportReady
         ReportExporter.debugExportIfRequested(
-            snapshot: readersSettled ? snapshot : nil,
+            snapshot: ready ? snapshot : nil,
             subscriptions: subscriptions
         )
-        if readersSettled {
+        if ready {
             DebugSnapshot.captureIfRequested(store: self)
         }
     }
@@ -470,9 +588,7 @@ final class Store: ObservableObject {
         AutoClawReader.shared.summary { [weak self] summary in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.autoclaw = summary
-                self.autoclawArrived = true
-                self.scheduleFlush(needsSnapshotRebuild: true)
+                self.applyAutoClawSummary(summary)
             }
         }
         OmpReader.shared.summary { [weak self] summary in
@@ -481,8 +597,7 @@ final class Store: ObservableObject {
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                     print("[ZMeter] omp live models: \(summary.liveModels)")
                 }
-                self.omp = summary
-                self.scheduleFlush()
+                self.applyOmpSummary(summary)
             }
         }
         T3Reader.shared.summary { [weak self] summary in
@@ -493,9 +608,7 @@ final class Store: ObservableObject {
                     print("[ZMeter] t3 hosted: \(summary.hosted.map { "\($0.agentID)/\($0.model ?? "-")" }) "
                         + "merge days: \(summary.daily.count) tokens: \(merged)")
                 }
-                self.t3 = summary
-                self.t3Arrived = true
-                self.scheduleFlush(needsSnapshotRebuild: true)
+                self.applyT3Summary(summary)
             }
         }
         OpenChamberReader.shared.summary { [weak self] summary in
@@ -516,9 +629,7 @@ final class Store: ObservableObject {
                     print("[ZMeter] deveco days: \(summary.daily.count) models: \(models) "
                         + "today: \(summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } })")
                 }
-                self.deveco = summary.daily.isEmpty ? nil : summary
-                self.devecoArrived = true
-                self.scheduleFlush(needsSnapshotRebuild: true)
+                self.applyDevecoSummary(summary)
             }
         }
         AntigravityReader.shared.summary { [weak self] summary in
@@ -528,9 +639,7 @@ final class Store: ObservableObject {
                     let total = summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
                     print("[ZMeter] antigravity days: \(summary.daily.count) tokens: \(total) live: \(summary.liveModels)")
                 }
-                self.antigravity = summary.daily.isEmpty && summary.lastWrite == nil ? nil : summary
-                self.antigravityArrived = true
-                self.scheduleFlush(needsSnapshotRebuild: true)
+                self.applyAntigravitySummary(summary)
             }
         }
         guard !hourlyInflight else { return }
