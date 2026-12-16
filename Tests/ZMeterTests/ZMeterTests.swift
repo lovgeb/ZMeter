@@ -3532,6 +3532,249 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(prevYear.bucket.tokens, 1200) // 500 + 700
     }
 
+    func testBuildAndBuildPeriodSnapshotOffsetZeroParityAcrossAllPeriods() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 1 // Sunday-first calendar to verify Monday week normalization in both paths
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 15))!
+
+        func row(
+            _ client: String,
+            _ model: String,
+            providerId: String? = nil,
+            input: Int,
+            output: Int,
+            cacheRead: Int = 0,
+            cacheWrite: Int = 0,
+            reasoning: Int = 0
+        ) -> GraphJSON.ClientRow {
+            GraphJSON.ClientRow(
+                client: client,
+                modelId: model,
+                providerId: providerId,
+                tokens: GraphJSON.TokenBreakdown(
+                    input: input,
+                    output: output,
+                    cacheRead: cacheRead,
+                    cacheWrite: cacheWrite,
+                    reasoning: reasoning
+                )
+            )
+        }
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 2950),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2025-11-15",
+                    totals: GraphJSON.Totals(tokens: 500, messages: 4),
+                    clients: [
+                        row("omp", "z-ai/glm-5.3", providerId: "zhipu-coding-plan", input: 300, output: 150, cacheRead: 50),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-11-05",
+                    totals: GraphJSON.Totals(tokens: 400, messages: 3),
+                    clients: [
+                        row("claude", "claude-opus-4-6", input: 200, output: 100, cacheRead: 80, cacheWrite: 20),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-03",
+                    totals: GraphJSON.Totals(tokens: 350, messages: 2),
+                    clients: [
+                        row("omp", "glm-5.3", providerId: "zhipu-coding-plan", input: 200, output: 100, cacheRead: 50),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-07",
+                    totals: GraphJSON.Totals(tokens: 600, messages: 6),
+                    clients: [
+                        row("claude", "claude-opus-4-6", input: 200, output: 100, cacheRead: 100),
+                        row("omp", "z-ai/glm-5.3", providerId: "zhipu-coding-plan", input: 100, output: 50, cacheRead: 30, reasoning: 20),
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-09",
+                    totals: GraphJSON.Totals(tokens: 600, messages: 5),
+                    clients: [
+                        row("omp", "glm-5.3", providerId: "zhipu-coding-plan", input: 300, output: 150, cacheRead: 100, cacheWrite: 50),
+                        row("codex", "gpt-5", input: 0, output: 0), // zero-token row
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-10",
+                    totals: GraphJSON.Totals(tokens: 500, messages: 7),
+                    clients: [
+                        row("claude", "claude-opus-4-6", input: 150, output: 100, cacheRead: 50),
+                        row("omp", "glm-5.3", providerId: "zhipu-coding-plan", input: 100, output: 50, cacheRead: 50),
+                    ]
+                ),
+            ]
+        )
+
+        func assertBucketsEqual(_ lhs: Bucket, _ rhs: Bucket, _ context: String) {
+            XCTAssertEqual(lhs.tokens, rhs.tokens, "\(context) tokens")
+            XCTAssertEqual(lhs.messages, rhs.messages, "\(context) messages")
+            XCTAssertEqual(lhs.input, rhs.input, "\(context) input")
+            XCTAssertEqual(lhs.output, rhs.output, "\(context) output")
+            XCTAssertEqual(lhs.cacheRead, rhs.cacheRead, "\(context) cacheRead")
+            XCTAssertEqual(lhs.reasoning, rhs.reasoning, "\(context) reasoning")
+        }
+
+        func assertSegmentsEqual(_ lhs: [ModelSegment], _ rhs: [ModelSegment], _ context: String) {
+            XCTAssertEqual(lhs.count, rhs.count, "\(context) count")
+            for (l, r) in zip(lhs, rhs) {
+                XCTAssertEqual(l.model, r.model, "\(context) model")
+                XCTAssertEqual(l.tokens, r.tokens, "\(context) tokens")
+                XCTAssertEqual(l.input, r.input, "\(context) input")
+                XCTAssertEqual(l.output, r.output, "\(context) output")
+                XCTAssertEqual(l.cacheRead, r.cacheRead, "\(context) cacheRead")
+                XCTAssertEqual(l.cacheWrite, r.cacheWrite, "\(context) cacheWrite")
+                XCTAssertEqual(l.reasoning, r.reasoning, "\(context) reasoning")
+            }
+        }
+
+        func assertBarsEqual(_ lhs: [DayContribution], _ rhs: [DayContribution], _ context: String) {
+            XCTAssertEqual(lhs.count, rhs.count, "\(context) count")
+            for (l, r) in zip(lhs, rhs) {
+                XCTAssertEqual(l.date, r.date, "\(context) date")
+                XCTAssertEqual(l.totalTokens, r.totalTokens, "\(context) totalTokens")
+                assertSegmentsEqual(l.segments, r.segments, "\(context) [\(l.date)]")
+            }
+        }
+
+        let snapshot = SnapshotBuilder.build(from: json, now: now, calendar: cal)
+
+        for period in TimePeriod.allCases {
+            let fromBuild = snapshot.period(period, offset: 0)
+            let fromPeriodBuilder = SnapshotBuilder.buildPeriodSnapshot(
+                period: period,
+                offset: 0,
+                days: snapshot.dailyContributions,
+                now: now,
+                calendar: cal
+            )
+            let ctx = "period=\(period.rawValue)"
+
+            XCTAssertEqual(fromBuild.period, fromPeriodBuilder.period, ctx)
+            XCTAssertEqual(fromBuild.offset, fromPeriodBuilder.offset, ctx)
+            XCTAssertEqual(fromBuild.granularity, fromPeriodBuilder.granularity, ctx)
+            XCTAssertEqual(fromBuild.startKey, fromPeriodBuilder.startKey, ctx)
+            XCTAssertEqual(fromBuild.endKey, fromPeriodBuilder.endKey, ctx)
+            XCTAssertEqual(fromBuild.calendarStartDate, fromPeriodBuilder.calendarStartDate, ctx)
+            XCTAssertEqual(fromBuild.calendarEndDate, fromPeriodBuilder.calendarEndDate, ctx)
+            XCTAssertEqual(fromBuild.spanDays, fromPeriodBuilder.spanDays, ctx)
+            XCTAssertEqual(fromBuild.activeDays, fromPeriodBuilder.activeDays, ctx)
+            assertBucketsEqual(fromBuild.bucket, fromPeriodBuilder.bucket, "\(ctx) bucket")
+            XCTAssertEqual(fromBuild.previousTokens, fromPeriodBuilder.previousTokens, ctx)
+            XCTAssertEqual(fromBuild.previousStartKey, fromPeriodBuilder.previousStartKey, ctx)
+            XCTAssertEqual(fromBuild.previousEndKey, fromPeriodBuilder.previousEndKey, ctx)
+            assertBarsEqual(fromBuild.modelBars, fromPeriodBuilder.modelBars, "\(ctx) modelBars")
+            assertBarsEqual(fromBuild.agentBars, fromPeriodBuilder.agentBars, "\(ctx) agentBars")
+            XCTAssertEqual(Set(fromBuild.agentModelBars.keys), Set(fromPeriodBuilder.agentModelBars.keys), ctx)
+            for agentID in fromBuild.agentModelBars.keys.sorted() {
+                assertBarsEqual(
+                    fromBuild.modelBars(forAgent: agentID),
+                    fromPeriodBuilder.modelBars(forAgent: agentID),
+                    "\(ctx) agentModelBars[\(agentID)]"
+                )
+            }
+            assertSegmentsEqual(fromBuild.modelTotals, fromPeriodBuilder.modelTotals, "\(ctx) modelTotals")
+            XCTAssertEqual(fromBuild.modelClients, fromPeriodBuilder.modelClients, ctx)
+            assertSegmentsEqual(fromBuild.agentTotals, fromPeriodBuilder.agentTotals, "\(ctx) agentTotals")
+            XCTAssertEqual(Set(fromBuild.modelsByAgent.keys), Set(fromPeriodBuilder.modelsByAgent.keys), ctx)
+            for agentID in fromBuild.modelsByAgent.keys.sorted() {
+                assertSegmentsEqual(
+                    fromBuild.modelsByAgent[agentID] ?? [],
+                    fromPeriodBuilder.modelsByAgent[agentID] ?? [],
+                    "\(ctx) modelsByAgent[\(agentID)]"
+                )
+            }
+            XCTAssertEqual(fromBuild.trackedSubscriptionTokens, fromPeriodBuilder.trackedSubscriptionTokens, ctx)
+            for source in SubscriptionSource.allCases {
+                let lSub = fromBuild.subscription(source)
+                let rSub = fromPeriodBuilder.subscription(source)
+                assertBucketsEqual(lSub.bucket, rSub.bucket, "\(ctx) sub[\(source.rawValue)]")
+                assertSegmentsEqual(lSub.agents, rSub.agents, "\(ctx) sub[\(source.rawValue)].agents")
+                assertSegmentsEqual(lSub.models, rSub.models, "\(ctx) sub[\(source.rawValue)].models")
+                XCTAssertEqual(lSub.agentModels, rSub.agentModels, "\(ctx) sub[\(source.rawValue)].agentModels")
+            }
+            XCTAssertEqual(fromBuild.peakDay, fromPeriodBuilder.peakDay, ctx)
+        }
+
+        // Empty input array remains supported (used by DashboardView before snapshot load).
+        let emptyWeek = SnapshotBuilder.buildPeriodSnapshot(period: .week, offset: 0, days: [], now: now, calendar: cal)
+        XCTAssertEqual(emptyWeek.bucket.tokens, 0)
+        XCTAssertEqual(emptyWeek.activeDays, 0)
+        XCTAssertEqual(emptyWeek.modelBars.count, 7)
+        XCTAssertNil(emptyWeek.peakDay)
+    }
+
+    func testPeakDayHelperTieBreakingAndZeroTokenExclusion() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12))!
+
+        func row(_ client: String, _ model: String, _ tokens: Int) -> GraphJSON.ClientRow {
+            GraphJSON.ClientRow(
+                client: client,
+                modelId: model,
+                tokens: GraphJSON.TokenBreakdown(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+            )
+        }
+
+        let tiedJson = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 1000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-08",
+                    totals: GraphJSON.Totals(tokens: 500, messages: 2),
+                    clients: [row("claude", "claude-opus-4-6", 300), row("omp", "glm-5.3", 200)]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-09",
+                    totals: GraphJSON.Totals(tokens: 500, messages: 2),
+                    clients: [row("claude", "claude-opus-4-6", 300), row("omp", "glm-5.3", 200)]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-10",
+                    totals: GraphJSON.Totals(tokens: 0, messages: 0),
+                    clients: []
+                ),
+            ]
+        )
+
+        let tiedSnap = SnapshotBuilder.build(from: tiedJson, now: now, calendar: cal)
+        let month = tiedSnap.period(.month)
+
+        // All three peak-day helpers use `>=` so ties favor the latest date.
+        XCTAssertEqual(month.peakDay, MaxDayInfo(date: "2026-12-09", tokens: 500))
+        XCTAssertEqual(month.peakDay(forAgent: "claude"), MaxDayInfo(date: "2026-12-09", tokens: 300))
+        XCTAssertEqual(month.peakDay(forAgent: "omp"), MaxDayInfo(date: "2026-12-09", tokens: 200))
+        XCTAssertEqual(tiedSnap.recent30PeakDay, MaxDayInfo(date: "2026-12-09", tokens: 500))
+        // UsageSnapshot.maxDay intentionally keeps strict `>` (earlier date wins on tie).
+        XCTAssertEqual(tiedSnap.maxDay, MaxDayInfo(date: "2026-12-08", tokens: 500))
+
+        // Zero-token-only data returns nil for peak-day helpers while maxDay still records 0.
+        let zeroJson = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 0),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-10",
+                    totals: GraphJSON.Totals(tokens: 0, messages: 0),
+                    clients: []
+                ),
+            ]
+        )
+        let zeroSnap = SnapshotBuilder.build(from: zeroJson, now: now, calendar: cal)
+        XCTAssertNil(zeroSnap.period(.month).peakDay)
+        XCTAssertNil(zeroSnap.period(.month).peakDay(forAgent: "claude"))
+        XCTAssertNil(zeroSnap.recent30PeakDay)
+        XCTAssertEqual(zeroSnap.maxDay, MaxDayInfo(date: "2026-12-10", tokens: 0))
+    }
+
     func testDatedSubscriptionsProrationAndFiltering() {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!

@@ -1002,6 +1002,21 @@ struct PeriodSnapshot {
     }
 }
 
+/// Highest positive-token day in chronological contributions; ties favor the latest date.
+private func findPeakDay(in days: [DayContribution]) -> MaxDayInfo? {
+    var best: MaxDayInfo?
+    for day in days where day.totalTokens > 0 {
+        if let current = best {
+            if day.totalTokens >= current.tokens {
+                best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
+            }
+        } else {
+            best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
+        }
+    }
+    return best
+}
+
 extension PeriodSnapshot {
     var cacheWriteTokens: Int {
         modelTotals.reduce(0) { $0 + $1.cacheWrite }
@@ -1014,17 +1029,7 @@ extension PeriodSnapshot {
 
     /// Highest positive-token day inside this period; ties favor the latest date.
     var peakDay: MaxDayInfo? {
-        var best: MaxDayInfo?
-        for day in modelBars where day.totalTokens > 0 {
-            if let current = best {
-                if day.totalTokens >= current.tokens {
-                    best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
-                }
-            } else {
-                best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
-            }
-        }
-        return best
+        findPeakDay(in: modelBars)
     }
 
     func agentSegment(for agentID: String) -> ModelSegment? {
@@ -1042,17 +1047,7 @@ extension PeriodSnapshot {
     }
 
     func peakDay(forAgent agentID: String) -> MaxDayInfo? {
-        var best: MaxDayInfo?
-        for day in modelBars(forAgent: agentID) where day.totalTokens > 0 {
-            if let current = best {
-                if day.totalTokens >= current.tokens {
-                    best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
-                }
-            } else {
-                best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
-            }
-        }
-        return best
+        findPeakDay(in: modelBars(forAgent: agentID))
     }
 }
 
@@ -1147,17 +1142,7 @@ struct UsageSnapshot {
     }
 
     var recent30PeakDay: MaxDayInfo? {
-        var best: MaxDayInfo?
-        for day in recentDays where day.totalTokens > 0 {
-            if let current = best {
-                if day.totalTokens >= current.tokens {
-                    best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
-                }
-            } else {
-                best = MaxDayInfo(date: day.date, tokens: day.totalTokens)
-            }
-        }
-        return best
+        findPeakDay(in: recentDays)
     }
 
     func period(_ target: TimePeriod, offset: Int = 0) -> PeriodSnapshot {
@@ -1186,6 +1171,361 @@ enum SnapshotBuilder {
     static let devecoID = "deveco"
     static let t3ID = "t3"
     static let antigravityID = AntigravityReader.clientID
+
+    private final class SubscriptionAccumulator {
+        var bucket = Bucket()
+        var agents: [String: ModelAgg] = [:]
+        var models: [String: ModelAgg] = [:]
+        var agentModels: [String: [String: Int]] = [:]
+
+        func add(client: String, model: String, row: GraphJSON.ClientRow) {
+            bucket.add(
+                tokens: row.tokens.total,
+                input: row.tokens.input,
+                output: row.tokens.output,
+                cacheRead: row.tokens.cacheRead,
+                reasoning: row.tokens.reasoning
+            )
+            agents[client, default: ModelAgg()].add(row)
+            models[model, default: ModelAgg()].add(row)
+            agentModels[client, default: [:]][model, default: 0] += row.tokens.total
+        }
+
+        func finalize(_ source: SubscriptionSource) -> SubscriptionSourceUsage {
+            let agentList = agents
+                .sorted {
+                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+                    return $0.key < $1.key
+                }
+                .map { $0.value.segment(name: $0.key) }
+            let modelList = models
+                .sorted {
+                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+                    return $0.key < $1.key
+                }
+                .map { $0.value.segment(name: $0.key) }
+            let mappedAgentModels = agentModels.mapValues { modelMap in
+                modelMap
+                    .sorted {
+                        if $0.value != $1.value { return $0.value > $1.value }
+                        return $0.key < $1.key
+                    }
+                    .map(\.key)
+            }
+            return SubscriptionSourceUsage(
+                source: source,
+                bucket: bucket,
+                agents: agentList,
+                models: modelList,
+                agentModels: mappedAgentModels
+            )
+        }
+    }
+
+    private final class PeriodAccumulator {
+        let period: TimePeriod
+        let offset: Int
+        let granularity: PeriodChartGranularity
+        let startKey: String
+        let endKey: String
+        let calendarStartDate: Date
+        let calendarEndDate: Date
+        let spanDays: Int
+        let slotKeys: [String]
+        let prevStartKey: String
+        let prevEndKey: String
+        private let matcher: (String) -> Bool
+
+        var bucket = Bucket()
+        var previousTokens = 0
+        var activeDaySet: Set<String> = []
+        var slotModels: [String: [String: ModelAgg]] = [:]
+        var slotAgents: [String: [String: ModelAgg]] = [:]
+        var slotAgentModels: [String: [String: [String: ModelAgg]]] = [:]
+        var modelTotals: [String: ModelAgg] = [:]
+        var modelClients: [String: Set<String>] = [:]
+        var agentTotals: [String: ModelAgg] = [:]
+        var agentModels: [String: [String: ModelAgg]] = [:]
+        var subscriptions: [SubscriptionSource: SubscriptionAccumulator] = [:]
+
+        init(period: TimePeriod, offset: Int, granularity: PeriodChartGranularity,
+             startKey: String, endKey: String,
+             calendarStartDate: Date, calendarEndDate: Date,
+             spanDays: Int, slotKeys: [String], prevStartKey: String, prevEndKey: String,
+             matcher: @escaping (String) -> Bool) {
+            self.period = period
+            self.offset = offset
+            self.granularity = granularity
+            self.startKey = startKey
+            self.endKey = endKey
+            self.calendarStartDate = calendarStartDate
+            self.calendarEndDate = calendarEndDate
+            self.spanDays = spanDays
+            self.slotKeys = slotKeys
+            self.prevStartKey = prevStartKey
+            self.prevEndKey = prevEndKey
+            self.matcher = matcher
+        }
+
+        func includes(_ date: String) -> Bool {
+            matcher(date)
+        }
+
+        func includesPrevious(_ date: String) -> Bool {
+            date >= prevStartKey && date <= prevEndKey
+        }
+
+        func addPreviousDayTotals(_ totals: GraphJSON.Totals) {
+            previousTokens += totals.tokens
+        }
+
+        func addDayTotals(_ totals: GraphJSON.Totals, on date: String) {
+            bucket.tokens += totals.tokens
+            bucket.messages += totals.messages
+            if totals.tokens > 0 {
+                activeDaySet.insert(date)
+            }
+        }
+
+        func addRow(_ rawRow: GraphJSON.ClientRow, canonicalModel: String, on date: String) {
+            bucket.addBreakdown(
+                input: rawRow.tokens.input,
+                output: rawRow.tokens.output,
+                cacheRead: rawRow.tokens.cacheRead,
+                reasoning: rawRow.tokens.reasoning
+            )
+            guard rawRow.tokens.total > 0 else { return }
+
+            let slot = date
+            let client = rawRow.client
+
+            slotModels[slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+            slotAgents[slot, default: [:]][client, default: ModelAgg()].add(rawRow)
+            slotAgentModels[client, default: [:]][slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+
+            modelTotals[canonicalModel, default: ModelAgg()].add(rawRow)
+            modelClients[canonicalModel, default: []].insert(client)
+
+            agentTotals[client, default: ModelAgg()].add(rawRow)
+            agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+
+            if let source = SubscriptionSource.classify(
+                client: client,
+                rawModelId: rawRow.modelId,
+                canonicalModelId: canonicalModel,
+                providerId: rawRow.providerId
+            ) {
+                let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
+                subAcc.add(client: client, model: canonicalModel, row: rawRow)
+                subscriptions[source] = subAcc
+            }
+        }
+
+        func finalize() -> PeriodSnapshot {
+            let modelList = modelTotals
+                .sorted {
+                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+                    return $0.key < $1.key
+                }
+                .map { $0.value.segment(name: $0.key) }
+            let modelOrder = modelList.map(\.model)
+
+            let agentList = agentTotals
+                .sorted {
+                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+                    return $0.key < $1.key
+                }
+                .map { $0.value.segment(name: $0.key) }
+            let agentOrder = agentList.map(\.model)
+
+            let modelBars = slotKeys.map { slot -> DayContribution in
+                let byModel = slotModels[slot] ?? [:]
+                let segments = modelOrder.compactMap { model -> ModelSegment? in
+                    byModel[model]?.segment(name: model)
+                }
+                return DayContribution(
+                    date: slot,
+                    segments: segments,
+                    totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                )
+            }
+
+            let agentBars = slotKeys.map { slot -> DayContribution in
+                let byAgent = slotAgents[slot] ?? [:]
+                let segments = agentOrder.compactMap { agent -> ModelSegment? in
+                    byAgent[agent]?.segment(name: agent)
+                }
+                return DayContribution(
+                    date: slot,
+                    segments: segments,
+                    totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                )
+            }
+
+            let modelsByAgent = agentModels.mapValues { dict in
+                dict.sorted {
+                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+                    return $0.key < $1.key
+                }
+                .map { $0.value.segment(name: $0.key) }
+            }
+
+            var agentModelBars: [String: [DayContribution]] = [:]
+            for (client, rankedModels) in modelsByAgent {
+                let order = rankedModels.map(\.model)
+                let bySlot = slotAgentModels[client] ?? [:]
+                agentModelBars[client] = slotKeys.map { slot -> DayContribution in
+                    let byModel = bySlot[slot] ?? [:]
+                    let segments = order.compactMap { model -> ModelSegment? in
+                        byModel[model]?.segment(name: model)
+                    }
+                    return DayContribution(
+                        date: slot,
+                        segments: segments,
+                        totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                    )
+                }
+            }
+
+            var finalSubs: [SubscriptionSource: SubscriptionSourceUsage] = [:]
+            var trackedTokens = 0
+            for source in SubscriptionSource.allCases {
+                let usage = subscriptions[source]?.finalize(source) ?? SubscriptionSourceUsage.empty(source)
+                finalSubs[source] = usage
+                trackedTokens += usage.bucket.tokens
+            }
+
+            return PeriodSnapshot(
+                period: period,
+                offset: offset,
+                granularity: granularity,
+                startKey: startKey,
+                endKey: endKey,
+                calendarStartDate: calendarStartDate,
+                calendarEndDate: calendarEndDate,
+                spanDays: spanDays,
+                activeDays: activeDaySet.count,
+                bucket: bucket,
+                previousTokens: previousTokens,
+                previousStartKey: prevStartKey,
+                previousEndKey: prevEndKey,
+                modelBars: modelBars,
+                agentBars: agentBars,
+                agentModelBars: agentModelBars,
+                modelTotals: modelList,
+                modelClients: modelClients.mapValues { $0.sorted() },
+                agentTotals: agentList,
+                modelsByAgent: modelsByAgent,
+                subscriptionUsage: finalSubs,
+                trackedSubscriptionTokens: trackedTokens
+            )
+        }
+    }
+
+    private static func makePeriodAccumulator(
+        _ target: TimePeriod,
+        offset: Int,
+        now: Date,
+        calendar: Calendar,
+        formatter: DateFormatter,
+        startOfToday: Date,
+        weekCalendar: Calendar,
+        weekStartDate: Date
+    ) -> PeriodAccumulator {
+        let clampedOffset = min(0, offset)
+        switch target {
+        case .day:
+            let targetDate = calendar.date(byAdding: .day, value: clampedOffset, to: startOfToday)!
+            let targetKey = formatter.string(from: targetDate)
+            let prevKey = formatter.string(from: calendar.date(byAdding: .day, value: -1, to: targetDate)!)
+            return PeriodAccumulator(
+                period: .day, offset: clampedOffset, granularity: .singleDay,
+                startKey: targetKey, endKey: targetKey,
+                calendarStartDate: targetDate, calendarEndDate: targetDate,
+                spanDays: 1, slotKeys: [targetKey],
+                prevStartKey: prevKey, prevEndKey: prevKey,
+                matcher: { $0 == targetKey }
+            )
+        case .week:
+            let pWeekStart = weekCalendar.date(byAdding: .day, value: clampedOffset * 7, to: weekStartDate)!
+            let pWeekEnd = weekCalendar.date(byAdding: .day, value: 6, to: pWeekStart)!
+            let pStartKey = formatter.string(from: pWeekStart)
+            let pEndKey = formatter.string(from: pWeekEnd)
+            let pSlotKeys = (0..<7).map {
+                formatter.string(from: weekCalendar.date(byAdding: .day, value: $0, to: pWeekStart)!)
+            }
+            let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pWeekEnd
+            let effectiveEndKey = formatter.string(from: effectiveEndDate)
+            let spanDays = (clampedOffset == 0)
+                ? max(1, (weekCalendar.dateComponents([.day], from: pWeekStart, to: startOfToday).day ?? 0) + 1)
+                : 7
+            let prevStart = weekCalendar.date(byAdding: .day, value: -7, to: pWeekStart)!
+            let prevEnd = (clampedOffset == 0)
+                ? weekCalendar.date(byAdding: .day, value: -7, to: startOfToday)!
+                : weekCalendar.date(byAdding: .day, value: -1, to: pWeekStart)!
+            return PeriodAccumulator(
+                period: .week, offset: clampedOffset, granularity: .daily,
+                startKey: pStartKey, endKey: pEndKey,
+                calendarStartDate: pWeekStart, calendarEndDate: pWeekEnd,
+                spanDays: spanDays, slotKeys: pSlotKeys,
+                prevStartKey: formatter.string(from: prevStart),
+                prevEndKey: formatter.string(from: prevEnd),
+                matcher: { $0 >= pStartKey && $0 <= effectiveEndKey }
+            )
+        case .month:
+            let currentMonthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: startOfToday))!
+            let pMonthStart = calendar.date(byAdding: .month, value: clampedOffset, to: currentMonthStart)!
+            let pMonthDays = calendar.range(of: .day, in: .month, for: pMonthStart)?.count ?? 30
+            let pMonthEnd = calendar.date(byAdding: .day, value: pMonthDays - 1, to: pMonthStart)!
+            let pStartKey = formatter.string(from: pMonthStart)
+            let pMonthKey = String(pStartKey.prefix(7))
+            let dayOfMonth = max(1, calendar.component(.day, from: now))
+            let effectiveSpan = (clampedOffset == 0) ? min(dayOfMonth, pMonthDays) : pMonthDays
+            let pSlotKeys = (1...effectiveSpan).map { String(format: "%@-%02d", pMonthKey, $0) }
+            let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pMonthEnd
+            let effectiveEndKey = formatter.string(from: effectiveEndDate)
+            let prevMonthStart = calendar.date(byAdding: .month, value: -1, to: pMonthStart)!
+            let prevMonthDays = calendar.range(of: .day, in: .month, for: prevMonthStart)?.count ?? 30
+            let prevEndDays = (clampedOffset == 0) ? min(dayOfMonth, prevMonthDays) : prevMonthDays
+            let prevMonthEnd = calendar.date(byAdding: .day, value: prevEndDays - 1, to: prevMonthStart)!
+            return PeriodAccumulator(
+                period: .month, offset: clampedOffset, granularity: .daily,
+                startKey: pStartKey, endKey: effectiveEndKey,
+                calendarStartDate: pMonthStart, calendarEndDate: pMonthEnd,
+                spanDays: effectiveSpan, slotKeys: pSlotKeys,
+                prevStartKey: formatter.string(from: prevMonthStart),
+                prevEndKey: formatter.string(from: prevMonthEnd),
+                matcher: { $0 >= pStartKey && $0 <= effectiveEndKey }
+            )
+        case .year:
+            let currentYear = calendar.component(.year, from: startOfToday)
+            let targetYear = currentYear + clampedOffset
+            let pYearStart = calendar.date(from: DateComponents(year: targetYear, month: 1, day: 1))!
+            let pYearDays = calendar.range(of: .day, in: .year, for: pYearStart)?.count ?? 365
+            let pYearEnd = calendar.date(byAdding: .day, value: pYearDays - 1, to: pYearStart)!
+            let pStartKey = formatter.string(from: pYearStart)
+            let dayOfYear = max(1, calendar.ordinality(of: .day, in: .year, for: startOfToday) ?? 1)
+            let effectiveSpan = (clampedOffset == 0) ? min(dayOfYear, pYearDays) : pYearDays
+            let pSlotKeys = (0..<effectiveSpan).map {
+                formatter.string(from: calendar.date(byAdding: .day, value: $0, to: pYearStart)!)
+            }
+            let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pYearEnd
+            let effectiveEndKey = formatter.string(from: effectiveEndDate)
+            let prevYearStart = calendar.date(from: DateComponents(year: targetYear - 1, month: 1, day: 1))!
+            let prevYearDays = calendar.range(of: .day, in: .year, for: prevYearStart)?.count ?? 365
+            let prevEndDays = (clampedOffset == 0) ? min(dayOfYear, prevYearDays) : prevYearDays
+            let prevYearEnd = calendar.date(byAdding: .day, value: prevEndDays - 1, to: prevYearStart)!
+            return PeriodAccumulator(
+                period: .year, offset: clampedOffset, granularity: .daily,
+                startKey: pStartKey, endKey: effectiveEndKey,
+                calendarStartDate: pYearStart, calendarEndDate: pYearEnd,
+                spanDays: effectiveSpan, slotKeys: pSlotKeys,
+                prevStartKey: formatter.string(from: prevYearStart),
+                prevEndKey: formatter.string(from: prevYearEnd),
+                matcher: { $0 >= pStartKey && $0 <= effectiveEndKey }
+            )
+        }
+    }
 
     static func build(from json: GraphJSON, autoclaw: AutoClawSummary? = nil,
                       deveco: DevecoSummary? = nil, t3: T3Summary? = nil,
@@ -1279,354 +1619,17 @@ enum SnapshotBuilder {
             }
         }
 
-        final class SubscriptionAccumulator {
-            var bucket = Bucket()
-            var agents: [String: ModelAgg] = [:]
-            var models: [String: ModelAgg] = [:]
-            var agentModels: [String: [String: Int]] = [:]
-
-            func add(client: String, model: String, row: GraphJSON.ClientRow) {
-                bucket.add(
-                    tokens: row.tokens.total,
-                    input: row.tokens.input,
-                    output: row.tokens.output,
-                    cacheRead: row.tokens.cacheRead,
-                    reasoning: row.tokens.reasoning
-                )
-                agents[client, default: ModelAgg()].add(row)
-                models[model, default: ModelAgg()].add(row)
-                agentModels[client, default: [:]][model, default: 0] += row.tokens.total
-            }
-
-            func finalize(_ source: SubscriptionSource) -> SubscriptionSourceUsage {
-                let agentList = agents
-                    .sorted {
-                        if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                        return $0.key < $1.key
-                    }
-                    .map { $0.value.segment(name: $0.key) }
-                let modelList = models
-                    .sorted {
-                        if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                        return $0.key < $1.key
-                    }
-                    .map { $0.value.segment(name: $0.key) }
-                let mappedAgentModels = agentModels.mapValues { modelMap in
-                    modelMap
-                        .sorted {
-                            if $0.value != $1.value { return $0.value > $1.value }
-                            return $0.key < $1.key
-                        }
-                        .map(\.key)
-                }
-                return SubscriptionSourceUsage(
-                    source: source,
-                    bucket: bucket,
-                    agents: agentList,
-                    models: modelList,
-                    agentModels: mappedAgentModels
-                )
-            }
-        }
-
-        final class PeriodAccumulator {
-            let period: TimePeriod
-            let offset: Int
-            let granularity: PeriodChartGranularity
-            let startKey: String
-            let endKey: String
-            let calendarStartDate: Date
-            let calendarEndDate: Date
-            let spanDays: Int
-            let slotKeys: [String]
-            let prevStartKey: String
-            let prevEndKey: String
-            private let matcher: (String) -> Bool
-
-            var bucket = Bucket()
-            var previousTokens = 0
-            var activeDaySet: Set<String> = []
-            var slotModels: [String: [String: ModelAgg]] = [:]
-            var slotAgents: [String: [String: ModelAgg]] = [:]
-            var slotAgentModels: [String: [String: [String: ModelAgg]]] = [:]
-            var modelTotals: [String: ModelAgg] = [:]
-            var modelClients: [String: Set<String>] = [:]
-            var agentTotals: [String: ModelAgg] = [:]
-            var agentModels: [String: [String: ModelAgg]] = [:]
-            var subscriptions: [SubscriptionSource: SubscriptionAccumulator] = [:]
-
-            init(period: TimePeriod, offset: Int, granularity: PeriodChartGranularity,
-                 startKey: String, endKey: String,
-                 calendarStartDate: Date, calendarEndDate: Date,
-                 spanDays: Int, slotKeys: [String], prevStartKey: String, prevEndKey: String,
-                 matcher: @escaping (String) -> Bool) {
-                self.period = period
-                self.offset = offset
-                self.granularity = granularity
-                self.startKey = startKey
-                self.endKey = endKey
-                self.calendarStartDate = calendarStartDate
-                self.calendarEndDate = calendarEndDate
-                self.spanDays = spanDays
-                self.slotKeys = slotKeys
-                self.prevStartKey = prevStartKey
-                self.prevEndKey = prevEndKey
-                self.matcher = matcher
-            }
-
-            func includes(_ date: String) -> Bool {
-                matcher(date)
-            }
-
-            func includesPrevious(_ date: String) -> Bool {
-                date >= prevStartKey && date <= prevEndKey
-            }
-
-            func addPreviousDayTotals(_ totals: GraphJSON.Totals) {
-                previousTokens += totals.tokens
-            }
-
-            func addDayTotals(_ totals: GraphJSON.Totals, on date: String) {
-                bucket.tokens += totals.tokens
-                bucket.messages += totals.messages
-                if totals.tokens > 0 {
-                    activeDaySet.insert(date)
-                }
-            }
-
-            func addRow(_ rawRow: GraphJSON.ClientRow, canonicalModel: String, on date: String) {
-                bucket.addBreakdown(
-                    input: rawRow.tokens.input,
-                    output: rawRow.tokens.output,
-                    cacheRead: rawRow.tokens.cacheRead,
-                    reasoning: rawRow.tokens.reasoning
-                )
-                guard rawRow.tokens.total > 0 else { return }
-
-                let slot = date
-                let client = rawRow.client
-
-                slotModels[slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-                slotAgents[slot, default: [:]][client, default: ModelAgg()].add(rawRow)
-                slotAgentModels[client, default: [:]][slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-
-                modelTotals[canonicalModel, default: ModelAgg()].add(rawRow)
-                modelClients[canonicalModel, default: []].insert(client)
-
-                agentTotals[client, default: ModelAgg()].add(rawRow)
-                agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-
-                if let source = SubscriptionSource.classify(
-                    client: client,
-                    rawModelId: rawRow.modelId,
-                    canonicalModelId: canonicalModel,
-                    providerId: rawRow.providerId
-                ) {
-                    let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
-                    subAcc.add(client: client, model: canonicalModel, row: rawRow)
-                    subscriptions[source] = subAcc
-                }
-            }
-
-            func finalize() -> PeriodSnapshot {
-                let modelList = modelTotals
-                    .sorted {
-                        if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                        return $0.key < $1.key
-                    }
-                    .map { $0.value.segment(name: $0.key) }
-                let modelOrder = modelList.map(\.model)
-
-                let agentList = agentTotals
-                    .sorted {
-                        if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                        return $0.key < $1.key
-                    }
-                    .map { $0.value.segment(name: $0.key) }
-                let agentOrder = agentList.map(\.model)
-
-                let modelBars = slotKeys.map { slot -> DayContribution in
-                    let byModel = slotModels[slot] ?? [:]
-                    let segments = modelOrder.compactMap { model -> ModelSegment? in
-                        byModel[model]?.segment(name: model)
-                    }
-                    return DayContribution(
-                        date: slot,
-                        segments: segments,
-                        totalTokens: segments.reduce(0) { $0 + $1.tokens }
-                    )
-                }
-
-                let agentBars = slotKeys.map { slot -> DayContribution in
-                    let byAgent = slotAgents[slot] ?? [:]
-                    let segments = agentOrder.compactMap { agent -> ModelSegment? in
-                        byAgent[agent]?.segment(name: agent)
-                    }
-                    return DayContribution(
-                        date: slot,
-                        segments: segments,
-                        totalTokens: segments.reduce(0) { $0 + $1.tokens }
-                    )
-                }
-
-                let modelsByAgent = agentModels.mapValues { dict in
-                    dict.sorted {
-                        if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                        return $0.key < $1.key
-                    }
-                    .map { $0.value.segment(name: $0.key) }
-                }
-
-                var agentModelBars: [String: [DayContribution]] = [:]
-                for (client, rankedModels) in modelsByAgent {
-                    let order = rankedModels.map(\.model)
-                    let bySlot = slotAgentModels[client] ?? [:]
-                    agentModelBars[client] = slotKeys.map { slot -> DayContribution in
-                        let byModel = bySlot[slot] ?? [:]
-                        let segments = order.compactMap { model -> ModelSegment? in
-                            byModel[model]?.segment(name: model)
-                        }
-                        return DayContribution(
-                            date: slot,
-                            segments: segments,
-                            totalTokens: segments.reduce(0) { $0 + $1.tokens }
-                        )
-                    }
-                }
-
-                var finalSubs: [SubscriptionSource: SubscriptionSourceUsage] = [:]
-                var trackedTokens = 0
-                for source in SubscriptionSource.allCases {
-                    let usage = subscriptions[source]?.finalize(source) ?? SubscriptionSourceUsage.empty(source)
-                    finalSubs[source] = usage
-                    trackedTokens += usage.bucket.tokens
-                }
-
-                return PeriodSnapshot(
-                    period: period,
-                    offset: offset,
-                    granularity: granularity,
-                    startKey: startKey,
-                    endKey: endKey,
-                    calendarStartDate: calendarStartDate,
-                    calendarEndDate: calendarEndDate,
-                    spanDays: spanDays,
-                    activeDays: activeDaySet.count,
-                    bucket: bucket,
-                    previousTokens: previousTokens,
-                    previousStartKey: prevStartKey,
-                    previousEndKey: prevEndKey,
-                    modelBars: modelBars,
-                    agentBars: agentBars,
-                    agentModelBars: agentModelBars,
-                    modelTotals: modelList,
-                    modelClients: modelClients.mapValues { $0.sorted() },
-                    agentTotals: agentList,
-                    modelsByAgent: modelsByAgent,
-                    subscriptionUsage: finalSubs,
-                    trackedSubscriptionTokens: trackedTokens
-                )
-            }
-        }
-
-        func makePeriodAccumulator(_ target: TimePeriod, offset: Int) -> PeriodAccumulator {
-            let clampedOffset = min(0, offset)
-            switch target {
-            case .day:
-                let targetDate = calendar.date(byAdding: .day, value: clampedOffset, to: startOfToday)!
-                let targetKey = formatter.string(from: targetDate)
-                let prevKey = formatter.string(from: calendar.date(byAdding: .day, value: -1, to: targetDate)!)
-                return PeriodAccumulator(
-                    period: .day, offset: clampedOffset, granularity: .singleDay,
-                    startKey: targetKey, endKey: targetKey,
-                    calendarStartDate: targetDate, calendarEndDate: targetDate,
-                    spanDays: 1, slotKeys: [targetKey],
-                    prevStartKey: prevKey, prevEndKey: prevKey,
-                    matcher: { $0 == targetKey }
-                )
-            case .week:
-                let pWeekStart = weekCalendar.date(byAdding: .day, value: clampedOffset * 7, to: weekStartDate)!
-                let pWeekEnd = weekCalendar.date(byAdding: .day, value: 6, to: pWeekStart)!
-                let pStartKey = formatter.string(from: pWeekStart)
-                let pEndKey = formatter.string(from: pWeekEnd)
-                let pSlotKeys = (0..<7).map {
-                    formatter.string(from: weekCalendar.date(byAdding: .day, value: $0, to: pWeekStart)!)
-                }
-                let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pWeekEnd
-                let effectiveEndKey = formatter.string(from: effectiveEndDate)
-                let spanDays = (clampedOffset == 0)
-                    ? max(1, (weekCalendar.dateComponents([.day], from: pWeekStart, to: startOfToday).day ?? 0) + 1)
-                    : 7
-                let prevStart = weekCalendar.date(byAdding: .day, value: -7, to: pWeekStart)!
-                let prevEnd = (clampedOffset == 0)
-                    ? weekCalendar.date(byAdding: .day, value: -7, to: startOfToday)!
-                    : weekCalendar.date(byAdding: .day, value: -1, to: pWeekStart)!
-                return PeriodAccumulator(
-                    period: .week, offset: clampedOffset, granularity: .daily,
-                    startKey: pStartKey, endKey: pEndKey,
-                    calendarStartDate: pWeekStart, calendarEndDate: pWeekEnd,
-                    spanDays: spanDays, slotKeys: pSlotKeys,
-                    prevStartKey: formatter.string(from: prevStart),
-                    prevEndKey: formatter.string(from: prevEnd),
-                    matcher: { $0 >= pStartKey && $0 <= effectiveEndKey }
-                )
-            case .month:
-                let currentMonthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: startOfToday))!
-                let pMonthStart = calendar.date(byAdding: .month, value: clampedOffset, to: currentMonthStart)!
-                let pMonthDays = calendar.range(of: .day, in: .month, for: pMonthStart)?.count ?? 30
-                let pMonthEnd = calendar.date(byAdding: .day, value: pMonthDays - 1, to: pMonthStart)!
-                let pStartKey = formatter.string(from: pMonthStart)
-                let pMonthKey = String(pStartKey.prefix(7))
-                let dayOfMonth = max(1, calendar.component(.day, from: now))
-                let effectiveSpan = (clampedOffset == 0) ? min(dayOfMonth, pMonthDays) : pMonthDays
-                let pSlotKeys = (1...effectiveSpan).map { String(format: "%@-%02d", pMonthKey, $0) }
-                let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pMonthEnd
-                let effectiveEndKey = formatter.string(from: effectiveEndDate)
-                let prevMonthStart = calendar.date(byAdding: .month, value: -1, to: pMonthStart)!
-                let prevMonthDays = calendar.range(of: .day, in: .month, for: prevMonthStart)?.count ?? 30
-                let prevEndDays = (clampedOffset == 0) ? min(dayOfMonth, prevMonthDays) : prevMonthDays
-                let prevMonthEnd = calendar.date(byAdding: .day, value: prevEndDays - 1, to: prevMonthStart)!
-                return PeriodAccumulator(
-                    period: .month, offset: clampedOffset, granularity: .daily,
-                    startKey: pStartKey, endKey: effectiveEndKey,
-                    calendarStartDate: pMonthStart, calendarEndDate: pMonthEnd,
-                    spanDays: effectiveSpan, slotKeys: pSlotKeys,
-                    prevStartKey: formatter.string(from: prevMonthStart),
-                    prevEndKey: formatter.string(from: prevMonthEnd),
-                    matcher: { $0 >= pStartKey && $0 <= effectiveEndKey }
-                )
-            case .year:
-                let currentYear = calendar.component(.year, from: startOfToday)
-                let targetYear = currentYear + clampedOffset
-                let pYearStart = calendar.date(from: DateComponents(year: targetYear, month: 1, day: 1))!
-                let pYearDays = calendar.range(of: .day, in: .year, for: pYearStart)?.count ?? 365
-                let pYearEnd = calendar.date(byAdding: .day, value: pYearDays - 1, to: pYearStart)!
-                let pStartKey = formatter.string(from: pYearStart)
-                let dayOfYear = max(1, calendar.ordinality(of: .day, in: .year, for: startOfToday) ?? 1)
-                let effectiveSpan = (clampedOffset == 0) ? min(dayOfYear, pYearDays) : pYearDays
-                let pSlotKeys = (0..<effectiveSpan).map {
-                    formatter.string(from: calendar.date(byAdding: .day, value: $0, to: pYearStart)!)
-                }
-                let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pYearEnd
-                let effectiveEndKey = formatter.string(from: effectiveEndDate)
-                let prevYearStart = calendar.date(from: DateComponents(year: targetYear - 1, month: 1, day: 1))!
-                let prevYearDays = calendar.range(of: .day, in: .year, for: prevYearStart)?.count ?? 365
-                let prevEndDays = (clampedOffset == 0) ? min(dayOfYear, prevYearDays) : prevYearDays
-                let prevYearEnd = calendar.date(byAdding: .day, value: prevEndDays - 1, to: prevYearStart)!
-                return PeriodAccumulator(
-                    period: .year, offset: clampedOffset, granularity: .daily,
-                    startKey: pStartKey, endKey: effectiveEndKey,
-                    calendarStartDate: pYearStart, calendarEndDate: pYearEnd,
-                    spanDays: effectiveSpan, slotKeys: pSlotKeys,
-                    prevStartKey: formatter.string(from: prevYearStart),
-                    prevEndKey: formatter.string(from: prevYearEnd),
-                    matcher: { $0 >= pStartKey && $0 <= effectiveEndKey }
-                )
-            }
-        }
-
         let periodAccumulators: [PeriodAccumulator] = TimePeriod.allCases.map {
-            makePeriodAccumulator($0, offset: 0)
+            makePeriodAccumulator(
+                $0,
+                offset: 0,
+                now: now,
+                calendar: calendar,
+                formatter: formatter,
+                startOfToday: startOfToday,
+                weekCalendar: weekCalendar,
+                weekStartDate: weekStartDate
+            )
         }
 
         var agents: [String: AgentAccumulator] = [:]
@@ -1939,292 +1942,34 @@ enum SnapshotBuilder {
 
         let startOfToday = calendar.startOfDay(for: now)
         var weekCalendar = calendar
-        weekCalendar.firstWeekday = 2
+        weekCalendar.firstWeekday = 2 // Monday
         let weekInterval = weekCalendar.dateInterval(of: .weekOfYear, for: startOfToday)
-        let currentWeekStart = weekInterval?.start ?? weekCalendar.date(byAdding: .day, value: -6, to: startOfToday)!
-        let clampedOffset = min(0, offset)
+        let weekStartDate = weekInterval?.start ?? weekCalendar.date(byAdding: .day, value: -6, to: startOfToday)!
 
-        let granularity: PeriodChartGranularity
-        let startKey: String
-        let endKey: String
-        let calendarStartDate: Date
-        let calendarEndDate: Date
-        let spanDays: Int
-        let slotKeys: [String]
-        let prevStartKey: String
-        let prevEndKey: String
-        let effectiveEndKey: String
-
-        switch period {
-        case .day:
-            let targetDate = calendar.date(byAdding: .day, value: clampedOffset, to: startOfToday)!
-            let targetKey = formatter.string(from: targetDate)
-            let prevKey = formatter.string(from: calendar.date(byAdding: .day, value: -1, to: targetDate)!)
-            granularity = .singleDay
-            startKey = targetKey
-            endKey = targetKey
-            calendarStartDate = targetDate
-            calendarEndDate = targetDate
-            spanDays = 1
-            slotKeys = [targetKey]
-            prevStartKey = prevKey
-            prevEndKey = prevKey
-            effectiveEndKey = targetKey
-        case .week:
-            let pWeekStart = weekCalendar.date(byAdding: .day, value: clampedOffset * 7, to: currentWeekStart)!
-            let pWeekEnd = weekCalendar.date(byAdding: .day, value: 6, to: pWeekStart)!
-            granularity = .daily
-            startKey = formatter.string(from: pWeekStart)
-            endKey = formatter.string(from: pWeekEnd)
-            calendarStartDate = pWeekStart
-            calendarEndDate = pWeekEnd
-            slotKeys = (0..<7).map {
-                formatter.string(from: weekCalendar.date(byAdding: .day, value: $0, to: pWeekStart)!)
-            }
-            let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pWeekEnd
-            effectiveEndKey = formatter.string(from: effectiveEndDate)
-            spanDays = (clampedOffset == 0)
-                ? max(1, (weekCalendar.dateComponents([.day], from: pWeekStart, to: startOfToday).day ?? 0) + 1)
-                : 7
-            let prevStart = weekCalendar.date(byAdding: .day, value: -7, to: pWeekStart)!
-            let prevEnd = (clampedOffset == 0)
-                ? weekCalendar.date(byAdding: .day, value: -7, to: startOfToday)!
-                : weekCalendar.date(byAdding: .day, value: -1, to: pWeekStart)!
-            prevStartKey = formatter.string(from: prevStart)
-            prevEndKey = formatter.string(from: prevEnd)
-        case .month:
-            let currentMonthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: startOfToday))!
-            let pMonthStart = calendar.date(byAdding: .month, value: clampedOffset, to: currentMonthStart)!
-            let pMonthDays = calendar.range(of: .day, in: .month, for: pMonthStart)?.count ?? 30
-            let pMonthEnd = calendar.date(byAdding: .day, value: pMonthDays - 1, to: pMonthStart)!
-            let pStartKey = formatter.string(from: pMonthStart)
-            let pMonthKey = String(pStartKey.prefix(7))
-            let dayOfMonth = max(1, calendar.component(.day, from: now))
-            let effectiveSpan = (clampedOffset == 0) ? min(dayOfMonth, pMonthDays) : pMonthDays
-            let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pMonthEnd
-            let effEndKey = formatter.string(from: effectiveEndDate)
-            let prevMonthStart = calendar.date(byAdding: .month, value: -1, to: pMonthStart)!
-            let prevMonthDays = calendar.range(of: .day, in: .month, for: prevMonthStart)?.count ?? 30
-            let prevEndDays = (clampedOffset == 0) ? min(dayOfMonth, prevMonthDays) : prevMonthDays
-            let prevMonthEnd = calendar.date(byAdding: .day, value: prevEndDays - 1, to: prevMonthStart)!
-            granularity = .daily
-            startKey = pStartKey
-            endKey = effEndKey
-            calendarStartDate = pMonthStart
-            calendarEndDate = pMonthEnd
-            spanDays = effectiveSpan
-            slotKeys = (1...effectiveSpan).map { String(format: "%@-%02d", pMonthKey, $0) }
-            prevStartKey = formatter.string(from: prevMonthStart)
-            prevEndKey = formatter.string(from: prevMonthEnd)
-            effectiveEndKey = effEndKey
-        case .year:
-            let currentYear = calendar.component(.year, from: startOfToday)
-            let targetYear = currentYear + clampedOffset
-            let pYearStart = calendar.date(from: DateComponents(year: targetYear, month: 1, day: 1))!
-            let pYearDays = calendar.range(of: .day, in: .year, for: pYearStart)?.count ?? 365
-            let pYearEnd = calendar.date(byAdding: .day, value: pYearDays - 1, to: pYearStart)!
-            let dayOfYear = max(1, calendar.ordinality(of: .day, in: .year, for: startOfToday) ?? 1)
-            let effectiveSpan = (clampedOffset == 0) ? min(dayOfYear, pYearDays) : pYearDays
-            let effectiveEndDate = (clampedOffset == 0) ? startOfToday : pYearEnd
-            let effEndKey = formatter.string(from: effectiveEndDate)
-            let prevYearStart = calendar.date(from: DateComponents(year: targetYear - 1, month: 1, day: 1))!
-            let prevYearDays = calendar.range(of: .day, in: .year, for: prevYearStart)?.count ?? 365
-            let prevEndDays = (clampedOffset == 0) ? min(dayOfYear, prevYearDays) : prevYearDays
-            let prevYearEnd = calendar.date(byAdding: .day, value: prevEndDays - 1, to: prevYearStart)!
-            granularity = .daily
-            startKey = formatter.string(from: pYearStart)
-            endKey = effEndKey
-            calendarStartDate = pYearStart
-            calendarEndDate = pYearEnd
-            spanDays = effectiveSpan
-            slotKeys = (0..<effectiveSpan).map {
-                formatter.string(from: calendar.date(byAdding: .day, value: $0, to: pYearStart)!)
-            }
-            prevStartKey = formatter.string(from: prevYearStart)
-            prevEndKey = formatter.string(from: prevYearEnd)
-            effectiveEndKey = effEndKey
-        }
-
-        var bucket = Bucket()
-        var previousTokens = 0
-        var activeDaySet: Set<String> = []
-        var slotModels: [String: [String: ModelAgg]] = [:]
-        var slotAgents: [String: [String: ModelAgg]] = [:]
-        var slotAgentModels: [String: [String: [String: ModelAgg]]] = [:]
-        var modelTotals: [String: ModelAgg] = [:]
-        var modelClients: [String: Set<String>] = [:]
-        var agentTotals: [String: ModelAgg] = [:]
-        var agentModels: [String: [String: ModelAgg]] = [:]
-        var subBuckets: [SubscriptionSource: Bucket] = [:]
-        var subAgents: [SubscriptionSource: [String: ModelAgg]] = [:]
-        var subModels: [SubscriptionSource: [String: ModelAgg]] = [:]
-        var subAgentModels: [SubscriptionSource: [String: [String: Int]]] = [:]
+        let accumulator = makePeriodAccumulator(
+            period,
+            offset: offset,
+            now: now,
+            calendar: calendar,
+            formatter: formatter,
+            startOfToday: startOfToday,
+            weekCalendar: weekCalendar,
+            weekStartDate: weekStartDate
+        )
 
         for day in days {
             let date = day.date
-            if date >= prevStartKey && date <= prevEndKey {
-                previousTokens += day.totals.tokens
+            if accumulator.includesPrevious(date) {
+                accumulator.addPreviousDayTotals(day.totals)
             }
-            guard date >= startKey && date <= effectiveEndKey else { continue }
-            bucket.tokens += day.totals.tokens
-            bucket.messages += day.totals.messages
-            if day.totals.tokens > 0 {
-                activeDaySet.insert(date)
-            }
+            guard accumulator.includes(date) else { continue }
+            accumulator.addDayTotals(day.totals, on: date)
             for row in day.rows {
-                let rawRow = row.asClientRow
-                bucket.addBreakdown(
-                    input: rawRow.tokens.input,
-                    output: rawRow.tokens.output,
-                    cacheRead: rawRow.tokens.cacheRead,
-                    reasoning: rawRow.tokens.reasoning
-                )
-                guard rawRow.tokens.total > 0 else { continue }
-                let client = row.client
-                let canonicalModel = row.canonicalModel
-                slotModels[date, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-                slotAgents[date, default: [:]][client, default: ModelAgg()].add(rawRow)
-                slotAgentModels[client, default: [:]][date, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-                modelTotals[canonicalModel, default: ModelAgg()].add(rawRow)
-                modelClients[canonicalModel, default: []].insert(client)
-                agentTotals[client, default: ModelAgg()].add(rawRow)
-                agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-
-                if let source = SubscriptionSource.classify(
-                    client: client,
-                    rawModelId: row.rawModelId,
-                    canonicalModelId: canonicalModel,
-                    providerId: row.providerId
-                ) {
-                    subBuckets[source, default: Bucket()].add(
-                        tokens: rawRow.tokens.total,
-                        input: rawRow.tokens.input,
-                        output: rawRow.tokens.output,
-                        cacheRead: rawRow.tokens.cacheRead,
-                        reasoning: rawRow.tokens.reasoning
-                    )
-                    subAgents[source, default: [:]][client, default: ModelAgg()].add(rawRow)
-                    subModels[source, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-                    subAgentModels[source, default: [:]][client, default: [:]][canonicalModel, default: 0] += rawRow.tokens.total
-                }
+                accumulator.addRow(row.asClientRow, canonicalModel: row.canonicalModel, on: date)
             }
         }
 
-        let modelList = modelTotals
-            .sorted {
-                if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                return $0.key < $1.key
-            }
-            .map { $0.value.segment(name: $0.key) }
-        let modelOrder = modelList.map(\.model)
-
-        let agentList = agentTotals
-            .sorted {
-                if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                return $0.key < $1.key
-            }
-            .map { $0.value.segment(name: $0.key) }
-        let agentOrder = agentList.map(\.model)
-
-        let modelBars = slotKeys.map { slot -> DayContribution in
-            let byModel = slotModels[slot] ?? [:]
-            let segments = modelOrder.compactMap { byModel[$0]?.segment(name: $0) }
-            return DayContribution(
-                date: slot,
-                segments: segments,
-                totalTokens: segments.reduce(0) { $0 + $1.tokens }
-            )
-        }
-
-        let agentBars = slotKeys.map { slot -> DayContribution in
-            let byAgent = slotAgents[slot] ?? [:]
-            let segments = agentOrder.compactMap { byAgent[$0]?.segment(name: $0) }
-            return DayContribution(
-                date: slot,
-                segments: segments,
-                totalTokens: segments.reduce(0) { $0 + $1.tokens }
-            )
-        }
-
-        let modelsByAgent = agentModels.mapValues { dict in
-            dict.sorted {
-                if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                return $0.key < $1.key
-            }
-            .map { $0.value.segment(name: $0.key) }
-        }
-
-        var agentModelBars: [String: [DayContribution]] = [:]
-        for (client, rankedModels) in modelsByAgent {
-            let order = rankedModels.map(\.model)
-            let bySlot = slotAgentModels[client] ?? [:]
-            agentModelBars[client] = slotKeys.map { slot -> DayContribution in
-                let byModel = bySlot[slot] ?? [:]
-                let segments = order.compactMap { byModel[$0]?.segment(name: $0) }
-                return DayContribution(
-                    date: slot,
-                    segments: segments,
-                    totalTokens: segments.reduce(0) { $0 + $1.tokens }
-                )
-            }
-        }
-
-        var finalSubs: [SubscriptionSource: SubscriptionSourceUsage] = [:]
-        var trackedTokens = 0
-        for source in SubscriptionSource.allCases {
-            if let b = subBuckets[source] {
-                let sAgents = (subAgents[source] ?? [:]).sorted {
-                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                    return $0.key < $1.key
-                }.map { $0.value.segment(name: $0.key) }
-                let sModels = (subModels[source] ?? [:]).sorted {
-                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                    return $0.key < $1.key
-                }.map { $0.value.segment(name: $0.key) }
-                let sAgentModels = (subAgentModels[source] ?? [:]).mapValues { modelMap in
-                    modelMap.sorted {
-                        if $0.value != $1.value { return $0.value > $1.value }
-                        return $0.key < $1.key
-                    }.map(\.key)
-                }
-                let usage = SubscriptionSourceUsage(
-                    source: source,
-                    bucket: b,
-                    agents: sAgents,
-                    models: sModels,
-                    agentModels: sAgentModels
-                )
-                finalSubs[source] = usage
-                trackedTokens += usage.bucket.tokens
-            } else {
-                finalSubs[source] = SubscriptionSourceUsage.empty(source)
-            }
-        }
-
-        return PeriodSnapshot(
-            period: period,
-            offset: clampedOffset,
-            granularity: granularity,
-            startKey: startKey,
-            endKey: endKey,
-            calendarStartDate: calendarStartDate,
-            calendarEndDate: calendarEndDate,
-            spanDays: spanDays,
-            activeDays: activeDaySet.count,
-            bucket: bucket,
-            previousTokens: previousTokens,
-            previousStartKey: prevStartKey,
-            previousEndKey: prevEndKey,
-            modelBars: modelBars,
-            agentBars: agentBars,
-            agentModelBars: agentModelBars,
-            modelTotals: modelList,
-            modelClients: modelClients.mapValues { $0.sorted() },
-            agentTotals: agentList,
-            modelsByAgent: modelsByAgent,
-            subscriptionUsage: finalSubs,
-            trackedSubscriptionTokens: trackedTokens
-        )
+        return accumulator.finalize()
     }
 
     /// Day × model tables (DevEco's session store, T3's provider turns for
