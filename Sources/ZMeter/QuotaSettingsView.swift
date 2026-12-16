@@ -11,6 +11,8 @@ struct QuotaSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var apiKeyInput = ""
+
     var onDone: (() -> Void)? = nil
 
     private struct MenuBarCandidate: Identifiable {
@@ -122,6 +124,11 @@ struct QuotaSettingsView: View {
                 .fixedSize()
             }
             .hoverRowHighlight()
+
+            CardHairline()
+
+            // Section 0: Providers & Keys (Keychain-backed API key)
+            providersAndKeysSection()
 
             CardHairline()
 
@@ -268,9 +275,10 @@ struct QuotaSettingsView: View {
 
             // Discovery footer (non-PII)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("Auto-detected via tokscale & omp"))
+                Text(L("Keys are stored securely in macOS Keychain. Auto-detected via tokscale & omp."))
                     .font(ZType.micro)
                     .foregroundStyle(Color.secondary.opacity(0.82))
+                    .fixedSize(horizontal: false, vertical: true)
                 if !store.unavailableQuotaProviders.isEmpty {
                     let list = store.unavailableQuotaProviders.joined(separator: " · ")
                     Text(prefersChinese
@@ -287,6 +295,158 @@ struct QuotaSettingsView: View {
     private enum EffectiveLegendState: Equatable {
         case uniform(StatusBarProviderStyle)
         case mixed
+    }
+
+    @ViewBuilder
+    private func providersAndKeysSection() -> some View {
+        let source = store.apiKeySource
+        let trimmedInput = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSave = !trimmedInput.isEmpty && !store.isTestingAPIKey
+        let canClear = (store.hasKeychainAPIKey || !apiKeyInput.isEmpty) && !store.isTestingAPIKey
+        let positiveColor = ZColor.positive(for: colorScheme)
+        let inputShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 7) {
+            Text(L("PROVIDERS & KEYS"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(.secondary)
+
+            HStack(alignment: .center, spacing: 6) {
+                Text(L("Z.ai / Zhipu GLM"))
+                    .font(ZType.rowTitleBold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if source == .none {
+                    Text(source.displayLabel())
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(positiveColor)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(source.displayLabel())
+                            .font(ZType.microMedium)
+                            .foregroundStyle(positiveColor)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            // Masked SecureField + Keychain lock badge
+            HStack(alignment: .center, spacing: 6) {
+                SecureField(
+                    store.hasKeychainAPIKey
+                        ? L("Saved in Keychain — enter to replace")
+                        : L("Enter GLM or Z.ai API key"),
+                    text: $apiKeyInput
+                )
+                .textFieldStyle(.plain)
+                .font(ZType.caption)
+                .foregroundStyle(.primary)
+                .onSubmit {
+                    guard canSave else { return }
+                    submitAPIKey()
+                }
+
+                HStack(spacing: 3) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9, weight: .medium))
+                    Text(L("Keychain"))
+                        .font(ZType.micro)
+                }
+                .foregroundStyle(Color.secondary.opacity(0.85))
+                .fixedSize()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045),
+                in: inputShape
+            )
+            .overlay(
+                inputShape.strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
+                    lineWidth: 0.5
+                )
+            )
+
+            // Action buttons: Save & Test, Clear
+            HStack(alignment: .center, spacing: 6) {
+                Button {
+                    submitAPIKey()
+                } label: {
+                    HStack(spacing: 4) {
+                        if store.isTestingAPIKey {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.75)
+                        }
+                        Text(store.isTestingAPIKey ? L("Testing…") : L("Save & Test"))
+                            .font(ZType.microSemibold)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule().fill(Color.accentColor.opacity(canSave ? 0.92 : 0.42)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSave)
+
+                Button {
+                    apiKeyInput = ""
+                    if store.hasKeychainAPIKey {
+                        store.clearSavedAPIKey()
+                    }
+                } label: {
+                    Text(L("Clear"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(canClear ? Color.primary : Color.secondary.opacity(0.6))
+                        .lineLimit(1)
+                }
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 9,
+                    verticalPadding: 4.5,
+                    cornerRadius: 6,
+                    baseOpacity: 0.10
+                ))
+                .disabled(!canClear)
+
+                Spacer(minLength: 0)
+            }
+
+            if let notice = store.quotaStatusNotice {
+                let noticeColor: Color = switch notice.kind {
+                case .success: ZColor.positive(for: colorScheme)
+                case .warning: ZColor.warning(for: colorScheme)
+                case .error: ZColor.critical(for: colorScheme)
+                }
+                let noticeIcon = notice.kind == .success
+                    ? "checkmark.circle.fill"
+                    : "exclamationmark.triangle.fill"
+                HStack(alignment: .top, spacing: 4) {
+                    Image(systemName: noticeIcon)
+                        .font(.system(size: 10))
+                        .foregroundStyle(noticeColor)
+                        .padding(.top, 1)
+                    Text(notice.message)
+                        .font(ZType.micro)
+                        .foregroundStyle(noticeColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func submitAPIKey() {
+        let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        apiKeyInput = ""
+        store.saveAndTestAPIKey(key)
     }
 
     private func previewWell(

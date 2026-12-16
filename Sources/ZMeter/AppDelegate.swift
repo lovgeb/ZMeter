@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popoverAnchorWindow: NSWindow?
     private var suppressedToggleEventNumber: Int?
     private var appearanceObservation: NSKeyValueObservation?
+    private var didAutoOpenSetupPopover = false
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -33,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setupPopover()
 
         store.startScheduler()
+        checkFirstRunPrerequisites()
 
         if ProcessInfo.processInfo.environment["ZMETER_WINDOW"] == "1" {
             openDebugWindow()
@@ -59,6 +61,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popoverAnchorWindow?.orderOut(nil)
         appearanceObservation?.invalidate()
         appearanceObservation = nil
+    }
+
+    /// Detects missing `tokscale` / `npx` on launch and opens the popover once
+    /// to the inline setup card when no cached usage snapshot exists.
+    private func checkFirstRunPrerequisites() {
+        guard ProcessInfo.processInfo.environment["ZMETER_WINDOW"] != "1",
+              !DebugSnapshot.isRequested else {
+            return
+        }
+        store.checkPrerequisites { [weak self] status in
+            guard let self,
+                  status.needsTokscaleSetup,
+                  self.store.snapshot == nil,
+                  !self.didAutoOpenSetupPopover,
+                  !self.popover.isShown else {
+                return
+            }
+            self.didAutoOpenSetupPopover = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self,
+                      self.store.isBinaryMissing,
+                      self.store.snapshot == nil,
+                      !self.popover.isShown else {
+                    return
+                }
+                self.showPopover()
+            }
+        }
     }
 
     // MARK: - Status item

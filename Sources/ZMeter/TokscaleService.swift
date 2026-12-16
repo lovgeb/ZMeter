@@ -25,10 +25,47 @@ struct QuotaFetchResult {
     let unavailableProviders: [String]
 }
 
+/// Where the active Z.ai / Zhipu GLM API key was resolved from.
+enum APIKeySource: String, Equatable {
+    case keychain
+    case environment
+    case localConfig
+    case none
+
+    func displayLabel(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .keychain:
+            return L("Keychain", chinese: chinese)
+        case .environment:
+            return L("Environment", chinese: chinese)
+        case .localConfig:
+            return L("Local Config", chinese: chinese)
+        case .none:
+            return L("Not configured", chinese: chinese)
+        }
+    }
+}
+
+/// Snapshot of local CLI and credential prerequisites needed by ZMeter.
+struct PrerequisiteStatus: Equatable {
+    let tokscalePath: String?
+    let hasNpx: Bool
+    let ompPath: String?
+    let apiKeySource: APIKeySource
+
+    var hasTokscale: Bool { tokscalePath != nil }
+    var hasTokscaleOrNpx: Bool { hasTokscale || hasNpx }
+    var hasOmp: Bool { ompPath != nil }
+    var hasAPIKey: Bool { apiKeySource != .none }
+    var needsTokscaleSetup: Bool { !hasTokscaleOrNpx }
+}
+
 /// Runs the tokscale CLI (and optionally `omp usage` / `agy usage`) and converts JSON into app models.
 /// GUI apps get a minimal PATH, so binaries are resolved via common install
 /// locations first and otherwise through a login shell, then cached in UserDefaults.
 final class TokscaleService {
+    static let defaultsKey = CLITool.tokscale.defaultsKey
+
     enum CLITool: Hashable {
         case tokscale
         case omp
@@ -54,7 +91,10 @@ final class TokscaleService {
     private let graphQueue = DispatchQueue(label: "zmeter.tokscale.graph", qos: .utility)
     private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
+    private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     private let pathLock = NSLock()
+    private let keychain: APIKeyStoring
+    private let localConfigURL: URL
     private let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
     private let now: () -> Date
@@ -69,6 +109,8 @@ final class TokscaleService {
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
 
     init(
+        keychain: APIKeyStoring = KeychainStore.shared,
+        localConfigURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
         negativeCacheTTL: TimeInterval = 900,
         now: @escaping () -> Date = Date.init,
@@ -82,6 +124,9 @@ final class TokscaleService {
     ) {
         let rawHome = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
         let home = rawHome.count > 1 && rawHome.hasSuffix("/") ? String(rawHome.dropLast()) : rawHome
+        self.keychain = keychain
+        self.localConfigURL = localConfigURL ?? FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: ".zcode/cli/config.json")
         self.userDefaults = userDefaults
         self.negativeCacheTTL = negativeCacheTTL
         self.now = now
@@ -136,6 +181,7 @@ final class TokscaleService {
             var extraEnv: [String: String] = [:]
             if let apiKey = resolveAPIKey() {
                 extraEnv["GLM_API_KEY"] = apiKey
+                extraEnv["ZAI_API_KEY"] = apiKey
             }
 
             let group = DispatchGroup()
@@ -289,25 +335,110 @@ final class TokscaleService {
         return json.entries.first { $0.hour == hourKey && $0.tokens > 0 }
     }
 
-    /// GLM_API_KEY / ZAI_API_KEY from the environment, else the key zcode itself
-    /// uses (~/.zcode/cli/config.json), so no manual setup is required.
-    private func resolveAPIKey() -> String? {
+    /// Resolves the Z.ai / Zhipu GLM API key in priority order:
+    /// 1. macOS Keychain (`KeychainStore.glmAccount`)
+    /// 2. `GLM_API_KEY` / `ZAI_API_KEY` process environment variables
+    /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`)
+    func resolveAPIKeyWithSource() -> (key: String?, source: APIKeySource) {
+        if let keychainKey = keychain.readKey(account: KeychainStore.glmAccount),
+           !keychainKey.isEmpty {
+            return (keychainKey, .keychain)
+        }
         let env = environmentProvider()
         for key in ["GLM_API_KEY", "ZAI_API_KEY"] {
-            if let value = env[key], !value.isEmpty {
-                return value
+            if let raw = env[key] {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    return (value, .environment)
+                }
             }
         }
-        let configURL = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: ".zcode/cli/config.json")
-        guard let data = try? Data(contentsOf: configURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let model = json["model"] as? [String: Any],
-              let main = model["main"] as? [String: Any],
-              let key = main["apiKey"] as? String, !key.isEmpty else {
-            return nil
+        if let data = try? Data(contentsOf: localConfigURL),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let model = json["model"] as? [String: Any],
+           let main = model["main"] as? [String: Any],
+           let rawKey = main["apiKey"] as? String {
+            let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty {
+                return (key, .localConfig)
+            }
         }
-        return key
+        return (nil, .none)
+    }
+
+    func currentAPIKeySource() -> APIKeySource {
+        resolveAPIKeyWithSource().source
+    }
+
+    func hasKeychainAPIKey() -> Bool {
+        keychain.readKey(account: KeychainStore.glmAccount) != nil
+    }
+
+    @discardableResult
+    func saveAPIKeyToKeychain(_ value: String) -> Bool {
+        keychain.saveKey(value, account: KeychainStore.glmAccount)
+    }
+
+    @discardableResult
+    func deleteAPIKeyFromKeychain() -> Bool {
+        keychain.deleteKey(account: KeychainStore.glmAccount)
+    }
+
+    private func resolveAPIKey() -> String? {
+        resolveAPIKeyWithSource().key
+    }
+
+    /// Checks whether `tokscale`, `omp`, and an API key source are available.
+    func checkPrerequisites(forceRefresh: Bool = false) -> PrerequisiteStatus {
+        if forceRefresh {
+            invalidateBinaryCaches()
+        }
+        let tokscale = resolveBinary(for: .tokscale)
+        let omp = resolveBinary(for: .omp)
+        let apiKeySource = currentAPIKeySource()
+        return PrerequisiteStatus(
+            tokscalePath: tokscale,
+            hasNpx: false,
+            ompPath: omp,
+            apiKeySource: apiKeySource
+        )
+    }
+
+    func checkPrerequisites(
+        forceRefresh: Bool = false,
+        completion: @escaping (PrerequisiteStatus) -> Void
+    ) {
+        prerequisiteQueue.async { [self] in
+            let status = checkPrerequisites(forceRefresh: forceRefresh)
+            completion(status)
+        }
+    }
+
+    /// Persists a user-selected `tokscale` executable path after validating it.
+    @discardableResult
+    func setCustomTokscalePath(_ path: String) -> Bool {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, isExecutableFile(trimmed) else {
+            return false
+        }
+        pathLock.lock()
+        cachedBinaries[.tokscale] = trimmed
+        negativeLookupTimestamps.removeValue(forKey: .tokscale)
+        pathLock.unlock()
+        userDefaults.set(trimmed, forKey: CLITool.tokscale.defaultsKey)
+        return true
+    }
+
+    func invalidateBinaryCaches() {
+        pathLock.lock()
+        for tool in [CLITool.tokscale, .omp, .agy] {
+            if let cached = cachedBinaries[tool], !isExecutableFile(cached) {
+                cachedBinaries.removeValue(forKey: tool)
+                userDefaults.removeObject(forKey: tool.defaultsKey)
+            }
+        }
+        negativeLookupTimestamps.removeAll()
+        pathLock.unlock()
     }
 
     // MARK: - Process plumbing

@@ -36,6 +36,19 @@ final class Store: ObservableObject {
         let url: URL
     }
 
+    struct QuotaStatusNotice: Equatable {
+        enum Kind: Equatable {
+            case success
+            case warning
+            case error
+        }
+
+        let kind: Kind
+        let message: String
+    }
+
+    static let tokscaleInstallCommand = "npm install -g tokscale"
+
     @Published var snapshot: UsageSnapshot?
     @Published var quotas: [ProviderQuota] = []
     @Published var unavailableQuotaProviders: [String] = []
@@ -47,6 +60,14 @@ final class Store: ObservableObject {
     @Published var isPopoverOpen = false
     @Published var loading = false
     @Published var errorMessage: String?
+    @Published var isBinaryMissing: Bool = ProcessInfo.processInfo.environment["ZMETER_SETUP"] == "1"
+    @Published var prerequisites: PrerequisiteStatus?
+    @Published var isCheckingPrerequisites = false
+    @Published var setupNotice: String?
+    @Published var apiKeySource: APIKeySource = .none
+    @Published var hasKeychainAPIKey = false
+    @Published var isTestingAPIKey = false
+    @Published var quotaStatusNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
@@ -85,7 +106,7 @@ final class Store: ObservableObject {
 
     var onUpdate: (() -> Void)?
 
-    private let service = TokscaleService()
+    private let service: TokscaleService
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
     private var inflight = false
@@ -125,8 +146,14 @@ final class Store: ObservableObject {
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
     private let installedAgentsTTL: TimeInterval = 300
 
-    init(snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot) {
+    init(
+        service: TokscaleService = TokscaleService(),
+        snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot
+    ) {
+        self.service = service
         self.snapshotBuilder = snapshotBuilder
+        self.apiKeySource = service.currentAPIKeySource()
+        self.hasKeychainAPIKey = service.hasKeychainAPIKey()
     }
 
     nonisolated private static func buildDefaultSnapshot(
@@ -236,6 +263,9 @@ final class Store: ObservableObject {
                 case .success(let json):
                     self.applyBaseJSON(json)
                 case .failure(let error):
+                    if let tokError = error as? TokscaleError, tokError == .binaryNotFound {
+                        self.isBinaryMissing = true
+                    }
                     self.errorMessage = error.localizedDescription
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                         print("[ZMeter] error: \(error)")
@@ -276,6 +306,188 @@ final class Store: ObservableObject {
 
     func dismissError() {
         errorMessage = nil
+    }
+
+    // MARK: - Setup & Keychain credentials
+
+    func checkPrerequisites(
+        forceRefresh: Bool = false,
+        completion: ((PrerequisiteStatus) -> Void)? = nil
+    ) {
+        isCheckingPrerequisites = true
+        service.checkPrerequisites(forceRefresh: forceRefresh) { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isCheckingPrerequisites = false
+                self.prerequisites = status
+                self.apiKeySource = status.apiKeySource
+                self.hasKeychainAPIKey = self.service.hasKeychainAPIKey()
+                if status.needsTokscaleSetup {
+                    if self.snapshot == nil {
+                        self.isBinaryMissing = true
+                    }
+                } else {
+                    self.isBinaryMissing = false
+                    self.setupNotice = nil
+                }
+                completion?(status)
+                self.onUpdate?()
+            }
+        }
+    }
+
+    func recheckPrerequisites() {
+        setupNotice = nil
+        checkPrerequisites(forceRefresh: true) { [weak self] status in
+            guard let self else { return }
+            if !status.needsTokscaleSetup {
+                self.errorMessage = nil
+                self.refresh(force: true)
+            }
+        }
+    }
+
+    func copyTokscaleInstallCommand() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(Self.tokscaleInstallCommand, forType: .string)
+    }
+
+    func installTokscaleInTerminal() {
+        runInTerminal(Self.tokscaleInstallCommand)
+    }
+
+    func chooseTokscaleBinary() {
+        let panel = NSOpenPanel()
+        panel.title = L("Choose tokscale Binary")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        let fm = FileManager.default
+        if fm.fileExists(atPath: "/opt/homebrew/bin") {
+            panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true)
+        } else if fm.fileExists(atPath: "/usr/local/bin") {
+            panel.directoryURL = URL(fileURLWithPath: "/usr/local/bin", isDirectory: true)
+        } else {
+            panel.directoryURL = fm.homeDirectoryForCurrentUser
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        selectCustomTokscaleBinary(at: url.path)
+    }
+
+    @discardableResult
+    func selectCustomTokscaleBinary(at path: String) -> Bool {
+        guard service.setCustomTokscalePath(path) else {
+            setupNotice = L("Selected file is not executable")
+            return false
+        }
+        setupNotice = nil
+        isBinaryMissing = false
+        errorMessage = nil
+        checkPrerequisites(forceRefresh: false)
+        refresh(force: true)
+        return true
+    }
+
+    func refreshAPIKeyState() {
+        apiKeySource = service.currentAPIKeySource()
+        hasKeychainAPIKey = service.hasKeychainAPIKey()
+        if let current = prerequisites {
+            prerequisites = PrerequisiteStatus(
+                tokscalePath: current.tokscalePath,
+                hasNpx: current.hasNpx,
+                ompPath: current.ompPath,
+                apiKeySource: apiKeySource
+            )
+        }
+    }
+
+    func saveAndTestAPIKey(_ rawKey: String) {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard service.saveAPIKeyToKeychain(trimmed) else {
+            quotaStatusNotice = QuotaStatusNotice(
+                kind: .error,
+                message: L("Failed to save API key to Keychain")
+            )
+            return
+        }
+        refreshAPIKeyState()
+        isTestingAPIKey = true
+        quotaStatusNotice = nil
+        service.fetchQuota { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isTestingAPIKey = false
+                self.lastQuotaFetch = Date()
+                switch result {
+                case .success(let payload):
+                    self.quotas = payload.quotas
+                    self.unavailableQuotaProviders = payload.unavailableProviders
+                    if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
+                        self.quotaStatusNotice = QuotaStatusNotice(
+                            kind: .success,
+                            message: L("Connected — live quota updated")
+                        )
+                    } else {
+                        self.quotaStatusNotice = QuotaStatusNotice(
+                            kind: .warning,
+                            message: L("Key saved — no Z.ai quota returned yet")
+                        )
+                    }
+                case .failure(let error):
+                    self.quotaStatusNotice = QuotaStatusNotice(
+                        kind: .error,
+                        message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
+                    )
+                }
+                self.onUpdate?()
+            }
+        }
+    }
+
+    func clearSavedAPIKey() {
+        service.deleteAPIKeyFromKeychain()
+        refreshAPIKeyState()
+        quotaStatusNotice = nil
+        maybeFetchQuota(force: true)
+        onUpdate?()
+    }
+
+    static func conciseQuotaErrorMessage(
+        from error: Error,
+        apiKeySource: APIKeySource,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if let tokError = error as? TokscaleError {
+            switch tokError {
+            case .binaryNotFound:
+                return L("tokscale CLI not found — install it first", chinese: chinese)
+            case .invalidOutput:
+                return L("Quota check returned unexpected output", chinese: chinese)
+            case .executionFailed(let code, let rawMessage):
+                let lower = rawMessage.lowercased()
+                let authKeywords = [
+                    "401", "403", "unauthorized", "forbidden",
+                    "invalid api key", "invalid_api_key", "invalid key",
+                    "authentication", "auth failed", "invalid token",
+                    "token expired", "api key"
+                ]
+                if authKeywords.contains(where: { lower.contains($0) }) {
+                    return L("Quota authentication failed — check your API key", chinese: chinese)
+                }
+                if code == -1 || lower.contains("timed out") {
+                    return L("Quota request timed out", chinese: chinese)
+                }
+                if apiKeySource != .none {
+                    return L("Quota check failed — verify your API key", chinese: chinese)
+                }
+                return L("Quota check failed", chinese: chinese)
+            }
+        }
+        return L("Quota check failed", chinese: chinese)
     }
 
     func notifyExported(url: URL) {
@@ -513,6 +725,8 @@ final class Store: ObservableObject {
     func applyBaseJSON(_ json: GraphJSON) {
         baseJSON = json
         errorMessage = nil
+        isBinaryMissing = false
+        setupNotice = nil
         lastRefresh = Date()
         scheduleFlush(needsSnapshotRebuild: true)
     }
@@ -797,9 +1011,14 @@ final class Store: ObservableObject {
                 guard let self else { return }
                 self.quotaInflight = false
                 self.lastQuotaFetch = Date()
-                if case .success(let payload) = result {
+                self.refreshAPIKeyState()
+                switch result {
+                case .success(let payload):
                     self.quotas = payload.quotas
                     self.unavailableQuotaProviders = payload.unavailableProviders
+                    if !payload.quotas.isEmpty, self.quotaStatusNotice?.kind == .error {
+                        self.quotaStatusNotice = nil
+                    }
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                         if payload.quotas.isEmpty {
                             print("[ZMeter] quota: none")
@@ -816,8 +1035,18 @@ final class Store: ObservableObject {
                             print("[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))")
                         }
                     }
-                } else if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                    print("[ZMeter] quota fetch failed: \(result)")
+                case .failure(let error):
+                    let isMissingBinary = (error as? TokscaleError) == .binaryNotFound
+                    if self.apiKeySource != .none || !isMissingBinary {
+                        self.quotaStatusNotice = QuotaStatusNotice(
+                            kind: .error,
+                            message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
+                        )
+                    }
+                    if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+                        let summary = Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource, chinese: false)
+                        print("[ZMeter] quota fetch failed: \(summary)")
+                    }
                 }
                 self.onUpdate?()
             }
@@ -839,9 +1068,16 @@ final class Store: ObservableObject {
     }
 
     func openTUI() {
+        runInTerminal("tokscale tui")
+    }
+
+    private func runInTerminal(_ command: String) {
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
         let script = """
         tell application "Terminal"
-            do script "tokscale tui"
+            do script "\(escaped)"
             activate
         end tell
         """

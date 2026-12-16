@@ -322,7 +322,9 @@ struct DashboardView: View {
             if let notice = store.exportNotice {
                 exportSuccessBanner(notice)
             }
-            if let error = store.errorMessage {
+            if store.isBinaryMissing {
+                SetupCardView()
+            } else if let error = store.errorMessage {
                 errorBanner(error)
             }
             if effectiveShowSettings {
@@ -350,7 +352,7 @@ struct DashboardView: View {
                     initialEditing: initialEditingSubs
                 )
                 .id("card-subscriptions")
-            } else if store.errorMessage == nil {
+            } else if store.errorMessage == nil && !store.isBinaryMissing {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(L("Scanning agent sessions…"))
