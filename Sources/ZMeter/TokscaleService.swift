@@ -57,7 +57,8 @@ final class TokscaleService {
         shellWhichProvider: ((String) -> String?)? = nil,
         commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil
     ) {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let rawHome = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
+        let home = rawHome.count > 1 && rawHome.hasSuffix("/") ? String(rawHome.dropLast()) : rawHome
         self.userDefaults = userDefaults
         self.tokscaleCandidatePaths = tokscaleCandidatePaths ?? [
             "/opt/homebrew/bin/tokscale",
@@ -292,7 +293,7 @@ final class TokscaleService {
             }
         }
         let configURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".zcode/cli/config.json")
+            .appending(path: ".zcode/cli/config.json")
         guard let data = try? Data(contentsOf: configURL),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let model = json["model"] as? [String: Any],
@@ -305,18 +306,19 @@ final class TokscaleService {
 
     // MARK: - Process plumbing
 
-    private func configureProcess(
+    func configureProcess(
         _ process: Process,
         argv: [String],
         extraEnvironment: [String: String]
     ) {
-        process.executableURL = URL(fileURLWithPath: argv[0])
+        process.executableURL = URL(filePath: argv[0])
         process.arguments = Array(argv.dropFirst())
         // A login-item launch gets PATH=/usr/bin:/bin:/usr/sbin:/sbin; tokscale
         // is a `#!/usr/bin/env node` script, so the shebang can't resolve unless
         // its own bin dir (where node lives) is prepended to PATH.
         var environment = ProcessInfo.processInfo.environment
-        let binDir = URL(fileURLWithPath: argv[0]).deletingLastPathComponent().path
+        let rawBinDir = URL(filePath: argv[0]).deletingLastPathComponent().path(percentEncoded: false)
+        let binDir = rawBinDir.count > 1 && rawBinDir.hasSuffix("/") ? String(rawBinDir.dropLast()) : rawBinDir
         let inheritedPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
         if !inheritedPath.split(separator: ":").contains(Substring(binDir)) {
             environment["PATH"] = binDir + ":" + inheritedPath
@@ -526,7 +528,7 @@ final class TokscaleService {
 
     private static func shellWhich(_ command: String) -> String? {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.executableURL = URL(filePath: "/bin/zsh")
         process.arguments = ["-l", "-c", "command -v \(command)"]
         let pipe = Pipe()
         process.standardOutput = pipe

@@ -29,7 +29,7 @@ final class OpenChamberReader {
 
     private var dbURL: URL {
         customDBURL ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/share/opencode/opencode.db")
+            .appending(path: ".local/share/opencode/opencode.db")
     }
 
     func summary(completion: @escaping (OpenChamberSummary) -> Void) {
@@ -39,7 +39,7 @@ final class OpenChamberReader {
     }
 
     func summarySync() -> OpenChamberSummary {
-        let path = dbURL.path
+        let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
             return OpenChamberSummary()
         }

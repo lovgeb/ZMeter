@@ -21,13 +21,13 @@ enum DebugSnapshot {
               let snapshot = store.snapshot else { return }
 
         didCapture = true
-        let dir = URL(fileURLWithPath: dirPath)
+        let dir = URL(filePath: dirPath)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         if ProcessInfo.processInfo.environment["ZMETER_SNAPSHOT_EN_ONLY"] == "1" {
             let enDark = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
-            render(enDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_en_dark.png"))
-            print("[ZMeter] DebugSnapshot EN captured to \(dir.path)")
+            render(enDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_en_dark.png"))
+            print("[ZMeter] DebugSnapshot EN captured to \(dir.path(percentEncoded: false))")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 fflush(stdout)
                 exit(0)
@@ -37,17 +37,17 @@ enum DebugSnapshot {
 
         // 1. Default clipped popover Dark & Light
         let dashDark = DashboardView(isSnapshot: true).environmentObject(store)
-        render(dashDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_dark.png"))
+        render(dashDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_dark.png"))
 
         let dashLight = DashboardView(isSnapshot: true).environmentObject(store)
-        render(dashLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_light.png"))
+        render(dashLight, appearance: .aqua, to: dir.appending(component: "dashboard_light.png"))
 
         // 2. Unclipped full 5-card dashboard Dark & Light
         let unclippedDark = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
-        render(unclippedDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_unclipped_dark.png"))
+        render(unclippedDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_unclipped_dark.png"))
 
         let unclippedLight = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
-        render(unclippedLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_unclipped_light.png"))
+        render(unclippedLight, appearance: .aqua, to: dir.appending(component: "dashboard_unclipped_light.png"))
 
         // 3. By Model Month + By Agent drilled into top agent (Dark & Light)
         let topAgent = snapshot.period(.month).agentTotals
@@ -59,7 +59,7 @@ enum DebugSnapshot {
             initialPeriod: .month,
             initialSelectedAgent: topAgent
         ).environmentObject(store)
-        render(drilldownDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_drilldown_dark.png"))
+        render(drilldownDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_drilldown_dark.png"))
 
         let drilldownLight = DashboardView(
             unclipped: true,
@@ -67,7 +67,7 @@ enum DebugSnapshot {
             initialPeriod: .month,
             initialSelectedAgent: topAgent
         ).environmentObject(store)
-        render(drilldownLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_drilldown_light.png"))
+        render(drilldownLight, appearance: .aqua, to: dir.appending(component: "dashboard_drilldown_light.png"))
 
         // 3b. By Model hovered model tile preview (Dark & Light)
         if let topTimeModel = snapshot.period(.month).modelTotals.first?.model {
@@ -77,7 +77,7 @@ enum DebugSnapshot {
                 initialPeriod: .month,
                 previewHoveredTimeModel: topTimeModel
             ).environmentObject(store)
-            render(hoverDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_time_hover_dark.png"))
+            render(hoverDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_time_hover_dark.png"))
 
             let hoverLight = DashboardView(
                 unclipped: true,
@@ -85,7 +85,7 @@ enum DebugSnapshot {
                 initialPeriod: .month,
                 previewHoveredTimeModel: topTimeModel
             ).environmentObject(store)
-            render(hoverLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_time_hover_light.png"))
+            render(hoverLight, appearance: .aqua, to: dir.appending(component: "dashboard_time_hover_light.png"))
         }
 
         // 3c. Historical period navigation & Year view
@@ -95,14 +95,14 @@ enum DebugSnapshot {
             initialPeriod: .month,
             initialPeriodOffset: -1
         ).environmentObject(store)
-        render(prevMonthDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_prev_month_dark.png"))
+        render(prevMonthDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_prev_month_dark.png"))
 
         let yearDark = DashboardView(
             unclipped: true,
             isSnapshot: true,
             initialPeriod: .year
         ).environmentObject(store)
-        render(yearDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_year_dark.png"))
+        render(yearDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_year_dark.png"))
 
         // 4. Idle & Active Working-Now Card previews (Dark & Light)
         let idleDark = DashboardView(
@@ -110,14 +110,14 @@ enum DebugSnapshot {
             isSnapshot: true,
             overrideLiveAgents: []
         ).environmentObject(store)
-        render(idleDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_idle_dark.png"))
+        render(idleDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_idle_dark.png"))
 
         let idleLight = DashboardView(
             unclipped: true,
             isSnapshot: true,
             overrideLiveAgents: []
         ).environmentObject(store)
-        render(idleLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_idle_light.png"))
+        render(idleLight, appearance: .aqua, to: dir.appending(component: "dashboard_idle_light.png"))
 
         let sampleLive = buildSampleLiveAgents(from: snapshot)
         if !sampleLive.isEmpty {
@@ -126,14 +126,14 @@ enum DebugSnapshot {
                 isSnapshot: true,
                 overrideLiveAgents: sampleLive
             ).environmentObject(store)
-            render(liveDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_live_dark.png"))
+            render(liveDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_live_dark.png"))
 
             let liveLight = DashboardView(
                 unclipped: true,
                 isSnapshot: true,
                 overrideLiveAgents: sampleLive
             ).environmentObject(store)
-            render(liveLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_live_light.png"))
+            render(liveLight, appearance: .aqua, to: dir.appending(component: "dashboard_live_light.png"))
         }
 
         // 5. Subscriptions Edit Mode (Dark & Light)
@@ -143,14 +143,14 @@ enum DebugSnapshot {
             isSnapshot: true,
             initialEditingSubs: true
         ).environmentObject(subPreviewStore)
-        render(subsEditDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_subs_edit_dark.png"))
+        render(subsEditDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_subs_edit_dark.png"))
 
         let subsEditLight = DashboardView(
             unclipped: true,
             isSnapshot: true,
             initialEditingSubs: true
         ).environmentObject(subPreviewStore)
-        render(subsEditLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_subs_edit_light.png"))
+        render(subsEditLight, appearance: .aqua, to: dir.appending(component: "dashboard_subs_edit_light.png"))
 
         let ledgerYear = snapshot.calendar.component(.year, from: snapshot.generatedAt)
         if let ledgerPNG = SubscriptionLedgerExporter.imageData(
@@ -158,7 +158,7 @@ enum DebugSnapshot {
             subscriptions: subPreviewStore.subscriptions,
             calendar: snapshot.calendar
         ) {
-            try? ledgerPNG.write(to: dir.appendingPathComponent("subscription_ledger_report.png"))
+            try? ledgerPNG.write(to: dir.appending(component: "subscription_ledger_report.png"))
         }
 
         let quickAddCard = SubscriptionSectionView(
@@ -171,8 +171,8 @@ enum DebugSnapshot {
         .environmentObject(subPreviewStore)
         .padding(ZMetrics.contentPadding)
         .frame(width: ZMetrics.popoverWidth)
-        render(quickAddCard, appearance: .aqua, to: dir.appendingPathComponent("subscription_quick_add_light.png"))
-        render(quickAddCard, appearance: .darkAqua, to: dir.appendingPathComponent("subscription_quick_add_dark.png"))
+        render(quickAddCard, appearance: .aqua, to: dir.appending(component: "subscription_quick_add_light.png"))
+        render(quickAddCard, appearance: .darkAqua, to: dir.appending(component: "subscription_quick_add_dark.png"))
 
         // 6. Hero Quotas in Chinese Dark Mode (with deterministic fallback if remote quotas haven't arrived)
         let shownIDs = Set(store.statusBarQuotas.map(\.canonicalKey))
@@ -183,7 +183,7 @@ enum DebugSnapshot {
             isSnapshot: true,
             overrideQuotas: zhQuotas
         ).environmentObject(store)
-        render(quotasZhDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_quotas_zh_dark.png"))
+        render(quotasZhDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_quotas_zh_dark.png"))
 
         // 7. Quota Display Settings Panel (Dark & Light) + StatusBar 1-3 provider style previews
         let settingsStore = makeSampleSettingsStore(from: store)
@@ -192,14 +192,14 @@ enum DebugSnapshot {
             isSnapshot: true,
             showSettingsOverride: true
         ).environmentObject(settingsStore)
-        render(settingsDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_settings_dark.png"))
+        render(settingsDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_settings_dark.png"))
 
         let settingsLight = DashboardView(
             unclipped: true,
             isSnapshot: true,
             showSettingsOverride: true
         ).environmentObject(settingsStore)
-        render(settingsLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_settings_light.png"))
+        render(settingsLight, appearance: .aqua, to: dir.appending(component: "dashboard_settings_light.png"))
 
         let mixedSettingsStore = makeSampleSettingsStore(from: store)
         mixedSettingsStore.quotaSettings = QuotaDisplaySettings(
@@ -218,28 +218,28 @@ enum DebugSnapshot {
             isSnapshot: true,
             showSettingsOverride: true
         ).environmentObject(mixedSettingsStore)
-        render(settingsMixedDark, appearance: .darkAqua, to: dir.appendingPathComponent("dashboard_settings_mixed_dark.png"))
+        render(settingsMixedDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_settings_mixed_dark.png"))
 
         let settingsMixedLight = DashboardView(
             unclipped: true,
             isSnapshot: true,
             showSettingsOverride: true
         ).environmentObject(mixedSettingsStore)
-        render(settingsMixedLight, appearance: .aqua, to: dir.appendingPathComponent("dashboard_settings_mixed_light.png"))
+        render(settingsMixedLight, appearance: .aqua, to: dir.appending(component: "dashboard_settings_mixed_light.png"))
 
         let statusBarGrid = statusBarPreviewGrid()
-        render(statusBarGrid, appearance: .darkAqua, to: dir.appendingPathComponent("statusbar_styles_dark.png"))
-        render(statusBarGrid, appearance: .aqua, to: dir.appendingPathComponent("statusbar_styles_light.png"))
+        render(statusBarGrid, appearance: .darkAqua, to: dir.appending(component: "statusbar_styles_dark.png"))
+        render(statusBarGrid, appearance: .aqua, to: dir.appending(component: "statusbar_styles_light.png"))
 
         // 8. Monthly & Yearly Report Cards (ImageRenderer 2x, fixed light)
         if let month = snapshot.months.first {
-            renderReport(month, subscriptions: store.subscriptions, to: dir.appendingPathComponent("report_month.png"))
+            renderReport(month, subscriptions: store.subscriptions, to: dir.appending(component: "report_month.png"))
         }
         if let year = snapshot.years.first {
-            renderReport(year, subscriptions: store.subscriptions, to: dir.appendingPathComponent("report_year.png"))
+            renderReport(year, subscriptions: store.subscriptions, to: dir.appending(component: "report_year.png"))
         }
 
-        print("[ZMeter] DebugSnapshot captured to \(dir.path)")
+        print("[ZMeter] DebugSnapshot captured to \(dir.path(percentEncoded: false))")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             fflush(stdout)
             exit(0)

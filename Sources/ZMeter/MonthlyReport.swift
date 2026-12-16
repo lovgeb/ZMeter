@@ -1406,19 +1406,19 @@ enum ReportExporter {
               !debugExported,
               let snapshot, !snapshot.months.isEmpty else { return }
         debugExported = true
-        let dir = URL(fileURLWithPath: "/tmp/zmeter-export-test")
+        let dir = URL(filePath: "/tmp/zmeter-export-test")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let month = snapshot.months.first, let png = imageData(for: month, subscriptions: subscriptions) {
-            try? png.write(to: dir.appendingPathComponent("ZMeter-\(month.key).png"))
+            try? png.write(to: dir.appending(component: "ZMeter-\(month.key).png"))
         }
         if let year = snapshot.years.first, let png = imageData(for: year, subscriptions: subscriptions) {
-            try? png.write(to: dir.appendingPathComponent("ZMeter-\(year.key).png"))
+            try? png.write(to: dir.appending(component: "ZMeter-\(year.key).png"))
         }
         try? csvData(for: snapshot.months, subscriptions: subscriptions)
-            .write(to: dir.appendingPathComponent("ZMeter-monthly.csv"))
+            .write(to: dir.appending(component: "ZMeter-monthly.csv"))
         try? yearCSVData(for: snapshot.years, subscriptions: subscriptions)
-            .write(to: dir.appendingPathComponent("ZMeter-yearly.csv"))
-        print("[ZMeter] debug export written to \(dir.path)")
+            .write(to: dir.appending(component: "ZMeter-yearly.csv"))
+        print("[ZMeter] debug export written to \(dir.path(percentEncoded: false))")
     }
 
     @discardableResult

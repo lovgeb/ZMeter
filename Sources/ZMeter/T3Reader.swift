@@ -85,7 +85,7 @@ final class T3Reader {
 
     private var dbURL: URL {
         customDBURL ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".t3/userdata/statev2.sqlite")
+            .appending(path: ".t3/userdata/statev2.sqlite")
     }
 
     func summary(completion: @escaping (T3Summary) -> Void) {
@@ -103,13 +103,13 @@ final class T3Reader {
             }
         }
 
-        let path = dbURL.path
+        let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
             if dailyCache != nil {
                 dailyCache = nil
                 if let cacheName {
                     try? FileManager.default.removeItem(
-                        at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+                        at: ReaderDiskCache.cacheDir.appending(component: cacheName)
                     )
                 }
             }

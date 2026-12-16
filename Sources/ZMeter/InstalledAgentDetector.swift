@@ -281,11 +281,11 @@ final class InstalledAgentDetector {
         if let customAppDirs { return customAppDirs }
         let home = FileManager.default.homeDirectoryForCurrentUser
         var dirs = [
-            URL(fileURLWithPath: "/Applications"),
-            home.appendingPathComponent("Applications"),
+            URL(filePath: "/Applications"),
+            home.appending(component: "Applications"),
         ]
-        let setapp = URL(fileURLWithPath: "/Applications/Setapp")
-        if FileManager.default.fileExists(atPath: setapp.path) {
+        let setapp = URL(filePath: "/Applications/Setapp")
+        if FileManager.default.fileExists(atPath: setapp.path(percentEncoded: false)) {
             dirs.append(setapp)
         }
         return dirs
@@ -295,13 +295,13 @@ final class InstalledAgentDetector {
         if let customExtensionDirs { return customExtensionDirs }
         let home = FileManager.default.homeDirectoryForCurrentUser
         return [
-            home.appendingPathComponent(".vscode/extensions"),
-            home.appendingPathComponent(".vscode-insiders/extensions"),
-            home.appendingPathComponent(".cursor/extensions"),
-            home.appendingPathComponent(".windsurf/extensions"),
-            home.appendingPathComponent(".antigravity/extensions"),
-            home.appendingPathComponent(".trae/extensions"),
-            home.appendingPathComponent(".codebuddy/extensions"),
+            home.appending(path: ".vscode/extensions"),
+            home.appending(path: ".vscode-insiders/extensions"),
+            home.appending(path: ".cursor/extensions"),
+            home.appending(path: ".windsurf/extensions"),
+            home.appending(path: ".antigravity/extensions"),
+            home.appending(path: ".trae/extensions"),
+            home.appending(path: ".codebuddy/extensions"),
         ]
     }
 
@@ -443,7 +443,7 @@ final class InstalledAgentDetector {
     }
 
     private func isValidAppLocation(_ url: URL) -> Bool {
-        let path = url.path
+        let path = url.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else { return false }
         let excludedFragments = ["/.Trash/", "/Volumes/", "/DerivedData/", "/.build/"]
         return !excludedFragments.contains { path.contains($0) }
@@ -452,9 +452,11 @@ final class InstalledAgentDetector {
     private func currentDirectoryMtimes() -> [String: Date] {
         var result: [String: Date] = [:]
         for dir in appDirs {
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: dir.path),
+            let rawPath = dir.path(percentEncoded: false)
+            let path = rawPath.count > 1 && rawPath.hasSuffix("/") ? String(rawPath.dropLast()) : rawPath
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
                   let mtime = attrs[.modificationDate] as? Date else { continue }
-            result[dir.path] = mtime
+            result[path] = mtime
         }
         return result
     }
@@ -488,7 +490,7 @@ final class InstalledAgentDetector {
     /// Reads Info.plist directly via PropertyListSerialization so uninstalled
     /// and reinstalled bundles never suffer from Foundation `Bundle` caching.
     private func readBundleIdentifier(at appURL: URL) -> String? {
-        let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
+        let plistURL = appURL.appending(path: "Contents/Info.plist")
         guard let data = try? Data(contentsOf: plistURL),
               let plist = try? PropertyListSerialization.propertyList(
                   from: data,
@@ -526,7 +528,7 @@ final class InstalledAgentDetector {
     private func hasExecutable(named binary: String, in dirs: [String]) -> Bool {
         let fm = FileManager.default
         for dir in dirs {
-            let path = URL(fileURLWithPath: dir).appendingPathComponent(binary).path
+            let path = URL(filePath: dir).appending(component: binary).path(percentEncoded: false)
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir),
                   !isDir.boolValue,
@@ -565,7 +567,8 @@ final class InstalledAgentDetector {
             for dir in loginShellPATHDirs() { appendDir(dir) }
         }
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let rawHome = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
+        let home = rawHome.count > 1 && rawHome.hasSuffix("/") ? String(rawHome.dropLast()) : rawHome
         let fallbackDirs = [
             "/opt/homebrew/bin",
             "/opt/homebrew/sbin",
@@ -605,7 +608,7 @@ final class InstalledAgentDetector {
         pathLock.unlock()
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.executableURL = URL(filePath: "/bin/zsh")
         process.arguments = ["-l", "-c", "printf \"%s\" \"$PATH\""]
         let pipe = Pipe()
         process.standardOutput = pipe

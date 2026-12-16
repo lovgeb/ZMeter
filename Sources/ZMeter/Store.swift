@@ -746,7 +746,7 @@ final class Store: ObservableObject {
         end tell
         """
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.executableURL = URL(filePath: "/usr/bin/osascript")
         process.arguments = ["-e", script]
         try? process.run()
     }

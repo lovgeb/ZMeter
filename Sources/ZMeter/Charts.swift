@@ -280,7 +280,7 @@ enum AgentIcon {
         let resolvedID = assetID(for: id)
         guard AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID) else { return nil }
         for ext in ["svg", "png"] {
-            guard let url = Bundle.main.resourceURL?.appendingPathComponent("icons/\(resolvedID).\(ext)") else {
+            guard let url = Bundle.main.resourceURL?.appending(path: "icons/\(resolvedID).\(ext)") else {
                 continue
             }
             if let raw = NSImage(contentsOf: url), let trimmed = alphaTrimmed(raw) {
@@ -467,8 +467,8 @@ enum AgentIcon {
     }
 
     private static let appDirs: [URL] = [
-        URL(fileURLWithPath: "/Applications"),
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+        URL(filePath: "/Applications"),
+        FileManager.default.homeDirectoryForCurrentUser.appending(component: "Applications"),
     ]
 
     private static let bundleIDs: [String: [String]] = [
@@ -513,7 +513,7 @@ enum AgentIcon {
                 continue
             }
             for item in items where item.pathExtension == "app" {
-                apps.append((item.deletingPathExtension().lastPathComponent.lowercased(), item.path))
+                apps.append((item.deletingPathExtension().lastPathComponent.lowercased(), item.path(percentEncoded: false)))
             }
         }
         installedAppsCache = apps
@@ -523,7 +523,7 @@ enum AgentIcon {
     private static func resolveApp(_ clientID: String) -> NSImage? {
         for bundleID in bundleIDs[clientID] ?? [] {
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-                return NSWorkspace.shared.icon(forFile: url.path)
+                return NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
             }
         }
         let wanted = Set((appNames[clientID] ?? []) + [clientID.lowercased()])
