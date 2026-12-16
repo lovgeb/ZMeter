@@ -874,15 +874,6 @@ enum TimePeriod: String, CaseIterable, Identifiable, Equatable {
         }
     }
 
-    var displayTitle: String {
-        switch self {
-        case .day: return L("Today")
-        case .week: return L("This Week")
-        case .month: return L("This Month")
-        case .year: return L("This Year")
-        }
-    }
-
     var next: TimePeriod {
         switch self {
         case .day: return .week

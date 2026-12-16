@@ -124,7 +124,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         hasCustomized = true
     }
 
-    mutating func setStyle(_ style: StatusBarQuotaStyle, detected: [ProviderQuota]) {
+    mutating func setStyle(_ style: StatusBarQuotaStyle) {
         statusBarStyle = style
     }
 

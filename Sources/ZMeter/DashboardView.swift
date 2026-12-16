@@ -327,7 +327,7 @@ struct DashboardView: View {
             }
             if let snapshot = store.snapshot {
                 modelUsageCard(snapshot, period: period)
-                agentUsageCard(snapshot, period: period)
+                agentUsageCard(period: period)
                     .id("card-by-agent")
                 SubscriptionSectionView(
                     snapshot: snapshot,
@@ -1871,7 +1871,7 @@ struct DashboardView: View {
 
     /// Card 2: By Agent — tracks each agent across the shared top period navigator,
     /// presenting agent / per-agent model composition as a size-sorted Treemap.
-    private func agentUsageCard(_ snapshot: UsageSnapshot, period: PeriodSnapshot) -> some View {
+    private func agentUsageCard(period: PeriodSnapshot) -> some View {
         let visibleAgentTotals = period.agentTotals.filter { store.isAgentInstalled($0.model) }
         let activeAgent = selectedModelAgent.flatMap { id in
             (store.isAgentInstalled(id) && period.modelsByAgent[id] != nil) ? id : nil

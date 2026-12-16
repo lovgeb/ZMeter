@@ -18,10 +18,6 @@ struct AutoClawSummary {
     var lastWrite: Date?
     /// nil when no usage landed in the current local hour.
     var currentHour: AutoClawHourStats?
-
-    var allTokens: Int {
-        daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
-    }
 }
 
 /// AutoClaw embeds a pi runtime that records per-step usage in

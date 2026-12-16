@@ -285,19 +285,6 @@ final class Store: ObservableObject {
         exportNotice = nil
     }
 
-    func setSubscriptions(_ items: [AgentSubscription], for agentID: String) {
-        let id = agentID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !id.isEmpty else { return }
-        let valid = items.filter(\.isValid)
-        if valid.isEmpty {
-            subscriptions.removeValue(forKey: id)
-        } else {
-            subscriptions[id] = valid
-        }
-        SubscriptionPersistence.save(subscriptions)
-        onUpdate?()
-    }
-
     func addSubscription(_ item: AgentSubscription, for agentID: String) {
         let id = agentID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !id.isEmpty, item.isValid else { return }
@@ -357,7 +344,7 @@ final class Store: ObservableObject {
 
     func setStatusBarStyle(_ style: StatusBarQuotaStyle) {
         var next = quotaSettings
-        next.setStyle(style, detected: quotas)
+        next.setStyle(style)
         applyQuotaSettings(next)
     }
 
