@@ -58,10 +58,37 @@ enum ModelName {
         }
 
         // dated snapshot pins fold into the base model
-        if let range = id.range(of: #"-(\d{8}|\d{4})$"#, options: .regularExpression) {
-            id = String(id[..<range.lowerBound])
+        if let dashIndex = datedSuffixStartIndex(in: id) {
+            id = String(id[..<dashIndex])
         }
 
         return id.isEmpty ? raw.lowercased() : id
+    }
+
+    private static func datedSuffixStartIndex(in id: String) -> String.Index? {
+        let utf8 = id.utf8
+        var cursor = utf8.endIndex
+        var digitCount = 0
+        while cursor > utf8.startIndex {
+            let prev = utf8.index(before: cursor)
+            let byte = utf8[prev]
+            if byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") {
+                digitCount += 1
+                cursor = prev
+                if digitCount > 8 {
+                    return nil
+                }
+            } else {
+                break
+            }
+        }
+        guard (digitCount == 4 || digitCount == 8), cursor > utf8.startIndex else {
+            return nil
+        }
+        let dashIndex = utf8.index(before: cursor)
+        guard utf8[dashIndex] == UInt8(ascii: "-") else {
+            return nil
+        }
+        return dashIndex
     }
 }
