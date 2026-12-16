@@ -340,6 +340,7 @@ struct DashboardView: View {
                     snapshot: snapshot,
                     period: period,
                     previewHoveredTimeModel: previewHoveredTimeModel,
+                    selectedModelAgent: selectedModelAgent,
                     onJumpToCurrentPeriod: { jumpToCurrentPeriod() }
                 )
                 AgentUsageCardView(
@@ -1111,7 +1112,7 @@ struct DashboardView: View {
         shortDay: (String) -> String,
         chinese: Bool
     ) -> TimeFooterMetrics {
-        let hint = L("Hover model for cache/in/out", chinese: chinese)
+        let hint = L("Hover or select model for cache/in/out", chinese: chinese)
         if period.period == .day {
             if period.offset < 0 {
                 let prevLabel = L("Prev day", chinese: chinese)
@@ -1364,13 +1365,33 @@ struct DashboardView: View {
 
 // MARK: - Card 1: By Model (Isolated Hover State)
 
+private struct TreemapUnpinButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 2.5) {
+                Text(L("Unpin"))
+                    .font(ZType.microMedium)
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+            }
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 1.5, cornerRadius: 4, baseOpacity: 0.09))
+        .fixedSize()
+        .accessibilityLabel(L("Unpin"))
+    }
+}
+
 struct ModelUsageCardView: View {
     let snapshot: UsageSnapshot
     let period: PeriodSnapshot
     let previewHoveredTimeModel: String?
+    var selectedModelAgent: String? = nil
     let onJumpToCurrentPeriod: () -> Void
 
-    @State private var hoveredTimeTile: TreemapTile?
+    @State private var timeTileSelection = TreemapSelectionState<TreemapTile>()
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -1461,7 +1482,7 @@ struct ModelUsageCardView: View {
                         breakdown: TreemapTokenBreakdown(segment: seg)
                     )
                 }
-                let effectiveHoveredTile: TreemapTile? = hoveredTimeTile ?? previewHoveredTimeModel.flatMap { modelID in
+                let previewTile: TreemapTile? = previewHoveredTimeModel.flatMap { modelID -> TreemapTile? in
                     guard period.bucket.tokens > 0,
                           let item = items.first(where: { $0.id == modelID }) else { return nil }
                     return TreemapTile(
@@ -1470,25 +1491,38 @@ struct ModelUsageCardView: View {
                         share: Double(item.tokens) / Double(period.bucket.tokens)
                     )
                 }
+                let effectiveHoveredTile: TreemapTile? = timeTileSelection.hovered ?? previewTile
+                let activeTimeTile: TreemapTile? = effectiveHoveredTile ?? timeTileSelection.pinned
+                let showingPinnedTimeTile = timeTileSelection.isShowingPinned(activeTimeTile)
                 TreemapGrid(
                     items: items,
                     highlightedID: effectiveHoveredTile?.id,
-                    onHoverTile: { hoveredTimeTile = $0 }
+                    pinnedID: timeTileSelection.pinned?.id,
+                    tapHint: L("Pin token breakdown"),
+                    pinnedHint: L("Unpin token breakdown"),
+                    allowsTailTap: true,
+                    onHoverTile: { timeTileSelection.hover($0) },
+                    onTapTile: { timeTileSelection.togglePin($0) }
                 )
                 .frame(height: 140)
                 timeTreemapFooter(
                     period: period,
                     snapshot: snapshot,
-                    hovered: effectiveHoveredTile
+                    hovered: activeTimeTile,
+                    isPinned: showingPinnedTimeTile,
+                    onUnpin: { timeTileSelection.unpin() }
                 )
             }
         }
         .cardSurface()
         .onChange(of: period.period) { _ in
-            hoveredTimeTile = nil
+            timeTileSelection.clear()
         }
         .onChange(of: period.offset) { _ in
-            hoveredTimeTile = nil
+            timeTileSelection.clear()
+        }
+        .onChange(of: selectedModelAgent) { _ in
+            timeTileSelection.unpin()
         }
     }
 
@@ -1603,7 +1637,9 @@ struct ModelUsageCardView: View {
     private func timeTreemapFooter(
         period: PeriodSnapshot,
         snapshot: UsageSnapshot,
-        hovered: TreemapTile?
+        hovered: TreemapTile?,
+        isPinned: Bool = false,
+        onUnpin: (() -> Void)? = nil
     ) -> some View {
         VStack(spacing: 6) {
             CardHairline()
@@ -1617,8 +1653,7 @@ struct ModelUsageCardView: View {
                         cacheRead: breakdown.cacheRead,
                         reasoning: breakdown.reasoning
                     )
-                    let pct = tile.share * 100
-                    let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
+                    let pctText = TreemapGrid.sharePercentText(for: tile.share)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(alignment: .center, spacing: 5) {
                             TreemapHoverIconView(item: tile.item)
@@ -1647,6 +1682,9 @@ struct ModelUsageCardView: View {
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
                                 .fixedSize()
+                            if isPinned, let onUnpin {
+                                TreemapUnpinButton(action: onUnpin)
+                            }
                         }
                         .frame(height: 15)
 
@@ -1747,7 +1785,7 @@ struct AgentUsageCardView: View {
     let installedAgentInventory: InstalledAgentInventory?
     @Binding var selectedModelAgent: String?
 
-    @State private var hoveredAgentTile: TreemapTile?
+    @State private var agentTileSelection = TreemapSelectionState<TreemapTile>()
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1854,6 +1892,14 @@ struct AgentUsageCardView: View {
                             other: effOther,
                             height: 4
                         )
+                        TokenBreakdownStripView(
+                            total: seg.tokens,
+                            input: seg.input,
+                            output: seg.output,
+                            cacheRead: seg.cacheRead,
+                            reasoning: seg.reasoning,
+                            other: effOther
+                        )
                         if period.period != .day {
                             let activeDays = period.activeDays(forAgent: agent)
                             let ratioText = seg.cacheRead > 0
@@ -1870,15 +1916,6 @@ struct AgentUsageCardView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                        } else {
-                            TokenBreakdownStripView(
-                                total: seg.tokens,
-                                input: seg.input,
-                                output: seg.output,
-                                cacheRead: seg.cacheRead,
-                                reasoning: seg.reasoning,
-                                other: effOther
-                            )
                         }
                     }
                 }
@@ -1913,13 +1950,13 @@ struct AgentUsageCardView: View {
         }
         .cardSurface()
         .onChange(of: period.period) { _ in
-            hoveredAgentTile = nil
+            agentTileSelection.clear()
         }
         .onChange(of: period.offset) { _ in
-            hoveredAgentTile = nil
+            agentTileSelection.clear()
         }
         .onChange(of: selectedModelAgent) { _ in
-            hoveredAgentTile = nil
+            agentTileSelection.clear()
         }
     }
 
@@ -2093,10 +2130,17 @@ struct AgentUsageCardView: View {
                     tooltip: DashboardView.modelTileTooltip(seg, clients: [agent], totalTokens: total)
                 )
             }
+            let activeAgentTile = agentTileSelection.active
+            let showingPinnedAgentTile = agentTileSelection.isShowingPinned(activeAgentTile)
             TreemapGrid(
                 items: items,
-                highlightedID: hoveredAgentTile?.id,
-                onHoverTile: { hoveredAgentTile = $0 }
+                highlightedID: agentTileSelection.hovered?.id,
+                pinnedID: agentTileSelection.pinned?.id,
+                tapHint: L("Pin model details"),
+                pinnedHint: L("Unpin model details"),
+                allowsTailTap: true,
+                onHoverTile: { agentTileSelection.hover($0) },
+                onTapTile: { agentTileSelection.togglePin($0) }
             )
             .frame(height: 126)
             let idleLeading: String = period.period == .day
@@ -2106,9 +2150,11 @@ struct AgentUsageCardView: View {
                 ? "\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models"))"
                 : period.peakDay(forAgent: agent).map { "\(L("Peak")) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
             treemapFooterStrip(
-                hovered: hoveredAgentTile,
+                hovered: activeAgentTile,
                 idleLeading: idleLeading,
-                idleTrailing: idleTrailing
+                idleTrailing: idleTrailing,
+                isPinned: showingPinnedAgentTile,
+                onUnpin: { agentTileSelection.unpin() }
             )
         } else {
             let total = agentTotals.reduce(0) { $0 + $1.tokens }
@@ -2136,19 +2182,19 @@ struct AgentUsageCardView: View {
             }
             TreemapGrid(
                 items: items,
-                highlightedID: hoveredAgentTile?.id,
-                tapHint: L("Click tile to filter"),
-                onHoverTile: { hoveredAgentTile = $0 },
+                highlightedID: agentTileSelection.hovered?.id,
+                tapHint: L("Filter by agent"),
+                onHoverTile: { agentTileSelection.hover($0) },
                 onTapTile: { tile in
                     if !tile.item.isTail {
-                        selectedModelAgent = tile.id
+                        selectAgentFilter(tile.id)
                     }
                 }
             )
             .frame(height: 126)
             let modelCount = period.modelTotals.count
             treemapFooterStrip(
-                hovered: hoveredAgentTile,
+                hovered: agentTileSelection.hovered,
                 idleLeading: L("Click tile to filter"),
                 idleTrailing: "\(Fmt.tokens(total)) · \(modelCount) \(prefersChinese ? "模型" : (modelCount == 1 ? "model" : "models"))"
             )
@@ -2158,14 +2204,15 @@ struct AgentUsageCardView: View {
     private func treemapFooterStrip(
         hovered: TreemapTile?,
         idleLeading: String,
-        idleTrailing: String?
+        idleTrailing: String?,
+        isPinned: Bool = false,
+        onUnpin: (() -> Void)? = nil
     ) -> some View {
         VStack(spacing: 6) {
             CardHairline()
             Group {
                 if let tile = hovered {
-                    let pct = tile.share * 100
-                    let pctText = pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
+                    let pctText = TreemapGrid.sharePercentText(for: tile.share)
                     HStack(alignment: .center, spacing: 5) {
                         TreemapHoverIconView(item: tile.item)
                         Text(tile.item.label)
@@ -2193,6 +2240,9 @@ struct AgentUsageCardView: View {
                             .padding(.vertical, 1)
                             .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
                             .fixedSize()
+                        if isPinned, let onUnpin {
+                            TreemapUnpinButton(action: onUnpin)
+                        }
                     }
                     .transaction { $0.animation = nil }
                 } else {

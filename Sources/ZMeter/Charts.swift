@@ -1583,6 +1583,52 @@ struct TreemapTile: Identifiable, Equatable {
     }
 }
 
+/// Manages transient pointer hover preview alongside persistent click/keyboard pin selection.
+struct TreemapSelectionState<Item: Identifiable & Equatable>: Equatable where Item.ID == String {
+    var hovered: Item? = nil
+    var pinned: Item? = nil
+
+    var active: Item? { hovered ?? pinned }
+
+    func isPinned(_ id: String) -> Bool {
+        pinned?.id == id
+    }
+
+    func isShowingPinned(_ displayed: Item?) -> Bool {
+        guard let displayed, let pinned else { return false }
+        return displayed.id == pinned.id
+    }
+
+    mutating func hover(_ item: Item?) {
+        hovered = item
+    }
+
+    mutating func togglePin(_ item: Item) {
+        if pinned?.id == item.id {
+            pinned = nil
+        } else {
+            pinned = item
+        }
+    }
+
+    mutating func unpin() {
+        pinned = nil
+    }
+
+    mutating func clear() {
+        hovered = nil
+        pinned = nil
+    }
+}
+
+/// Complete VoiceOver accessibility payload for a treemap tile across all label tiers.
+struct TreemapTileAccessibility: Equatable {
+    let label: String
+    let value: String
+    let hint: String
+    let isSelected: Bool
+}
+
 /// Responsive text layout tier inside a single treemap tile.
 enum TreemapLabelLayout: Equatable {
     /// Wide + tall tile: label (with optional icon) over inline "tokens · pct".
@@ -1946,15 +1992,25 @@ final class TreemapLayoutCache: ObservableObject {
 struct TreemapGrid: View {
     static let tailID = "__tail__"
 
+    private struct TileVisualState: Equatable {
+        let isHovered: Bool
+        let isPinned: Bool
+        let isFocused: Bool
+    }
+
     let items: [TreemapItem]
     var highlightedID: String? = nil
+    var pinnedID: String? = nil
     var maxNamedTiles: Int = 10
     var minShare: Double = 0.015
     var gap: CGFloat = 2.5
     var tapHint: String? = nil
+    var pinnedHint: String? = nil
+    var allowsTailTap: Bool = false
     var onHoverTile: ((TreemapTile?) -> Void)? = nil
     var onTapTile: ((TreemapTile) -> Void)? = nil
 
+    @FocusState private var focusedTileID: String?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1963,23 +2019,65 @@ struct TreemapGrid: View {
     init(
         items: [TreemapItem],
         highlightedID: String? = nil,
+        pinnedID: String? = nil,
         maxNamedTiles: Int = 10,
         minShare: Double = 0.015,
         gap: CGFloat = 2.5,
         tapHint: String? = nil,
+        pinnedHint: String? = nil,
+        allowsTailTap: Bool = false,
         onHoverTile: ((TreemapTile?) -> Void)? = nil,
         onTapTile: ((TreemapTile) -> Void)? = nil,
         cache: TreemapLayoutCache? = nil
     ) {
         self.items = items
         self.highlightedID = highlightedID
+        self.pinnedID = pinnedID
         self.maxNamedTiles = maxNamedTiles
         self.minShare = minShare
         self.gap = gap
         self.tapHint = tapHint
+        self.pinnedHint = pinnedHint
+        self.allowsTailTap = allowsTailTap
         self.onHoverTile = onHoverTile
         self.onTapTile = onTapTile
         _cache = StateObject(wrappedValue: cache ?? TreemapLayoutCache())
+    }
+
+    static func sharePercentText(for share: Double) -> String {
+        let pct = share * 100
+        return pct >= 1 ? "\(Int(pct.rounded()))%" : "<1%"
+    }
+
+    static func accessibilityInfo(
+        for tile: TreemapTile,
+        isPinned: Bool,
+        tappable: Bool,
+        tapHint: String? = nil,
+        pinnedHint: String? = nil,
+        chinese: Bool = prefersChinese
+    ) -> TreemapTileAccessibility {
+        let pctText = sharePercentText(for: tile.share)
+        var valueParts = ["\(Fmt.tokens(tile.item.tokens)) \(L("tok", chinese: chinese))", pctText]
+        if isPinned {
+            valueParts.append(L("Pinned", chinese: chinese))
+        }
+        let hint: String
+        if tappable {
+            if isPinned {
+                hint = pinnedHint ?? tapHint ?? ""
+            } else {
+                hint = tapHint ?? ""
+            }
+        } else {
+            hint = ""
+        }
+        return TreemapTileAccessibility(
+            label: tile.item.label,
+            value: valueParts.joined(separator: ", "),
+            hint: hint,
+            isSelected: isPinned
+        )
     }
 
     static func labelLayout(for size: CGSize) -> TreemapLabelLayout {
@@ -2042,9 +2140,12 @@ struct TreemapGrid: View {
             let resolvedHighlight = highlightedID.flatMap { id in
                 resolvedTiles.contains { $0.id == id } ? id : (resolvedTiles.contains { $0.tile.item.isTail } ? Self.tailID : nil)
             }
+            let resolvedPinned = pinnedID.flatMap { id in
+                resolvedTiles.contains { $0.id == id } ? id : (resolvedTiles.contains { $0.tile.item.isTail } ? Self.tailID : nil)
+            }
             ZStack(alignment: .topLeading) {
                 ForEach(resolvedTiles) { resolvedTile in
-                    tileView(resolvedTile, activeHighlight: resolvedHighlight)
+                    tileView(resolvedTile, activeHighlight: resolvedHighlight, activePinned: resolvedPinned)
                         .position(x: resolvedTile.tile.rect.midX, y: resolvedTile.tile.rect.midY)
                 }
             }
@@ -2113,12 +2214,23 @@ struct TreemapGrid: View {
     }
 
     @ViewBuilder
-    private func tileView(_ resolved: ResolvedTreemapTile, activeHighlight: String?) -> some View {
+    private func tileView(_ resolved: ResolvedTreemapTile, activeHighlight: String?, activePinned: String?) -> some View {
         let tile = resolved.tile
         let isDirectlyHovered = activeHighlight != nil && activeHighlight == tile.id
+        let isPinned = activePinned != nil && activePinned == tile.id
+        let isFocused = focusedTileID == tile.id
         let pctText = resolved.pctText
         let appearance = resolved.appearance
-        let tappable = onTapTile != nil && !tile.item.isTail
+        let tappable = onTapTile != nil && (allowsTailTap || !tile.item.isTail)
+        let a11y = Self.accessibilityInfo(
+            for: tile,
+            isPinned: isPinned,
+            tappable: tappable,
+            tapHint: tapHint,
+            pinnedHint: pinnedHint,
+            chinese: prefersChinese
+        )
+        let traits: AccessibilityTraits = a11y.isSelected ? [.isButton, .isSelected] : .isButton
         let w = tile.rect.width
         let h = tile.rect.height
         let padX = resolved.padX
@@ -2127,116 +2239,135 @@ struct TreemapGrid: View {
         let layoutTier = resolved.layoutTier
         let displayLabel = resolved.displayLabel
 
-        ZStack(alignment: (layoutTier == .percentOnly || layoutTier == .none) ? .center : .topLeading) {
-            tileSurface(appearance: appearance, shape: shape, size: tile.rect.size, isDirectlyHovered: isDirectlyHovered)
+        Button {
+            if tappable {
+                onTapTile?(tile)
+            }
+        } label: {
+            ZStack(alignment: (layoutTier == .percentOnly || layoutTier == .none) ? .center : .topLeading) {
+                tileSurface(
+                    appearance: appearance,
+                    shape: shape,
+                    size: tile.rect.size,
+                    isDirectlyHovered: isDirectlyHovered,
+                    isPinned: isPinned,
+                    isFocused: isFocused
+                )
 
-            switch layoutTier {
-            case .full:
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(displayLabel)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(appearance.primaryText)
-                        .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
-                        .lineLimit(h >= 68 ? 2 : 1)
-                        .minimumScaleFactor(0.84)
-                        .allowsTightening(true)
-                        .lineSpacing(-1)
-                        .truncationMode(.tail)
-                    Text("\(Fmt.tokens(tile.item.tokens)) · \(pctText)")
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(appearance.secondaryText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-                .padding(.horizontal, padX)
-                .padding(.vertical, padY)
+                switch layoutTier {
+                case .full:
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text(displayLabel)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(appearance.primaryText)
+                            .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
+                            .lineLimit(h >= 68 ? 2 : 1)
+                            .minimumScaleFactor(0.84)
+                            .allowsTightening(true)
+                            .lineSpacing(-1)
+                            .truncationMode(.tail)
+                        Text("\(Fmt.tokens(tile.item.tokens)) · \(pctText)")
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(appearance.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .padding(.horizontal, padX)
+                    .padding(.vertical, padY)
 
-            case .stacked:
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(displayLabel)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(appearance.primaryText)
-                        .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
-                        .lineLimit(h >= 82 ? 2 : 1)
-                        .minimumScaleFactor(0.80)
-                        .allowsTightening(true)
-                        .lineSpacing(-1)
-                        .truncationMode(.tail)
-                    Text(Fmt.tokens(tile.item.tokens))
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(appearance.secondaryText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.80)
+                case .stacked:
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(displayLabel)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(appearance.primaryText)
+                            .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
+                            .lineLimit(h >= 82 ? 2 : 1)
+                            .minimumScaleFactor(0.80)
+                            .allowsTightening(true)
+                            .lineSpacing(-1)
+                            .truncationMode(.tail)
+                        Text(Fmt.tokens(tile.item.tokens))
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(appearance.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                        Text(pctText)
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(appearance.tertiaryText)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, padX)
+                    .padding(.vertical, padY)
+
+                case .compact:
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(displayLabel)
+                            .font(.system(size: w >= 38 ? 9.5 : 8.0, weight: .semibold))
+                            .foregroundStyle(appearance.primaryText)
+                            .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
+                            .lineLimit(h >= 42 ? 2 : 1)
+                            .minimumScaleFactor(0.70)
+                            .allowsTightening(true)
+                            .lineSpacing(-1.5)
+                            .truncationMode(.tail)
+                        Text(pctText)
+                            .font(.system(size: w >= 38 ? 9.0 : 8.0, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(appearance.secondaryText)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, w >= 46 ? 5 : (w >= 36 ? 3.5 : 2.5))
+                    .padding(.vertical, padY)
+
+                case .inlineStrip:
+                    HStack(alignment: .center, spacing: 3) {
+                        Text(displayLabel)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(appearance.primaryText)
+                            .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                            .allowsTightening(true)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 2)
+                        Text(pctText)
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(appearance.secondaryText)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, padX)
+                    .padding(.vertical, 2)
+
+                case .percentOnly:
                     Text(pctText)
-                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(appearance.tertiaryText)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, padX)
-                .padding(.vertical, padY)
-
-            case .compact:
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(displayLabel)
-                        .font(.system(size: w >= 38 ? 9.5 : 8.0, weight: .semibold))
+                        .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(appearance.primaryText)
-                        .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
-                        .lineLimit(h >= 42 ? 2 : 1)
-                        .minimumScaleFactor(0.70)
-                        .allowsTightening(true)
-                        .lineSpacing(-1.5)
-                        .truncationMode(.tail)
-                    Text(pctText)
-                        .font(.system(size: w >= 38 ? 9.0 : 8.0, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(appearance.secondaryText)
+                        .shadow(color: appearance.textShadow, radius: 0.6, y: 0.4)
                         .lineLimit(1)
-                }
-                .padding(.horizontal, w >= 46 ? 5 : (w >= 36 ? 3.5 : 2.5))
-                .padding(.vertical, padY)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 2)
 
-            case .inlineStrip:
-                HStack(alignment: .center, spacing: 3) {
-                    Text(displayLabel)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(appearance.primaryText)
-                        .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.80)
-                        .allowsTightening(true)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 2)
-                    Text(pctText)
-                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(appearance.secondaryText)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .padding(.horizontal, padX)
-                .padding(.vertical, 2)
-
-            case .percentOnly:
-                Text(pctText)
-                    .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(appearance.primaryText)
-                    .shadow(color: appearance.textShadow, radius: 0.6, y: 0.4)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.horizontal, 2)
-
-            case .none:
-                if tile.item.isTail && w >= 10 && h >= 10 {
-                    Text("…")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(appearance.tertiaryText)
-                        .lineLimit(1)
+                case .none:
+                    if tile.item.isTail && w >= 10 && h >= 10 {
+                        Text("…")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(appearance.tertiaryText)
+                            .lineLimit(1)
+                    }
                 }
             }
+            .frame(width: w, height: h)
+            .clipShape(shape)
+            .contentShape(shape)
         }
+        .buttonStyle(.plain)
+        .focused($focusedTileID, equals: tile.id)
         .frame(width: w, height: h)
-        .clipShape(shape)
-        .zIndex(isDirectlyHovered ? 2 : 0)
-        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: activeHighlight)
-        .contentShape(shape)
+        .zIndex(isFocused ? 3 : ((isPinned || isDirectlyHovered) ? 2 : 0))
+        .animation(
+            ZMotion.micro(reduceMotion: reduceMotion),
+            value: TileVisualState(isHovered: isDirectlyHovered, isPinned: isPinned, isFocused: isFocused)
+        )
         .onHover { inside in
             if inside {
                 onHoverTile?(tile)
@@ -2244,9 +2375,11 @@ struct TreemapGrid: View {
                 onHoverTile?(nil)
             }
         }
-        .modifier(OptionalTapModifier(enabled: tappable) {
-            onTapTile?(tile)
-        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(a11y.label)
+        .accessibilityValue(a11y.value)
+        .accessibilityHint(a11y.hint)
+        .accessibilityAddTraits(traits)
         .help(tileTooltip(tile, pctText: pctText, tappable: tappable))
     }
 
@@ -2255,8 +2388,31 @@ struct TreemapGrid: View {
         appearance: TreemapTileAppearance,
         shape: RoundedRectangle,
         size: CGSize,
-        isDirectlyHovered: Bool
+        isDirectlyHovered: Bool,
+        isPinned: Bool,
+        isFocused: Bool
     ) -> some View {
+        let isEmphasized = isFocused || isPinned
+        let increased = contrast == .increased
+        let ringColor: Color = {
+            if isEmphasized {
+                return colorScheme == .dark
+                    ? Color.white.opacity(increased ? 1.0 : 0.95)
+                    : Color.primary.opacity(increased ? 1.0 : 0.90)
+            }
+            return Color.primary.opacity(
+                colorScheme == .dark
+                    ? (increased ? 0.95 : 0.82)
+                    : (increased ? 0.90 : 0.72)
+            )
+        }()
+        let ringWidth: CGFloat = isEmphasized
+            ? (increased ? 2.5 : 2.0)
+            : (increased ? 2.0 : 1.5)
+        let innerHaloColor: Color = colorScheme == .dark
+            ? Color.black.opacity(increased ? 0.65 : 0.45)
+            : Color.white.opacity(increased ? 0.90 : 0.75)
+
         shape
             .fill(
                 LinearGradient(
@@ -2302,11 +2458,17 @@ struct TreemapGrid: View {
                 )
             )
             .overlay(
-                shape.strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.92 : 0.80),
-                    lineWidth: 1.75
-                )
-                .opacity(isDirectlyHovered ? 1 : 0)
+                Group {
+                    if isEmphasized && min(size.width, size.height) >= 14 {
+                        shape
+                            .inset(by: ringWidth)
+                            .stroke(innerHaloColor, lineWidth: 0.75)
+                    }
+                }
+            )
+            .overlay(
+                shape.strokeBorder(ringColor, lineWidth: ringWidth)
+                    .opacity((isEmphasized || isDirectlyHovered) ? 1 : 0)
             )
     }
 
@@ -2558,20 +2720,6 @@ struct TreemapGrid: View {
             let dx = min(gap / 2, max(0, (r.width - 1) / 2))
             let dy = min(gap / 2, max(0, (r.height - 1) / 2))
             return TreemapTile(item: entry.item, rect: r.insetBy(dx: dx, dy: dy), share: entry.share)
-        }
-    }
-}
-
-private struct OptionalTapModifier: ViewModifier {
-    let enabled: Bool
-    let action: () -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            content.onTapGesture(perform: action)
-        } else {
-            content
         }
     }
 }
