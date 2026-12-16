@@ -2000,12 +2000,12 @@ struct TreemapGrid: View {
 
     let items: [TreemapItem]
     var highlightedID: String? = nil
-    var pinnedID: String? = nil
+    var pinnedID: String?
     var maxNamedTiles: Int = 10
     var minShare: Double = 0.015
     var gap: CGFloat = 2.5
     var tapHint: String? = nil
-    var pinnedHint: String? = nil
+    var pinnedHint: String?
     var allowsTailTap: Bool = false
     var onHoverTile: ((TreemapTile?) -> Void)? = nil
     var onTapTile: ((TreemapTile) -> Void)? = nil

@@ -10,7 +10,7 @@ struct SubscriptionSectionView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let snapshot: UsageSnapshot
     let period: PeriodSnapshot
-    var onOpenLedger: (() -> Void)? = nil
+    var onOpenLedger: (() -> Void)?
 
     @State private var showQuickAdd: Bool
     @State private var quickAddInitialAgentID: String?
@@ -1413,4 +1413,3 @@ struct NativeMenuPill<Label: View>: View {
         }
     }
 }
-

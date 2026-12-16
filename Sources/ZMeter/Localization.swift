@@ -45,7 +45,7 @@ private let enMap: [String: String] = [
     "Unpin token breakdown": "Select to unpin token breakdown",
     "Pin model details": "Select to pin model details",
     "Unpin model details": "Select to unpin model details",
-    "Filter by agent": "Select to filter by agent",
+    "Filter by agent": "Select to filter by agent"
 ]
 
 private let zhMap: [String: String] = [
