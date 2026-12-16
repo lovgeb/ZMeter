@@ -957,12 +957,93 @@ struct SubscriptionSectionView: View {
 
     // MARK: - Shared Inline Entry Composer
 
-    private func entryComposer(mode: ComposerMode) -> some View {
+    struct ComposerValidation: Equatable {
+        enum Issue: Equatable {
+            case invalidDate
+            case invalidAmount
+            case missingCustomAgent
+
+            var localizationKey: String {
+                switch self {
+                case .invalidDate: return "Invalid date"
+                case .invalidAmount: return "Invalid amount"
+                case .missingCustomAgent: return "Enter agent name"
+                }
+            }
+        }
+
+        let resolvedAgentID: String
+        let parsedAmount: Double?
+        let parsedDate: String?
+        let isDateInvalid: Bool
+        let isAmountInvalid: Bool
+        let isCustomAgentMissing: Bool
+
+        var canSave: Bool {
+            parsedAmount != nil && !isDateInvalid && !resolvedAgentID.isEmpty
+        }
+
+        var primaryIssue: Issue? {
+            if isDateInvalid { return .invalidDate }
+            if isAmountInvalid { return .invalidAmount }
+            if isCustomAgentMissing { return .missingCustomAgent }
+            return nil
+        }
+    }
+
+    static func resolvedComposerAgentID(
+        draftAgentID: String,
+        showCustomAgentField: Bool,
+        customAgentInput: String
+    ) -> String {
+        let raw = showCustomAgentField ? customAgentInput : draftAgentID
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func validateComposer(
+        draftAgentID: String,
+        showCustomAgentField: Bool,
+        customAgentInput: String,
+        draftAmount: String,
+        draftDateText: String,
+        calendar: Calendar = .current
+    ) -> ComposerValidation {
+        let resolvedAgentID = resolvedComposerAgentID(
+            draftAgentID: draftAgentID,
+            showCustomAgentField: showCustomAgentField,
+            customAgentInput: customAgentInput
+        )
         let trimmedDate = draftDateText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedDate = trimmedDate.isEmpty ? nil : SubscriptionFmt.parseDateKey(trimmedDate, calendar: snapshot.calendar)
+        let parsedDate = trimmedDate.isEmpty ? nil : SubscriptionFmt.parseDateKey(trimmedDate, calendar: calendar)
         let isDateInvalid = !trimmedDate.isEmpty && parsedDate == nil
+
+        let trimmedAmount = draftAmount.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsedAmount = SubscriptionFmt.parseAmount(draftAmount)
-        let canSave = parsedAmount != nil && !isDateInvalid
+        let isAmountInvalid = !trimmedAmount.isEmpty && parsedAmount == nil
+        let isCustomAgentMissing = showCustomAgentField && resolvedAgentID.isEmpty
+
+        return ComposerValidation(
+            resolvedAgentID: resolvedAgentID,
+            parsedAmount: parsedAmount,
+            parsedDate: parsedDate,
+            isDateInvalid: isDateInvalid,
+            isAmountInvalid: isAmountInvalid,
+            isCustomAgentMissing: isCustomAgentMissing
+        )
+    }
+
+    private func entryComposer(mode: ComposerMode) -> some View {
+        let validation = Self.validateComposer(
+            draftAgentID: draftAgentID,
+            showCustomAgentField: showCustomAgentField,
+            customAgentInput: customAgentInput,
+            draftAmount: draftAmount,
+            draftDateText: draftDateText,
+            calendar: snapshot.calendar
+        )
+        let isDateInvalid = validation.isDateInvalid
+        let isAmountInvalid = validation.isAmountInvalid
+        let canSave = validation.canSave
         let agentChoices = availableAgentChoices()
 
         let agentMenuItems: [NativeMenuItem] = agentChoices.map { agentID in
@@ -1116,9 +1197,11 @@ struct SubscriptionSectionView: View {
                             .textFieldStyle(.plain)
                             .font(ZType.rowTitle.monospacedDigit())
                             .foregroundStyle(
-                                draftIsIncome
-                                    ? SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
-                                    : Color.primary
+                                isAmountInvalid
+                                    ? ZColor.warning(for: colorScheme)
+                                    : (draftIsIncome
+                                        ? SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
+                                        : Color.primary)
                             )
                             .multilineTextAlignment(.trailing)
                             .frame(width: 54, height: 22)
@@ -1156,7 +1239,12 @@ struct SubscriptionSectionView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10), lineWidth: 0.5)
+                            .strokeBorder(
+                                isAmountInvalid
+                                    ? ZColor.warning(for: colorScheme).opacity(0.65)
+                                    : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
+                                lineWidth: 0.5
+                            )
                     )
                 }
 
@@ -1173,8 +1261,8 @@ struct SubscriptionSectionView: View {
 
                 // Row 3: Cancel + Save
                 HStack(alignment: .center, spacing: 6) {
-                    if isDateInvalid {
-                        Text(L("Invalid date"))
+                    if let issue = validation.primaryIssue {
+                        Text(L(issue.localizationKey))
                             .font(ZType.micro)
                             .foregroundStyle(ZColor.warning(for: colorScheme))
                     } else {
@@ -1407,16 +1495,20 @@ struct SubscriptionSectionView: View {
     }
 
     private func saveComposer(mode: ComposerMode) {
-        guard let rawValue = SubscriptionFmt.parseAmount(draftAmount) else { return }
-        let trimmedDate = draftDateText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedDate: String? = trimmedDate.isEmpty
-            ? nil
-            : SubscriptionFmt.parseDateKey(trimmedDate, calendar: snapshot.calendar)
-        if !trimmedDate.isEmpty && resolvedDate == nil { return }
+        let validation = Self.validateComposer(
+            draftAgentID: draftAgentID,
+            showCustomAgentField: showCustomAgentField,
+            customAgentInput: customAgentInput,
+            draftAmount: draftAmount,
+            draftDateText: draftDateText,
+            calendar: snapshot.calendar
+        )
+        guard validation.canSave,
+              let rawValue = validation.parsedAmount else { return }
 
+        let resolvedDate = validation.parsedDate
         let signedAmount = draftIsIncome ? -abs(rawValue) : abs(rawValue)
-        let agentID = draftAgentID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !agentID.isEmpty else { return }
+        let agentID = validation.resolvedAgentID
 
         switch mode {
         case .quickAdd, .ledgerAdd:

@@ -232,6 +232,8 @@ private let zhMap: [String: String] = [
     "Custom agent…": "自定义 Agent…",
     "Apply": "确定",
     "Invalid date": "日期格式无效",
+    "Invalid amount": "金额无效",
+    "Enter agent name": "请输入 Agent 名称",
     "Update entry": "更新记录",
     "Record entry": "新增记录",
     "Cancel": "取消",
