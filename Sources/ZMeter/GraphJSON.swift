@@ -759,6 +759,7 @@ struct GraphJSON: Decodable {
     // (AutoClaw, DevEco, T3, Antigravity) into the decoded payload
     struct Summary: Decodable {
         var totalTokens: Int
+        var totalCost: Double? = nil
     }
 
     struct TokenBreakdown: Decodable {
@@ -774,6 +775,7 @@ struct GraphJSON: Decodable {
     struct Totals: Decodable {
         var tokens: Int
         var messages: Int
+        var cost: Double? = nil
     }
 
     struct ClientRow: Decodable {
@@ -781,12 +783,20 @@ struct GraphJSON: Decodable {
         var modelId: String
         var providerId: String? = nil
         var tokens: TokenBreakdown
+        var cost: Double? = nil
 
-        init(client: String, modelId: String, providerId: String? = nil, tokens: TokenBreakdown) {
+        init(client: String, modelId: String, providerId: String? = nil, tokens: TokenBreakdown, cost: Double? = nil) {
             self.client = client
             self.modelId = modelId
             self.providerId = providerId
             self.tokens = tokens
+            self.cost = cost
+        }
+
+        /// Finite, non-negative USD cost reported by tokscale, or `nil` when unpriced.
+        var validCostUSD: Double? {
+            guard let cost, cost.isFinite, cost > 0 else { return nil }
+            return cost
         }
     }
 
@@ -807,23 +817,35 @@ struct Bucket {
     var output = 0
     var cacheRead = 0
     var reasoning = 0
+    var estimatedCostUSD: Double = 0
+    var pricedTokens = 0
+
+    var unpricedTokens: Int { max(0, tokens - pricedTokens) }
+    var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
+    var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
 
     mutating func add(tokens: Int, input: Int, output: Int,
-                      cacheRead: Int, reasoning: Int = 0) {
+                      cacheRead: Int, reasoning: Int = 0,
+                      estimatedCostUSD: Double = 0, pricedTokens: Int = 0) {
         self.tokens += tokens
         self.input += input
         self.output += output
         self.cacheRead += cacheRead
         self.reasoning += reasoning
+        self.estimatedCostUSD += estimatedCostUSD
+        self.pricedTokens += pricedTokens
     }
 
     /// Kind subtotals without tokens/messages — the day `Totals` add
     /// covers those, so the two together decompose a bucket exactly.
-    mutating func addBreakdown(input: Int, output: Int, cacheRead: Int, reasoning: Int) {
+    mutating func addBreakdown(input: Int, output: Int, cacheRead: Int, reasoning: Int,
+                               estimatedCostUSD: Double = 0, pricedTokens: Int = 0) {
         self.input += input
         self.output += output
         self.cacheRead += cacheRead
         self.reasoning += reasoning
+        self.estimatedCostUSD += estimatedCostUSD
+        self.pricedTokens += pricedTokens
     }
 }
 
@@ -834,6 +856,26 @@ struct AgentModelRow: Identifiable {
     let input: Int
     let output: Int
     let cacheRead: Int
+    let estimatedCostUSD: Double
+    let pricedTokens: Int
+
+    init(
+        model: String,
+        tokens: Int,
+        input: Int,
+        output: Int,
+        cacheRead: Int,
+        estimatedCostUSD: Double = 0,
+        pricedTokens: Int = 0
+    ) {
+        self.model = model
+        self.tokens = tokens
+        self.input = input
+        self.output = output
+        self.cacheRead = cacheRead
+        self.estimatedCostUSD = estimatedCostUSD
+        self.pricedTokens = pricedTokens
+    }
 }
 
 struct AgentUsage: Identifiable {
@@ -857,6 +899,33 @@ struct ModelSegment: Identifiable {
     let cacheRead: Int
     let cacheWrite: Int
     let reasoning: Int
+    let estimatedCostUSD: Double
+    let pricedTokens: Int
+
+    var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
+    var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
+
+    init(
+        model: String,
+        tokens: Int,
+        input: Int,
+        output: Int,
+        cacheRead: Int,
+        cacheWrite: Int,
+        reasoning: Int,
+        estimatedCostUSD: Double = 0,
+        pricedTokens: Int = 0
+    ) {
+        self.model = model
+        self.tokens = tokens
+        self.input = input
+        self.output = output
+        self.cacheRead = cacheRead
+        self.cacheWrite = cacheWrite
+        self.reasoning = reasoning
+        self.estimatedCostUSD = estimatedCostUSD
+        self.pricedTokens = pricedTokens
+    }
 }
 
 private struct ModelAgg {
@@ -866,6 +935,8 @@ private struct ModelAgg {
     var cacheRead = 0
     var cacheWrite = 0
     var reasoning = 0
+    var estimatedCostUSD: Double = 0
+    var pricedTokens = 0
 
     mutating func add(_ row: GraphJSON.ClientRow) {
         tokens += row.tokens.total
@@ -874,6 +945,10 @@ private struct ModelAgg {
         cacheRead += row.tokens.cacheRead
         cacheWrite += row.tokens.cacheWrite
         reasoning += row.tokens.reasoning
+        if let cost = row.validCostUSD {
+            estimatedCostUSD += cost
+            pricedTokens += row.tokens.total
+        }
     }
 
     mutating func add(_ other: ModelAgg) {
@@ -883,6 +958,8 @@ private struct ModelAgg {
         cacheRead += other.cacheRead
         cacheWrite += other.cacheWrite
         reasoning += other.reasoning
+        estimatedCostUSD += other.estimatedCostUSD
+        pricedTokens += other.pricedTokens
     }
 
     func segment(name: String) -> ModelSegment {
@@ -893,7 +970,9 @@ private struct ModelAgg {
             output: output,
             cacheRead: cacheRead,
             cacheWrite: cacheWrite,
-            reasoning: reasoning
+            reasoning: reasoning,
+            estimatedCostUSD: estimatedCostUSD,
+            pricedTokens: pricedTokens
         )
     }
 }
@@ -1082,6 +1161,21 @@ extension PeriodSnapshot {
     func peakDay(forAgent agentID: String) -> MaxDayInfo? {
         findPeakDay(in: modelBars(forAgent: agentID))
     }
+
+    var estimatedCostUSD: Double { bucket.estimatedCostUSD }
+    var pricedTokens: Int { bucket.pricedTokens }
+    var unpricedTokens: Int { bucket.unpricedTokens }
+    var hasEstimatedCost: Bool { bucket.hasEstimatedCost }
+    var hasPartialCostCoverage: Bool { bucket.hasPartialCostCoverage }
+
+    /// Count of active agents in this period whose tokens lack tokscale API pricing.
+    var unpricedAgentCount: Int {
+        agentTotals.filter { $0.tokens > 0 && $0.pricedTokens == 0 }.count
+    }
+
+    func estimatedCostUSD(forAgent agentID: String) -> Double {
+        agentSegment(for: agentID)?.estimatedCostUSD ?? 0
+    }
 }
 
 struct DayContribution: Identifiable {
@@ -1103,6 +1197,7 @@ struct NormalizedClientRow {
     let providerId: String?
     let tokens: GraphJSON.TokenBreakdown
     let subscriptionSource: SubscriptionSource?
+    let cost: Double?
 
     init(
         client: String,
@@ -1110,7 +1205,8 @@ struct NormalizedClientRow {
         rawModelId: String,
         providerId: String?,
         tokens: GraphJSON.TokenBreakdown,
-        subscriptionSource: SubscriptionSource? = nil
+        subscriptionSource: SubscriptionSource? = nil,
+        cost: Double? = nil
     ) {
         self.client = client
         self.canonicalModel = canonicalModel
@@ -1118,6 +1214,7 @@ struct NormalizedClientRow {
         self.providerId = providerId
         self.tokens = tokens
         self.subscriptionSource = subscriptionSource
+        self.cost = cost
     }
 
     var asClientRow: GraphJSON.ClientRow {
@@ -1125,7 +1222,8 @@ struct NormalizedClientRow {
             client: client,
             modelId: rawModelId,
             providerId: providerId,
-            tokens: tokens
+            tokens: tokens,
+            cost: cost
         )
     }
 }
@@ -1229,12 +1327,16 @@ enum SnapshotBuilder {
         var agentModels: [String: [String: Int]] = [:]
 
         func add(client: String, model: String, row: GraphJSON.ClientRow) {
+            let rowCost = row.validCostUSD ?? 0
+            let rowPriced = rowCost > 0 ? row.tokens.total : 0
             bucket.add(
                 tokens: row.tokens.total,
                 input: row.tokens.input,
                 output: row.tokens.output,
                 cacheRead: row.tokens.cacheRead,
-                reasoning: row.tokens.reasoning
+                reasoning: row.tokens.reasoning,
+                estimatedCostUSD: rowCost,
+                pricedTokens: rowPriced
             )
             agents[client, default: ModelAgg()].add(row)
             models[model, default: ModelAgg()].add(row)
@@ -1329,9 +1431,13 @@ enum SnapshotBuilder {
             previousTokens += totals.tokens
         }
 
-        func addDayTotals(_ totals: GraphJSON.Totals, on date: String) {
+        func addDayTotals(_ totals: GraphJSON.Totals, on date: String, hadRowCost: Bool) {
             bucket.tokens += totals.tokens
             bucket.messages += totals.messages
+            if !hadRowCost, let dayCost = totals.cost, dayCost.isFinite, dayCost > 0 {
+                bucket.estimatedCostUSD += dayCost
+                bucket.pricedTokens += totals.tokens
+            }
             if totals.tokens > 0 {
                 activeDaySet.insert(date)
             }
@@ -1343,11 +1449,15 @@ enum SnapshotBuilder {
             subscriptionSource: SubscriptionSource?,
             on date: String
         ) {
+            let rowCost = rawRow.validCostUSD ?? 0
+            let rowPriced = rowCost > 0 ? rawRow.tokens.total : 0
             bucket.addBreakdown(
                 input: rawRow.tokens.input,
                 output: rawRow.tokens.output,
                 cacheRead: rawRow.tokens.cacheRead,
-                reasoning: rawRow.tokens.reasoning
+                reasoning: rawRow.tokens.reasoning,
+                estimatedCostUSD: rowCost,
+                pricedTokens: rowPriced
             )
             guard rawRow.tokens.total > 0 else { return }
 
@@ -1631,17 +1741,22 @@ enum SnapshotBuilder {
 
             func add(_ row: GraphJSON.ClientRow, on date: String) {
                 let tokens = row.tokens.total
+                let rowCost = row.validCostUSD ?? 0
+                let rowPriced = rowCost > 0 ? tokens : 0
                 if date == todayKey {
                     today.add(tokens: tokens, input: row.tokens.input,
                               output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                              reasoning: row.tokens.reasoning)
+                              reasoning: row.tokens.reasoning,
+                              estimatedCostUSD: rowCost, pricedTokens: rowPriced)
                     if let existing = models[row.modelId] {
                         models[row.modelId] = AgentModelRow(
                             model: existing.model,
                             tokens: existing.tokens + tokens,
                             input: existing.input + row.tokens.input,
                             output: existing.output + row.tokens.output,
-                            cacheRead: existing.cacheRead + row.tokens.cacheRead
+                            cacheRead: existing.cacheRead + row.tokens.cacheRead,
+                            estimatedCostUSD: existing.estimatedCostUSD + rowCost,
+                            pricedTokens: existing.pricedTokens + rowPriced
                         )
                     } else {
                         models[row.modelId] = AgentModelRow(
@@ -1649,23 +1764,28 @@ enum SnapshotBuilder {
                             tokens: tokens,
                             input: row.tokens.input,
                             output: row.tokens.output,
-                            cacheRead: row.tokens.cacheRead
+                            cacheRead: row.tokens.cacheRead,
+                            estimatedCostUSD: rowCost,
+                            pricedTokens: rowPriced
                         )
                     }
                 }
                 if date >= weekStartKey && date <= todayKey {
                     week.add(tokens: tokens, input: row.tokens.input,
                              output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                             reasoning: row.tokens.reasoning)
+                             reasoning: row.tokens.reasoning,
+                             estimatedCostUSD: rowCost, pricedTokens: rowPriced)
                 }
                 if date.hasPrefix(monthKey) {
                     month.add(tokens: tokens, input: row.tokens.input,
                               output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                              reasoning: row.tokens.reasoning)
+                              reasoning: row.tokens.reasoning,
+                              estimatedCostUSD: rowCost, pricedTokens: rowPriced)
                 }
                 all.add(tokens: tokens, input: row.tokens.input,
                         output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                        reasoning: row.tokens.reasoning)
+                        reasoning: row.tokens.reasoning,
+                        estimatedCostUSD: rowCost, pricedTokens: rowPriced)
             }
         }
 
@@ -1691,7 +1811,7 @@ enum SnapshotBuilder {
 
         // per-day × per-model aggregation over the recent window
         var dayModels: [String: [String: ModelAgg]] = [:]
-        var dayAgents: [String: [String: Int]] = [:]
+        var dayAgents: [String: [String: ModelAgg]] = [:]
         var modelClients: [String: Set<String>] = [:]
         var maxDay: MaxDayInfo?
 
@@ -1737,9 +1857,15 @@ enum SnapshotBuilder {
             let matchingPeriods = periodAccumulators.filter { $0.includes(date) }
             var normalizedRows: [NormalizedClientRow] = []
             normalizedRows.reserveCapacity(contribution.clients.count)
+            var dayHadRowCost = false
 
             for row in contribution.clients {
                 let client = row.client
+                let rowCost = row.validCostUSD ?? 0
+                let rowPriced = rowCost > 0 ? row.tokens.total : 0
+                if rowCost > 0 {
+                    dayHadRowCost = true
+                }
                 if agents[client] == nil {
                     agents[client] = AgentAccumulator(
                         todayKey: todayKey, weekStartKey: weekStartKey, monthKey: monthKey
@@ -1771,7 +1897,8 @@ enum SnapshotBuilder {
                     rawModelId: row.modelId,
                     providerId: row.providerId,
                     tokens: row.tokens,
-                    subscriptionSource: subscriptionSource
+                    subscriptionSource: subscriptionSource,
+                    cost: row.cost
                 ))
                 // all.tokens is overwritten from json.summary below; the
                 // in/out/cacheRead breakdown accumulates here per row and
@@ -1782,6 +1909,8 @@ enum SnapshotBuilder {
                 all.output += row.tokens.output
                 all.cacheRead += row.tokens.cacheRead
                 all.reasoning += row.tokens.reasoning
+                all.estimatedCostUSD += rowCost
+                all.pricedTokens += rowPriced
                 agents[client]?.add(namedRow, on: date)
                 accumulateMonth(namedRow, client: client, date: date)
                 for pAcc in matchingPeriods {
@@ -1795,7 +1924,8 @@ enum SnapshotBuilder {
                 if date == todayKey {
                     today.add(tokens: row.tokens.total, input: row.tokens.input,
                               output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                              reasoning: row.tokens.reasoning)
+                              reasoning: row.tokens.reasoning,
+                              estimatedCostUSD: rowCost, pricedTokens: rowPriced)
                 }
                 // week/month kind subtotals accumulate per row: the day
                 // `Totals` add below carries only tokens/messages, so
@@ -1803,23 +1933,42 @@ enum SnapshotBuilder {
                 // count AutoClaw alone
                 if date >= weekStartKey && date <= todayKey {
                     week.addBreakdown(input: row.tokens.input, output: row.tokens.output,
-                                      cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning)
+                                      cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning,
+                                      estimatedCostUSD: rowCost, pricedTokens: rowPriced)
                 }
                 if date.hasPrefix(monthKey) && date <= todayKey {
                     month.addBreakdown(input: row.tokens.input, output: row.tokens.output,
-                                       cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning)
+                                       cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning,
+                                       estimatedCostUSD: rowCost, pricedTokens: rowPriced)
                 }
                 if date >= recentStartKey && date <= todayKey {
                     dayModels[date, default: [:]][namedRow.modelId, default: ModelAgg()].add(namedRow)
                     modelClients[namedRow.modelId, default: []].insert(client)
-                    dayAgents[date, default: [:]][client, default: 0] += row.tokens.total
+                    dayAgents[date, default: [:]][client, default: ModelAgg()].add(namedRow)
+                }
+            }
+
+            if !dayHadRowCost, let dayCost = contribution.totals.cost, dayCost.isFinite, dayCost > 0 {
+                all.estimatedCostUSD += dayCost
+                all.pricedTokens += contribution.totals.tokens
+                if date == todayKey {
+                    today.estimatedCostUSD += dayCost
+                    today.pricedTokens += contribution.totals.tokens
+                }
+                if date >= weekStartKey && date <= todayKey {
+                    week.estimatedCostUSD += dayCost
+                    week.pricedTokens += contribution.totals.tokens
+                }
+                if date.hasPrefix(monthKey) && date <= todayKey {
+                    month.estimatedCostUSD += dayCost
+                    month.pricedTokens += contribution.totals.tokens
                 }
             }
 
             if date >= weekStartKey && date <= todayKey { add(contribution.totals, to: &week) }
             if date.hasPrefix(monthKey) && date <= todayKey { add(contribution.totals, to: &month) }
             for pAcc in matchingPeriods {
-                pAcc.addDayTotals(contribution.totals, on: date)
+                pAcc.addDayTotals(contribution.totals, on: date, hadRowCost: dayHadRowCost)
             }
             for pAcc in periodAccumulators where pAcc.includesPrevious(date) {
                 pAcc.addPreviousDayTotals(contribution.totals)
@@ -1859,17 +2008,17 @@ enum SnapshotBuilder {
             }
         }
 
+        if !all.hasEstimatedCost, let summaryCost = json.summary.totalCost, summaryCost.isFinite, summaryCost > 0 {
+            all.estimatedCostUSD = summaryCost
+            all.pricedTokens = all.tokens
+        }
+
         // global model ranking over the recent window fixes the stacking order
         var modelTotalsDict: [String: ModelAgg] = [:]
         for (_, models) in dayModels {
             for (model, agg) in models {
                 var total = modelTotalsDict[model] ?? ModelAgg()
-                total.tokens += agg.tokens
-                total.input += agg.input
-                total.output += agg.output
-                total.cacheRead += agg.cacheRead
-                total.cacheWrite += agg.cacheWrite
-                total.reasoning += agg.reasoning
+                total.add(agg)
                 modelTotalsDict[model] = total
             }
         }
@@ -1878,16 +2027,7 @@ enum SnapshotBuilder {
         let recentDays = dayModels.keys.sorted().map { date -> DayContribution in
             let byModel = dayModels[date] ?? [:]
             let segments = modelOrder.compactMap { model -> ModelSegment? in
-                guard let agg = byModel[model] else { return nil }
-                return ModelSegment(
-                    model: model,
-                    tokens: agg.tokens,
-                    input: agg.input,
-                    output: agg.output,
-                    cacheRead: agg.cacheRead,
-                    cacheWrite: agg.cacheWrite,
-                    reasoning: agg.reasoning
-                )
+                byModel[model]?.segment(name: model)
             }
             return DayContribution(
                 date: date,
@@ -1897,40 +2037,24 @@ enum SnapshotBuilder {
         }
 
         let modelTotals = modelOrder.map { model -> ModelSegment in
-            let agg = modelTotalsDict[model] ?? ModelAgg()
-            return ModelSegment(
-                model: model,
-                tokens: agg.tokens,
-                input: agg.input,
-                output: agg.output,
-                cacheRead: agg.cacheRead,
-                cacheWrite: agg.cacheWrite,
-                reasoning: agg.reasoning
-            )
+            (modelTotalsDict[model] ?? ModelAgg()).segment(name: model)
         }
         let modelClientList = modelClients.mapValues { $0.sorted() }
 
         // same window stacked by agent; agent order by 30-day tokens
-        var agentTotalsDict: [String: Int] = [:]
+        var agentTotalsDict: [String: ModelAgg] = [:]
         for (_, byClient) in dayAgents {
-            for (client, tokens) in byClient {
-                agentTotalsDict[client, default: 0] += tokens
+            for (client, agg) in byClient {
+                var total = agentTotalsDict[client] ?? ModelAgg()
+                total.add(agg)
+                agentTotalsDict[client] = total
             }
         }
-        let agentOrder = agentTotalsDict.sorted { $0.value > $1.value }.map(\.key)
+        let agentOrder = agentTotalsDict.sorted { $0.value.tokens > $1.value.tokens }.map(\.key)
         let agentRecentDays = dayAgents.keys.sorted().map { date -> DayContribution in
             let byClient = dayAgents[date] ?? [:]
             let segments = agentOrder.compactMap { client -> ModelSegment? in
-                guard let tokens = byClient[client] else { return nil }
-                return ModelSegment(
-                    model: client,
-                    tokens: tokens,
-                    input: 0,
-                    output: 0,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                    reasoning: 0
-                )
+                byClient[client]?.segment(name: client)
             }
             return DayContribution(
                 date: date,
@@ -1939,16 +2063,7 @@ enum SnapshotBuilder {
             )
         }
         let agentTotals = agentOrder.map { client -> ModelSegment in
-            let tokens = agentTotalsDict[client] ?? 0
-            return ModelSegment(
-                model: client,
-                tokens: tokens,
-                input: 0,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                reasoning: 0
-            )
+            (agentTotalsDict[client] ?? ModelAgg()).segment(name: client)
         }
 
         let usage = agents.compactMap { id, acc -> AgentUsage? in
@@ -2036,15 +2151,20 @@ enum SnapshotBuilder {
                 accumulator.addPreviousDayTotals(day.totals)
             }
             guard accumulator.includes(date) else { continue }
-            accumulator.addDayTotals(day.totals, on: date)
+            var dayHadRowCost = false
             for row in day.rows {
+                let rawRow = row.asClientRow
+                if (rawRow.validCostUSD ?? 0) > 0 {
+                    dayHadRowCost = true
+                }
                 accumulator.addRow(
-                    row.asClientRow,
+                    rawRow,
                     canonicalModel: row.canonicalModel,
                     subscriptionSource: row.subscriptionSource,
                     on: date
                 )
             }
+            accumulator.addDayTotals(day.totals, on: date, hadRowCost: dayHadRowCost)
         }
 
         return accumulator.finalize()

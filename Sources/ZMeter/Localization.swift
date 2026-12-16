@@ -282,4 +282,13 @@ private let zhMap: [String: String] = [
     "invalid output": "输出解析失败",
     "fetch error": "获取失败",
     "Check CLI login or open logs for details": "请检查 CLI 登录状态或打开日志查看详情",
+    "Paid": "已付订阅",
+    "Est. API Value": "估算 API 价值",
+    "Est. API": "估算 API",
+    "USD API est.": "美元 API 估算",
+    "No API pricing": "暂无 API 估价",
+    "saved": "省",
+    "value": "价值",
+    "Break-even": "持平",
+    "Partial API pricing": "部分 API 估价",
 ]
