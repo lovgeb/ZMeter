@@ -52,6 +52,8 @@ final class Store: ObservableObject {
     @Published var snapshot: UsageSnapshot?
     @Published var quotas: [ProviderQuota] = []
     @Published var unavailableQuotaProviders: [String] = []
+    @Published var quotaHealth: QuotaHealthState = QuotaHealthState()
+    @Published var lastSuccessfulQuotaFetch: Date?
     @Published var quotaSettings: QuotaDisplaySettings = QuotaDisplayPersistence.load()
     @Published var showQuotaSettings: Bool = ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1"
     @Published var liveAgents: [LiveAgent] = []
@@ -267,6 +269,13 @@ final class Store: ObservableObject {
                         self.isBinaryMissing = true
                     }
                     self.errorMessage = error.localizedDescription
+                    let info = QuotaErrorCategory.categorize(error)
+                    ZMeterLogger.shared.error(
+                        "Graph refresh failed: \(info.message)",
+                        category: "graph",
+                        stage: "fetch",
+                        code: info.exitCode
+                    )
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                         print("[ZMeter] error: \(error)")
                     }
@@ -366,15 +375,15 @@ final class Store: ObservableObject {
         panel.showsHiddenFiles = true
         let fm = FileManager.default
         if fm.fileExists(atPath: "/opt/homebrew/bin") {
-            panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true)
+            panel.directoryURL = URL(filePath: "/opt/homebrew/bin", directoryHint: .isDirectory)
         } else if fm.fileExists(atPath: "/usr/local/bin") {
-            panel.directoryURL = URL(fileURLWithPath: "/usr/local/bin", isDirectory: true)
+            panel.directoryURL = URL(filePath: "/usr/local/bin", directoryHint: .isDirectory)
         } else {
             panel.directoryURL = fm.homeDirectoryForCurrentUser
         }
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        selectCustomTokscaleBinary(at: url.path)
+        selectCustomTokscaleBinary(at: url.path(percentEncoded: false))
     }
 
     @discardableResult
@@ -424,8 +433,7 @@ final class Store: ObservableObject {
                 self.lastQuotaFetch = Date()
                 switch result {
                 case .success(let payload):
-                    self.quotas = payload.quotas
-                    self.unavailableQuotaProviders = payload.unavailableProviders
+                    self.applyQuotaFetchResult(.success(payload))
                     if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
                         self.quotaStatusNotice = QuotaStatusNotice(
                             kind: .success,
@@ -438,6 +446,7 @@ final class Store: ObservableObject {
                         )
                     }
                 case .failure(let error):
+                    self.applyQuotaFetchResult(.failure(error))
                     self.quotaStatusNotice = QuotaStatusNotice(
                         kind: .error,
                         message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
@@ -488,6 +497,27 @@ final class Store: ObservableObject {
             }
         }
         return L("Quota check failed", chinese: chinese)
+    }
+
+    func dismissQuotaWarning() {
+        quotaHealth.isDismissed = true
+    }
+
+    func openLogs() {
+        ZMeterLogger.shared.revealLogInFinder()
+    }
+
+    @discardableResult
+    func copyDiagnostics() -> String {
+        ZMeterLogger.shared.copyDiagnosticsToPasteboard(
+            quotaHealth: quotaHealth,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            errorMessage: errorMessage
+        )
+    }
+
+    func openTroubleshootingGuide() {
+        ZMeterLogger.shared.openTroubleshootingGuide()
     }
 
     func notifyExported(url: URL) {
@@ -802,6 +832,10 @@ final class Store: ObservableObject {
         AutoClawReader.shared.summary { [weak self] summary in
             DispatchQueue.main.async {
                 guard let self else { return }
+                if summary.daily.isEmpty && summary.lastWrite == nil,
+                   let prev = self.autoclaw, (!prev.daily.isEmpty || prev.lastWrite != nil) {
+                    ZMeterLogger.shared.warning("AutoClaw reader returned empty summary after previous data", category: "reader", stage: "autoclaw")
+                }
                 self.applyAutoClawSummary(summary)
             }
         }
@@ -821,6 +855,10 @@ final class Store: ObservableObject {
                     let merged = summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
                     print("[ZMeter] t3 hosted: \(summary.hosted.map { "\($0.agentID)/\($0.model ?? "-")" }) "
                         + "merge days: \(summary.daily.count) tokens: \(merged)")
+                }
+                if summary.daily.isEmpty && summary.hosted.isEmpty,
+                   let prev = self.t3, (!prev.daily.isEmpty || !prev.hosted.isEmpty) {
+                    ZMeterLogger.shared.warning("T3 reader returned empty summary after previous data", category: "reader", stage: "t3")
                 }
                 self.applyT3Summary(summary)
             }
@@ -843,6 +881,9 @@ final class Store: ObservableObject {
                     print("[ZMeter] deveco days: \(summary.daily.count) models: \(models) "
                         + "today: \(summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } })")
                 }
+                if summary.daily.isEmpty && self.deveco != nil {
+                    ZMeterLogger.shared.warning("DevEco reader returned empty summary after previous data", category: "reader", stage: "deveco")
+                }
                 self.applyDevecoSummary(summary)
             }
         }
@@ -852,6 +893,9 @@ final class Store: ObservableObject {
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                     let total = summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
                     print("[ZMeter] antigravity days: \(summary.daily.count) tokens: \(total) live: \(summary.liveModels)")
+                }
+                if summary.daily.isEmpty && summary.lastWrite == nil && self.antigravity != nil {
+                    ZMeterLogger.shared.warning("Antigravity reader returned empty summary after previous data", category: "reader", stage: "antigravity")
                 }
                 self.applyAntigravitySummary(summary)
             }
@@ -1012,43 +1056,99 @@ final class Store: ObservableObject {
                 self.quotaInflight = false
                 self.lastQuotaFetch = Date()
                 self.refreshAPIKeyState()
+                self.applyQuotaFetchResult(result)
                 switch result {
                 case .success(let payload):
-                    self.quotas = payload.quotas
-                    self.unavailableQuotaProviders = payload.unavailableProviders
                     if !payload.quotas.isEmpty, self.quotaStatusNotice?.kind == .error {
                         self.quotaStatusNotice = nil
                     }
-                    if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                        if payload.quotas.isEmpty {
-                            print("[ZMeter] quota: none")
-                        } else {
-                            for q in payload.quotas {
-                                let summary = q.metrics.map { m in
-                                    let val = m.remainingPercent.map { "\(Int($0.rounded()))%" } ?? (m.remainingLabel ?? "-")
-                                    return "\(m.label)=\(val)"
-                                }.joined(separator: " ")
-                                print("[ZMeter] quota \(q.provider): \(summary)")
-                            }
-                        }
-                        if !payload.unavailableProviders.isEmpty {
-                            print("[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))")
-                        }
-                    }
                 case .failure(let error):
-                    let isMissingBinary = (error as? TokscaleError) == .binaryNotFound
+                    let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
+                    let isMissingBinary = (underlying as? TokscaleError) == .binaryNotFound
                     if self.apiKeySource != .none || !isMissingBinary {
                         self.quotaStatusNotice = QuotaStatusNotice(
                             kind: .error,
-                            message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
+                            message: Self.conciseQuotaErrorMessage(from: underlying, apiKeySource: self.apiKeySource)
                         )
-                    }
-                    if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                        let summary = Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource, chinese: false)
-                        print("[ZMeter] quota fetch failed: \(summary)")
                     }
                 }
                 self.onUpdate?()
+            }
+        }
+    }
+
+    func applyQuotaFetchResult(_ result: Result<QuotaFetchResult, Error>, at now: Date = Date()) {
+        switch result {
+        case .success(let payload):
+            let hasFailures = payload.sourceHealth.contains { $0.status == .failed }
+            if hasFailures {
+                if !payload.quotas.isEmpty {
+                    let liveKeys = Set(payload.quotas.map(\.canonicalKey))
+                    let retained = quotas.filter { !liveKeys.contains($0.canonicalKey) }
+                    self.quotas = payload.quotas + retained
+                }
+                self.unavailableQuotaProviders = payload.unavailableProviders
+                self.quotaHealth = QuotaHealthState(
+                    sources: payload.sourceHealth,
+                    isStale: true,
+                    isDismissed: false
+                )
+            } else {
+                self.quotas = payload.quotas
+                self.unavailableQuotaProviders = payload.unavailableProviders
+                self.lastSuccessfulQuotaFetch = now
+                self.quotaHealth = QuotaHealthState(
+                    sources: payload.sourceHealth,
+                    isStale: false,
+                    isDismissed: false
+                )
+            }
+            if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+                if payload.quotas.isEmpty {
+                    print("[ZMeter] quota: none")
+                } else {
+                    for q in payload.quotas {
+                        let summary = q.metrics.map { m in
+                            let val = m.remainingPercent.map { "\(Int($0.rounded()))%" } ?? (m.remainingLabel ?? "-")
+                            return "\(m.label)=\(val)"
+                        }.joined(separator: " ")
+                        print("[ZMeter] quota \(q.provider): \(summary)")
+                    }
+                }
+                if !payload.unavailableProviders.isEmpty {
+                    print("[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))")
+                }
+                if hasFailures {
+                    print("[ZMeter] quota degraded: \(quotaHealth.failureSummary(chinese: false))")
+                }
+            }
+        case .failure(let error):
+            let health: [SourceHealth]
+            if let quotaFailure = error as? QuotaFetchFailure {
+                health = quotaFailure.sourceHealth
+            } else {
+                let entry = SourceHealth.failed(source: .tokscale, error: error, at: now)
+                health = [entry]
+                ZMeterLogger.shared.error(
+                    entry.summaryText(chinese: false),
+                    category: "quota",
+                    stage: "tokscale",
+                    code: entry.exitCode,
+                    metadata: [
+                        "source": QuotaSource.tokscale.rawValue,
+                        "category": entry.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
+                        "detail": entry.message ?? "",
+                    ]
+                )
+            }
+            // Keep previously cached `quotas` visible while marking them stale.
+            self.quotaHealth = QuotaHealthState(
+                sources: health,
+                isStale: true,
+                isDismissed: false
+            )
+            if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+                print("[ZMeter] quota fetch failed: \(error)")
             }
         }
     }

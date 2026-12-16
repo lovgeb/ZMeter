@@ -4,13 +4,24 @@ import SQLite3
 /// Lightweight read-only SQLite wrapper with busy-timeout handling and an
 /// automatic WAL-safe scratch-copy fallback when live read-only access fails.
 final class ReadOnlySQLite {
+    enum Stage: String {
+        case open
+        case copy
+        case prepare
+        case step
+    }
+
     static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     static var onCopy: ((String) -> Void)?
 
     private var db: OpaquePointer?
+    private let dbPath: String
+    private let logger: ZMeterLogger
 
-    private init(_ db: OpaquePointer) {
+    private init(_ db: OpaquePointer, path: String, logger: ZMeterLogger) {
         self.db = db
+        self.dbPath = path
+        self.logger = logger
     }
 
     deinit {
@@ -30,12 +41,13 @@ final class ReadOnlySQLite {
     static func withDatabase<T>(
         at path: String,
         tempPrefix: String,
+        logger: ZMeterLogger = .shared,
         _ body: (ReadOnlySQLite) -> T?
     ) -> T? {
         guard FileManager.default.fileExists(atPath: path) else { return nil }
 
-        if let handle = openReadOnly(at: path) {
-            let db = ReadOnlySQLite(handle)
+        if let handle = openReadOnly(at: path, tempPrefix: tempPrefix, logger: logger) {
+            let db = ReadOnlySQLite(handle, path: path, logger: logger)
             let result = body(db)
             db.close()
             if let result {
@@ -43,11 +55,11 @@ final class ReadOnlySQLite {
             }
         }
 
-        guard let copied = makeCopy(of: path, tempPrefix: tempPrefix) else { return nil }
+        guard let copied = makeCopy(of: path, tempPrefix: tempPrefix, logger: logger) else { return nil }
         defer { try? FileManager.default.removeItem(at: copied.dir) }
 
-        guard let handle = openReadOnly(at: copied.dbURL.path(percentEncoded: false)) else { return nil }
-        let db = ReadOnlySQLite(handle)
+        guard let handle = openReadOnly(at: copied.dbURL.path(percentEncoded: false), tempPrefix: tempPrefix, logger: logger) else { return nil }
+        let db = ReadOnlySQLite(handle, path: copied.dbURL.path(percentEncoded: false), logger: logger)
         let result = body(db)
         db.close()
         return result
@@ -60,20 +72,37 @@ final class ReadOnlySQLite {
     ) -> Bool {
         guard let db else { return false }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let prepared = stmt else {
+        let prepareRC = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard prepareRC == SQLITE_OK, let prepared = stmt else {
+            let errMsg = Self.sqliteErrorMessage(db)
+            logger.error(
+                "SQLite prepare failed: \(errMsg)",
+                category: "sqlite",
+                stage: Stage.prepare.rawValue,
+                code: prepareRC,
+                metadata: ["path": dbPath]
+            )
             if let stmt { sqlite3_finalize(stmt) }
             return false
         }
         defer { sqlite3_finalize(prepared) }
         bind?(prepared)
         while true {
-            switch sqlite3_step(prepared) {
+            let stepRC = sqlite3_step(prepared)
+            switch stepRC {
             case SQLITE_ROW:
                 row(prepared)
             case SQLITE_DONE:
                 return true
             default:
+                let errMsg = Self.sqliteErrorMessage(db)
+                logger.error(
+                    "SQLite step failed: \(errMsg)",
+                    category: "sqlite",
+                    stage: Stage.step.rawValue,
+                    code: stepRC,
+                    metadata: ["path": dbPath]
+                )
                 return false
             }
         }
@@ -102,10 +131,29 @@ final class ReadOnlySQLite {
         return sqlite3_column_int64(stmt, index)
     }
 
-    private static func openReadOnly(at path: String) -> OpaquePointer? {
+    private static func sqliteErrorMessage(_ db: OpaquePointer?) -> String {
+        guard let db, let cStr = sqlite3_errmsg(db) else {
+            return "unknown sqlite error"
+        }
+        return String(cString: cStr)
+    }
+
+    private static func openReadOnly(
+        at path: String,
+        tempPrefix: String,
+        logger: ZMeterLogger
+    ) -> OpaquePointer? {
         var handle: OpaquePointer?
-        guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
-              let opened = handle else {
+        let openRC = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
+        guard openRC == SQLITE_OK, let opened = handle else {
+            let errMsg = sqliteErrorMessage(handle)
+            logger.error(
+                "SQLite open failed: \(errMsg)",
+                category: "sqlite",
+                stage: Stage.open.rawValue,
+                code: openRC,
+                metadata: ["path": path, "reader": tempPrefix]
+            )
             if let handle { sqlite3_close(handle) }
             return nil
         }
@@ -113,7 +161,11 @@ final class ReadOnlySQLite {
         return opened
     }
 
-    private static func makeCopy(of path: String, tempPrefix: String) -> (dir: URL, dbURL: URL)? {
+    private static func makeCopy(
+        of path: String,
+        tempPrefix: String,
+        logger: ZMeterLogger
+    ) -> (dir: URL, dbURL: URL)? {
         onCopy?(tempPrefix)
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "zmeter-\(tempPrefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -130,6 +182,13 @@ final class ReadOnlySQLite {
             }
             return (dir, dir.appending(component: dbFileName))
         } catch {
+            logger.error(
+                "SQLite scratch copy failed: \(error.localizedDescription)",
+                category: "sqlite",
+                stage: Stage.copy.rawValue,
+                code: Int32((error as NSError).code),
+                metadata: ["path": path, "reader": tempPrefix]
+            )
             try? FileManager.default.removeItem(at: dir)
             return nil
         }

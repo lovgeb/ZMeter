@@ -274,16 +274,42 @@ struct QuotaSettingsView: View {
             }
 
             // Discovery footer (non-PII)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Keys are stored securely in macOS Keychain. Auto-detected via tokscale & omp."))
-                    .font(ZType.micro)
-                    .foregroundStyle(Color.secondary.opacity(0.82))
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 6) {
+                    Text(L("Keys are stored securely in macOS Keychain. Auto-detected via tokscale & omp."))
+                        .font(ZType.micro)
+                        .foregroundStyle(Color.secondary.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        store.openLogs()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 9, weight: .medium))
+                            Text(L("Open Logs"))
+                                .font(ZType.microSemibold)
+                        }
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.06))
+                }
+                if store.quotaHealth.hasFailure {
+                    Text(store.quotaHealth.failureSummary())
+                        .font(ZType.micro)
+                        .foregroundStyle(ZColor.warning(for: colorScheme))
+                        .lineLimit(2)
+                }
                 if !store.unavailableQuotaProviders.isEmpty {
                     let list = store.unavailableQuotaProviders.joined(separator: " · ")
                     Text(prefersChinese
                          ? "\(list)：omp 暂无实时配额数据"
                          : "\(list): no live quota from omp")
+                        .font(ZType.micro)
+                        .foregroundStyle(Color.secondary.opacity(0.76))
+                }
+                if !store.unavailableQuotaProviders.isEmpty || store.quotaHealth.hasFailure {
+                    Text(L("Check CLI login or open logs for details"))
                         .font(ZType.micro)
                         .foregroundStyle(Color.secondary.opacity(0.76))
                 }

@@ -327,6 +327,9 @@ struct DashboardView: View {
             } else if let error = store.errorMessage {
                 errorBanner(error)
             }
+            if store.quotaHealth.isDegraded && !store.quotaHealth.isDismissed {
+                quotaHealthBanner()
+            }
             if effectiveShowSettings {
                 QuotaSettingsView(onDone: showSettingsOverride != nil ? nil : {
                     store.showQuotaSettings = false
@@ -520,40 +523,127 @@ struct DashboardView: View {
     }
 
     private func errorBanner(_ message: String) -> some View {
+        healthBanner(
+            title: L("Usage refresh failed"),
+            detail: ZMeterLogger.redact(message),
+            onRetry: { store.refresh(force: true) },
+            onDismiss: { store.dismissError() }
+        )
+    }
+
+    private func quotaHealthBanner() -> some View {
+        let title: String = {
+            let base = L("Quota stale")
+            if let age = QuotaHealthState.staleAgeLabel(since: store.lastSuccessfulQuotaFetch) {
+                return "\(base) · \(age)"
+            }
+            return base
+        }()
+        return healthBanner(
+            title: title,
+            detail: store.quotaHealth.failureSummary(),
+            onRetry: { store.refresh(force: true) },
+            onDismiss: { store.dismissQuotaWarning() }
+        )
+    }
+
+    private func healthBanner(
+        title: String,
+        detail: String,
+        onRetry: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
         let warningColor = ZColor.warning(for: colorScheme)
-        return HStack(alignment: .center, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(warningColor)
-            Text(message)
-                .font(ZType.captionMedium)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            Button(L("Retry")) {
-                store.refresh(force: true)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(warningColor)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(ZType.captionSemibold.monospacedDigit())
+                        .foregroundStyle(warningColor)
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+                .help(L("Dismiss"))
+                .accessibilityLabel(L("Dismiss"))
             }
-            .font(ZType.microSemibold)
-            .foregroundStyle(warningColor)
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.10))
-            Button {
-                store.dismissError()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
+
+            HStack(spacing: 6) {
+                Button(action: onRetry) {
+                    Text(L("Retry"))
+                        .font(ZType.microSemibold)
+                        .foregroundStyle(warningColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30), lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.openLogs()
+                } label: {
+                    Text(L("Open Log"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(Color.primary.opacity(0.86))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.openTroubleshootingGuide()
+                } label: {
+                    Text(L("Help"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(Color.primary.opacity(0.86))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
             }
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
-            .help(L("Dismiss"))
+            .padding(.leading, 19)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10), in: RoundedRectangle(cornerRadius: 8))
+        .background(warningColor.opacity(colorScheme == .dark ? 0.11 : 0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.24), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
         )
     }
 

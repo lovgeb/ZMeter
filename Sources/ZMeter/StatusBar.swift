@@ -131,7 +131,10 @@ extension StatusBarRingStyle {
 /// per-provider styles) shared by the menu bar item and the settings preview.
 struct StatusBarQuotaGauge: View {
     let mode: StatusBarQuotaMode
+    var isStale: Bool = false
     var now: Date = Date()
+
+    @Environment(\.colorScheme) private var colorScheme
 
     static func interItemSpacing(
         from previous: StatusBarProviderStyle,
@@ -144,6 +147,27 @@ struct StatusBarQuotaGauge: View {
     }
 
     var body: some View {
+        gaugeContent
+            .opacity(isStale ? 0.45 : 1.0)
+            .overlay(alignment: .bottomTrailing) {
+                if isStale {
+                    Circle()
+                        .fill(ZColor.warning(for: colorScheme))
+                        .frame(width: 5.5, height: 5.5)
+                        .overlay(
+                            Circle()
+                                .stroke(
+                                    colorScheme == .dark ? Color.black.opacity(0.75) : Color.white.opacity(0.9),
+                                    lineWidth: 1
+                                )
+                        )
+                        .offset(x: 1.5, y: 1.5)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var gaugeContent: some View {
         let items = Array(mode.items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
         if items.isEmpty {
             singleGauge(
@@ -284,9 +308,10 @@ struct StatusBarView: View {
 
     var body: some View {
         let mode = StatusBarQuotaMode.resolve(from: store.quotas, settings: store.quotaSettings)
+        let tokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—"
         HStack(alignment: .center, spacing: 5) {
-            StatusBarQuotaGauge(mode: mode)
-            Text(store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—")
+            StatusBarQuotaGauge(mode: mode, isStale: store.quotaHealth.isDegraded)
+            Text(tokens)
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .lineLimit(1)
                 .fixedSize()
@@ -297,17 +322,37 @@ struct StatusBarView: View {
         .animation(nil, value: store.quotaSettings.ringStyle)
         .animation(nil, value: store.quotaSettings.providerStyles)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText(for: mode))
+        .accessibilityLabel(Self.accessibilityText(
+            tokens: tokens,
+            mode: mode,
+            quotaHealth: store.quotaHealth,
+            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch
+        ))
     }
 
-    private func accessibilityText(for mode: StatusBarQuotaMode) -> String {
-        let tokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—"
-        return Self.accessibilityText(tokens: tokens, quotas: mode.displayedQuotas)
+    static func accessibilityText(
+        tokens: String,
+        mode: StatusBarQuotaMode,
+        quotaHealth: QuotaHealthState = QuotaHealthState(),
+        lastSuccessfulQuotaFetch: Date? = nil,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        accessibilityText(
+            tokens: tokens,
+            quotas: mode.displayedQuotas,
+            quotaHealth: quotaHealth,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            now: now,
+            chinese: chinese
+        )
     }
 
     static func accessibilityText(
         tokens: String,
         quotas: [ProviderQuota],
+        quotaHealth: QuotaHealthState = QuotaHealthState(),
+        lastSuccessfulQuotaFetch: Date? = nil,
         now: Date = Date(),
         chinese: Bool = prefersChinese
     ) -> String {
@@ -333,6 +378,16 @@ struct StatusBarView: View {
             if !qParts.isEmpty {
                 parts.append("\(quota.provider) " + qParts.joined(separator: ", "))
             }
+        }
+        if quotaHealth.isDegraded {
+            var statusParts: [String] = [L("Quota stale", chinese: chinese)]
+            if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
+                statusParts.append(age)
+            }
+            if quotaHealth.hasFailure {
+                statusParts.append(quotaHealth.failureSummary(chinese: chinese))
+            }
+            parts.append(statusParts.joined(separator: ", "))
         }
         return parts.joined(separator: ", ")
     }

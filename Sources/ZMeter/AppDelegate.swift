@@ -235,6 +235,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menu.addItem(tui)
 
         menu.addItem(.separator())
+
+        let openLogsItem = NSMenuItem(title: L("Open Logs"), action: #selector(openLogs), keyEquivalent: "l")
+        openLogsItem.target = self
+        openLogsItem.isEnabled = true
+        menu.addItem(openLogsItem)
+
+        let copyDiagnosticsItem = NSMenuItem(title: L("Copy Diagnostics"), action: #selector(copyDiagnostics), keyEquivalent: "")
+        copyDiagnosticsItem.target = self
+        copyDiagnosticsItem.isEnabled = true
+        menu.addItem(copyDiagnosticsItem)
+
+        let troubleshootingItem = NSMenuItem(title: L("Troubleshooting Guide"), action: #selector(openTroubleshootingGuide), keyEquivalent: "")
+        troubleshootingItem.target = self
+        troubleshootingItem.isEnabled = true
+        menu.addItem(troubleshootingItem)
+
+        menu.addItem(.separator())
         let quit = NSMenuItem(title: L("Quit ZMeter"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
 
@@ -385,7 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusBarStyle: store.quotaSettings.statusBarStyle,
             ringStyle: store.quotaSettings.ringStyle,
             providerStyles: store.quotaSettings.providerStyles,
-            errorMessage: store.errorMessage
+            errorMessage: store.errorMessage,
+            quotaHealth: store.quotaHealth,
+            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch
         )
         fitStatusItem()
         DispatchQueue.main.async { [weak self] in
@@ -402,12 +421,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         providerStyles: [String: StatusBarProviderStyle] = [:],
         errorMessage: String?,
+        quotaHealth: QuotaHealthState = QuotaHealthState(),
+        lastSuccessfulQuotaFetch: Date? = nil,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
     ) -> String {
+        var warningLines: [String] = []
+        if let errorMessage, !errorMessage.isEmpty {
+            warningLines.append("⚠ \(L("Usage refresh failed", chinese: chinese)): \(ZMeterLogger.redact(errorMessage))")
+        }
+        if quotaHealth.isDegraded {
+            let staleTitle: String
+            if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
+                staleTitle = "⚠ \(L("Quota stale", chinese: chinese)) · \(age)"
+            } else {
+                staleTitle = "⚠ \(L("Quota stale", chinese: chinese))"
+            }
+            warningLines.append(staleTitle)
+            warningLines.append(quotaHealth.failureSummary(chinese: chinese))
+        }
+
         guard let snapshot else {
-            return errorMessage ?? L("Waiting for first refresh…", chinese: chinese)
+            if !warningLines.isEmpty {
+                return warningLines.joined(separator: "\n")
+            }
+            return L("Waiting for first refresh…", chinese: chinese)
         }
         let activeAgents = snapshot.agents.filter { agent in
             agent.isActiveToday && (installedInventory?.isInstalled(agent.id) ?? true)
@@ -462,6 +501,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 lines.append(line)
             }
         }
+        if !warningLines.isEmpty {
+            lines.append("")
+            lines.append(contentsOf: warningLines)
+        }
         return lines.joined(separator: "\n")
     }
 
@@ -491,5 +534,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openTUI() {
         store.openTUI()
+    }
+
+    @objc private func openLogs() {
+        store.openLogs()
+    }
+
+    @objc private func copyDiagnostics() {
+        store.copyDiagnostics()
+    }
+
+    @objc private func openTroubleshootingGuide() {
+        store.openTroubleshootingGuide()
     }
 }

@@ -19,10 +19,216 @@ extension TokscaleError: LocalizedError {
     }
 }
 
-struct QuotaFetchResult {
+enum QuotaSource: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case tokscale
+    case omp
+    case agy
+
+    var displayName: String {
+        rawValue
+    }
+}
+
+enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
+    case binaryNotFound = "binary_not_found"
+    case authExpired = "auth_expired"
+    case timeout = "timeout"
+    case executionFailed = "execution_failed"
+    case invalidOutput = "invalid_output"
+    case unknown = "unknown"
+
+    func shortLabel(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .binaryNotFound:
+            return L("CLI not found", chinese: chinese)
+        case .authExpired:
+            return L("expired credentials", chinese: chinese)
+        case .timeout:
+            return L("timed out", chinese: chinese)
+        case .executionFailed:
+            return L("command failed", chinese: chinese)
+        case .invalidOutput:
+            return L("invalid output", chinese: chinese)
+        case .unknown:
+            return L("fetch error", chinese: chinese)
+        }
+    }
+
+    static func categorize(_ error: Error) -> (category: QuotaErrorCategory, exitCode: Int32?, message: String) {
+        if let tokError = error as? TokscaleError {
+            switch tokError {
+            case .binaryNotFound:
+                return (.binaryNotFound, nil, tokError.localizedDescription)
+            case .invalidOutput:
+                return (.invalidOutput, nil, tokError.localizedDescription)
+            case .executionFailed(let code, let rawMessage):
+                let cleaned = ZMeterLogger.redact(rawMessage.trimmingCharacters(in: .whitespacesAndNewlines))
+                let lower = cleaned.lowercased()
+                if code == -1 || lower.contains("timed out") || lower.contains("timeout") {
+                    return (.timeout, code, cleaned)
+                }
+                let isAuth = code == 401
+                    || code == 403
+                    || lower.contains("401")
+                    || lower.contains("403")
+                    || lower.contains("unauthorized")
+                    || lower.contains("forbidden")
+                    || lower.contains("expired")
+                    || lower.contains("invalid api key")
+                    || lower.contains("invalid_api_key")
+                    || lower.contains("credentials")
+                    || lower.contains("not logged in")
+                if isAuth {
+                    return (.authExpired, code, cleaned)
+                }
+                return (.executionFailed, code, cleaned)
+            }
+        }
+        return (.unknown, nil, ZMeterLogger.redact(error.localizedDescription))
+    }
+}
+
+struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
+    enum Status: String, Codable, Equatable, Sendable {
+        case healthy
+        case failed
+        case notInstalled = "not_installed"
+    }
+
+    var id: String { source.rawValue }
+    let source: QuotaSource
+    let status: Status
+    let timestamp: Date
+    let errorCategory: QuotaErrorCategory?
+    let exitCode: Int32?
+    let message: String?
+
+    static func healthy(source: QuotaSource, at date: Date = Date()) -> SourceHealth {
+        SourceHealth(
+            source: source,
+            status: .healthy,
+            timestamp: date,
+            errorCategory: nil,
+            exitCode: nil,
+            message: nil
+        )
+    }
+
+    static func notInstalled(source: QuotaSource, at date: Date = Date()) -> SourceHealth {
+        SourceHealth(
+            source: source,
+            status: .notInstalled,
+            timestamp: date,
+            errorCategory: nil,
+            exitCode: nil,
+            message: nil
+        )
+    }
+
+    static func failed(source: QuotaSource, error: Error, at date: Date = Date()) -> SourceHealth {
+        let info = QuotaErrorCategory.categorize(error)
+        let trimmed = info.message.isEmpty ? nil : String(info.message.prefix(200))
+        return SourceHealth(
+            source: source,
+            status: .failed,
+            timestamp: date,
+            errorCategory: info.category,
+            exitCode: info.exitCode,
+            message: trimmed
+        )
+    }
+
+    func summaryText(chinese: Bool = prefersChinese) -> String {
+        guard status == .failed else {
+            return "\(source.displayName): \(status.rawValue)"
+        }
+        let category = errorCategory ?? .unknown
+        let reason = category.shortLabel(chinese: chinese)
+        var detailParts: [String] = []
+        if let exitCode, exitCode > 0 {
+            detailParts.append(chinese ? "退出码 \(exitCode)" : "exit \(exitCode)")
+        }
+        detailParts.append(reason)
+        let detail = detailParts.joined(separator: " · ")
+        return chinese
+            ? "\(source.displayName) 获取失败（\(detail)）"
+            : "\(source.displayName) failed (\(detail))"
+    }
+}
+
+struct QuotaHealthState: Equatable, Sendable {
+    var sources: [SourceHealth] = []
+    var isStale: Bool = false
+    var isDismissed: Bool = false
+
+    var failedSources: [SourceHealth] {
+        sources.filter { $0.status == .failed }
+    }
+
+    var hasFailure: Bool {
+        !failedSources.isEmpty
+    }
+
+    var isDegraded: Bool {
+        isStale || hasFailure
+    }
+
+    var primaryFailure: SourceHealth? {
+        failedSources.first
+    }
+
+    func failureSummary(chinese: Bool = prefersChinese) -> String {
+        let parts = failedSources.map { $0.summaryText(chinese: chinese) }
+        if !parts.isEmpty {
+            return parts.joined(separator: " · ")
+        }
+        return L("Quota data may be outdated", chinese: chinese)
+    }
+
+    static func staleAgeLabel(since date: Date?, now: Date = Date(), chinese: Bool = prefersChinese) -> String? {
+        guard let date else { return nil }
+        let elapsed = max(0, Int(now.timeIntervalSince(date)))
+        let minutes = elapsed / 60
+        if minutes < 1 {
+            return chinese ? "刚刚" : "just now"
+        }
+        if minutes < 60 {
+            return chinese ? "\(minutes)m前" : "\(minutes)m ago"
+        }
+        let hours = minutes / 60
+        if hours < 24 {
+            return chinese ? "\(hours)h前" : "\(hours)h ago"
+        }
+        let days = hours / 24
+        return chinese ? "\(days)d前" : "\(days)d ago"
+    }
+}
+
+struct QuotaFetchFailure: Error, LocalizedError {
+    let underlying: Error
+    let sourceHealth: [SourceHealth]
+
+    var errorDescription: String? {
+        underlying.localizedDescription
+    }
+}
+
+struct QuotaFetchResult: Equatable {
     let quotas: [ProviderQuota]
     /// Display names for OAuth accounts detected by `omp` with no live quota data (no PII).
     let unavailableProviders: [String]
+    /// Per-source health entries (`tokscale`, `omp`, `agy`) recorded on this refresh cycle.
+    let sourceHealth: [SourceHealth]
+
+    init(
+        quotas: [ProviderQuota],
+        unavailableProviders: [String],
+        sourceHealth: [SourceHealth] = []
+    ) {
+        self.quotas = quotas
+        self.unavailableProviders = unavailableProviders
+        self.sourceHealth = sourceHealth
+    }
 }
 
 /// Where the active Z.ai / Zhipu GLM API key was resolved from.
@@ -188,8 +394,8 @@ final class TokscaleService {
             let concurrent = DispatchQueue.global(qos: .utility)
 
             var tokscaleResult: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
-            var ompResult: OmpUsageParser.ParsedResult?
-            var agyQuota: ProviderQuota?
+            var ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?
+            var agyResult: Result<ProviderQuota?, TokscaleError>?
 
             group.enter()
             concurrent.async { [self] in
@@ -219,41 +425,143 @@ final class TokscaleService {
             concurrent.async { [self] in
                 defer { group.leave() }
                 guard let agyBinary = resolveBinary(for: .agy) else { return }
-                agyQuota = fetchCLIQuota(tool: .agy, binary: agyBinary) {
+                agyResult = fetchCLIQuota(tool: .agy, binary: agyBinary) {
                     try AgyUsageParser.parse(data: $0)
                 }
             }
 
             group.wait()
 
-            let ompQuotas = ompResult?.quotas ?? []
-            let ompUnavailable = ompResult?.unavailableProviders ?? []
-            let agyQuotas = agyQuota.map { [$0] } ?? []
+            let assembled = Self.assembleQuotaResult(
+                tokscaleResult: tokscaleResult,
+                ompResult: ompResult,
+                agyResult: agyResult
+            )
+            completion(assembled)
+        }
+    }
 
-            switch tokscaleResult {
-            case .success(let tokQuotas):
-                let merged = QuotaParser.merge(tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas)
+    static func assembleQuotaResult(
+        tokscaleResult: Result<[ProviderQuota], Error>,
+        ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?,
+        agyResult: Result<ProviderQuota?, TokscaleError>?,
+        at now: Date = Date(),
+        logger: ZMeterLogger = .shared
+    ) -> Result<QuotaFetchResult, Error> {
+        var sourceHealth: [SourceHealth] = []
+
+        let tokQuotas: [ProviderQuota]
+        let tokError: Error?
+        switch tokscaleResult {
+        case .success(let quotas):
+            tokQuotas = quotas
+            tokError = nil
+            sourceHealth.append(.healthy(source: .tokscale, at: now))
+        case .failure(let error):
+            tokQuotas = []
+            tokError = error
+            let health = SourceHealth.failed(source: .tokscale, error: error, at: now)
+            sourceHealth.append(health)
+            logger.error(
+                health.summaryText(chinese: false),
+                category: "quota",
+                stage: "tokscale",
+                code: health.exitCode,
+                metadata: [
+                    "source": QuotaSource.tokscale.rawValue,
+                    "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
+                    "detail": health.message ?? "",
+                ]
+            )
+        }
+
+        let ompQuotas: [ProviderQuota]
+        let ompUnavailable: [String]
+        switch ompResult {
+        case .some(.success(let parsed)):
+            ompQuotas = parsed.quotas
+            ompUnavailable = parsed.unavailableProviders
+            sourceHealth.append(.healthy(source: .omp, at: now))
+        case .some(.failure(let error)):
+            ompQuotas = []
+            ompUnavailable = []
+            let health = SourceHealth.failed(source: .omp, error: error, at: now)
+            sourceHealth.append(health)
+            logger.error(
+                health.summaryText(chinese: false),
+                category: "quota",
+                stage: "omp",
+                code: health.exitCode,
+                metadata: [
+                    "source": QuotaSource.omp.rawValue,
+                    "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
+                    "detail": health.message ?? "",
+                ]
+            )
+        case .none:
+            ompQuotas = []
+            ompUnavailable = []
+            sourceHealth.append(.notInstalled(source: .omp, at: now))
+        }
+
+        let agyQuotas: [ProviderQuota]
+        switch agyResult {
+        case .some(.success(let quota)):
+            agyQuotas = quota.map { [$0] } ?? []
+            sourceHealth.append(.healthy(source: .agy, at: now))
+        case .some(.failure(let error)):
+            agyQuotas = []
+            let health = SourceHealth.failed(source: .agy, error: error, at: now)
+            sourceHealth.append(health)
+            logger.error(
+                health.summaryText(chinese: false),
+                category: "quota",
+                stage: "agy",
+                code: health.exitCode,
+                metadata: [
+                    "source": QuotaSource.agy.rawValue,
+                    "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
+                    "detail": health.message ?? "",
+                ]
+            )
+        case .none:
+            agyQuotas = []
+            sourceHealth.append(.notInstalled(source: .agy, at: now))
+        }
+
+        if let tokError {
+            if !ompQuotas.isEmpty || !agyQuotas.isEmpty || !ompUnavailable.isEmpty {
+                let merged = QuotaParser.merge(tokscale: [], omp: ompQuotas, agy: agyQuotas)
                 let liveKeys = Set(merged.map(\.canonicalKey))
                 let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
-                completion(.success(QuotaFetchResult(quotas: merged, unavailableProviders: unavailable)))
-            case .failure(let error):
-                if !ompQuotas.isEmpty || !agyQuotas.isEmpty || !ompUnavailable.isEmpty {
-                    let merged = QuotaParser.merge(tokscale: [], omp: ompQuotas, agy: agyQuotas)
-                    let liveKeys = Set(merged.map(\.canonicalKey))
-                    let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
-                    completion(.success(QuotaFetchResult(quotas: merged, unavailableProviders: unavailable)))
-                } else {
-                    completion(.failure(error))
-                }
+                return .success(QuotaFetchResult(
+                    quotas: merged,
+                    unavailableProviders: unavailable,
+                    sourceHealth: sourceHealth
+                ))
             }
+            if (tokError as? TokscaleError) == .binaryNotFound,
+               !sourceHealth.contains(where: { $0.source != .tokscale && $0.status == .failed }) {
+                return .failure(tokError)
+            }
+            return .failure(QuotaFetchFailure(underlying: tokError, sourceHealth: sourceHealth))
         }
+
+        let merged = QuotaParser.merge(tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas)
+        let liveKeys = Set(merged.map(\.canonicalKey))
+        let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
+        return .success(QuotaFetchResult(
+            quotas: merged,
+            unavailableProviders: unavailable,
+            sourceHealth: sourceHealth
+        ))
     }
 
     private func fetchCLIQuota<T>(
         tool: CLITool,
         binary: String,
-        parse: (Data) throws -> T?
-    ) -> T? {
+        parse: (Data) throws -> T
+    ) -> Result<T, TokscaleError> {
         let output: Data
         do {
             output = try runCommand(
@@ -262,19 +570,40 @@ final class TokscaleService {
                 timeout: 12,
                 toolLabel: tool.command
             )
-        } catch {
-            guard let retryBinary = refreshBinaryAfterFailure(for: tool),
-                  let retryOutput = try? runCommand(
-                      argv: [retryBinary, "usage", "--json"],
-                      extraEnvironment: [:],
-                      timeout: 12,
-                      toolLabel: tool.command
-                  ) else {
-                return nil
+        } catch let initialError {
+            if let retryBinary = refreshBinaryAfterFailure(for: tool) {
+                do {
+                    let retryOutput = try runCommand(
+                        argv: [retryBinary, "usage", "--json"],
+                        extraEnvironment: [:],
+                        timeout: 12,
+                        toolLabel: tool.command
+                    )
+                    let trimmed = trimmingLeadingNoise(retryOutput)
+                    do {
+                        return .success(try parse(trimmed))
+                    } catch {
+                        return .failure(.invalidOutput)
+                    }
+                } catch let retryError {
+                    return .failure(Self.asTokscaleError(retryError))
+                }
             }
-            output = retryOutput
+            return .failure(Self.asTokscaleError(initialError))
         }
-        return try? parse(trimmingLeadingNoise(output))
+        let trimmed = trimmingLeadingNoise(output)
+        do {
+            return .success(try parse(trimmed))
+        } catch {
+            return .failure(.invalidOutput)
+        }
+    }
+
+    private static func asTokscaleError(_ error: Error) -> TokscaleError {
+        if let tokError = error as? TokscaleError {
+            return tokError
+        }
+        return .executionFailed(exitCode: -1, message: error.localizedDescription)
     }
 
     /// Current-hour activity entries ("working now" signal for
@@ -329,10 +658,33 @@ final class TokscaleService {
         if let clientFilter {
             arguments += ["-c", clientFilter]
         }
-        guard let output = try? run(arguments) else { return nil }
+        let output: Data
+        do {
+            output = try run(arguments)
+        } catch {
+            let info = QuotaErrorCategory.categorize(error)
+            ZMeterLogger.shared.warning(
+                "Hourly query failed: \(info.message)",
+                category: "hourly",
+                stage: "exec",
+                code: info.exitCode,
+                metadata: clientFilter.map { ["client": $0] }
+            )
+            return nil
+        }
         let trimmed = trimmingLeadingNoise(output)
-        guard let json = try? JSONDecoder().decode(HourlyJSON.self, from: trimmed) else { return nil }
-        return json.entries.first { $0.hour == hourKey && $0.tokens > 0 }
+        do {
+            let json = try JSONDecoder().decode(HourlyJSON.self, from: trimmed)
+            return json.entries.first { $0.hour == hourKey && $0.tokens > 0 }
+        } catch {
+            ZMeterLogger.shared.warning(
+                "Hourly JSON decode failed: \(error.localizedDescription)",
+                category: "hourly",
+                stage: "decode",
+                metadata: clientFilter.map { ["client": $0] }
+            )
+            return nil
+        }
     }
 
     /// Resolves the Z.ai / Zhipu GLM API key in priority order:
