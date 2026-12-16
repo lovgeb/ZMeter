@@ -3167,6 +3167,38 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(rescanned.isInstalled("hermes"))
     }
 
+    func testLoginShellRunnerNormalExit() throws {
+        let data = try XCTUnwrap(
+            LoginShellRunner.run("printf 'zmeter-login-shell-ok'; printf 'ignored-stderr' >&2", timeout: 5)
+        )
+        let output = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(output.hasSuffix("zmeter-login-shell-ok"))
+        XCTAssertFalse(output.contains("ignored-stderr"))
+    }
+
+    func testLoginShellRunnerNonZeroExit() {
+        let data = LoginShellRunner.run("printf 'partial-output'; exit 7", timeout: 5)
+        XCTAssertNil(data)
+    }
+
+    func testLoginShellRunnerTimeoutTermination() {
+        let termStart = Date()
+        let termResult = LoginShellRunner.run("exec sleep 10", timeout: 0.2)
+        let termElapsed = Date().timeIntervalSince(termStart)
+        XCTAssertNil(termResult)
+        XCTAssertLessThan(termElapsed, 3.0)
+
+        let killStart = Date()
+        let killResult = LoginShellRunner.run(
+            "trap '' TERM; while :; do :; done",
+            timeout: 0.15,
+            killGracePeriod: 0.15
+        )
+        let killElapsed = Date().timeIntervalSince(killStart)
+        XCTAssertNil(killResult)
+        XCTAssertLessThan(killElapsed, 3.0)
+    }
+
     func testSubscriptionSuggestionsFilterUninstalledAgents() {
         let inventory = InstalledAgentInventory(
             installedKnownIDs: ["antigravity", "pi", "cline"],
