@@ -535,16 +535,16 @@ struct ReportCardView<D: ReportData>: View {
                     Text(prefersChinese ? "ZMeter · " + data.eyebrow : "ZMETER · " + data.eyebrow.uppercased())
                         .font(.system(size: 9.5, weight: .bold))
                         .tracking(prefersChinese ? 0 : 1.0)
-                        .foregroundColor(accent)
+                        .foregroundStyle(accent)
                 }
                 Text(data.title)
                     .font(.system(size: 27, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundColor(ink)
+                    .foregroundStyle(ink)
             }
             Spacer()
             Text(L("generated at") + " " + ReportStamps.formatter.string(from: generatedAt))
                 .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(Color.white.opacity(0.90), in: Capsule())
@@ -618,11 +618,11 @@ struct ReportCardView<D: ReportData>: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L("total tokens"))
                             .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(sub)
+                            .foregroundStyle(sub)
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Text(Fmt.tokens(data.tokens))
                                 .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundColor(ink)
+                                .foregroundStyle(ink)
                                 .lineLimit(1)
                             if let delta = deltaInfo(data.tokens, data.prev?.tokens) {
                                 deltaBadge(delta)
@@ -717,10 +717,10 @@ struct ReportCardView<D: ReportData>: View {
                         HStack(spacing: 5) {
                             Image(systemName: "speedometer")
                                 .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundColor(accent.opacity(0.85))
+                                .foregroundStyle(accent.opacity(0.85))
                             Text(derived)
                                 .font(.system(size: 9, weight: .medium).monospacedDigit())
-                                .foregroundColor(sub)
+                                .foregroundStyle(sub)
                         }
                     }
                 }
@@ -742,16 +742,16 @@ struct ReportCardView<D: ReportData>: View {
                 .frame(width: 6, height: 6)
             Text(label)
                 .font(.system(size: 9, weight: .medium))
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
                 .lineLimit(1)
             Text(Fmt.tokens(tokens))
                 .font(.system(size: 9.5, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundColor(ink)
+                .foregroundStyle(ink)
                 .lineLimit(1)
             if data.tokens > 0 {
                 Text("(\(shareText(tokens, of: total)))")
                     .font(.system(size: 8.5).monospacedDigit())
-                    .foregroundColor(sub.opacity(0.85))
+                    .foregroundStyle(sub.opacity(0.85))
                     .lineLimit(1)
             }
         }
@@ -765,7 +765,7 @@ struct ReportCardView<D: ReportData>: View {
             : (info.isPositive ? positiveColor.opacity(0.10) : declineBg)
         return Text(info.text)
             .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-            .foregroundColor(fg)
+            .foregroundStyle(fg)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
@@ -778,11 +778,11 @@ struct ReportCardView<D: ReportData>: View {
         VStack(alignment: .leading, spacing: 3.5) {
             Text(label)
                 .font(.system(size: 8.5, weight: .semibold))
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
                 .lineLimit(1)
             Text(value)
                 .font(.system(size: 16.5, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundColor(valueColor ?? ink)
+                .foregroundStyle(valueColor ?? ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
             if let delta {
@@ -905,7 +905,7 @@ struct ReportCardView<D: ReportData>: View {
                     if let peak = peakLabel {
                         Text(peak)
                             .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-                            .foregroundColor(sub)
+                            .foregroundStyle(sub)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2.5)
                             .background(shareTrack, in: Capsule())
@@ -933,7 +933,7 @@ struct ReportCardView<D: ReportData>: View {
                         if peakTokens > 0 {
                             Text(Fmt.tokens(peakTokens))
                                 .font(.system(size: 7.5, weight: .medium).monospacedDigit())
-                                .foregroundColor(sub.opacity(0.75))
+                                .foregroundStyle(sub.opacity(0.75))
                                 .padding(.top, 2)
                                 .padding(.trailing, 2)
                         }
@@ -991,7 +991,7 @@ struct ReportCardView<D: ReportData>: View {
             ForEach(days) { day in
                 Text(axisLabel(for: day.date))
                     .font(.system(size: 8).monospacedDigit())
-                    .foregroundColor(sub.opacity(0.82))
+                    .foregroundStyle(sub.opacity(0.82))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -1062,7 +1062,7 @@ struct ReportCardView<D: ReportData>: View {
                     Spacer(minLength: 4)
                     Text("\(Fmt.tokens(agent.tokens)) · \(shareText(agent.tokens, of: total))")
                         .font(.system(size: 10).monospacedDigit())
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                 }
             }
         }
@@ -1098,13 +1098,13 @@ struct ReportCardView<D: ReportData>: View {
                     Spacer()
                     Text(countText)
                         .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                 }
                 HStack(spacing: 10) {
                     Text(L("Agent"))
                         .font(.system(size: 8.5, weight: .semibold))
                         .tracking(prefersChinese ? 0 : 0.4)
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     tableHead("Token", tokenWidth)
                     tableHead(L("msgs"), msgsWidth)
@@ -1125,7 +1125,7 @@ struct ReportCardView<D: ReportData>: View {
                                 AgentIconView(clientID: agent.id, size: 18, ringColor: Color.black.opacity(0.14))
                                 Text(AgentStyle.displayName(for: agent.id))
                                     .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundColor(isZeroSubOnly ? sub : ink)
+                                    .foregroundStyle(isZeroSubOnly ? sub : ink)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
@@ -1150,7 +1150,7 @@ struct ReportCardView<D: ReportData>: View {
                          ? "另有 \(DashboardView.countString(unattributed)) 条消息来自不区分 Agent 的来源"
                          : "+\(DashboardView.countString(unattributed)) msgs from sources that don't split by agent")
                         .font(.system(size: 8.5))
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                         .padding(.top, 2)
                 }
             }
@@ -1185,12 +1185,12 @@ struct ReportCardView<D: ReportData>: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(net ?? breakdown)
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundColor(isIncome ? positiveColor : ink)
+                    .foregroundStyle(isIncome ? positiveColor : ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
                 Text(breakdown)
                     .font(.system(size: 8).monospacedDigit())
-                    .foregroundColor(sub.opacity(0.85))
+                    .foregroundStyle(sub.opacity(0.85))
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
             }
@@ -1217,12 +1217,12 @@ struct ReportCardView<D: ReportData>: View {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(normalized)
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundColor(single.isIncome ? positiveColor : ink)
+                        .foregroundStyle(single.isIncome ? positiveColor : ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                     Text(single.formatted)
                         .font(.system(size: 8).monospacedDigit())
-                        .foregroundColor(sub.opacity(0.85))
+                        .foregroundStyle(sub.opacity(0.85))
                         .lineLimit(1)
                 }
                 .frame(width: width, alignment: .trailing)
@@ -1254,13 +1254,13 @@ struct ReportCardView<D: ReportData>: View {
                     Spacer()
                     Text("\(ranked.count) \(prefersChinese ? "个模型" : (ranked.count == 1 ? "model" : "models"))")
                         .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                 }
                 HStack(spacing: 10) {
                     Text(L("Model"))
                         .font(.system(size: 8.5, weight: .semibold))
                         .tracking(prefersChinese ? 0 : 0.4)
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     tableHead(L("token share"), 146)
                     tableHead(L("top agent"), 114, alignment: .leading)
@@ -1283,7 +1283,7 @@ struct ReportCardView<D: ReportData>: View {
                                     .frame(height: 6)
                                 Text(shareText(segment.tokens, of: total))
                                     .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                                    .foregroundColor(sub)
+                                    .foregroundStyle(sub)
                                     .frame(width: 30, alignment: .trailing)
                             }
                             .frame(width: 146, alignment: .trailing)
@@ -1292,7 +1292,7 @@ struct ReportCardView<D: ReportData>: View {
                                     AgentIconView(clientID: ownerID, size: 12, ringColor: Color.black.opacity(0.14))
                                     Text(AgentStyle.displayName(for: ownerID))
                                         .font(.system(size: 9))
-                                        .foregroundColor(sub)
+                                        .foregroundStyle(sub)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
                                 }
@@ -1313,7 +1313,7 @@ struct ReportCardView<D: ReportData>: View {
                          ? "其余 \(rest.count) 个模型合计 \(Fmt.tokens(rest.reduce(0) { $0 + $1.tokens }))"
                          : "\(rest.count) more \(rest.count == 1 ? "model" : "models") · \(Fmt.tokens(rest.reduce(0) { $0 + $1.tokens }))")
                         .font(.system(size: 8.5))
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                         .padding(.top, 2)
                 }
             }
@@ -1351,7 +1351,7 @@ struct ReportCardView<D: ReportData>: View {
         Text(label)
             .font(.system(size: 8.5, weight: .semibold))
             .tracking(prefersChinese ? 0 : 0.4)
-            .foregroundColor(sub)
+            .foregroundStyle(sub)
             .frame(width: width, alignment: alignment == .leading ? .leading : .trailing)
     }
 
@@ -1359,7 +1359,7 @@ struct ReportCardView<D: ReportData>: View {
                       weight: Font.Weight = .semibold) -> some View {
         Text(text)
             .font(.system(size: 11, weight: weight).monospacedDigit())
-            .foregroundColor(color ?? ink)
+            .foregroundStyle(color ?? ink)
             .multilineTextAlignment(.trailing)
             .frame(width: width, alignment: .trailing)
     }
@@ -1368,7 +1368,7 @@ struct ReportCardView<D: ReportData>: View {
         Text(title)
             .font(.system(size: 10, weight: .bold))
             .tracking(prefersChinese ? 0 : 0.9)
-            .foregroundColor(sub)
+            .foregroundStyle(sub)
     }
 
     private func footer(hasSubs: Bool, hasRentalIncome: Bool = false) -> some View {
@@ -1386,7 +1386,7 @@ struct ReportCardView<D: ReportData>: View {
             : "Sorted by total tokens. Data from local tokscale and ZMeter readers; message counts only where the source provides them."
         return Text(prefersChinese ? zhText : enText)
             .font(.system(size: 8.5))
-            .foregroundColor(sub)
+            .foregroundStyle(sub)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

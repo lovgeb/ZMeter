@@ -340,7 +340,7 @@ struct DashboardView: View {
                     ProgressView().controlSize(.small)
                     Text(L("Scanning agent sessions…"))
                         .font(.callout)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
@@ -375,7 +375,7 @@ struct DashboardView: View {
                 HStack(alignment: .center, spacing: 0) {
                     Image(systemName: "moon.zzz.fill")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary.opacity(0.68))
+                        .foregroundStyle(Color.secondary.opacity(0.68))
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 26)
@@ -448,13 +448,13 @@ struct DashboardView: View {
                     HStack(alignment: .center, spacing: 3) {
                         Text(AgentStyle.displayName(for: hovered.id))
                             .font(ZType.microMedium)
-                            .foregroundColor(.primary.opacity(0.86))
+                            .foregroundStyle(Color.primary.opacity(0.86))
                             .lineLimit(1)
                             .truncationMode(.tail)
                         if hovered.today.tokens > 0 {
                             Text("· \(Fmt.tokens(hovered.today.tokens))")
                                 .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .fixedSize()
                         }
@@ -489,9 +489,8 @@ struct DashboardView: View {
             } label: {
                 Image(systemName: effectiveShowSettings ? "gearshape.fill" : "gearshape")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(effectiveShowSettings ? .accentColor : nil)
             }
-            .buttonStyle(ChromeIconButtonStyle())
+            .buttonStyle(ChromeIconButtonStyle(isActive: effectiveShowSettings))
             .help(L("Settings"))
             .accessibilityLabel(L("Settings"))
         }
@@ -538,7 +537,7 @@ struct DashboardView: View {
                     .font(.system(size: 6.5, weight: .bold))
                     .opacity(0.75)
             }
-            .foregroundColor(overflowSelected ? .white : .secondary)
+            .foregroundStyle(overflowSelected ? Color.white : Color.secondary)
             .padding(.horizontal, 5.5)
             .padding(.vertical, 2)
             .background(
@@ -826,7 +825,7 @@ struct DashboardView: View {
                         .font(.system(size: 6.5, weight: .bold))
                         .opacity(0.8)
                 }
-                .foregroundColor(isHovering ? .primary : .secondary)
+                .foregroundStyle(isHovering ? .primary : .secondary)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -842,7 +841,7 @@ struct DashboardView: View {
         return HStack(alignment: .center, spacing: 6) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 12))
-                .foregroundColor(positiveColor)
+                .foregroundStyle(positiveColor)
             Text("\(L("Saved")) \(notice.url.lastPathComponent)")
                 .font(ZType.captionMedium)
                 .lineLimit(1)
@@ -852,14 +851,14 @@ struct DashboardView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([notice.url])
             }
             .font(ZType.microSemibold)
-            .foregroundColor(.accentColor)
+            .foregroundStyle(Color.accentColor)
             .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.08))
             Button {
                 store.dismissExportNotice()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .bold))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
@@ -880,24 +879,24 @@ struct DashboardView: View {
         return HStack(alignment: .center, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
-                .foregroundColor(warningColor)
+                .foregroundStyle(warningColor)
             Text(message)
                 .font(ZType.captionMedium)
-                .foregroundColor(.primary)
+                .foregroundStyle(.primary)
                 .lineLimit(2)
             Spacer(minLength: 4)
             Button(L("Retry")) {
                 store.refresh(force: true)
             }
             .font(ZType.microSemibold)
-            .foregroundColor(warningColor)
+            .foregroundStyle(warningColor)
             .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.10))
             Button {
                 store.dismissError()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .bold))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
@@ -934,7 +933,7 @@ struct DashboardView: View {
                 HStack(alignment: .center, spacing: 8) {
                     Text(providerTitle)
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .fixedSize()
                     Spacer(minLength: 8)
                     quotaMetricsCluster(items)
@@ -943,7 +942,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(providerTitle)
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     quotaMetricsCluster(items)
                         .fixedSize(horizontal: true, vertical: false)
@@ -952,7 +951,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(providerTitle)
                         .font(ZType.microSemibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     VStack(alignment: .leading, spacing: 2.5) {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -964,13 +963,13 @@ struct DashboardView: View {
                                         .frame(width: 5, height: 5)
                                     Text(item.label)
                                         .font(ZType.micro)
-                                        .foregroundColor(.secondary)
+                                        .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 6)
                                 Text(item.value)
                                     .font(ZType.microSemibold.monospacedDigit())
-                                    .foregroundColor(isQuotaLow(item.percent) ? healthColor : .primary.opacity(0.85))
+                                    .foregroundStyle(isQuotaLow(item.percent) ? healthColor : Color.primary.opacity(0.85))
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
@@ -993,11 +992,11 @@ struct DashboardView: View {
                         .frame(width: 5, height: 5)
                     Text(item.label)
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Text(item.value)
                         .font(ZType.microSemibold.monospacedDigit())
-                        .foregroundColor(isQuotaLow(item.percent) ? healthColor : .primary.opacity(0.85))
+                        .foregroundStyle(isQuotaLow(item.percent) ? healthColor : Color.primary.opacity(0.85))
                         .lineLimit(1)
                 }
                 .fixedSize()
@@ -1053,7 +1052,7 @@ struct DashboardView: View {
                 Text(L("BY MODEL"))
                     .font(ZType.section)
                     .tracking(ZType.sectionTracking)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 let rangeText = periodRangeLabel(period)
                 let countPrefix = period.bucket.tokens > 0
@@ -1064,7 +1063,7 @@ struct DashboardView: View {
                         if !countPrefix.isEmpty {
                             Text(countPrefix)
                                 .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Button {
@@ -1076,7 +1075,7 @@ struct DashboardView: View {
                                 Image(systemName: "arrow.uturn.backward")
                                     .font(.system(size: 8.5, weight: .semibold))
                             }
-                            .foregroundColor(.accentColor)
+                            .foregroundStyle(Color.accentColor)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -1088,7 +1087,7 @@ struct DashboardView: View {
                 } else {
                     Text("\(countPrefix)\(rangeText)")
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -1096,7 +1095,7 @@ struct DashboardView: View {
             HStack(alignment: .center, spacing: 6) {
                 Text(Fmt.tokens(period.bucket.tokens))
                     .font(ZType.cardHero)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if let deltaText = period.formattedDeltaPercent, let pct = period.deltaPercent {
@@ -1234,16 +1233,16 @@ struct DashboardView: View {
                 .frame(width: 5.5, height: 5.5)
             Text(label)
                 .font(ZType.micro)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
             Text(value)
                 .font(ZType.captionSemibold.monospacedDigit())
-                .foregroundColor(.primary)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
             if let share {
                 Text(share)
                     .font(ZType.micro.monospacedDigit())
-                    .foregroundColor(.secondary.opacity(0.88))
+                    .foregroundStyle(Color.secondary.opacity(0.88))
                     .lineLimit(1)
             }
         }
@@ -1265,25 +1264,25 @@ struct DashboardView: View {
                         treemapHoverIcon(for: tile.item)
                         Text(tile.item.label)
                             .font(ZType.microSemibold)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .layoutPriority(1)
                         if let detail = tile.item.detail, !detail.isEmpty {
                             Text("· \(detail)")
                                 .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
                         Spacer(minLength: 4)
                         Text(Fmt.tokens(tile.item.tokens))
                             .font(ZType.microSemibold.monospacedDigit())
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .fixedSize()
                         Text(pctText)
                             .font(ZType.microMedium.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
@@ -1294,13 +1293,13 @@ struct DashboardView: View {
                     HStack(alignment: .center, spacing: 6) {
                         Text(idleLeading)
                             .font(ZType.micro.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         if let idleTrailing, !idleTrailing.isEmpty {
                             Text(idleTrailing)
                                 .font(ZType.microMedium.monospacedDigit())
-                                .foregroundColor(.primary.opacity(0.82))
+                                .foregroundStyle(Color.primary.opacity(0.82))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -1462,25 +1461,25 @@ struct DashboardView: View {
                             treemapHoverIcon(for: tile.item)
                             Text(tile.item.label)
                                 .font(ZType.microSemibold)
-                                .foregroundColor(.primary)
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .layoutPriority(1)
                             if let detail = tile.item.detail, !detail.isEmpty {
                                 Text("· \(detail)")
                                     .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
                             Spacer(minLength: 4)
                             Text(Fmt.tokens(tile.item.tokens))
                                 .font(ZType.microSemibold.monospacedDigit())
-                                .foregroundColor(.primary)
+                                .foregroundStyle(.primary)
                                 .fixedSize()
                             Text(pctText)
                                 .font(ZType.microMedium.monospacedDigit())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
@@ -1542,14 +1541,14 @@ struct DashboardView: View {
                             }
                             Text(metrics.secondaryHint)
                                 .font(ZType.micro)
-                                .foregroundColor(.secondary.opacity(0.88))
+                                .foregroundStyle(Color.secondary.opacity(0.88))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Spacer(minLength: 4)
                             if let secondaryTrailing = metrics.secondaryTrailing {
                                 Text(secondaryTrailing)
                                     .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .fixedSize()
                             }
@@ -1566,11 +1565,11 @@ struct DashboardView: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(stat.label)
                 .font(ZType.micro)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
             Text(stat.value)
                 .font(ZType.microMedium.monospacedDigit())
-                .foregroundColor(.primary.opacity(0.86))
+                .foregroundStyle(Color.primary.opacity(0.86))
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -1585,7 +1584,7 @@ struct DashboardView: View {
                     .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09))
                 Image(systemName: "square.grid.2x2.fill")
                     .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
             .frame(width: 13, height: 13)
         } else if let iconID = item.iconClientID {
@@ -1596,7 +1595,7 @@ struct DashboardView: View {
                     .fill(item.color)
                 Image(systemName: "sparkles")
                     .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundColor(hoverBadgeGlyphColor(for: item.color))
+                    .foregroundStyle(hoverBadgeGlyphColor(for: item.color))
                 Circle()
                     .strokeBorder(ring, lineWidth: 0.5)
             }
@@ -1695,12 +1694,12 @@ struct DashboardView: View {
             ViewThatFits(in: .horizontal) {
                 Text(richText)
                     .font(ZType.microMedium.monospacedDigit())
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
                 Text(msgsText)
                     .font(ZType.microMedium.monospacedDigit())
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.80)
                     .allowsTightening(true)
@@ -1708,7 +1707,7 @@ struct DashboardView: View {
         } else {
             Text(periodSubLabel(period))
                 .font(ZType.microMedium.monospacedDigit())
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.80)
                 .allowsTightening(true)
@@ -1777,7 +1776,7 @@ struct DashboardView: View {
                : ZColor.declineBackground(for: colorScheme))
         return Text("\(Self.periodDeltaPrefix(period)) \(deltaText)")
             .font(ZType.microSemibold.monospacedDigit())
-            .foregroundColor(fg)
+            .foregroundStyle(fg)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 6.5)
@@ -1805,17 +1804,17 @@ struct DashboardView: View {
                         .frame(width: 24, height: 24)
                     Image(systemName: icon)
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
                         .font(ZType.rowTitle)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(ZType.micro.monospacedDigit())
-                            .foregroundColor(.secondary.opacity(0.75))
+                            .foregroundStyle(Color.secondary.opacity(0.75))
                             .lineLimit(1)
                     }
                 }
@@ -1886,24 +1885,24 @@ struct DashboardView: View {
                 Text(L("BY AGENT"))
                     .font(ZType.section)
                     .tracking(ZType.sectionTracking)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 if scopeTokens == 0 {
                     Text(periodRangeLabel(period))
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 } else if activeAgent == nil {
                     Text("\(visibleAgentTotals.count) \(prefersChinese ? "个 Agent" : (visibleAgentTotals.count == 1 ? "agent" : "agents")) · \(periodRangeLabel(period))")
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 } else {
                     Text("\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models")) · \(periodRangeLabel(period))")
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -1925,12 +1924,12 @@ struct DashboardView: View {
                         )
                         Text(Fmt.tokens(scopeTokens))
                             .font(ZType.stat)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                         if allPeriodTokens > 0 {
                             Text("\(L("of period")) \(Self.shareText(scopeTokens, of: allPeriodTokens))")
                                 .font(ZType.microMedium.monospacedDigit())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(
@@ -1949,7 +1948,7 @@ struct DashboardView: View {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8, weight: .bold))
                             }
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         }
                         .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.09))
                     }
@@ -1978,12 +1977,12 @@ struct DashboardView: View {
                             HStack(alignment: .center, spacing: 6) {
                                 Text("\(activeDays)/\(period.spanDays) \(L("active days"))")
                                     .font(ZType.micro.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                 Spacer(minLength: 4)
                                 Text(ratioText)
                                     .font(ZType.microMedium.monospacedDigit())
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                         } else {
@@ -2141,7 +2140,7 @@ struct DashboardView: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 7.5, weight: .semibold))
                     }
-                    .foregroundColor(overflowActive ? .white : .secondary)
+                    .foregroundStyle(overflowActive ? Color.white : Color.secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
                     .background(
@@ -2401,18 +2400,18 @@ private struct DockPeriodCostButton: View {
                 HStack(alignment: .firstTextBaseline, spacing: 3.5) {
                     Text(summary.tag)
                         .font(ZType.micro)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
                     Text(summary.amount)
                         .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundColor(amountColor)
+                        .foregroundStyle(amountColor)
                         .lineLimit(1)
                         .fixedSize()
                 }
                 Text(summary.amount)
                     .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundColor(amountColor)
+                    .foregroundStyle(amountColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .allowsTightening(true)

@@ -1782,7 +1782,7 @@ struct TreemapGrid: View {
                 VStack(alignment: .leading, spacing: 2.5) {
                     Text(displayLabel)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(appearance.primaryText)
+                        .foregroundStyle(appearance.primaryText)
                         .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
                         .lineLimit(h >= 68 ? 2 : 1)
                         .minimumScaleFactor(0.84)
@@ -1791,7 +1791,7 @@ struct TreemapGrid: View {
                         .truncationMode(.tail)
                     Text("\(Fmt.tokens(tile.item.tokens)) · \(pctText)")
                         .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundColor(appearance.secondaryText)
+                        .foregroundStyle(appearance.secondaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
@@ -1802,7 +1802,7 @@ struct TreemapGrid: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayLabel)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(appearance.primaryText)
+                        .foregroundStyle(appearance.primaryText)
                         .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
                         .lineLimit(h >= 82 ? 2 : 1)
                         .minimumScaleFactor(0.80)
@@ -1811,12 +1811,12 @@ struct TreemapGrid: View {
                         .truncationMode(.tail)
                     Text(Fmt.tokens(tile.item.tokens))
                         .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundColor(appearance.secondaryText)
+                        .foregroundStyle(appearance.secondaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.80)
                     Text(pctText)
                         .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundColor(appearance.tertiaryText)
+                        .foregroundStyle(appearance.tertiaryText)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, padX)
@@ -1826,7 +1826,7 @@ struct TreemapGrid: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(displayLabel)
                         .font(.system(size: w >= 38 ? 9.5 : 8.0, weight: .semibold))
-                        .foregroundColor(appearance.primaryText)
+                        .foregroundStyle(appearance.primaryText)
                         .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
                         .lineLimit(h >= 42 ? 2 : 1)
                         .minimumScaleFactor(0.70)
@@ -1835,7 +1835,7 @@ struct TreemapGrid: View {
                         .truncationMode(.tail)
                     Text(pctText)
                         .font(.system(size: w >= 38 ? 9.0 : 8.0, weight: .semibold).monospacedDigit())
-                        .foregroundColor(appearance.secondaryText)
+                        .foregroundStyle(appearance.secondaryText)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, w >= 46 ? 5 : (w >= 36 ? 3.5 : 2.5))
@@ -1845,7 +1845,7 @@ struct TreemapGrid: View {
                 HStack(alignment: .center, spacing: 3) {
                     Text(displayLabel)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundColor(appearance.primaryText)
+                        .foregroundStyle(appearance.primaryText)
                         .shadow(color: appearance.textShadow, radius: 0.8, y: 0.5)
                         .lineLimit(1)
                         .minimumScaleFactor(0.80)
@@ -1854,7 +1854,7 @@ struct TreemapGrid: View {
                     Spacer(minLength: 2)
                     Text(pctText)
                         .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundColor(appearance.secondaryText)
+                        .foregroundStyle(appearance.secondaryText)
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -1864,7 +1864,7 @@ struct TreemapGrid: View {
             case .percentOnly:
                 Text(pctText)
                     .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-                    .foregroundColor(appearance.primaryText)
+                    .foregroundStyle(appearance.primaryText)
                     .shadow(color: appearance.textShadow, radius: 0.6, y: 0.4)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -1874,7 +1874,7 @@ struct TreemapGrid: View {
                 if tile.item.isTail && w >= 10 && h >= 10 {
                     Text("…")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(appearance.tertiaryText)
+                        .foregroundStyle(appearance.tertiaryText)
                         .lineLimit(1)
                 }
             }

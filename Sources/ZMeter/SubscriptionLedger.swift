@@ -415,7 +415,7 @@ struct SubscriptionHeatmapGridView: View {
             ForEach(0..<7, id: \.self) { row in
                 Text(weekdayLabel(for: row))
                     .font(.system(size: 8.5, weight: .medium))
-                    .foregroundColor(.secondary.opacity(0.85))
+                    .foregroundStyle(Color.secondary.opacity(0.85))
                     .lineLimit(1)
                     .frame(width: weekdayLabelWidth, height: cellSize, alignment: .trailing)
             }
@@ -439,7 +439,7 @@ struct SubscriptionHeatmapGridView: View {
                 ForEach(model.monthLabels) { item in
                     Text(item.title)
                         .font(.system(size: 9, weight: .medium).monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .fixedSize()
                         .offset(x: CGFloat(item.columnIndex) * (cellSize + cellSpacing), y: 0)
                 }
@@ -699,16 +699,16 @@ struct SubscriptionLedgerCardView: View {
                     Text(prefersChinese ? "ZMeter · 订阅与出租费用账本" : "ZMETER · SUBSCRIPTION LEDGER")
                         .font(.system(size: 9.5, weight: .bold))
                         .tracking(prefersChinese ? 0 : 1.0)
-                        .foregroundColor(accent)
+                        .foregroundStyle(accent)
                 }
                 Text(prefersChinese ? "\(String(model.year)) 年费用总览" : "\(String(model.year)) Cost Ledger")
                     .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundColor(ink)
+                    .foregroundStyle(ink)
             }
             Spacer()
             Text(L("generated at") + " " + Self.stampFormatter.string(from: generatedAt))
                 .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(Color.white.opacity(0.90), in: Capsule())
@@ -724,7 +724,7 @@ struct SubscriptionLedgerCardView: View {
                     Text(L("Annual ledger heatmap"))
                         .font(.system(size: 10, weight: .bold))
                         .tracking(prefersChinese ? 0 : 0.8)
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                     Spacer()
                     legendDot(color: expenseRed, label: L("Subscription"))
                     legendDot(color: rentalGreen, label: L("Rental"))
@@ -774,7 +774,7 @@ struct SubscriptionLedgerCardView: View {
                 .frame(width: 8, height: 8)
             Text(label)
                 .font(.system(size: 8.5, weight: .medium))
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
         }
     }
 
@@ -784,7 +784,7 @@ struct SubscriptionLedgerCardView: View {
                 .frame(width: 8, height: 8)
             Text(L("Mixed"))
                 .font(.system(size: 8.5, weight: .medium))
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
         }
     }
 
@@ -799,15 +799,15 @@ struct SubscriptionLedgerCardView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 8.5, weight: .semibold))
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
             Text(value)
                 .font(.system(size: 16.5, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundColor(color)
+                .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Text(subtitle)
                 .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                .foregroundColor(sub)
+                .foregroundStyle(sub)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -818,12 +818,12 @@ struct SubscriptionLedgerCardView: View {
                 Text(L("Per-agent cost summary"))
                     .font(.system(size: 10, weight: .bold))
                     .tracking(prefersChinese ? 0 : 0.8)
-                    .foregroundColor(sub)
+                    .foregroundStyle(sub)
 
                 HStack(spacing: 8) {
                     Text(L("Agent"))
                         .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     tableHead(L("Entries"), 52)
                     tableHead(L("Subscription expense"), 104)
@@ -842,7 +842,7 @@ struct SubscriptionLedgerCardView: View {
                                 AgentIconView(clientID: row.agentID, size: 15, ringColor: Color.black.opacity(0.14))
                                 Text(AgentStyle.displayName(for: row.agentID))
                                     .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundColor(ink)
+                                    .foregroundStyle(ink)
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -874,11 +874,11 @@ struct SubscriptionLedgerCardView: View {
                     Text(L("Ledger entries"))
                         .font(.system(size: 10, weight: .bold))
                         .tracking(prefersChinese ? 0 : 0.8)
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                     Spacer()
                     Text(prefersChinese ? "共 \(model.entries.count) 笔" : "\(model.entries.count) entries")
                         .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                 }
 
                 if !visible.isEmpty {
@@ -886,7 +886,7 @@ struct SubscriptionLedgerCardView: View {
                         tableHead(L("Date"), 78, alignment: .leading)
                         Text(L("Agent"))
                             .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(sub)
+                            .foregroundStyle(sub)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         tableHead(L("Type"), 72, alignment: .leading)
                         tableHead(L("Cycle"), 48)
@@ -903,21 +903,21 @@ struct SubscriptionLedgerCardView: View {
                             HStack(spacing: 8) {
                                 Text(entry.dateKey ?? L("Undated"))
                                     .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                                    .foregroundColor(sub)
+                                    .foregroundStyle(sub)
                                     .frame(width: 78, alignment: .leading)
 
                                 HStack(spacing: 5) {
                                     AgentIconView(clientID: entry.agentID, size: 13, ringColor: Color.black.opacity(0.14))
                                     Text(AgentStyle.displayName(for: entry.agentID))
                                         .font(.system(size: 10, weight: .medium))
-                                        .foregroundColor(ink)
+                                        .foregroundStyle(ink)
                                         .lineLimit(1)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
                                 Text(isIncome ? L("Rental income") : L("Subscription"))
                                     .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundColor(isIncome ? rentalGreen : expenseRed)
+                                    .foregroundStyle(isIncome ? rentalGreen : expenseRed)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
                                     .background(
@@ -943,7 +943,7 @@ struct SubscriptionLedgerCardView: View {
                          ? "其余 \(overflowCount) 笔记录请导出 CSV 表格查看完整明细。"
                          : "\(overflowCount) more entries — export CSV for the full table.")
                         .font(.system(size: 8.5))
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                         .padding(.top, 2)
                 }
 
@@ -952,7 +952,7 @@ struct SubscriptionLedgerCardView: View {
                          ? "另有 \(model.undatedEntries.count) 笔未设置日期的常驻订阅未计入年度热力图。"
                          : "\(model.undatedEntries.count) undated evergreen entries are not plotted on the annual heatmap.")
                         .font(.system(size: 8.5))
-                        .foregroundColor(sub)
+                        .foregroundStyle(sub)
                         .padding(.top, 2)
                 }
             }
@@ -962,14 +962,14 @@ struct SubscriptionLedgerCardView: View {
     private func tableHead(_ label: String, _ width: CGFloat, alignment: HorizontalAlignment = .trailing) -> some View {
         Text(label)
             .font(.system(size: 8.5, weight: .semibold))
-            .foregroundColor(sub)
+            .foregroundStyle(sub)
             .frame(width: width, alignment: alignment == .leading ? .leading : .trailing)
     }
 
     private func cell(_ text: String, _ width: CGFloat, color: Color, weight: Font.Weight) -> some View {
         Text(text)
             .font(.system(size: 10, weight: weight, design: .rounded).monospacedDigit())
-            .foregroundColor(color)
+            .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(width: width, alignment: .trailing)
@@ -980,7 +980,7 @@ struct SubscriptionLedgerCardView: View {
              ? "红色代表订阅支出，绿色代表出租收益，对角双色代表同日既有支出又有收益。"
              : "Red indicates subscription expenses, green indicates rental income, and split tiles indicate both on the same day.")
             .font(.system(size: 8.5))
-            .foregroundColor(sub)
+            .foregroundStyle(sub)
     }
 }
 

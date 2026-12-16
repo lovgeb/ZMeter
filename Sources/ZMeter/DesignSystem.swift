@@ -349,12 +349,13 @@ struct ZSwitchStyle: ToggleStyle {
 /// Provides standard macOS pointer hover & press feedback with a 20×20pt hit region
 /// and zero resting or hover background/border fill.
 struct ChromeIconButtonStyle: ButtonStyle {
+    var isActive: Bool = false
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundColor(hovering || configuration.isPressed ? .primary : .secondary)
+            .foregroundStyle(isActive ? Color.accentColor : (hovering || configuration.isPressed ? Color.primary : Color.secondary))
             .opacity(configuration.isPressed ? 0.65 : 1.0)
             .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
             .contentShape(Rectangle())
@@ -495,7 +496,7 @@ struct CapsuleSegmentedToggle: View {
                     .hidden()
                 Text(title)
                     .font(active ? ZType.microSemibold : ZType.microMedium)
-                    .foregroundColor(active ? .primary : (isHovered ? .primary.opacity(0.82) : .secondary))
+                    .foregroundStyle(active ? Color.primary : (isHovered ? Color.primary.opacity(0.82) : Color.secondary))
             }
             .padding(.horizontal, 8)
                 .frame(minWidth: 42, minHeight: 18, maxHeight: 18, alignment: .center)
@@ -579,7 +580,7 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
                     .hidden()
                 Text(title(option))
                     .font(active ? ZType.microSemibold : ZType.microMedium)
-                    .foregroundColor(active ? .primary : (isHovered ? .primary.opacity(0.84) : .secondary))
+                    .foregroundStyle(active ? Color.primary : (isHovered ? Color.primary.opacity(0.84) : Color.secondary))
             }
             .lineLimit(1)
             .padding(.horizontal, expandEqually ? 4 : 9)
@@ -636,7 +637,7 @@ struct FilterPillButtonStyle: ButtonStyle {
             : Color.primary.opacity(hovering ? 0.16 : 0.08)
 
         configuration.label
-            .foregroundColor(isSelected ? .white : (hovering ? .primary : .secondary))
+            .foregroundStyle(isSelected ? Color.white : (hovering ? Color.primary : Color.secondary))
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
             .background(Capsule().fill(fill))
