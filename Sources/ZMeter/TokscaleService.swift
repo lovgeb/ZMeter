@@ -29,9 +29,27 @@ struct QuotaFetchResult {
 /// GUI apps get a minimal PATH, so binaries are resolved via common install
 /// locations first and otherwise through a login shell, then cached in UserDefaults.
 final class TokscaleService {
-    private static let defaultsKey = "tokscalePath"
-    private static let ompDefaultsKey = "ompPath"
-    private static let agyDefaultsKey = "agyPath"
+    private enum CLITool: Hashable {
+        case tokscale
+        case omp
+        case agy
+
+        var command: String {
+            switch self {
+            case .tokscale: return "tokscale"
+            case .omp: return "omp"
+            case .agy: return "agy"
+            }
+        }
+
+        var defaultsKey: String {
+            switch self {
+            case .tokscale: return "tokscalePath"
+            case .omp: return "ompPath"
+            case .agy: return "agyPath"
+            }
+        }
+    }
 
     private let graphQueue = DispatchQueue(label: "zmeter.tokscale.graph", qos: .utility)
     private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
@@ -44,9 +62,7 @@ final class TokscaleService {
     private let environmentProvider: () -> [String: String]
     private let shellWhichProvider: (String) -> String?
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
-    private var cachedBinary: String?
-    private var cachedOmpBinary: String?
-    private var cachedAgyBinary: String?
+    private var cachedBinaries: [CLITool: String] = [:]
 
     init(
         userDefaults: UserDefaults = .standard,
@@ -134,19 +150,23 @@ final class TokscaleService {
                 }
             }
 
-            if let ompBinary = resolveOmp() {
+            if let ompBinary = resolveBinary(for: .omp) {
                 group.enter()
                 concurrent.async { [self] in
                     defer { group.leave() }
-                    ompResult = fetchOmpQuota(binary: ompBinary)
+                    ompResult = fetchCLIQuota(tool: .omp, binary: ompBinary) {
+                        try OmpUsageParser.parse(data: $0)
+                    }
                 }
             }
 
-            if let agyBinary = resolveAgy() {
+            if let agyBinary = resolveBinary(for: .agy) {
                 group.enter()
                 concurrent.async { [self] in
                     defer { group.leave() }
-                    agyQuota = fetchAgyQuota(binary: agyBinary)
+                    agyQuota = fetchCLIQuota(tool: .agy, binary: agyBinary) {
+                        try AgyUsageParser.parse(data: $0)
+                    }
                 }
             }
 
@@ -175,54 +195,32 @@ final class TokscaleService {
         }
     }
 
-    private func fetchOmpQuota(binary: String) -> OmpUsageParser.ParsedResult? {
+    private func fetchCLIQuota<T>(
+        tool: CLITool,
+        binary: String,
+        parse: (Data) throws -> T?
+    ) -> T? {
+        let output: Data
         do {
-            let output = try runCommand(
+            output = try runCommand(
                 argv: [binary, "usage", "--json"],
                 extraEnvironment: [:],
                 timeout: 12,
-                toolLabel: "omp"
+                toolLabel: tool.command
             )
-            let trimmed = trimmingLeadingNoise(output)
-            return try? OmpUsageParser.parse(data: trimmed)
         } catch {
-            if let retryBinary = refreshOmpBinaryAfterFailure() {
-                guard let output = try? runCommand(
-                    argv: [retryBinary, "usage", "--json"],
-                    extraEnvironment: [:],
-                    timeout: 12,
-                    toolLabel: "omp"
-                ) else { return nil }
-                let trimmed = trimmingLeadingNoise(output)
-                return try? OmpUsageParser.parse(data: trimmed)
+            guard let retryBinary = refreshBinaryAfterFailure(for: tool),
+                  let retryOutput = try? runCommand(
+                      argv: [retryBinary, "usage", "--json"],
+                      extraEnvironment: [:],
+                      timeout: 12,
+                      toolLabel: tool.command
+                  ) else {
+                return nil
             }
-            return nil
+            output = retryOutput
         }
-    }
-
-    private func fetchAgyQuota(binary: String) -> ProviderQuota? {
-        do {
-            let output = try runCommand(
-                argv: [binary, "usage", "--json"],
-                extraEnvironment: [:],
-                timeout: 12,
-                toolLabel: "agy"
-            )
-            let trimmed = trimmingLeadingNoise(output)
-            return try? AgyUsageParser.parse(data: trimmed)
-        } catch {
-            if let retryBinary = refreshAgyBinaryAfterFailure() {
-                guard let output = try? runCommand(
-                    argv: [retryBinary, "usage", "--json"],
-                    extraEnvironment: [:],
-                    timeout: 12,
-                    toolLabel: "agy"
-                ) else { return nil }
-                let trimmed = trimmingLeadingNoise(output)
-                return try? AgyUsageParser.parse(data: trimmed)
-            }
-            return nil
-        }
+        return try? parse(trimmingLeadingNoise(output))
     }
 
     /// Current-hour activity entries ("working now" signal for
@@ -346,10 +344,7 @@ final class TokscaleService {
             throw error
         } catch {
             // Cached path can go stale (e.g. node version bump); invalidate cache and retry once.
-            pathLock.lock()
-            userDefaults.removeObject(forKey: Self.defaultsKey)
-            cachedBinary = nil
-            pathLock.unlock()
+            invalidateBinary(for: .tokscale)
 
             let retry = try launchArguments(for: arguments)
             return try runCommand(
@@ -440,134 +435,60 @@ final class TokscaleService {
     }
 
     func launchArguments(for arguments: [String]) throws -> [String] {
-        if let binary = resolveTokscale() { return [binary] + arguments }
+        if let binary = resolveBinary(for: .tokscale) { return [binary] + arguments }
         throw TokscaleError.binaryNotFound
     }
 
-    private func resolveTokscale() -> String? {
+    private func candidatePaths(for tool: CLITool) -> [String] {
+        switch tool {
+        case .tokscale: return tokscaleCandidatePaths
+        case .omp: return ompCandidatePaths
+        case .agy: return agyCandidatePaths
+        }
+    }
+
+    private func resolveBinary(for tool: CLITool) -> String? {
         pathLock.lock()
-        if let cached = cachedBinary, FileManager.default.isExecutableFile(atPath: cached) {
+        if let cached = cachedBinaries[tool], FileManager.default.isExecutableFile(atPath: cached) {
             pathLock.unlock()
             return cached
         }
-        if let saved = userDefaults.string(forKey: Self.defaultsKey),
+        if let saved = userDefaults.string(forKey: tool.defaultsKey),
            FileManager.default.isExecutableFile(atPath: saved) {
-            cachedBinary = saved
+            cachedBinaries[tool] = saved
             pathLock.unlock()
             return saved
         }
         pathLock.unlock()
 
-        let found = tokscaleCandidatePaths.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhichProvider("tokscale")
+        let found = candidatePaths(for: tool)
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+            ?? shellWhichProvider(tool.command)
         guard let found else { return nil }
 
         pathLock.lock()
-        cachedBinary = found
-        userDefaults.set(found, forKey: Self.defaultsKey)
+        cachedBinaries[tool] = found
+        userDefaults.set(found, forKey: tool.defaultsKey)
         pathLock.unlock()
         return found
     }
 
-    private func resolveOmp() -> String? {
+    private func invalidateBinary(for tool: CLITool) {
         pathLock.lock()
-        if let cached = cachedOmpBinary, FileManager.default.isExecutableFile(atPath: cached) {
-            pathLock.unlock()
-            return cached
-        }
-        if let saved = userDefaults.string(forKey: Self.ompDefaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
-            cachedOmpBinary = saved
-            pathLock.unlock()
-            return saved
-        }
+        userDefaults.removeObject(forKey: tool.defaultsKey)
+        cachedBinaries[tool] = nil
         pathLock.unlock()
-
-        let found = ompCandidatePaths.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhichProvider("omp")
-        guard let found else { return nil }
-
-        pathLock.lock()
-        cachedOmpBinary = found
-        userDefaults.set(found, forKey: Self.ompDefaultsKey)
-        pathLock.unlock()
-        return found
     }
 
-    private func refreshOmpBinaryAfterFailure() -> String? {
-        pathLock.lock()
-        userDefaults.removeObject(forKey: Self.ompDefaultsKey)
-        cachedOmpBinary = nil
-        pathLock.unlock()
-        return resolveOmp()
-    }
-
-    private func resolveAgy() -> String? {
-        pathLock.lock()
-        if let cached = cachedAgyBinary, FileManager.default.isExecutableFile(atPath: cached) {
-            pathLock.unlock()
-            return cached
-        }
-        if let saved = userDefaults.string(forKey: Self.agyDefaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
-            cachedAgyBinary = saved
-            pathLock.unlock()
-            return saved
-        }
-        pathLock.unlock()
-
-        let found = agyCandidatePaths.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhichProvider("agy")
-        guard let found else { return nil }
-
-        pathLock.lock()
-        cachedAgyBinary = found
-        userDefaults.set(found, forKey: Self.agyDefaultsKey)
-        pathLock.unlock()
-        return found
-    }
-
-    private func refreshAgyBinaryAfterFailure() -> String? {
-        pathLock.lock()
-        userDefaults.removeObject(forKey: Self.agyDefaultsKey)
-        cachedAgyBinary = nil
-        pathLock.unlock()
-        return resolveAgy()
+    private func refreshBinaryAfterFailure(for tool: CLITool) -> String? {
+        invalidateBinary(for: tool)
+        return resolveBinary(for: tool)
     }
 
     private static func shellWhich(_ command: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(filePath: "/bin/zsh")
-        process.arguments = ["-l", "-c", "command -v \(command)"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
+        guard let data = LoginShellRunner.run("command -v \(command)", timeout: 8) else {
             return nil
         }
-
-        let pid = process.processIdentifier
-        let killItem = DispatchWorkItem {
-            if process.isRunning {
-                kill(pid, SIGKILL)
-            }
-        }
-        let timeoutItem = DispatchWorkItem {
-            if process.isRunning {
-                process.terminate()
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: killItem)
-            }
-        }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8, execute: timeoutItem)
-
-        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
-        process.waitUntilExit()
-        timeoutItem.cancel()
-        killItem.cancel()
-
-        guard process.terminationStatus == 0 else { return nil }
         let lines = String(decoding: data, as: UTF8.self)
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }

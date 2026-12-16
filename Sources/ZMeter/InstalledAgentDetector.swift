@@ -607,43 +607,9 @@ final class InstalledAgentDetector {
         }
         pathLock.unlock()
 
-        let process = Process()
-        process.executableURL = URL(filePath: "/bin/zsh")
-        process.arguments = ["-l", "-c", "printf \"%s\" \"$PATH\""]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
+        guard let data = LoginShellRunner.run(#"printf "%s" "$PATH""#, timeout: 4) else {
             return []
         }
-
-        let pid = process.processIdentifier
-        let killItem = DispatchWorkItem {
-            if process.isRunning {
-                kill(pid, SIGKILL)
-            }
-        }
-        let timeoutItem = DispatchWorkItem {
-            if process.isRunning {
-                process.terminate()
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: killItem)
-            }
-        }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4, execute: timeoutItem)
-
-        let data: Data?
-        do {
-            data = try pipe.fileHandleForReading.readToEnd() ?? Data()
-        } catch {
-            data = nil
-        }
-        process.waitUntilExit()
-        timeoutItem.cancel()
-        killItem.cancel()
-
-        guard process.terminationStatus == 0, let data else { return [] }
         let raw = String(decoding: data, as: UTF8.self)
         let dirs = raw.split(separator: ":").map(String.init).filter { !$0.isEmpty }
         pathLock.lock()
