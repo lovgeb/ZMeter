@@ -59,28 +59,6 @@ struct ProviderQuota: Identifiable, Equatable {
 }
 
 enum QuotaParser {
-    private struct DateParsers {
-        let isoFrac: ISO8601DateFormatter
-        let iso: ISO8601DateFormatter
-        let day: DateFormatter
-
-        init() {
-            isoFrac = ISO8601DateFormatter()
-            isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime]
-            day = DateFormatter()
-            day.dateFormat = "yyyy-MM-dd"
-        }
-
-        func parse(_ string: String?) -> Date? {
-            guard let string else { return nil }
-            if let date = isoFrac.date(from: string) { return date }
-            if let date = iso.date(from: string) { return date }
-            return day.date(from: string)
-        }
-    }
-
     static func canonicalKey(for raw: String) -> String {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if key.isEmpty { return "" }
@@ -142,7 +120,7 @@ enum QuotaParser {
     }
 
     static func buildAll(from entries: [UsageEntry]) -> [ProviderQuota] {
-        let parsers = DateParsers()
+        let parsers = ReaderDateParsers()
 
         let mapped = entries.compactMap { entry -> ProviderQuota? in
             guard !entry.metrics.isEmpty else { return nil }
@@ -156,7 +134,7 @@ enum QuotaParser {
                     label: m.label,
                     remainingPercent: m.remaining_percent,
                     remainingLabel: m.remaining_label,
-                    resetsAt: parsers.parse(m.resets_at)
+                    resetsAt: parsers.parseISO8601OrDay(m.resets_at)
                 )
             }
             let session = metric(["Session", "5h", "5-hour", "5 hour"])
@@ -165,9 +143,9 @@ enum QuotaParser {
                 provider: entry.provider,
                 plan: entry.plan ?? "",
                 sessionRemainingPercent: session?.remaining_percent,
-                sessionResetsAt: parsers.parse(session?.resets_at),
+                sessionResetsAt: parsers.parseISO8601OrDay(session?.resets_at),
                 weeklyRemainingPercent: weekly?.remaining_percent,
-                weeklyResetsAt: parsers.parse(weekly?.resets_at),
+                weeklyResetsAt: parsers.parseISO8601OrDay(weekly?.resets_at),
                 metrics: items
             )
         }

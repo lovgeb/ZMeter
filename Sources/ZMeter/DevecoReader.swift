@@ -11,31 +11,9 @@ import SQLite3
 /// indexed column, which never touches the large `data` blobs) decides which
 /// sessions need a full re-aggregation; idle databases cost a few indexed
 /// pages per refresh.
-/// Per-day × per-model usage accumulator, shared by readers whose source
-/// yields day-level token tables (AutoClaw, DevEco, T3's provider turns, Antigravity).
-struct DayModelUsage: Codable, Equatable {
-    var messages = 0
-    var input = 0
-    var output = 0
-    var cacheRead = 0
-    var cacheWrite = 0
-    var reasoning = 0
-
-    var tokens: Int { input + output + cacheRead + cacheWrite + reasoning }
-
-    mutating func add(_ other: DayModelUsage) {
-        messages += other.messages
-        input += other.input
-        output += other.output
-        cacheRead += other.cacheRead
-        cacheWrite += other.cacheWrite
-        reasoning += other.reasoning
-    }
-}
-
 struct DevecoSummary {
     /// day key ("yyyy-MM-dd", local) → model id (lowercased) → usage
-    var daily: [String: [String: DayModelUsage]] = [:]
+    var daily: DailyUsageTable = [:]
     var lastActivity: Date?
 }
 
@@ -47,7 +25,7 @@ final class DevecoReader {
 
     private struct CachedSession: Codable {
         var watermark: Int64
-        var daily: [String: [String: DayModelUsage]]
+        var daily: DailyUsageTable
         var last: Double?
     }
 
@@ -59,11 +37,7 @@ final class DevecoReader {
     /// when the watermark moves, so token revisions self-heal.
     private var cache: [String: CachedSession] = [:]
     private var cacheLoaded = false
-    private let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
+    private let dates = ReaderDateParsers()
 
     init(dbURL: URL? = nil, cacheName: String? = "deveco-v1.json") {
         self.customDBURL = dbURL
@@ -99,7 +73,7 @@ final class DevecoReader {
             return merged()
         }
 
-        dayFormatter.timeZone = Calendar.current.timeZone
+        dates.syncTimeZone(Calendar.current.timeZone)
         _ = ReadOnlySQLite.withDatabase(at: path, tempPrefix: "deveco") { db in
             syncWatermarks(using: db) ? true : nil
         }
@@ -135,7 +109,7 @@ final class DevecoReader {
         var dirty = false
 
         for (id, watermark) in current where cache[id]?.watermark != watermark {
-            var entry: (daily: [String: [String: DayModelUsage]], last: Date?)?
+            var entry: (daily: DailyUsageTable, last: Date?)?
             autoreleasepool {
                 entry = rescan(id, using: db)
             }
@@ -157,8 +131,8 @@ final class DevecoReader {
         return true
     }
 
-    private func rescan(_ sessionID: String, using db: ReadOnlySQLite) -> (daily: [String: [String: DayModelUsage]], last: Date?)? {
-        var daily: [String: [String: DayModelUsage]] = [:]
+    private func rescan(_ sessionID: String, using db: ReadOnlySQLite) -> (daily: DailyUsageTable, last: Date?)? {
+        var daily: DailyUsageTable = [:]
         var last: Date?
         let ok = db.query(Self.sessionSQL, bind: { stmt in
             sqlite3_bind_text(stmt, 1, sessionID, -1, ReadOnlySQLite.transient)
@@ -177,7 +151,7 @@ final class DevecoReader {
                 reasoning: number(raw[6])
             )
             let model = (raw[1] as? String)?.lowercased() ?? "unknown"
-            let day = dayFormatter.string(from: created)
+            let day = dates.dayKey(for: created)
             var models = daily[day] ?? [:]
             models[model, default: DayModelUsage()].add(usage)
             daily[day] = models
@@ -187,16 +161,10 @@ final class DevecoReader {
     }
 
     private func merged() -> DevecoSummary {
-        var daily: [String: [String: DayModelUsage]] = [:]
+        var daily: DailyUsageTable = [:]
         var last: Date?
         for entry in cache.values {
-            for (day, models) in entry.daily {
-                var target = daily[day] ?? [:]
-                for (model, usage) in models {
-                    target[model, default: DayModelUsage()].add(usage)
-                }
-                daily[day] = target
-            }
+            DayModelUsage.merge(entry.daily, into: &daily)
             if let entryLastSec = entry.last {
                 let entryLast = Date(timeIntervalSince1970: entryLastSec)
                 if entryLast > (last ?? .distantPast) {
