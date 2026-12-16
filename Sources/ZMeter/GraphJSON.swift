@@ -15,11 +15,31 @@ struct UsageEntry: Decodable {
     let metrics: [UsageMetric]
 }
 
+enum QuotaWindowDuration {
+    static let session: TimeInterval = 18_000
+    static let weekly: TimeInterval = 604_800
+}
+
 struct QuotaMetricItem: Equatable {
     let label: String
     let remainingPercent: Double?
     let remainingLabel: String?
     let resetsAt: Date?
+    let windowDuration: TimeInterval?
+
+    init(
+        label: String,
+        remainingPercent: Double?,
+        remainingLabel: String?,
+        resetsAt: Date?,
+        windowDuration: TimeInterval? = nil
+    ) {
+        self.label = label
+        self.remainingPercent = remainingPercent
+        self.remainingLabel = remainingLabel
+        self.resetsAt = resetsAt
+        self.windowDuration = windowDuration
+    }
 }
 
 struct ProviderQuota: Identifiable, Equatable {
@@ -29,8 +49,10 @@ struct ProviderQuota: Identifiable, Equatable {
     let plan: String
     let sessionRemainingPercent: Double?
     let sessionResetsAt: Date?
+    let sessionWindowDuration: TimeInterval?
     let weeklyRemainingPercent: Double?
     let weeklyResetsAt: Date?
+    let weeklyWindowDuration: TimeInterval?
     let metrics: [QuotaMetricItem]
 
     init(
@@ -39,8 +61,10 @@ struct ProviderQuota: Identifiable, Equatable {
         plan: String,
         sessionRemainingPercent: Double?,
         sessionResetsAt: Date?,
+        sessionWindowDuration: TimeInterval? = nil,
         weeklyRemainingPercent: Double?,
         weeklyResetsAt: Date?,
+        weeklyWindowDuration: TimeInterval? = nil,
         metrics: [QuotaMetricItem]
     ) {
         self.canonicalKey = canonicalKey ?? QuotaParser.canonicalKey(for: provider)
@@ -48,8 +72,10 @@ struct ProviderQuota: Identifiable, Equatable {
         self.plan = plan
         self.sessionRemainingPercent = sessionRemainingPercent
         self.sessionResetsAt = sessionResetsAt
+        self.sessionWindowDuration = sessionWindowDuration
         self.weeklyRemainingPercent = weeklyRemainingPercent
         self.weeklyResetsAt = weeklyResetsAt
+        self.weeklyWindowDuration = weeklyWindowDuration
         self.metrics = metrics
     }
 
@@ -146,28 +172,42 @@ enum QuotaParser {
 
         let mapped = entries.compactMap { entry -> ProviderQuota? in
             guard !entry.metrics.isEmpty else { return nil }
+            let sessionLabels = ["Session", "5h", "5-hour", "5 hour"]
+            let weeklyLabels = ["Weekly", "7d", "7-day", "Week"]
             func metric(_ labels: [String]) -> UsageMetric? {
                 entry.metrics.first { m in
                     labels.contains { m.label.caseInsensitiveCompare($0) == .orderedSame }
                 }
+            }
+            func defaultDuration(for label: String) -> TimeInterval? {
+                if sessionLabels.contains(where: { label.caseInsensitiveCompare($0) == .orderedSame }) {
+                    return QuotaWindowDuration.session
+                }
+                if weeklyLabels.contains(where: { label.caseInsensitiveCompare($0) == .orderedSame }) {
+                    return QuotaWindowDuration.weekly
+                }
+                return nil
             }
             let items = entry.metrics.map { m in
                 QuotaMetricItem(
                     label: m.label,
                     remainingPercent: m.remaining_percent,
                     remainingLabel: m.remaining_label,
-                    resetsAt: parsers.parse(m.resets_at)
+                    resetsAt: parsers.parse(m.resets_at),
+                    windowDuration: defaultDuration(for: m.label)
                 )
             }
-            let session = metric(["Session", "5h", "5-hour", "5 hour"])
-            let weekly = metric(["Weekly", "7d", "7-day", "Week"])
+            let session = metric(sessionLabels)
+            let weekly = metric(weeklyLabels)
             return ProviderQuota(
                 provider: entry.provider,
                 plan: entry.plan ?? "",
                 sessionRemainingPercent: session?.remaining_percent,
                 sessionResetsAt: parsers.parse(session?.resets_at),
+                sessionWindowDuration: session != nil ? QuotaWindowDuration.session : nil,
                 weeklyRemainingPercent: weekly?.remaining_percent,
                 weeklyResetsAt: parsers.parse(weekly?.resets_at),
+                weeklyWindowDuration: weekly != nil ? QuotaWindowDuration.weekly : nil,
                 metrics: items
             )
         }
@@ -361,11 +401,23 @@ enum OmpUsageParser {
             let dedupKey = "\(displayLabel.lowercased())|\(windowTag)"
             guard seenKeys.insert(dedupKey).inserted else { continue }
 
+            let windowDuration: TimeInterval? = {
+                if let durationMs = limit.window?.durationMs, durationMs.isFinite, durationMs > 0 {
+                    return durationMs / 1000.0
+                }
+                switch kind {
+                case .session: return QuotaWindowDuration.session
+                case .weekly: return QuotaWindowDuration.weekly
+                case nil: return nil
+                }
+            }()
+
             let item = QuotaMetricItem(
                 label: displayLabel,
                 remainingPercent: pct,
                 remainingLabel: remLabel,
-                resetsAt: resetsAt
+                resetsAt: resetsAt,
+                windowDuration: windowDuration
             )
             candidates.append(LimitCandidate(
                 metric: item,
@@ -397,8 +449,10 @@ enum OmpUsageParser {
             plan: planText,
             sessionRemainingPercent: session?.metric.remainingPercent,
             sessionResetsAt: session?.metric.resetsAt,
+            sessionWindowDuration: session?.metric.windowDuration,
             weeklyRemainingPercent: weekly?.metric.remainingPercent,
             weeklyResetsAt: weekly?.metric.resetsAt,
+            weeklyWindowDuration: weekly?.metric.windowDuration,
             metrics: candidates.map(\.metric)
         )
     }
@@ -577,11 +631,19 @@ enum AgyUsageParser {
                 let score = primaryScore(groupName: groupName, bucket: bucket, kind: kind)
                 let label = displayLabel(groupName: groupName, bucket: bucket, kind: kind)
                 guard !label.isEmpty else { continue }
+                let windowDuration: TimeInterval? = {
+                    switch kind {
+                    case .session: return QuotaWindowDuration.session
+                    case .weekly: return QuotaWindowDuration.weekly
+                    case .other: return nil
+                    }
+                }()
                 let item = QuotaMetricItem(
                     label: label,
                     remainingPercent: percent,
                     remainingLabel: nil,
-                    resetsAt: resetsAt
+                    resetsAt: resetsAt,
+                    windowDuration: windowDuration
                 )
                 rawCandidates.append(Candidate(metric: item, kind: kind, primaryScore: score))
             }
@@ -621,8 +683,10 @@ enum AgyUsageParser {
             plan: planText,
             sessionRemainingPercent: session?.metric.remainingPercent,
             sessionResetsAt: session?.metric.resetsAt,
+            sessionWindowDuration: session?.metric.windowDuration,
             weeklyRemainingPercent: weekly?.metric.remainingPercent,
             weeklyResetsAt: weekly?.metric.resetsAt,
+            weeklyWindowDuration: weekly?.metric.windowDuration,
             metrics: deduped.map(\.metric)
         )
     }
