@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Stable display names and accent colors per tokscale client id.
@@ -247,8 +248,58 @@ extension Color {
     }
 }
 
+private final class InstalledAppsCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(name: String, path: String)]?
+    private var generation: UInt64 = 0
+
+    func snapshot() -> (entries: [(name: String, path: String)]?, generation: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (entries, generation)
+    }
+
+    func store(_ apps: [(name: String, path: String)], ifGenerationMatches expected: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard generation == expected else { return }
+        entries = apps
+    }
+
+    func invalidate() {
+        lock.lock()
+        defer { lock.unlock() }
+        generation &+= 1
+        entries = nil
+    }
+}
+
+@MainActor
+final class AgentIconStore: ObservableObject {
+    nonisolated static let shared = AgentIconStore()
+
+    @Published private(set) var revision: UInt64 = 0
+    @Published private(set) var invalidationGeneration: UInt64 = 0
+
+    private nonisolated init() {}
+
+    fileprivate func notifyIconLoaded() {
+        revision &+= 1
+    }
+
+    fileprivate func notifyInvalidated() {
+        invalidationGeneration &+= 1
+    }
+
+    fileprivate func resetForTesting() {
+        revision = 0
+        invalidationGeneration = 0
+    }
+}
+
 /// Loads brand assets from the bundle (Resources/icons) and installed-app
 /// icons for clients without one (ZCode.app, CodeBuddy CN.app, VS Code, ...).
+/// All disk I/O, LaunchServices IPC, and bitmap rasterization run off `@MainActor`.
 @MainActor
 enum AgentIcon {
     struct TrimmedAsset {
@@ -257,17 +308,58 @@ enum AgentIcon {
         let isFullBleed: Bool
     }
 
+    private nonisolated static let queue = DispatchQueue(label: "zmeter.agentIcon", qos: .utility)
+    private nonisolated static let installedAppsStore = InstalledAppsCache()
+
     private static var assetCache: [String: TrimmedAsset] = [:]
+    private(set) static var assetMissing: Set<String> = []
+    private(set) static var inFlightAssets: Set<String> = []
+    private static var pendingAssetClients: [String: Set<String>] = [:]
+    private static var assetCacheGeneration: UInt64 = 0
+
     private static var appCache: [String: NSImage] = [:]
-    private static var appMissing: Set<String> = []
-    private static var installedAppsCache: [(name: String, path: String)]?
+    private(set) static var appMissing: Set<String> = []
+    private(set) static var inFlightApps: Set<String> = []
+    private(set) static var appCacheGeneration: UInt64 = 0
+
+    static var assetLoader: (@Sendable (String) -> TrimmedAsset?)?
+    static var appIconLoader: (@Sendable (String) -> NSImage?)?
 
     static func invalidateInstalledAppsCache() {
-        installedAppsCache = nil
+        appCacheGeneration &+= 1
         appMissing.removeAll()
+        inFlightApps.removeAll()
+        installedAppsStore.invalidate()
+        AgentIconStore.shared.notifyInvalidated()
     }
 
-    static func assetID(for id: String) -> String {
+    static func resetForTesting() {
+        assetCacheGeneration &+= 1
+        assetCache.removeAll()
+        assetMissing.removeAll()
+        inFlightAssets.removeAll()
+        pendingAssetClients.removeAll()
+        appCacheGeneration &+= 1
+        appCache.removeAll()
+        appMissing.removeAll()
+        inFlightApps.removeAll()
+        installedAppsStore.invalidate()
+        assetLoader = nil
+        appIconLoader = nil
+        AgentIconStore.shared.resetForTesting()
+    }
+
+    static func flushQueueForTesting(completion: @escaping @MainActor () -> Void) {
+        queue.async {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    completion()
+                }
+            }
+        }
+    }
+
+    nonisolated static func assetID(for id: String) -> String {
         switch id {
         case "antigravity-cli": return "antigravity"
         case "mcode": return "micode"
@@ -275,20 +367,16 @@ enum AgentIcon {
         }
     }
 
+    static func cachedAsset(_ id: String) -> TrimmedAsset? {
+        assetCache[assetID(for: id)]
+    }
+
+    static func cachedAppIcon(for clientID: String) -> NSImage? {
+        appCache[clientID]
+    }
+
     static func asset(_ id: String) -> NSImage? {
-        if let cached = assetCache[id] { return cached.image }
-        let resolvedID = assetID(for: id)
-        guard AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID) else { return nil }
-        for ext in ["svg", "png"] {
-            guard let url = Bundle.main.resourceURL?.appending(path: "icons/\(resolvedID).\(ext)") else {
-                continue
-            }
-            if let raw = NSImage(contentsOf: url), let trimmed = alphaTrimmed(raw) {
-                assetCache[id] = trimmed
-                return trimmed.image
-            }
-        }
-        return nil
+        cachedAsset(id)?.image
     }
 
     /// Largest fraction of the badge diameter at which the trimmed mark
@@ -296,14 +384,185 @@ enum AgentIcon {
     /// the canvas top or bottom (omp's π bar) would otherwise poke out of
     /// the disc at the old fixed 0.9 scale.
     static func markFit(_ id: String) -> CGFloat {
-        assetCache[id]?.fit ?? 0.9
+        cachedAsset(id)?.fit ?? 0.9
     }
 
     /// Whether the asset already carries an opaque square/rounded-square tile
     /// that fills the inscribed circle and should render edge-to-edge without
     /// a white backdrop disc.
     static func isFullBleed(_ id: String) -> Bool {
-        assetCache[id]?.isFullBleed ?? false
+        cachedAsset(id)?.isFullBleed ?? false
+    }
+
+    static func requestLoad(for clientID: String) {
+        let resolvedID = assetID(for: clientID)
+        if assetCache[resolvedID] != nil { return }
+
+        let hasBundledBrand = AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID)
+        if hasBundledBrand && !assetMissing.contains(resolvedID) {
+            pendingAssetClients[resolvedID, default: []].insert(clientID)
+            guard inFlightAssets.insert(resolvedID).inserted else { return }
+            let assetGeneration = assetCacheGeneration
+            let customAssetLoader = assetLoader
+            queue.async {
+                let trimmed: TrimmedAsset?
+                if let customAssetLoader {
+                    trimmed = customAssetLoader(resolvedID)
+                } else {
+                    trimmed = Self.loadAssetFromDisk(resolvedID)
+                }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard assetGeneration == Self.assetCacheGeneration else { return }
+                        Self.inFlightAssets.remove(resolvedID)
+                        let waiters = Self.pendingAssetClients.removeValue(forKey: resolvedID) ?? []
+                        if let trimmed {
+                            Self.assetCache[resolvedID] = trimmed
+                            AgentIconStore.shared.notifyIconLoaded()
+                        } else {
+                            Self.assetMissing.insert(resolvedID)
+                            for waiterID in waiters {
+                                Self.requestAppIconLoad(for: waiterID)
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        requestAppIconLoad(for: clientID)
+    }
+
+    private static func requestAppIconLoad(for clientID: String) {
+        if appCache[clientID] != nil || appMissing.contains(clientID) { return }
+        guard inFlightApps.insert(clientID).inserted else { return }
+        let generation = appCacheGeneration
+        let customAppLoader = appIconLoader
+        queue.async {
+            let image: NSImage?
+            if let customAppLoader {
+                image = customAppLoader(clientID)
+            } else {
+                image = Self.resolveApp(clientID).map { Self.clampedToSRGB($0) }
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard generation == Self.appCacheGeneration else { return }
+                    Self.inFlightApps.remove(clientID)
+                    if let image {
+                        Self.appCache[clientID] = image
+                        AgentIconStore.shared.notifyIconLoaded()
+                    } else {
+                        Self.appMissing.insert(clientID)
+                    }
+                }
+            }
+        }
+    }
+
+    static func prewarm(clientIDs: [String]) {
+        var seen: Set<String> = []
+        for clientID in clientIDs where seen.insert(clientID).inserted {
+            requestLoad(for: clientID)
+        }
+    }
+
+    /// Synchronously populates caches for the given client IDs before
+    /// single-pass `ImageRenderer` PNG exports, which do not wait for `.task`.
+    static func prewarmSync(clientIDs: [String]) {
+        var uniqueClientIDs: [String] = []
+        var seenClients: Set<String> = []
+        for clientID in clientIDs where seenClients.insert(clientID).inserted {
+            uniqueClientIDs.append(clientID)
+        }
+        guard !uniqueClientIDs.isEmpty else { return }
+
+        var assetsToLoad: [String] = []
+        var seenAssets: Set<String> = []
+        for clientID in uniqueClientIDs {
+            let resolvedID = assetID(for: clientID)
+            guard seenAssets.insert(resolvedID).inserted else { continue }
+            guard assetCache[resolvedID] == nil, !assetMissing.contains(resolvedID) else { continue }
+            guard AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID) else { continue }
+            assetsToLoad.append(resolvedID)
+        }
+
+        var didAddImage = false
+        if !assetsToLoad.isEmpty {
+            let customAssetLoader = assetLoader
+            let loadedAssets: [(String, TrimmedAsset?)] = queue.sync {
+                assetsToLoad.map { resolvedID in
+                    let trimmed: TrimmedAsset?
+                    if let customAssetLoader {
+                        trimmed = customAssetLoader(resolvedID)
+                    } else {
+                        trimmed = Self.loadAssetFromDisk(resolvedID)
+                    }
+                    return (resolvedID, trimmed)
+                }
+            }
+            for (resolvedID, trimmed) in loadedAssets {
+                inFlightAssets.remove(resolvedID)
+                pendingAssetClients.removeValue(forKey: resolvedID)
+                if let trimmed {
+                    assetCache[resolvedID] = trimmed
+                    didAddImage = true
+                } else {
+                    assetMissing.insert(resolvedID)
+                }
+            }
+        }
+
+        let appsToLoad = uniqueClientIDs.filter { clientID in
+            let resolvedID = assetID(for: clientID)
+            return assetCache[resolvedID] == nil
+                && appCache[clientID] == nil
+                && !appMissing.contains(clientID)
+        }
+
+        if !appsToLoad.isEmpty {
+            let generation = appCacheGeneration
+            let customAppLoader = appIconLoader
+            let loadedApps: [(String, NSImage?)] = queue.sync {
+                appsToLoad.map { clientID in
+                    let image: NSImage?
+                    if let customAppLoader {
+                        image = customAppLoader(clientID)
+                    } else {
+                        image = Self.resolveApp(clientID).map { Self.clampedToSRGB($0) }
+                    }
+                    return (clientID, image)
+                }
+            }
+            if generation == appCacheGeneration {
+                for (clientID, image) in loadedApps {
+                    inFlightApps.remove(clientID)
+                    if let image {
+                        appCache[clientID] = image
+                        didAddImage = true
+                    } else {
+                        appMissing.insert(clientID)
+                    }
+                }
+            }
+        }
+
+        if didAddImage {
+            AgentIconStore.shared.notifyIconLoaded()
+        }
+    }
+
+    private nonisolated static func loadAssetFromDisk(_ resolvedID: String) -> TrimmedAsset? {
+        for ext in ["svg", "png"] {
+            guard let url = Bundle.main.resourceURL?.appending(path: "icons/\(resolvedID).\(ext)") else {
+                continue
+            }
+            if let raw = NSImage(contentsOf: url), let trimmed = alphaTrimmed(raw) {
+                return trimmed
+            }
+        }
+        return nil
     }
 
     /// Rasterizes to a true square canvas cropped to the artwork's alpha
@@ -311,7 +570,7 @@ enum AgentIcon {
     /// its canvas and all discs carry marks of the same relative size
     /// regardless of source padding. Also detects full-bleed tiles and
     /// computes the circle-safe scale for cut-out marks.
-    static func alphaTrimmed(_ image: NSImage) -> TrimmedAsset? {
+    nonisolated static func alphaTrimmed(_ image: NSImage) -> TrimmedAsset? {
         let canvas = 128
         guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
               let base = CGContext(
@@ -424,15 +683,7 @@ enum AgentIcon {
     }
 
     static func appIcon(for clientID: String) -> NSImage? {
-        if let image = appCache[clientID] { return image }
-        if appMissing.contains(clientID) { return nil }
-        guard let raw = resolveApp(clientID) else {
-            appMissing.insert(clientID)
-            return nil
-        }
-        let image = clampedToSRGB(raw)
-        appCache[clientID] = image
-        return image
+        cachedAppIcon(for: clientID)
     }
 
     /// macOS 26 Liquid Glass app icons carry extended-range color (HDR
@@ -441,7 +692,7 @@ enum AgentIcon {
     /// viewer tone-maps to washed-out gray. Rasterizing into a plain 8-bit
     /// sRGB bitmap clamps the out-of-gamut pixels (invisible at icon sizes)
     /// and keeps exports in sRGB.
-    private static func clampedToSRGB(_ image: NSImage) -> NSImage {
+    private nonisolated static func clampedToSRGB(_ image: NSImage) -> NSImage {
         let canvas = 128
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -466,12 +717,12 @@ enum AgentIcon {
         return result
     }
 
-    private static let appDirs: [URL] = [
+    private nonisolated static let appDirs: [URL] = [
         URL(filePath: "/Applications"),
         FileManager.default.homeDirectoryForCurrentUser.appending(component: "Applications"),
     ]
 
-    private static let bundleIDs: [String: [String]] = [
+    private nonisolated static let bundleIDs: [String: [String]] = [
         "claude": ["com.anthropic.claudefordesktop"],
         "cursor": ["com.todesktop.230313mzl4w4u92"],
         "zed": ["dev.zed.Zed"],
@@ -488,7 +739,7 @@ enum AgentIcon {
         "dsh": ["com.deepseek.dsh"],
     ]
 
-    private static let appNames: [String: [String]] = [
+    private nonisolated static let appNames: [String: [String]] = [
         "zcode": ["zcode", "z.ai"],
         "autoclaw": ["autoclaw"],
         "antigravity": ["antigravity"],
@@ -505,8 +756,9 @@ enum AgentIcon {
         "t3": ["t3 code", "t3"],
     ]
 
-    private static func installedApps() -> [(name: String, path: String)] {
-        if let cached = installedAppsCache { return cached }
+    private nonisolated static func installedApps() -> [(name: String, path: String)] {
+        let snapshot = installedAppsStore.snapshot()
+        if let cached = snapshot.entries { return cached }
         var apps: [(name: String, path: String)] = []
         for dir in appDirs {
             guard let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
@@ -516,11 +768,11 @@ enum AgentIcon {
                 apps.append((item.deletingPathExtension().lastPathComponent.lowercased(), item.path(percentEncoded: false)))
             }
         }
-        installedAppsCache = apps
+        installedAppsStore.store(apps, ifGenerationMatches: snapshot.generation)
         return apps
     }
 
-    private static func resolveApp(_ clientID: String) -> NSImage? {
+    private nonisolated static func resolveApp(_ clientID: String) -> NSImage? {
         for bundleID in bundleIDs[clientID] ?? [] {
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
                 return NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
@@ -559,6 +811,7 @@ struct AgentIconView: View {
     var ringColor: Color? = nil
 
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var iconStore = AgentIconStore.shared
 
     /// Every variant renders inside the same size×size circle so mixed
     /// sources (brand SVG, app icon, initials) keep one shape and weight.
@@ -567,20 +820,21 @@ struct AgentIconView: View {
         let resolvedID = AgentIcon.assetID(for: clientID)
         let isAntigravityCLI = clientID == "antigravity-cli"
         let showCLIBadge = isAntigravityCLI && size >= 18
+        let loadTaskID = "\(clientID)#\(iconStore.invalidationGeneration)"
         return ZStack {
-            if let image = AgentIcon.asset(clientID) {
+            if let asset = AgentIcon.cachedAsset(clientID) {
                 if AgentBrand.mono.contains(resolvedID) {
                     Circle().fill(brand)
-                    Image(nsImage: image)
+                    Image(nsImage: asset.image)
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
                         .frame(width: size * 0.64, height: size * 0.64)
                         .foregroundStyle(.white)
                 } else {
-                    let fullBleed = !isAntigravityCLI && AgentIcon.isFullBleed(clientID)
+                    let fullBleed = !isAntigravityCLI && asset.isFullBleed
                     if fullBleed {
-                        Image(nsImage: image)
+                        Image(nsImage: asset.image)
                             .resizable()
                             .interpolation(.high)
                             .scaledToFill()
@@ -590,8 +844,8 @@ struct AgentIconView: View {
                     } else {
                         let defaultDiscFill: Color = colorScheme == .dark ? Color(white: 0.96) : .white
                         Circle().fill(AgentBrand.backgroundFills[clientID] ?? AgentBrand.backgroundFills[resolvedID] ?? defaultDiscFill)
-                        let markScale = AgentIcon.markFit(clientID) * (isAntigravityCLI ? 0.84 : 0.90)
-                        Image(nsImage: image)
+                        let markScale = asset.fit * (isAntigravityCLI ? 0.84 : 0.90)
+                        Image(nsImage: asset.image)
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
@@ -623,7 +877,7 @@ struct AgentIconView: View {
                         }
                     }
                 }
-            } else if let appIcon = AgentIcon.appIcon(for: clientID) {
+            } else if let appIcon = AgentIcon.cachedAppIcon(for: clientID) {
                 // macOS app icons carry transparent padding around their
                 // rounded-square artwork; scale past it so the artwork fills
                 // the same circle as every other variant.
@@ -645,6 +899,9 @@ struct AgentIconView: View {
             }
         }
         .frame(width: size, height: size)
+        .task(id: loadTaskID) {
+            AgentIcon.requestLoad(for: clientID)
+        }
     }
 }
 

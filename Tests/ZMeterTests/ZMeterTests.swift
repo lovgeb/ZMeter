@@ -6057,4 +6057,246 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(recorded["omp"], 2)
         XCTAssertEqual(recorded["agy"], 2)
     }
+
+    private final class LockedBox<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Value
+
+        init(_ value: Value) {
+            self.value = value
+        }
+
+        func withLock<T>(_ body: (inout Value) -> T) -> T {
+            lock.lock()
+            defer { lock.unlock() }
+            return body(&value)
+        }
+    }
+
+    @MainActor
+    private func drainAgentIconQueue() {
+        let exp = expectation(description: "AgentIcon queue flushed")
+        AgentIcon.flushQueueForTesting {
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 2.0)
+    }
+
+    @MainActor
+    func testAgentIconNegativeCacheForMissingAsset() {
+        AgentIcon.resetForTesting()
+        defer { AgentIcon.resetForTesting() }
+
+        let assetCalls = LockedBox<[String]>([])
+        let appCalls = LockedBox<[String]>([])
+        AgentIcon.assetLoader = { id in
+            assetCalls.withLock { $0.append(id) }
+            return nil
+        }
+        AgentIcon.appIconLoader = { id in
+            appCalls.withLock { $0.append(id) }
+            return nil
+        }
+
+        AgentIcon.requestLoad(for: "gjc")
+        // First flush completes asset miss (which schedules app fallback); second completes app miss.
+        drainAgentIconQueue()
+        drainAgentIconQueue()
+
+        XCTAssertTrue(AgentIcon.assetMissing.contains("gjc"))
+        XCTAssertTrue(AgentIcon.appMissing.contains("gjc"))
+        XCTAssertEqual(assetCalls.withLock { $0 }, ["gjc"])
+        XCTAssertEqual(appCalls.withLock { $0 }, ["gjc"])
+
+        // Repeat requests and prewarmSync must hit negative caches with zero extra probes.
+        AgentIcon.requestLoad(for: "gjc")
+        AgentIcon.prewarmSync(clientIDs: ["gjc"])
+        drainAgentIconQueue()
+
+        XCTAssertEqual(assetCalls.withLock { $0 }, ["gjc"])
+        XCTAssertEqual(appCalls.withLock { $0 }, ["gjc"])
+    }
+
+    @MainActor
+    func testAgentIconInFlightDeduplicationAndAliasSharing() {
+        AgentIcon.resetForTesting()
+        defer { AgentIcon.resetForTesting() }
+
+        let enteredAsset = DispatchSemaphore(value: 0)
+        let releaseAsset = DispatchSemaphore(value: 0)
+        let assetCalls = LockedBox<[String]>([])
+        let sharedImage = NSImage(size: NSSize(width: 16, height: 16))
+        let sharedImageBox = LockedBox(sharedImage)
+        AgentIcon.assetLoader = { id in
+            assetCalls.withLock { $0.append(id) }
+            enteredAsset.signal()
+            _ = releaseAsset.wait(timeout: .now() + 2.0)
+            return AgentIcon.TrimmedAsset(image: sharedImageBox.withLock { $0 }, fit: 0.88, isFullBleed: false)
+        }
+
+        AgentIcon.requestLoad(for: "antigravity")
+        XCTAssertEqual(enteredAsset.wait(timeout: .now() + 2.0), .success)
+
+        // Concurrent requests from ViewThatFits rows and alias ("antigravity-cli") must deduplicate.
+        AgentIcon.requestLoad(for: "antigravity")
+        AgentIcon.requestLoad(for: "antigravity-cli")
+        AgentIcon.requestLoad(for: "antigravity-cli")
+        XCTAssertEqual(AgentIcon.inFlightAssets, ["antigravity"])
+
+        releaseAsset.signal()
+        drainAgentIconQueue()
+
+        XCTAssertEqual(assetCalls.withLock { $0 }, ["antigravity"])
+        XCTAssertTrue(AgentIcon.inFlightAssets.isEmpty)
+        XCTAssertTrue(AgentIcon.cachedAsset("antigravity")?.image === sharedImage)
+        XCTAssertTrue(AgentIcon.cachedAsset("antigravity-cli")?.image === sharedImage)
+
+        // Deduplicate concurrent app icon requests as well.
+        let enteredApp = DispatchSemaphore(value: 0)
+        let releaseApp = DispatchSemaphore(value: 0)
+        let appCalls = LockedBox<[String]>([])
+        let appImage = NSImage(size: NSSize(width: 16, height: 16))
+        let appImageBox = LockedBox(appImage)
+        AgentIcon.appIconLoader = { id in
+            appCalls.withLock { $0.append(id) }
+            enteredApp.signal()
+            _ = releaseApp.wait(timeout: .now() + 2.0)
+            return appImageBox.withLock { $0 }
+        }
+
+        AgentIcon.requestLoad(for: "zcode")
+        XCTAssertEqual(enteredApp.wait(timeout: .now() + 2.0), .success)
+        AgentIcon.requestLoad(for: "zcode")
+        AgentIcon.requestLoad(for: "zcode")
+        XCTAssertEqual(AgentIcon.inFlightApps, ["zcode"])
+
+        releaseApp.signal()
+        drainAgentIconQueue()
+
+        XCTAssertEqual(appCalls.withLock { $0 }, ["zcode"])
+        XCTAssertTrue(AgentIcon.inFlightApps.isEmpty)
+        XCTAssertTrue(AgentIcon.cachedAppIcon(for: "zcode") === appImage)
+    }
+
+    @MainActor
+    func testAgentIconStaleInvalidationGenerationDiscardsInFlightAppLoad() {
+        AgentIcon.resetForTesting()
+        defer { AgentIcon.resetForTesting() }
+
+        let enteredFirst = DispatchSemaphore(value: 0)
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let attempt = LockedBox<Int>(0)
+        let staleImage = NSImage(size: NSSize(width: 16, height: 16))
+        let freshImage = NSImage(size: NSSize(width: 32, height: 32))
+        let staleImageBox = LockedBox(staleImage)
+        let freshImageBox = LockedBox(freshImage)
+
+        AgentIcon.appIconLoader = { _ in
+            let current = attempt.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            if current == 1 {
+                enteredFirst.signal()
+                _ = releaseFirst.wait(timeout: .now() + 2.0)
+                return staleImageBox.withLock { $0 }
+            }
+            return freshImageBox.withLock { $0 }
+        }
+
+        let initialGen = AgentIcon.appCacheGeneration
+        AgentIcon.requestLoad(for: "zcode")
+        XCTAssertEqual(enteredFirst.wait(timeout: .now() + 2.0), .success)
+        XCTAssertTrue(AgentIcon.inFlightApps.contains("zcode"))
+
+        // Invalidate while the first lookup is still in flight.
+        AgentIcon.invalidateInstalledAppsCache()
+        XCTAssertEqual(AgentIcon.appCacheGeneration, initialGen &+ 1)
+        XCTAssertTrue(AgentIcon.inFlightApps.isEmpty)
+
+        // Let the stale lookup finish; its result must be discarded.
+        releaseFirst.signal()
+        drainAgentIconQueue()
+        XCTAssertNil(AgentIcon.cachedAppIcon(for: "zcode"))
+
+        // A new lookup under the fresh generation should populate the cache.
+        AgentIcon.requestLoad(for: "zcode")
+        drainAgentIconQueue()
+        XCTAssertTrue(AgentIcon.cachedAppIcon(for: "zcode") === freshImage)
+    }
+
+    @MainActor
+    func testAgentIconColdCacheNonBlockingLookupAcrossAllKnownAgents() {
+        AgentIcon.resetForTesting()
+        defer { AgentIcon.resetForTesting() }
+
+        let loaderCalls = LockedBox<Int>(0)
+        AgentIcon.assetLoader = { _ in
+            loaderCalls.withLock { $0 += 1 }
+            return nil
+        }
+        AgentIcon.appIconLoader = { _ in
+            loaderCalls.withLock { $0 += 1 }
+            return nil
+        }
+
+        let allKnownIDs = Array(
+            Set(AgentBrand.colors.keys)
+                .union(AgentBrand.mono)
+                .union(AgentBrand.full)
+        ).sorted()
+        XCTAssertFalse(allKnownIDs.isEmpty)
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for id in allKnownIDs {
+            XCTAssertNil(AgentIcon.cachedAsset(id))
+            XCTAssertNil(AgentIcon.cachedAppIcon(for: id))
+            _ = AgentIconView(clientID: id, size: 18).body
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+
+        XCTAssertEqual(loaderCalls.withLock { $0 }, 0)
+        XCTAssertLessThan(elapsed, 0.5)
+    }
+
+    @MainActor
+    func testAgentIconPrewarmSyncPopulatesCachesForImageRenderer() {
+        AgentIcon.resetForTesting()
+        defer { AgentIcon.resetForTesting() }
+
+        let assetCalls = LockedBox<[String]>([])
+        let appCalls = LockedBox<[String]>([])
+        let claudeImage = NSImage(size: NSSize(width: 16, height: 16))
+        let antigravityImage = NSImage(size: NSSize(width: 16, height: 16))
+        let zcodeImage = NSImage(size: NSSize(width: 16, height: 16))
+        let claudeImageBox = LockedBox(claudeImage)
+        let antigravityImageBox = LockedBox(antigravityImage)
+        let zcodeImageBox = LockedBox(zcodeImage)
+
+        AgentIcon.assetLoader = { id in
+            assetCalls.withLock { $0.append(id) }
+            switch id {
+            case "claude":
+                return AgentIcon.TrimmedAsset(image: claudeImageBox.withLock { $0 }, fit: 0.9, isFullBleed: false)
+            case "antigravity":
+                return AgentIcon.TrimmedAsset(image: antigravityImageBox.withLock { $0 }, fit: 0.85, isFullBleed: false)
+            default:
+                return nil
+            }
+        }
+        AgentIcon.appIconLoader = { id in
+            appCalls.withLock { $0.append(id) }
+            return id == "zcode" ? zcodeImageBox.withLock { $0 } : nil
+        }
+
+        AgentIcon.prewarmSync(clientIDs: ["claude", "antigravity-cli", "antigravity", "zcode", "gjc"])
+
+        XCTAssertTrue(AgentIcon.cachedAsset("claude")?.image === claudeImage)
+        XCTAssertTrue(AgentIcon.cachedAsset("antigravity")?.image === antigravityImage)
+        XCTAssertTrue(AgentIcon.cachedAsset("antigravity-cli")?.image === antigravityImage)
+        XCTAssertTrue(AgentIcon.cachedAppIcon(for: "zcode") === zcodeImage)
+        XCTAssertTrue(AgentIcon.assetMissing.contains("gjc"))
+        XCTAssertEqual(assetCalls.withLock { $0 }.filter { $0 == "antigravity" }.count, 1)
+        XCTAssertEqual(Set(appCalls.withLock { $0 }), Set(["zcode", "gjc"]))
+    }
 }

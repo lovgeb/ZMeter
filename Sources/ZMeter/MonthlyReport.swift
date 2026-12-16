@@ -1419,7 +1419,9 @@ enum ReportExporter {
 
     private static func imageData(for data: some ReportData,
                                   subscriptions: [String: [AgentSubscription]] = [:]) -> Data? {
-        ExportPipeline.renderPNG(
+        let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
+        AgentIcon.prewarmSync(clientIDs: clientIDs)
+        return ExportPipeline.renderPNG(
             ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
         )
     }

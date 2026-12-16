@@ -252,6 +252,10 @@ final class Store: ObservableObject {
                 if force || self.installedAgentInventory != inventory {
                     AgentIcon.invalidateInstalledAppsCache()
                     self.installedAgentInventory = inventory
+                    let prewarmIDs = Array(
+                        Set((self.snapshot?.agents.map(\.id) ?? []) + self.liveAgents.map(\.id) + Array(self.subscriptions.keys))
+                    )
+                    AgentIcon.prewarm(clientIDs: prewarmIDs)
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                         let installed = inventory.installedKnownIDs.sorted().joined(separator: ", ")
                         print("[ZMeter] installed agents: \(installed)")

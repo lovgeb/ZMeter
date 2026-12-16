@@ -606,6 +606,8 @@ enum DebugSnapshot {
         subscriptions: [String: [AgentSubscription]],
         to url: URL
     ) {
+        let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
+        AgentIcon.prewarmSync(clientIDs: clientIDs)
         guard let png = ExportPipeline.renderPNG(
             ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
         ) else { return }
