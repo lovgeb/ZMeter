@@ -373,7 +373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         providerStyles: [String: StatusBarProviderStyle] = [:],
         errorMessage: String?,
         chinese: Bool = prefersChinese,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        now: Date = Date()
     ) -> String {
         guard let snapshot else {
             return errorMessage ?? L("Waiting for first refresh…", chinese: chinese)
@@ -422,7 +423,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     return chinese ? "剩 \(pct)%" : "\(pct)% left"
                 } ?? (metric.remainingLabel ?? "")
                 guard !value.isEmpty else { continue }
-                lines.append("\(metric.label) \(value)" + resetsSuffix(metric.resetsAt, chinese: chinese, calendar: calendar))
+                var line = "\(metric.label) \(value)"
+                if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now),
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+                    line += " · \(summary)"
+                }
+                line += resetsSuffix(metric.resetsAt, chinese: chinese, calendar: calendar)
+                lines.append(line)
             }
         }
         return lines.joined(separator: "\n")

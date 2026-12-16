@@ -226,4 +226,11 @@ private let zhMap: [String: String] = [
     "Cost heatmap image (PNG)": "费用热力图图片 (PNG)",
     "Cost table (CSV)": "费用明细表格 (CSV)",
     "Click to view Subscriptions": "点击查看订阅费用",
+    "Running hot": "消耗过快",
+    "On track": "节奏平稳",
+    "Room to spare": "余量充足",
+    "Lasts until reset": "可持续至重置",
+    "Depleted": "已用尽",
+    "Resets": "重置",
+    "left": "剩余",
 ]

@@ -7858,4 +7858,318 @@ final class ZMeterTests: XCTestCase {
             "Main-thread flushUpdates dispatch should stay below 1 ms (measured median: \(medianElapsed * 1000) ms)"
         )
     }
+
+    func testQuotaParsersPopulateWindowDuration() throws {
+        // 1. QuotaParser.buildAll assigns 5h and 7d defaults and leaves unknown labels nil.
+        let tokscaleJSON = """
+        [
+          {
+            "provider": "Z.ai",
+            "plan": "GLM Max",
+            "metrics": [
+              {"label": "Session", "remaining_percent": 60.0, "remaining_label": null, "resets_at": "2026-12-16T15:00:00Z"},
+              {"label": "Weekly", "remaining_percent": 40.0, "remaining_label": null, "resets_at": "2026-12-20T15:00:00Z"}
+            ]
+          },
+          {
+            "provider": "Copilot",
+            "plan": "Pro",
+            "metrics": [
+              {"label": "Chat", "remaining_percent": 100.0, "remaining_label": "200/200 left", "resets_at": "2027-01-01"}
+            ]
+          }
+        ]
+        """
+        let entries = try JSONDecoder().decode([UsageEntry].self, from: Data(tokscaleJSON.utf8))
+        let parsedTokscale = QuotaParser.buildAll(from: entries)
+        let zai = try XCTUnwrap(parsedTokscale.first { $0.canonicalKey == "z.ai" })
+        XCTAssertEqual(zai.sessionWindowDuration, QuotaWindowDuration.session)
+        XCTAssertEqual(zai.weeklyWindowDuration, QuotaWindowDuration.weekly)
+        XCTAssertEqual(zai.metrics[0].windowDuration, QuotaWindowDuration.session)
+        XCTAssertEqual(zai.metrics[1].windowDuration, QuotaWindowDuration.weekly)
+
+        let copilot = try XCTUnwrap(parsedTokscale.first { $0.canonicalKey == "copilot" })
+        XCTAssertNil(copilot.sessionWindowDuration)
+        XCTAssertNil(copilot.weeklyWindowDuration)
+        XCTAssertNil(copilot.metrics[0].windowDuration)
+
+        // 2. OmpUsageParser retains decoded durationMs and falls back to 5h/7d defaults.
+        let ompJSON = """
+        {
+          "reports": [
+            {
+              "provider": "zhipu-coding-plan",
+              "plan": "GLM Max",
+              "limits": [
+                {
+                  "id": "zhipu:5h",
+                  "label": "5h",
+                  "window": { "id": "5h", "label": "5h", "durationMs": 18000000, "resetsAt": 1794491569000 },
+                  "amount": { "remainingFraction": 0.45, "unit": "percent" }
+                },
+                {
+                  "id": "zhipu:weekly",
+                  "label": "Weekly",
+                  "window": { "id": "weekly", "label": "Weekly", "resetsAt": 1794624894000 },
+                  "amount": { "remainingFraction": 0.70, "unit": "percent" }
+                },
+                {
+                  "id": "zhipu:daily",
+                  "label": "Daily",
+                  "window": { "id": "daily", "label": "24h", "durationMs": 86400000, "resetsAt": 1794500000000 },
+                  "amount": { "remainingFraction": 0.80, "unit": "percent" }
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let parsedOmp = try OmpUsageParser.parse(data: Data(ompJSON.utf8))
+        let ompZai = try XCTUnwrap(parsedOmp.quotas.first)
+        XCTAssertEqual(ompZai.sessionWindowDuration, 18_000)
+        XCTAssertEqual(ompZai.weeklyWindowDuration, 604_800)
+        XCTAssertEqual(ompZai.metrics.count, 3)
+        XCTAssertEqual(ompZai.metrics[2].windowDuration, 86_400)
+
+        // 3. AgyUsageParser assigns 5h and 7d defaults.
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.50,
+                      "reset_time": "2026-12-16T15:00:00Z"
+                    },
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.80,
+                      "reset_time": "2026-12-20T15:00:00Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+        let parsedAgy = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(parsedAgy.sessionWindowDuration, QuotaWindowDuration.session)
+        XCTAssertEqual(parsedAgy.weeklyWindowDuration, QuotaWindowDuration.weekly)
+        XCTAssertEqual(parsedAgy.metrics[0].windowDuration, QuotaWindowDuration.session)
+        XCTAssertEqual(parsedAgy.metrics[1].windowDuration, QuotaWindowDuration.weekly)
+    }
+
+    func testQuotaPaceCalculatorMathAndEdgeCases() throws {
+        let now = Date(timeIntervalSince1970: 1_797_400_000)
+        let fiveHours = QuotaWindowDuration.session
+        let oneWeek = QuotaWindowDuration.weekly
+
+        // 5h window at 50% elapsed (2.5h until reset) and 25% remaining -> runningHot, depletes in 50m (1h 40m before reset)
+        let resetsHalfway5h = now.addingTimeInterval(fiveHours * 0.5)
+        let hot = try XCTUnwrap(QuotaPaceCalculator.evaluate(
+            remainingPercent: 25,
+            resetsAt: resetsHalfway5h,
+            windowDuration: fiveHours,
+            now: now
+        ))
+        XCTAssertEqual(hot.elapsedFraction, 0.50, accuracy: 0.0001)
+        XCTAssertEqual(hot.usedFraction, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(hot.paceRatio), 1.50, accuracy: 0.0001)
+        XCTAssertEqual(hot.tier, .runningHot)
+        XCTAssertFalse(hot.lastsUntilReset)
+        XCTAssertTrue(hot.hasElapsedMarker)
+        XCTAssertTrue(hot.hasProjection)
+        XCTAssertEqual(try XCTUnwrap(hot.projectedDepletionInterval), 3_000, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(hot.shortfallBeforeReset), 6_000, accuracy: 0.5)
+        XCTAssertTrue(try XCTUnwrap(hot.projectedDepletionDate) < resetsHalfway5h)
+
+        // 7d window at 50% elapsed and 50% remaining -> onTrack, lasts until reset
+        let resetsHalfwayWeek = now.addingTimeInterval(oneWeek * 0.5)
+        let onTrack = try XCTUnwrap(QuotaPaceCalculator.evaluate(
+            remainingPercent: 50,
+            resetsAt: resetsHalfwayWeek,
+            windowDuration: oneWeek,
+            now: now
+        ))
+        XCTAssertEqual(try XCTUnwrap(onTrack.paceRatio), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(onTrack.tier, .onTrack)
+        XCTAssertTrue(onTrack.lastsUntilReset)
+        XCTAssertNil(onTrack.shortfallBeforeReset)
+
+        // 5h window at 50% elapsed and 80% remaining -> roomToSpare, lasts until reset
+        let spare = try XCTUnwrap(QuotaPaceCalculator.evaluate(
+            remainingPercent: 80,
+            resetsAt: resetsHalfway5h,
+            windowDuration: fiveHours,
+            now: now
+        ))
+        XCTAssertEqual(try XCTUnwrap(spare.paceRatio), 0.40, accuracy: 0.0001)
+        XCTAssertEqual(spare.tier, .roomToSpare)
+        XCTAssertTrue(spare.lastsUntilReset)
+
+        // Exhausted window (0% remaining at 50% elapsed) -> runningHot & exhausted
+        let exhausted = try XCTUnwrap(QuotaPaceCalculator.evaluate(
+            remainingPercent: 0,
+            resetsAt: resetsHalfway5h,
+            windowDuration: fiveHours,
+            now: now
+        ))
+        XCTAssertTrue(exhausted.isExhausted)
+        XCTAssertEqual(exhausted.tier, .runningHot)
+        XCTAssertEqual(try XCTUnwrap(exhausted.projectedDepletionInterval), 0, accuracy: 0.01)
+        XCTAssertFalse(exhausted.lastsUntilReset)
+
+        // Fresh window (< 3% elapsed) -> suppresses volatile projection and elapsed marker
+        let freshReset = now.addingTimeInterval(fiveHours * 0.98) // 2% elapsed
+        let fresh = try XCTUnwrap(QuotaPaceCalculator.evaluate(
+            remainingPercent: 50,
+            resetsAt: freshReset,
+            windowDuration: fiveHours,
+            now: now
+        ))
+        XCTAssertNil(fresh.paceRatio)
+        XCTAssertNil(fresh.tier)
+        XCTAssertNil(fresh.projectedDepletionInterval)
+        XCTAssertNil(fresh.projectedDepletionDate)
+        XCTAssertFalse(fresh.hasProjection)
+        XCTAssertFalse(fresh.hasElapsedMarker)
+
+        // 0% used (100% remaining at 50% elapsed) -> no division by zero, no projection, marker still valid
+        let unused = try XCTUnwrap(QuotaPaceCalculator.evaluate(
+            remainingPercent: 100,
+            resetsAt: resetsHalfway5h,
+            windowDuration: fiveHours,
+            now: now
+        ))
+        XCTAssertNil(unused.paceRatio)
+        XCTAssertNil(unused.tier)
+        XCTAssertNil(unused.projectedDepletionInterval)
+        XCTAssertFalse(unused.hasProjection)
+        XCTAssertTrue(unused.hasElapsedMarker)
+
+        // Missing duration, missing resetsAt, or expired window -> nil
+        XCTAssertNil(QuotaPaceCalculator.evaluate(remainingPercent: 50, resetsAt: resetsHalfway5h, windowDuration: nil, now: now))
+        XCTAssertNil(QuotaPaceCalculator.evaluate(remainingPercent: 50, resetsAt: nil, windowDuration: fiveHours, now: now))
+        XCTAssertNil(QuotaPaceCalculator.evaluate(remainingPercent: 50, resetsAt: now.addingTimeInterval(-60), windowDuration: fiveHours, now: now))
+    }
+
+    @MainActor
+    func testQuotaPaceFormattingTooltipsAndAccessibility() {
+        XCTAssertEqual(QuotaPaceFormatter.compactDuration(20), "<1m")
+        XCTAssertEqual(QuotaPaceFormatter.compactDuration(38 * 60), "38m")
+        XCTAssertEqual(QuotaPaceFormatter.compactDuration(90 * 60), "1h 30m")
+        XCTAssertEqual(QuotaPaceFormatter.compactDuration(26 * 3600), "1d 2h")
+
+        let now = Date(timeIntervalSince1970: 1_797_400_000)
+        let fiveHours = QuotaWindowDuration.session
+        let oneWeek = QuotaWindowDuration.weekly
+        let sessionReset = now.addingTimeInterval(fiveHours * 0.5)
+        let weeklyReset = now.addingTimeInterval(oneWeek * 0.5)
+        let freshReset = now.addingTimeInterval(fiveHours * 0.99)
+
+        let quota = ProviderQuota(
+            provider: "Z.ai",
+            plan: "GLM Max",
+            sessionRemainingPercent: 25,
+            sessionResetsAt: sessionReset,
+            sessionWindowDuration: fiveHours,
+            weeklyRemainingPercent: 50,
+            weeklyResetsAt: weeklyReset,
+            weeklyWindowDuration: oneWeek,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 25, remainingLabel: nil, resetsAt: sessionReset, windowDuration: fiveHours),
+                QuotaMetricItem(label: "Weekly", remainingPercent: 50, remainingLabel: nil, resetsAt: weeklyReset, windowDuration: oneWeek),
+            ]
+        )
+
+        let calendar = Calendar(identifier: .gregorian)
+        let otherEN = DashboardView.otherQuotaTooltip(quota, now: now, chinese: false, calendar: calendar)
+        XCTAssertTrue(otherEN.contains("Running hot"))
+        XCTAssertTrue(otherEN.contains("Runs out in 50m (1h 40m before reset)"))
+        XCTAssertTrue(otherEN.contains("On track"))
+        XCTAssertTrue(otherEN.contains("Lasts until reset"))
+
+        let otherZH = DashboardView.otherQuotaTooltip(quota, now: now, chinese: true, calendar: calendar)
+        XCTAssertTrue(otherZH.contains("消耗过快"))
+        XCTAssertTrue(otherZH.contains("预计 50m 后耗尽（早于重置 1h 40m）"))
+        XCTAssertTrue(otherZH.contains("节奏平稳"))
+        XCTAssertTrue(otherZH.contains("可持续至重置"))
+
+        let snapshot = SnapshotBuilder.build(from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []), now: now, calendar: calendar)
+        let statusEN = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: nil,
+            statusBarQuotas: [quota],
+            activeQuotas: [quota],
+            statusBarStyle: .bars,
+            errorMessage: nil,
+            chinese: false,
+            calendar: calendar,
+            now: now
+        )
+        XCTAssertTrue(statusEN.contains("Running hot · Runs out in 50m (1h 40m before reset)"))
+        XCTAssertTrue(statusEN.contains("On track · Lasts until reset"))
+
+        let statusZH = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: nil,
+            statusBarQuotas: [quota],
+            activeQuotas: [quota],
+            statusBarStyle: .bars,
+            errorMessage: nil,
+            chinese: true,
+            calendar: calendar,
+            now: now
+        )
+        XCTAssertTrue(statusZH.contains("消耗过快 · 预计 50m 后耗尽（早于重置 1h 40m）"))
+        XCTAssertTrue(statusZH.contains("节奏平稳 · 可持续至重置"))
+
+        let a11yEN = StatusBarView.accessibilityText(tokens: "265.9K", quotas: [quota], now: now, chinese: false)
+        XCTAssertTrue(a11yEN.contains("5h 25% remaining (Running hot · Runs out in 50m (1h 40m before reset))"))
+        XCTAssertTrue(a11yEN.contains("weekly 50% remaining (On track · Lasts until reset)"))
+
+        let a11yZH = StatusBarView.accessibilityText(tokens: "265.9K", quotas: [quota], now: now, chinese: true)
+        XCTAssertTrue(a11yZH.contains("5小时剩余 25%（消耗过快 · 预计 50m 后耗尽（早于重置 1h 40m））"))
+        XCTAssertTrue(a11yZH.contains("本周剩余 50%（节奏平稳 · 可持续至重置）"))
+
+        // Fresh window (<3% elapsed) falls back cleanly with no pace text
+        let freshQuota = ProviderQuota(
+            provider: "Z.ai",
+            plan: "",
+            sessionRemainingPercent: 95,
+            sessionResetsAt: freshReset,
+            sessionWindowDuration: fiveHours,
+            weeklyRemainingPercent: nil,
+            weeklyResetsAt: nil,
+            weeklyWindowDuration: nil,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 95, remainingLabel: nil, resetsAt: freshReset, windowDuration: fiveHours),
+            ]
+        )
+        let freshA11y = StatusBarView.accessibilityText(tokens: "10K", quotas: [freshQuota], now: now, chinese: false)
+        XCTAssertEqual(freshA11y, "ZMeter today 10K tokens, Z.ai 5h 95% remaining")
+    }
+
+    func testQuotaBarsElapsedTickOffset() throws {
+        XCTAssertNil(QuotaBars.elapsedTickOffset(elapsedFraction: nil, totalHeight: 15))
+        XCTAssertNil(QuotaBars.elapsedTickOffset(elapsedFraction: 0.0, totalHeight: 15))
+        XCTAssertNil(QuotaBars.elapsedTickOffset(elapsedFraction: 0.029, totalHeight: 15))
+        XCTAssertNil(QuotaBars.elapsedTickOffset(elapsedFraction: 1.0, totalHeight: 15))
+        XCTAssertNil(QuotaBars.elapsedTickOffset(elapsedFraction: .nan, totalHeight: 15))
+
+        XCTAssertEqual(try XCTUnwrap(QuotaBars.elapsedTickOffset(elapsedFraction: 0.03, totalHeight: 15)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(QuotaBars.elapsedTickOffset(elapsedFraction: 0.50, totalHeight: 15)), 7.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(QuotaBars.elapsedTickOffset(elapsedFraction: 0.99, totalHeight: 15)), 14.0, accuracy: 0.001)
+    }
 }

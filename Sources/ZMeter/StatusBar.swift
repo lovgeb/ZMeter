@@ -131,6 +131,7 @@ extension StatusBarRingStyle {
 /// per-provider styles) shared by the menu bar item and the settings preview.
 struct StatusBarQuotaGauge: View {
     let mode: StatusBarQuotaMode
+    var now: Date = Date()
 
     static func interItemSpacing(
         from previous: StatusBarProviderStyle,
@@ -146,15 +147,13 @@ struct StatusBarQuotaGauge: View {
         let items = Array(mode.items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
         if items.isEmpty {
             singleGauge(
-                session: nil,
-                weekly: nil,
+                quota: nil,
                 style: mode.placeholderStyle,
                 compact: false
             )
         } else if items.count == 1, let single = items.first {
             singleGauge(
-                session: single.quota.sessionRemainingPercent,
-                weekly: single.quota.weeklyRemainingPercent,
+                quota: single.quota,
                 style: single.style,
                 compact: false
             )
@@ -166,8 +165,7 @@ struct StatusBarQuotaGauge: View {
                             .frame(width: Self.interItemSpacing(from: items[index - 1].style, to: item.style))
                     }
                     singleGauge(
-                        session: item.quota.sessionRemainingPercent,
-                        weekly: item.quota.weeklyRemainingPercent,
+                        quota: item.quota,
                         style: item.style,
                         compact: true
                     )
@@ -178,23 +176,59 @@ struct StatusBarQuotaGauge: View {
 
     @ViewBuilder
     private func singleGauge(
-        session: Double?,
-        weekly: Double?,
+        quota: ProviderQuota?,
         style: StatusBarProviderStyle,
         compact: Bool
     ) -> some View {
+        let session = quota?.sessionRemainingPercent
+        let weekly = quota?.weeklyRemainingPercent
         switch style {
         case .rainbowRings:
-            QuotaRings(session: session, weekly: weekly, ringStyle: .rainbowSegments, compact: compact)
-                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
+            QuotaRings(
+                session: session,
+                weekly: weekly,
+                ringStyle: .rainbowSegments,
+                compact: compact,
+                sessionResetsAt: quota?.sessionResetsAt,
+                sessionWindowDuration: quota?.sessionWindowDuration,
+                weeklyResetsAt: quota?.weeklyResetsAt,
+                weeklyWindowDuration: quota?.weeklyWindowDuration,
+                now: now
+            )
+            .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
         case .progressiveRings:
-            QuotaRings(session: session, weekly: weekly, ringStyle: .progressiveRainbow, compact: compact)
-                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
+            QuotaRings(
+                session: session,
+                weekly: weekly,
+                ringStyle: .progressiveRainbow,
+                compact: compact,
+                sessionResetsAt: quota?.sessionResetsAt,
+                sessionWindowDuration: quota?.sessionWindowDuration,
+                weeklyResetsAt: quota?.weeklyResetsAt,
+                weeklyWindowDuration: quota?.weeklyWindowDuration,
+                now: now
+            )
+            .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
         case .monochromeRings:
-            QuotaRings(session: session, weekly: weekly, ringStyle: .monochrome, compact: compact)
-                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
+            QuotaRings(
+                session: session,
+                weekly: weekly,
+                ringStyle: .monochrome,
+                compact: compact,
+                sessionResetsAt: quota?.sessionResetsAt,
+                sessionWindowDuration: quota?.sessionWindowDuration,
+                weeklyResetsAt: quota?.weeklyResetsAt,
+                weeklyWindowDuration: quota?.weeklyWindowDuration,
+                now: now
+            )
+            .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
         case .bars:
-            QuotaBarPair(session: session, weekly: weekly)
+            QuotaBarPair(
+                session: session,
+                sessionPace: quota.flatMap { QuotaPaceCalculator.evaluateSession(for: $0, now: now) },
+                weekly: weekly,
+                weeklyPace: quota.flatMap { QuotaPaceCalculator.evaluateWeekly(for: $0, now: now) }
+            )
         }
     }
 }
@@ -268,14 +302,33 @@ struct StatusBarView: View {
 
     private func accessibilityText(for mode: StatusBarQuotaMode) -> String {
         let tokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—"
-        var parts = [prefersChinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
-        for quota in mode.displayedQuotas {
+        return Self.accessibilityText(tokens: tokens, quotas: mode.displayedQuotas)
+    }
+
+    static func accessibilityText(
+        tokens: String,
+        quotas: [ProviderQuota],
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        var parts = [chinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
+        for quota in quotas {
             var qParts: [String] = []
             if let s = quota.sessionRemainingPercent {
-                qParts.append(prefersChinese ? "5小时剩余 \(Int(s.rounded()))%" : "5h \(Int(s.rounded()))% remaining")
+                var text = chinese ? "5小时剩余 \(Int(s.rounded()))%" : "5h \(Int(s.rounded()))% remaining"
+                if let pace = QuotaPaceCalculator.evaluateSession(for: quota, now: now),
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+                    text += chinese ? "（\(summary)）" : " (\(summary))"
+                }
+                qParts.append(text)
             }
             if let w = quota.weeklyRemainingPercent {
-                qParts.append(prefersChinese ? "本周剩余 \(Int(w.rounded()))%" : "weekly \(Int(w.rounded()))% remaining")
+                var text = chinese ? "本周剩余 \(Int(w.rounded()))%" : "weekly \(Int(w.rounded()))% remaining"
+                if let pace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+                    text += chinese ? "（\(summary)）" : " (\(summary))"
+                }
+                qParts.append(text)
             }
             if !qParts.isEmpty {
                 parts.append("\(quota.provider) " + qParts.joined(separator: ", "))
@@ -384,6 +437,11 @@ struct QuotaRings: View {
     let weekly: Double?
     var ringStyle: StatusBarRingStyle = .rainbowSegments
     var compact: Bool = false
+    var sessionResetsAt: Date? = nil
+    var sessionWindowDuration: TimeInterval? = nil
+    var weeklyResetsAt: Date? = nil
+    var weeklyWindowDuration: TimeInterval? = nil
+    var now: Date = Date()
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -472,8 +530,19 @@ struct QuotaRings: View {
 
     var body: some View {
         let metrics = Self.rainbowRingMetrics(compact: compact)
+        let sessionPace = QuotaPaceCalculator.evaluate(
+            remainingPercent: session,
+            resetsAt: sessionResetsAt,
+            windowDuration: sessionWindowDuration,
+            now: now
+        )
         ZStack {
-            ring(inset: metrics.outerInset, lineWidth: metrics.outerLineWidth, percent: session)
+            ring(
+                inset: metrics.outerInset,
+                lineWidth: metrics.outerLineWidth,
+                percent: session,
+                elapsedFraction: sessionPace?.hasElapsedMarker == true ? sessionPace?.elapsedFraction : nil
+            )
             innerWeeklyRing
         }
     }
@@ -482,7 +551,18 @@ struct QuotaRings: View {
     private var innerWeeklyRing: some View {
         switch ringStyle {
         case .monochrome:
-            ring(inset: compact ? 3.1 : 3.2, lineWidth: compact ? 1.3 : 1.4, percent: weekly)
+            let weeklyPace = QuotaPaceCalculator.evaluate(
+                remainingPercent: weekly,
+                resetsAt: weeklyResetsAt,
+                windowDuration: weeklyWindowDuration,
+                now: now
+            )
+            ring(
+                inset: compact ? 3.1 : 3.2,
+                lineWidth: compact ? 1.3 : 1.4,
+                percent: weekly,
+                elapsedFraction: weeklyPace?.hasElapsedMarker == true ? weeklyPace?.elapsedFraction : nil
+            )
         case .rainbowSegments:
             rainbowSegmentsRing
         case .progressiveRainbow:
@@ -553,7 +633,12 @@ struct QuotaRings: View {
     }
 
     @ViewBuilder
-    private func ring(inset: CGFloat, lineWidth: CGFloat, percent: Double?) -> some View {
+    private func ring(
+        inset: CGFloat,
+        lineWidth: CGFloat,
+        percent: Double?,
+        elapsedFraction: Double? = nil
+    ) -> some View {
         let hasQuota = percent != nil
         let fraction = max(0, min(1, (percent ?? 0) / 100))
         ZStack {
@@ -566,6 +651,21 @@ struct QuotaRings: View {
                     .rotationEffect(.degrees(-90))
                     .animation(ZMotion.state(reduceMotion: reduceMotion), value: fraction)
             }
+            if let elapsedFraction,
+               elapsedFraction >= QuotaPaceCalculator.minElapsedFraction,
+               elapsedFraction <= 0.995 {
+                GeometryReader { geo in
+                    let radius = min(geo.size.width, geo.size.height) / 2.0
+                    let angle = (elapsedFraction * 2.0 * .pi) - (.pi / 2.0)
+                    let tickX = (geo.size.width / 2.0) + cos(angle) * radius
+                    let tickY = (geo.size.height / 2.0) + sin(angle) * radius
+                    Capsule()
+                        .fill(colorScheme == .dark ? Color.white : Color.black)
+                        .frame(width: 1.1, height: lineWidth + 1.2)
+                        .rotationEffect(.radians(angle + .pi / 2.0))
+                        .position(x: tickX, y: tickY)
+                }
+            }
         }
         .padding(inset)
     }
@@ -574,37 +674,69 @@ struct QuotaRings: View {
 /// Single tightly paired vertical bar gauge (`[5h | weekly]`) for one provider.
 struct QuotaBarPair: View {
     let session: Double?
+    var sessionPace: QuotaPaceAssessment? = nil
     let weekly: Double?
+    var weeklyPace: QuotaPaceAssessment? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 1.5) {
-            verticalBar(percent: session)
-            verticalBar(percent: weekly)
+            verticalBar(percent: session, pace: sessionPace)
+            verticalBar(percent: weekly, pace: weeklyPace)
         }
         .frame(height: QuotaBars.barHeight, alignment: .bottom)
     }
 
-    private func verticalBar(percent: Double?) -> some View {
+    private func barFillColor(pace: QuotaPaceAssessment?) -> Color {
+        guard let pace, let tier = pace.tier else { return Color.primary }
+        switch tier {
+        case .runningHot:
+            return ZColor.critical(for: colorScheme)
+        case .onTrack:
+            if let ratio = pace.paceRatio, ratio > 1.0 {
+                return ZColor.warning(for: colorScheme)
+            }
+            return ZColor.positive(for: colorScheme)
+        case .roomToSpare:
+            return ZColor.positive(for: colorScheme)
+        }
+    }
+
+    private func verticalBar(percent: Double?, pace: QuotaPaceAssessment?) -> some View {
         let filled = QuotaBars.fillHeight(percent: percent, totalHeight: QuotaBars.barHeight)
+        let tickOffset = QuotaBars.elapsedTickOffset(
+            elapsedFraction: pace?.elapsedFraction,
+            totalHeight: QuotaBars.barHeight
+        )
+        let tickColor = colorScheme == .dark ? Color.white : Color.black
+        let tickShadow = colorScheme == .dark ? Color.black.opacity(0.65) : Color.white.opacity(0.85)
         return ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: 1.2)
                 .fill(Color.secondary.opacity(percent != nil ? 0.35 : 0.20))
             RoundedRectangle(cornerRadius: 1.2)
-                .fill(Color.primary)
+                .fill(barFillColor(pace: pace))
                 .frame(height: filled)
                 .opacity(filled > 0 ? 1 : 0)
                 .animation(ZMotion.micro(reduceMotion: reduceMotion), value: filled)
+            if let tickOffset {
+                Rectangle()
+                    .fill(tickColor)
+                    .frame(width: QuotaBars.barWidth + 1, height: 1)
+                    .shadow(color: tickShadow, radius: 0.5, x: 0, y: 0)
+                    .offset(y: -(tickOffset - 0.5))
+            }
         }
         .frame(width: QuotaBars.barWidth, height: QuotaBars.barHeight, alignment: .bottom)
     }
 }
 
 /// Tightly paired vertical bar gauges when 1–3 providers report 5h/weekly quotas:
-/// each provider renders a `[5h | weekly]` pair side-by-side.
+/// each provider renders a `[5h | weekly]` pair side-by-side with optional elapsed-time ticks.
 struct QuotaBars: View {
     let quotas: [ProviderQuota]
+    var now: Date = Date()
 
     static let barWidth: CGFloat = 3
     static let barHeight: CGFloat = 15
@@ -619,6 +751,22 @@ struct QuotaBars: View {
         return min(totalHeight, max(minPositiveHeight, CGFloat(clamped / 100.0) * totalHeight))
     }
 
+    /// Distance from the bottom of the vertical bar for the elapsed-time tick marker.
+    static func elapsedTickOffset(
+        elapsedFraction: Double?,
+        totalHeight: CGFloat = barHeight
+    ) -> CGFloat? {
+        guard let elapsedFraction,
+              elapsedFraction.isFinite,
+              elapsedFraction >= QuotaPaceCalculator.minElapsedFraction,
+              elapsedFraction <= 0.995,
+              totalHeight > 2 else {
+            return nil
+        }
+        let raw = CGFloat(elapsedFraction) * totalHeight
+        return min(max(1, raw), totalHeight - 1)
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 3.5) {
             if quotas.isEmpty {
@@ -627,7 +775,9 @@ struct QuotaBars: View {
                 ForEach(Array(quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders))) { quota in
                     QuotaBarPair(
                         session: quota.sessionRemainingPercent,
-                        weekly: quota.weeklyRemainingPercent
+                        sessionPace: QuotaPaceCalculator.evaluateSession(for: quota, now: now),
+                        weekly: quota.weeklyRemainingPercent,
+                        weeklyPace: QuotaPaceCalculator.evaluateWeekly(for: quota, now: now)
                     )
                 }
             }

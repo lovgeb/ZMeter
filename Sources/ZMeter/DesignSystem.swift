@@ -69,6 +69,12 @@ enum ZColor {
             : Color(red: 0.08, green: 0.54, blue: 0.27)
     }
 
+    static func positiveSubtle(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color.green.opacity(0.88)
+            : Color(red: 0.08, green: 0.54, blue: 0.27)
+    }
+
     static func warning(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
             ? Color.orange
