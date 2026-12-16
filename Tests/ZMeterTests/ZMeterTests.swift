@@ -4652,4 +4652,336 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    func testZMeterLoggerRedactionRotationAndDiagnosticsExport() throws {
+        let dir = try makeTempDir()
+        let logURL = dir.appendingPathComponent("zmeter.log")
+        let fakeHome = "/Users/alice"
+
+        let raw = """
+        GLM_API_KEY=glm-secret-1234567890 ZAI_API_KEY="zai-secret-9876543210" \
+        Authorization: Bearer my-oauth-token-abcdef \
+        {"apiKey":"sk-proj-1234567890abcdef1234"} \
+        path=/Users/alice/.zcode/cli/config.json other=/Users/bob/db.sqlite
+        """
+        let redacted = ZMeterLogger.redact(raw, homePath: fakeHome, extraSecrets: ["custom-live-secret-999"])
+        XCTAssertFalse(redacted.contains("glm-secret-1234567890"))
+        XCTAssertFalse(redacted.contains("zai-secret-9876543210"))
+        XCTAssertFalse(redacted.contains("my-oauth-token-abcdef"))
+        XCTAssertFalse(redacted.contains("sk-proj-1234567890abcdef1234"))
+        XCTAssertFalse(redacted.contains("/Users/alice"))
+        XCTAssertFalse(redacted.contains("/Users/bob"))
+        XCTAssertTrue(redacted.contains("[REDACTED]"))
+        XCTAssertTrue(redacted.contains("~/.zcode/cli/config.json"))
+        XCTAssertTrue(redacted.contains("/Users/<redacted>/db.sqlite"))
+
+        let logger = ZMeterLogger(
+            logURL: logURL,
+            maxFileSizeBytes: 1024,
+            maxRotatedFiles: 3,
+            homePath: fakeHome
+        )
+        let padding = String(repeating: "x", count: 220)
+        for idx in 0..<25 {
+            logger.error(
+                "entry-\(idx) GLM_API_KEY=secretvalue\(idx) /Users/alice/file \(padding)",
+                category: "quota",
+                stage: "tokscale",
+                code: 403
+            )
+        }
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 1).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 2).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 3).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 4).path))
+
+        let activeContent = try String(contentsOf: logURL, encoding: .utf8)
+        XCTAssertFalse(activeContent.contains("secretvalue"))
+        XCTAssertFalse(activeContent.contains("/Users/alice"))
+
+        let health = QuotaHealthState(
+            sources: [
+                .failed(
+                    source: .tokscale,
+                    error: TokscaleError.executionFailed(exitCode: 403, message: "Authorization: Bearer supersecrettoken12345"),
+                    at: Date()
+                ),
+            ],
+            isStale: true,
+            isDismissed: false
+        )
+        let bundle = logger.exportDiagnosticBundle(
+            quotaHealth: health,
+            lastSuccessfulQuotaFetch: Date().addingTimeInterval(-840),
+            errorMessage: "Failed at /Users/alice/.config",
+            maxLogLines: 5
+        )
+        let lines = bundle.split(whereSeparator: \.isNewline)
+        XCTAssertGreaterThanOrEqual(lines.count, 2)
+        XCTAssertTrue(bundle.contains("\"type\":\"diagnostics_header\""))
+        XCTAssertFalse(bundle.contains("supersecrettoken12345"))
+        XCTAssertFalse(bundle.contains("/Users/alice"))
+    }
+
+    func testReadOnlySQLiteLogsErrorCodeAndStage() throws {
+        let dir = try makeTempDir()
+        let logURL = dir.appendingPathComponent("sqlite.log")
+        let logger = ZMeterLogger(logURL: logURL, homePath: dir.path)
+
+        let dbURL = dir.appendingPathComponent("sample.sqlite")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE ok (id INTEGER);", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        let result: Bool? = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-err", logger: logger) { ro in
+            ro.query("SELECT * FROM missing_table") { _ in } ? true : nil
+        }
+        XCTAssertNil(result)
+
+        let logLines = logger.recentLines(maxLines: 20)
+        XCTAssertFalse(logLines.isEmpty)
+        let decoded = logLines.compactMap { try? JSONDecoder().decode(ZMeterLogger.LogEntry.self, from: Data($0.utf8)) }
+        let prepareEntry = decoded.first { $0.category == "sqlite" && $0.stage == ReadOnlySQLite.Stage.prepare.rawValue }
+        XCTAssertNotNil(prepareEntry)
+        XCTAssertEqual(prepareEntry?.code, SQLITE_ERROR)
+        XCTAssertFalse(prepareEntry?.metadata?["path"]?.contains(dir.path) == true)
+    }
+
+    func testQuotaFetchResultPreservesPartialSourceHealth() throws {
+        let dir = try makeTempDir()
+        let logger = ZMeterLogger(logURL: dir.appendingPathComponent("quota.log"))
+        let now = Date()
+
+        let ompQuota = ProviderQuota(
+            provider: "Claude",
+            plan: "Max",
+            sessionRemainingPercent: 72,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 64,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 72, remainingLabel: nil, resetsAt: nil),
+            ]
+        )
+
+        let partial = TokscaleService.assembleQuotaResult(
+            tokscaleResult: .failure(TokscaleError.executionFailed(exitCode: 403, message: "403 Forbidden: expired credentials")),
+            ompResult: .success(OmpUsageParser.ParsedResult(quotas: [ompQuota], unavailableProviders: [])),
+            agyResult: nil,
+            at: now,
+            logger: logger
+        )
+
+        guard case .success(let payload) = partial else {
+            return XCTFail("Expected partial success when omp succeeds")
+        }
+        XCTAssertEqual(payload.quotas.map(\.provider), ["Claude"])
+        let tokHealth = try XCTUnwrap(payload.sourceHealth.first { $0.source == .tokscale })
+        XCTAssertEqual(tokHealth.status, .failed)
+        XCTAssertEqual(tokHealth.errorCategory, .authExpired)
+        XCTAssertEqual(tokHealth.exitCode, 403)
+        let ompHealth = try XCTUnwrap(payload.sourceHealth.first { $0.source == .omp })
+        XCTAssertEqual(ompHealth.status, .healthy)
+        let agyHealth = try XCTUnwrap(payload.sourceHealth.first { $0.source == .agy })
+        XCTAssertEqual(agyHealth.status, .notInstalled)
+
+        let totalFailure = TokscaleService.assembleQuotaResult(
+            tokscaleResult: .failure(TokscaleError.executionFailed(exitCode: 1, message: "command failed")),
+            ompResult: .failure(.invalidOutput),
+            agyResult: nil,
+            at: now,
+            logger: logger
+        )
+        guard case .failure(let err) = totalFailure,
+              let quotaFailure = err as? QuotaFetchFailure else {
+            return XCTFail("Expected QuotaFetchFailure when all sources fail")
+        }
+        XCTAssertEqual(quotaFailure.sourceHealth.filter { $0.status == .failed }.count, 2)
+    }
+
+    @MainActor
+    func testStoreStaleQuotaTrackingAndAutomaticRecovery() {
+        let store = Store()
+        let t0 = Date(timeIntervalSince1970: 1_762_128_000)
+        let t1 = t0.addingTimeInterval(840) // +14m
+        let t2 = t1.addingTimeInterval(300) // +5m
+
+        let zaiQuota = ProviderQuota(
+            provider: "Z.ai",
+            plan: "Pro",
+            sessionRemainingPercent: 76,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 54,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 76, remainingLabel: nil, resetsAt: nil),
+            ]
+        )
+        let ompQuota = ProviderQuota(
+            provider: "Claude",
+            plan: "Max",
+            sessionRemainingPercent: 82,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 60,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 82, remainingLabel: nil, resetsAt: nil),
+            ]
+        )
+
+        // 1. Initial healthy fetch
+        store.applyQuotaFetchResult(
+            .success(QuotaFetchResult(
+                quotas: [zaiQuota],
+                unavailableProviders: [],
+                sourceHealth: [.healthy(source: .tokscale, at: t0)]
+            )),
+            at: t0
+        )
+        XCTAssertEqual(store.quotas.map(\.provider), ["Z.ai"])
+        XCTAssertFalse(store.quotaHealth.isDegraded)
+        XCTAssertEqual(store.lastSuccessfulQuotaFetch, t0)
+
+        // 2. Subsequent failure retains cached Z.ai quota and marks stale
+        let failureHealth = SourceHealth.failed(
+            source: .tokscale,
+            error: TokscaleError.executionFailed(exitCode: 403, message: "expired credentials"),
+            at: t1
+        )
+        store.applyQuotaFetchResult(
+            .failure(QuotaFetchFailure(
+                underlying: TokscaleError.executionFailed(exitCode: 403, message: "expired credentials"),
+                sourceHealth: [failureHealth]
+            )),
+            at: t1
+        )
+        XCTAssertEqual(store.quotas.map(\.provider), ["Z.ai"])
+        XCTAssertTrue(store.quotaHealth.isDegraded)
+        XCTAssertTrue(store.quotaHealth.isStale)
+        XCTAssertEqual(store.lastSuccessfulQuotaFetch, t0)
+
+        // 3. Dismissing banner hides banner without clearing menu bar staleness
+        store.dismissQuotaWarning()
+        XCTAssertTrue(store.quotaHealth.isDismissed)
+        XCTAssertTrue(store.quotaHealth.isDegraded)
+
+        // 4. Partial failure (tokscale fails, omp succeeds) keeps live omp and cached Z.ai
+        store.applyQuotaFetchResult(
+            .success(QuotaFetchResult(
+                quotas: [ompQuota],
+                unavailableProviders: [],
+                sourceHealth: [failureHealth, .healthy(source: .omp, at: t1)]
+            )),
+            at: t1
+        )
+        XCTAssertTrue(store.quotas.contains { $0.provider == "Claude" })
+        XCTAssertTrue(store.quotas.contains { $0.provider == "Z.ai" })
+        XCTAssertTrue(store.quotaHealth.isDegraded)
+        XCTAssertFalse(store.quotaHealth.isDismissed)
+
+        // 5. Next healthy fetch clears stale state automatically
+        store.applyQuotaFetchResult(
+            .success(QuotaFetchResult(
+                quotas: [zaiQuota, ompQuota],
+                unavailableProviders: [],
+                sourceHealth: [.healthy(source: .tokscale, at: t2), .healthy(source: .omp, at: t2)]
+            )),
+            at: t2
+        )
+        XCTAssertFalse(store.quotaHealth.isDegraded)
+        XCTAssertFalse(store.quotaHealth.isStale)
+        XCTAssertEqual(store.lastSuccessfulQuotaFetch, t2)
+    }
+
+    @MainActor
+    func testStatusBarAccessibilityAndTooltipIncludeStaleWarnings() {
+        let now = Date(timeIntervalSince1970: 1_762_128_840)
+        let lastSuccess = now.addingTimeInterval(-840) // 14m ago
+        let quota = ProviderQuota(
+            provider: "Z.ai",
+            plan: "Pro",
+            sessionRemainingPercent: 76,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 54,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 76, remainingLabel: nil, resetsAt: nil),
+            ]
+        )
+        let degraded = QuotaHealthState(
+            sources: [
+                .failed(
+                    source: .tokscale,
+                    error: TokscaleError.executionFailed(exitCode: 403, message: "expired credentials"),
+                    at: now
+                ),
+            ],
+            isStale: true,
+            isDismissed: false
+        )
+
+        let a11yEN = StatusBarView.accessibilityText(
+            tokens: "265.9K",
+            mode: .rings([quota], style: .rainbowSegments),
+            quotaHealth: degraded,
+            lastSuccessfulQuotaFetch: lastSuccess,
+            now: now,
+            chinese: false
+        )
+        XCTAssertTrue(a11yEN.contains("Quota stale"))
+        XCTAssertTrue(a11yEN.contains("14m ago"))
+        XCTAssertTrue(a11yEN.contains("tokscale failed"))
+
+        let a11yZH = StatusBarView.accessibilityText(
+            tokens: "265.9K",
+            mode: .rings([quota], style: .rainbowSegments),
+            quotaHealth: degraded,
+            lastSuccessfulQuotaFetch: lastSuccess,
+            now: now,
+            chinese: true
+        )
+        XCTAssertTrue(a11yZH.contains("配额已过期"))
+        XCTAssertTrue(a11yZH.contains("14m前"))
+        XCTAssertTrue(a11yZH.contains("tokscale 获取失败"))
+
+        let todayKey = localDayString(for: now)
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 265_900),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 265_900, messages: 7),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "zcode",
+                            modelId: "glm-5.3-flash",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 21_800, output: 6_700, cacheRead: 237_400, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: base)
+        let tooltipEN = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: nil,
+            statusBarQuotas: [quota],
+            activeQuotas: [quota],
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            errorMessage: "tokscale graph timed out",
+            quotaHealth: degraded,
+            lastSuccessfulQuotaFetch: lastSuccess,
+            now: now,
+            chinese: false
+        )
+        XCTAssertTrue(tooltipEN.contains("Usage refresh failed"))
+        XCTAssertTrue(tooltipEN.contains("Quota stale · 14m ago"))
+        XCTAssertTrue(tooltipEN.contains("tokscale failed (exit 403 · expired credentials)"))
+    }
 }

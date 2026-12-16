@@ -230,15 +230,42 @@ struct QuotaSettingsView: View {
             }
 
             // Discovery footer (non-PII)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Auto-detected via tokscale & omp"))
-                    .font(ZType.micro)
-                    .foregroundColor(.secondary.opacity(0.82))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(L("Auto-detected via tokscale & omp"))
+                        .font(ZType.micro)
+                        .foregroundColor(.secondary.opacity(0.82))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button {
+                        store.openLogs()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 9, weight: .medium))
+                            Text(L("Open Logs"))
+                                .font(ZType.microSemibold)
+                        }
+                        .foregroundColor(.accentColor)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.06))
+                }
+                if store.quotaHealth.hasFailure {
+                    Text(store.quotaHealth.failureSummary())
+                        .font(ZType.micro)
+                        .foregroundColor(ZColor.warning(for: colorScheme))
+                        .lineLimit(2)
+                }
                 if !store.unavailableQuotaProviders.isEmpty {
                     let list = store.unavailableQuotaProviders.joined(separator: " · ")
                     Text(prefersChinese
                          ? "\(list)：omp 暂无实时配额数据"
                          : "\(list): no live quota from omp")
+                        .font(ZType.micro)
+                        .foregroundColor(.secondary.opacity(0.76))
+                }
+                if !store.unavailableQuotaProviders.isEmpty || store.quotaHealth.hasFailure {
+                    Text(L("Check CLI login or open logs for details"))
                         .font(ZType.micro)
                         .foregroundColor(.secondary.opacity(0.76))
                 }
