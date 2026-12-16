@@ -633,22 +633,14 @@ struct SubscriptionLedgerCardView: View {
     let model: SubscriptionHeatmapYear
     let generatedAt: Date
 
-    private let ink = Color(white: 0.11)
-    private let sub = Color(white: 0.38)
-    private let hairline = Color(red: 0.90, green: 0.92, blue: 0.95)
-    private let headerRule = Color(red: 0.83, green: 0.86, blue: 0.90)
-    private let cardBorder = Color.black.opacity(0.08)
-    private let canvasTop = Color(red: 0.968, green: 0.974, blue: 0.984)
-    private let canvasBottom = Color(red: 0.948, green: 0.956, blue: 0.970)
+    private var ink: Color { ExportCardStyle.ink }
+    private var sub: Color { ExportCardStyle.sub }
+    private var hairline: Color { ExportCardStyle.hairline }
+    private var headerRule: Color { ExportCardStyle.headerRule }
+    private var cardBorder: Color { ExportCardStyle.cardBorder }
     private let accent = Color(red: 0.24, green: 0.45, blue: 0.86)
     private let expenseRed = SubscriptionHeatmapColor.expenseAccent(for: .light)
     private let rentalGreen = SubscriptionHeatmapColor.rentalAccent(for: .light)
-
-    private static let stampFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = prefersChinese ? "yyyy年M月d日 HH:mm" : "MMM d, HH:mm"
-        return formatter
-    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
@@ -662,31 +654,7 @@ struct SubscriptionLedgerCardView: View {
             }
             footer
         }
-        .padding(24)
-        .frame(width: 680, alignment: .topLeading)
-        .background(
-            LinearGradient(
-                colors: [canvasTop, canvasBottom],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .foregroundStyle(ink)
-        .environment(\.colorScheme, .light)
-    }
-
-    private func card<Content: View>(
-        elevated: Bool = false,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        return content()
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white, in: shape)
-            .overlay(shape.strokeBorder(cardBorder, lineWidth: 0.6))
-            .shadow(color: .black.opacity(elevated ? 0.045 : 0.03), radius: 1, y: 0.5)
-            .shadow(color: .black.opacity(elevated ? 0.05 : 0.035), radius: elevated ? 7 : 4, y: 2)
+        .exportCardCanvas(width: 680, padding: 24)
     }
 
     private var header: some View {
@@ -706,7 +674,7 @@ struct SubscriptionLedgerCardView: View {
                     .foregroundStyle(ink)
             }
             Spacer()
-            Text(L("generated at") + " " + Self.stampFormatter.string(from: generatedAt))
+            Text(L("generated at") + " " + ExportCardStyle.formattedStamp(from: generatedAt))
                 .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(sub)
                 .padding(.horizontal, 9)
@@ -718,8 +686,7 @@ struct SubscriptionLedgerCardView: View {
 
     private var heatmapCard: some View {
         let zeroText = SubscriptionFmt.amount(0, currency: .defaultForLocale)
-        return card(elevated: true) {
-            VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 8) {
                     Text(L("Annual ledger heatmap"))
                         .font(.system(size: 10, weight: .bold))
@@ -764,7 +731,7 @@ struct SubscriptionLedgerCardView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-        }
+            .exportCardSurface(elevated: true)
     }
 
     private func legendDot(color: Color, label: String) -> some View {
@@ -813,8 +780,7 @@ struct SubscriptionLedgerCardView: View {
     }
 
     private var agentSummaryCard: some View {
-        card {
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
                 Text(L("Per-agent cost summary"))
                     .font(.system(size: 10, weight: .bold))
                     .tracking(prefersChinese ? 0 : 0.8)
@@ -861,15 +827,14 @@ struct SubscriptionLedgerCardView: View {
                     }
                 }
             }
-        }
+            .exportCardSurface()
     }
 
     private var detailTableCard: some View {
         let visible = Array(model.entries.prefix(40))
         let overflowCount = max(0, model.entries.count - visible.count)
 
-        return card {
-            VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(L("Ledger entries"))
                         .font(.system(size: 10, weight: .bold))
@@ -956,7 +921,7 @@ struct SubscriptionLedgerCardView: View {
                         .padding(.top, 2)
                 }
             }
-        }
+            .exportCardSurface()
     }
 
     private func tableHead(_ label: String, _ width: CGFloat, alignment: HorizontalAlignment = .trailing) -> some View {
@@ -988,20 +953,20 @@ struct SubscriptionLedgerCardView: View {
 
 @MainActor
 enum SubscriptionLedgerExporter {
+    private static let errorLogPrefix = "[ZMeter] subscription export failed:"
+
     @discardableResult
     static func saveImage(
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current
     ) -> URL? {
-        guard let url = savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) else { return nil }
-        guard let png = imageData(year: year, subscriptions: subscriptions, calendar: calendar) else { return nil }
-        do {
-            try png.write(to: url)
-            return url
-        } catch {
-            presentExportError(error)
-            return nil
+        ExportPipeline.save(
+            name: "ZMeter-subscriptions-\(year).png",
+            type: .png,
+            logPrefix: errorLogPrefix
+        ) {
+            imageData(year: year, subscriptions: subscriptions, calendar: calendar)
         }
     }
 
@@ -1012,15 +977,12 @@ enum SubscriptionLedgerExporter {
         calendar: Calendar = .current
     ) -> URL? {
         let suffix = year.map(String.init) ?? "all"
-        guard let url = savePanel(name: "ZMeter-subscriptions-\(suffix).csv", type: .commaSeparatedText) else {
-            return nil
-        }
-        do {
-            try csvData(year: year, subscriptions: subscriptions, calendar: calendar).write(to: url)
-            return url
-        } catch {
-            presentExportError(error)
-            return nil
+        return ExportPipeline.save(
+            name: "ZMeter-subscriptions-\(suffix).csv",
+            type: .commaSeparatedText,
+            logPrefix: errorLogPrefix
+        ) {
+            csvData(year: year, subscriptions: subscriptions, calendar: calendar)
         }
     }
 
@@ -1031,14 +993,9 @@ enum SubscriptionLedgerExporter {
         generatedAt: Date = Date()
     ) -> Data? {
         let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
-        let renderer = ImageRenderer(
-            content: SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
+        return ExportPipeline.renderPNG(
+            SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
         )
-        renderer.scale = 2
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
     }
 
     static func csvData(
@@ -1083,7 +1040,7 @@ enum SubscriptionLedgerExporter {
 
         // Section 1: Summary by Year & Currency
         lines.append(zh ? "费用汇总" : "COST SUMMARY")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
             ? ["年份", "币种", "订阅支出", "出租收益", "费用总计", "订阅笔数", "出租笔数"]
             : ["Year", "Currency", "Subscription expense", "Rental income", "Net total", "Subscription entries", "Rental entries"]))
 
@@ -1129,7 +1086,7 @@ enum SubscriptionLedgerExporter {
 
         for key in summaryMap.keys.sorted() {
             guard let acc = summaryMap[key] else { continue }
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 key.yearLabel,
                 key.currency.rawValue.uppercased(),
                 SubscriptionFmt.plainNumber(acc.expense),
@@ -1143,7 +1100,7 @@ enum SubscriptionLedgerExporter {
         // Section 2: Per-Agent Summary
         lines.append("")
         lines.append(zh ? "按Agent费用汇总" : "PER-AGENT COST SUMMARY")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
             ? ["Agent", "币种", "订阅支出", "出租收益", "费用总计", "总笔数"]
             : ["Agent", "Currency", "Subscription expense", "Rental income", "Net total", "Entries"]))
 
@@ -1175,7 +1132,7 @@ enum SubscriptionLedgerExporter {
         }
         for key in sortedAgentKeys {
             guard let acc = agentMap[key] else { continue }
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 AgentStyle.displayName(for: key.agentID),
                 key.currency.rawValue.uppercased(),
                 SubscriptionFmt.plainNumber(acc.expense),
@@ -1188,14 +1145,14 @@ enum SubscriptionLedgerExporter {
         // Section 3: Entry Detail
         lines.append("")
         lines.append(zh ? "费用明细" : "COST ENTRIES")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
             ? ["日期", "Agent", "类型", "金额", "币种", "周期", "原始显示"]
             : ["Date", "Agent", "Type", "Amount", "Currency", "Cycle", "Formatted"]))
 
         for entry in entries {
             let sub = entry.subscription
             let typeLabel = sub.isIncome ? (zh ? "出租收益" : "Rental income") : (zh ? "订阅" : "Subscription")
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 entry.dateKey ?? (zh ? "未设日期" : "Undated"),
                 AgentStyle.displayName(for: entry.agentID),
                 typeLabel,
@@ -1206,35 +1163,6 @@ enum SubscriptionLedgerExporter {
             ]))
         }
 
-        return Data(("\u{FEFF}" + lines.joined(separator: "\r\n")).utf8)
-    }
-
-    private static func csvRow(_ fields: [String]) -> String {
-        fields.map { field -> String in
-            guard field.contains(",") || field.contains("\"") || field.contains("\n") || field.contains("\r") else {
-                return field
-            }
-            return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-        }
-        .joined(separator: ",")
-    }
-
-    private static func savePanel(name: String, type: UTType) -> URL? {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        panel.allowedContentTypes = [type]
-        panel.canCreateDirectories = true
-        NSApp.activate(ignoringOtherApps: true)
-        return panel.runModal() == .OK ? panel.url : nil
-    }
-
-    private static func presentExportError(_ error: Error) {
-        print("[ZMeter] subscription export failed: \(error)")
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L("Export failed")
-        alert.informativeText = error.localizedDescription
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        return CSVEncoding.encode(lines: lines)
     }
 }

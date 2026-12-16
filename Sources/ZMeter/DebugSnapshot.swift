@@ -606,14 +606,9 @@ enum DebugSnapshot {
         subscriptions: [String: [AgentSubscription]],
         to url: URL
     ) {
-        let renderer = ImageRenderer(
-            content: ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
-        )
-        renderer.scale = 2
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return }
+        guard let png = ExportPipeline.renderPNG(
+            ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
+        ) else { return }
         try? png.write(to: url)
     }
 }
