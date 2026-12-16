@@ -189,6 +189,7 @@ struct DashboardView: View {
                     Color.clear.preference(key: FooterHeightKey.self, value: geo.size.height)
                 }
             )
+            .zIndex(10)
         }
         .frame(width: ZMetrics.popoverWidth)
         .frame(
@@ -555,6 +556,40 @@ struct DashboardView: View {
         }
     }
 
+    private func liveTooltip(_ live: LiveAgent, todayTotal: Int, clickable: Bool) -> String {
+        Self.liveTooltip(live, todayTotal: todayTotal, clickable: clickable, chinese: prefersChinese)
+    }
+
+    static func liveTooltip(
+        _ live: LiveAgent,
+        todayTotal: Int,
+        clickable: Bool,
+        chinese: Bool = prefersChinese,
+        now: Date = Date()
+    ) -> String {
+        var lines = [AgentStyle.displayName(for: live.id)]
+        var todayLine = "\(L("today", chinese: chinese)) \(Fmt.tokens(live.today.tokens))"
+        if todayTotal > 0 && live.today.tokens > 0 {
+            let share = Self.shareText(live.today.tokens, of: todayTotal)
+            todayLine += chinese ? "（占今日 \(share)）" : " (\(share) of today)"
+        }
+        lines.append(todayLine)
+        if let hour = live.hour {
+            lines.append("\(L("this hour", chinese: chinese)) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs", chinese: chinese))")
+        }
+        if let last = live.lastActivity {
+            lines.append(Self.activityAge(last, now: now, chinese: chinese))
+        }
+        if !live.models.isEmpty {
+            lines.append(live.models.joined(separator: " · "))
+        }
+        if clickable {
+            lines.append(L("Click to inspect in By Agent", chinese: chinese))
+        } else {
+            lines.append(L("No recorded usage in available periods", chinese: chinese))
+        }
+        return lines.joined(separator: "\n")
+    }
     static func activityAge(_ date: Date, now: Date = Date(), chinese: Bool = prefersChinese) -> String {
         let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
         if minutes < 1 { return chinese ? "刚刚活跃" : "active just now" }
@@ -2822,25 +2857,17 @@ struct BottomDockBarView: View {
                 .frame(height: 26)
                 .background(Capsule().fill(trayFill))
                 .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.5))
-
-                if let hovered = activeHoverAgent {
-                    HStack(alignment: .center, spacing: 3) {
-                        Text(AgentStyle.displayName(for: hovered.id))
-                            .font(ZType.microMedium)
-                            .foregroundStyle(Color.primary.opacity(0.86))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if hovered.today.tokens > 0 {
-                            Text("· \(Fmt.tokens(hovered.today.tokens))")
-                                .font(ZType.micro.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
+                .overlay(alignment: .topLeading) {
+                    if let hovered = activeHoverAgent {
+                        dockHoverCallout(for: hovered)
+                            .offset(y: -30)
+                            .allowsHitTesting(false)
+                            .transition(
+                                ZMotion.shouldReduce(reduceMotion)
+                                    ? .identity
+                                    : .opacity.combined(with: .offset(y: 3))
+                            )
                     }
-                    .frame(minWidth: 0, alignment: .leading)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
                 }
             }
 
@@ -2988,27 +3015,36 @@ struct BottomDockBarView: View {
         return nil
     }
 
+    private func dockHoverCallout(for hovered: LiveAgent) -> some View {
+        let fill: Color = colorScheme == .dark
+            ? Color(nsColor: .windowBackgroundColor).opacity(0.96)
+            : Color.white.opacity(0.97)
+        let border: Color = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.12)
+
+        return HStack(alignment: .center, spacing: 4) {
+            Text(AgentStyle.displayName(for: hovered.id))
+                .font(ZType.microSemibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if hovered.today.tokens > 0 {
+                Text("· \(Fmt.tokens(hovered.today.tokens))")
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(fill))
+        .overlay(Capsule().strokeBorder(border, lineWidth: 0.6))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 6, y: 2)
+        .fixedSize()
+    }
+
     private func liveTooltip(_ live: LiveAgent, todayTotal: Int, clickable: Bool) -> String {
-        var lines = [AgentStyle.displayName(for: live.id)]
-        var todayLine = "\(L("today")) \(Fmt.tokens(live.today.tokens))"
-        if todayTotal > 0 && live.today.tokens > 0 {
-            let share = DashboardView.shareText(live.today.tokens, of: todayTotal)
-            todayLine += prefersChinese ? "（占今日 \(share)）" : " (\(share) of today)"
-        }
-        lines.append(todayLine)
-        if let hour = live.hour {
-            lines.append("\(L("this hour")) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs"))")
-        }
-        if let last = live.lastActivity {
-            lines.append(DashboardView.activityAge(last))
-        }
-        if !live.models.isEmpty {
-            lines.append(live.models.joined(separator: " · "))
-        }
-        if clickable {
-            lines.append(L("Click to inspect in By Agent"))
-        }
-        return lines.joined(separator: "\n")
+        DashboardView.liveTooltip(live, todayTotal: todayTotal, clickable: clickable, chinese: prefersChinese)
     }
 
     private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {
@@ -3275,20 +3311,33 @@ private struct DockAgentLogoButton: View {
     var body: some View {
         let ringColor = Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.14)
         let hoverRing = Color.primary.opacity(colorScheme == .dark ? 0.42 : 0.26)
+        let disabledBorder = Color.primary.opacity(
+            colorScheme == .dark
+                ? (hovering ? 0.34 : 0.22)
+                : (hovering ? 0.28 : 0.18)
+        )
         let shouldScale = hovering && isClickable && !ZMotion.shouldReduce(reduceMotion)
         let badge = ZStack {
-            AgentIconView(clientID: clientID, size: 18, ringColor: ringColor)
+            AgentIconView(clientID: clientID, size: 18, ringColor: isClickable ? ringColor : nil)
+                .opacity(isClickable ? 1.0 : 0.45)
                 .shadow(
-                    color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10),
+                    color: isClickable ? .black.opacity(colorScheme == .dark ? 0.28 : 0.10) : .clear,
                     radius: 1.2,
                     y: 0.5
                 )
 
-            if isSelected {
+            if !isClickable {
+                Circle()
+                    .strokeBorder(
+                        disabledBorder,
+                        style: StrokeStyle(lineWidth: 1.0, dash: [2.5, 2.0])
+                    )
+                    .frame(width: 20, height: 20)
+            } else if isSelected {
                 Circle()
                     .strokeBorder(Color.accentColor, lineWidth: 1.4)
                     .frame(width: 20, height: 20)
-            } else if hovering && isClickable {
+            } else if hovering {
                 Circle()
                     .strokeBorder(hoverRing, lineWidth: 1.1)
                     .frame(width: 20, height: 20)

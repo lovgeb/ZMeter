@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusMenu: NSMenu?
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
+    private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
     private var popoverAnchorWindow: NSWindow?
@@ -34,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.openPopoverFromNotification()
         }
         store.notificationManager.registerDelegate()
+        store.onOpenSubscriptionLedger = { [weak self] year in
+            self?.openSubscriptionLedgerWindow(year: year)
+        }
         setupStatusItem()
         setupPopover()
 
@@ -63,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
+        ledgerWindowController.close()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
     }
@@ -562,5 +567,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openTroubleshootingGuide() {
         store.openTroubleshootingGuide()
+    }
+
+    func openSubscriptionLedgerWindow(year: Int) {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+        ledgerWindowController.show(year: year)
     }
 }
