@@ -408,7 +408,7 @@ final class AntigravityReader {
             LIMIT 1
             """
         return ReadOnlySQLite.withDatabase(at: summariesDBURL.path, tempPrefix: "agy-sum") { db in
-            db.exists(sql) ? true : nil
+            db.exists(sql)
         } ?? false
     }
 

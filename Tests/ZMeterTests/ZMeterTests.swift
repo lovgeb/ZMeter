@@ -342,6 +342,84 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(third.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.messages, 1)
     }
 
+    func testAntigravityReaderIdleSummariesDBSkipsCopyFallback() throws {
+        let root = try makeTempDir()
+        let brain = root.appendingPathComponent("brain", isDirectory: true)
+        try FileManager.default.createDirectory(at: brain, withIntermediateDirectories: true)
+        let manifestURL = root.appendingPathComponent("manifest.json")
+        let dbURL = root.appendingPathComponent("conversation_summaries.db")
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let schema = """
+        CREATE TABLE conversation_summaries (
+            status TEXT,
+            not_fully_idle INTEGER,
+            last_modified_time TEXT
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        var copiedPrefixes: [String] = []
+        ReadOnlySQLite.onCopy = { copiedPrefixes.append($0) }
+        defer { ReadOnlySQLite.onCopy = nil }
+
+        let reader = AntigravityReader(
+            brainRoot: brain,
+            manifestURL: manifestURL,
+            summariesDBURL: dbURL,
+            cacheName: nil
+        )
+
+        // Empty table: valid zero-row query should return idle without copying
+        let emptySummary = reader.summarySync()
+        XCTAssertNil(emptySummary.lastWrite)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
+
+        // Only idle or stale rows: still idle without copying
+        let idleRows = """
+        INSERT INTO conversation_summaries VALUES ('CASCADE_RUN_STATUS_IDLE', 0, datetime('now'));
+        INSERT INTO conversation_summaries VALUES ('CASCADE_RUN_STATUS_RUNNING', 1, datetime('now', '-30 minutes'));
+        """
+        XCTAssertEqual(sqlite3_exec(db, idleRows, nil, nil, nil), SQLITE_OK)
+        let idleSummary = reader.summarySync()
+        XCTAssertNil(idleSummary.lastWrite)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
+
+        // Active running row: sets lastWrite without copying
+        let activeRow = """
+        INSERT INTO conversation_summaries VALUES ('CASCADE_RUN_STATUS_RUNNING', 0, datetime('now'));
+        """
+        XCTAssertEqual(sqlite3_exec(db, activeRow, nil, nil, nil), SQLITE_OK)
+        let activeSummary = reader.summarySync()
+        XCTAssertNotNil(activeSummary.lastWrite)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
+
+        // Missing table (SQLite query error): still falls back to scratch copy once
+        let brokenDBURL = root.appendingPathComponent("broken_summaries.db")
+        var brokenDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(brokenDBURL.path, &brokenDB), SQLITE_OK)
+        defer { sqlite3_close(brokenDB) }
+        XCTAssertEqual(sqlite3_exec(brokenDB, "CREATE TABLE other (id INTEGER);", nil, nil, nil), SQLITE_OK)
+
+        let brokenReader = AntigravityReader(
+            brainRoot: brain,
+            manifestURL: manifestURL,
+            summariesDBURL: brokenDBURL,
+            cacheName: nil
+        )
+        let brokenSummary = brokenReader.summarySync()
+        XCTAssertNil(brokenSummary.lastWrite)
+        XCTAssertEqual(copiedPrefixes, ["agy-sum"])
+
+        let tempContents = try FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory,
+            includingPropertiesForKeys: nil
+        )
+        XCTAssertFalse(tempContents.contains { $0.lastPathComponent.hasPrefix("zmeter-agy-sum-") })
+    }
+
     func testAutoClawReaderTailingAndCacheWrite() throws {
         let root = try makeTempDir()
         let runDir = root.appendingPathComponent("acc1/runtime/traces/run1", isDirectory: true)
@@ -586,6 +664,57 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(tempContents.contains { $0.lastPathComponent.hasPrefix("zmeter-test-fallback-") })
     }
 
+    func testReadOnlySQLiteExistsTriStateAndNoCopyOnEmpty() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("exists-test.db")
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE items (id INTEGER);", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "INSERT INTO items VALUES (1);", nil, nil, nil), SQLITE_OK)
+
+        var copiedPrefixes: [String] = []
+        ReadOnlySQLite.onCopy = { copiedPrefixes.append($0) }
+        defer { ReadOnlySQLite.onCopy = nil }
+
+        // Matching row -> true, single pass, no copy
+        var foundAttempts = 0
+        let foundResult = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-exists-found") { ro in
+            foundAttempts += 1
+            return ro.exists("SELECT 1 FROM items WHERE id = 1 LIMIT 1")
+        }
+        XCTAssertEqual(foundResult, true)
+        XCTAssertEqual(foundAttempts, 1)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
+
+        // Zero matching rows -> false (non-nil), single pass, no copy
+        var emptyAttempts = 0
+        let emptyResult = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-exists-empty") { ro in
+            emptyAttempts += 1
+            return ro.exists("SELECT 1 FROM items WHERE id = 999 LIMIT 1")
+        }
+        XCTAssertEqual(emptyResult, false)
+        XCTAssertEqual(emptyAttempts, 1)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
+
+        // SQLite error (missing table) -> nil, falls back to copy and retries once
+        var errorAttempts = 0
+        let errorResult = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-exists-error") { ro in
+            errorAttempts += 1
+            return ro.exists("SELECT 1 FROM missing_table LIMIT 1")
+        }
+        XCTAssertNil(errorResult)
+        XCTAssertEqual(errorAttempts, 2)
+        XCTAssertEqual(copiedPrefixes, ["test-exists-error"])
+
+        let tempContents = try FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory,
+            includingPropertiesForKeys: nil
+        )
+        XCTAssertFalse(tempContents.contains { $0.lastPathComponent.hasPrefix("zmeter-test-exists-") })
+    }
+
     func testT3ReaderHostedMergeAndDiskCache() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appendingPathComponent("statev2.sqlite")
@@ -709,6 +838,44 @@ final class ZMeterTests: XCTestCase {
         let summary = OpenChamberReader(dbURL: dbURL).summarySync()
         XCTAssertEqual(summary.hosted.map(\.model), ["glm-5.3", "kimi-k3"])
         XCTAssertEqual(summary.hosted.map(\.agentID), ["opencode", "opencode"])
+    }
+
+    func testOpenChamberReaderEmptyTableSkipsCopyFallback() throws {
+        let dir = try makeTempDir()
+        let emptyDBURL = dir.appendingPathComponent("empty-opencode.db")
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(emptyDBURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);", nil, nil, nil), SQLITE_OK)
+
+        var copiedPrefixes: [String] = []
+        ReadOnlySQLite.onCopy = { copiedPrefixes.append($0) }
+        defer { ReadOnlySQLite.onCopy = nil }
+
+        // Empty session_v2 table returns empty summary on a single read without copying
+        let emptySummary = OpenChamberReader(dbURL: emptyDBURL).summarySync()
+        XCTAssertTrue(emptySummary.hosted.isEmpty)
+        XCTAssertNil(emptySummary.lastActivity)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
+
+        // Missing session_v2 table (SQLite query error) still falls back to scratch copy once
+        let brokenDBURL = dir.appendingPathComponent("broken-opencode.db")
+        var brokenDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(brokenDBURL.path, &brokenDB), SQLITE_OK)
+        defer { sqlite3_close(brokenDB) }
+        XCTAssertEqual(sqlite3_exec(brokenDB, "CREATE TABLE other (id INTEGER);", nil, nil, nil), SQLITE_OK)
+
+        let brokenSummary = OpenChamberReader(dbURL: brokenDBURL).summarySync()
+        XCTAssertTrue(brokenSummary.hosted.isEmpty)
+        XCTAssertNil(brokenSummary.lastActivity)
+        XCTAssertEqual(copiedPrefixes, ["openchamber"])
+
+        let tempContents = try FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory,
+            includingPropertiesForKeys: nil
+        )
+        XCTAssertFalse(tempContents.contains { $0.lastPathComponent.hasPrefix("zmeter-openchamber-") })
     }
 
     func testJSONLStreamForEachLineChunkBoundariesAndIncompleteTail() throws {
