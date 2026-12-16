@@ -29,7 +29,7 @@ struct QuotaFetchResult {
 /// GUI apps get a minimal PATH, so binaries are resolved via common install
 /// locations first and otherwise through a login shell, then cached in UserDefaults.
 final class TokscaleService {
-    private enum CLITool: Hashable {
+    enum CLITool: Hashable {
         case tokscale
         case omp
         case agy
@@ -56,26 +56,35 @@ final class TokscaleService {
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let pathLock = NSLock()
     private let userDefaults: UserDefaults
+    private let negativeCacheTTL: TimeInterval
+    private let now: () -> Date
     private let tokscaleCandidatePaths: [String]
     private let ompCandidatePaths: [String]
     private let agyCandidatePaths: [String]
     private let environmentProvider: () -> [String: String]
     private let shellWhichProvider: (String) -> String?
+    private let isExecutableFile: (String) -> Bool
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
     private var cachedBinaries: [CLITool: String] = [:]
+    private var negativeLookupTimestamps: [CLITool: Date] = [:]
 
     init(
         userDefaults: UserDefaults = .standard,
+        negativeCacheTTL: TimeInterval = 900,
+        now: @escaping () -> Date = Date.init,
         tokscaleCandidatePaths: [String]? = nil,
         ompCandidatePaths: [String]? = nil,
         agyCandidatePaths: [String]? = nil,
         environmentProvider: @escaping () -> [String: String] = { ProcessInfo.processInfo.environment },
         shellWhichProvider: ((String) -> String?)? = nil,
+        isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
         commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil
     ) {
         let rawHome = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
         let home = rawHome.count > 1 && rawHome.hasSuffix("/") ? String(rawHome.dropLast()) : rawHome
         self.userDefaults = userDefaults
+        self.negativeCacheTTL = negativeCacheTTL
+        self.now = now
         self.tokscaleCandidatePaths = tokscaleCandidatePaths ?? [
             "/opt/homebrew/bin/tokscale",
             "/usr/local/bin/tokscale",
@@ -97,6 +106,7 @@ final class TokscaleService {
         ]
         self.environmentProvider = environmentProvider
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
+        self.isExecutableFile = isExecutableFile
         self.commandRunner = commandRunner
     }
 
@@ -150,23 +160,21 @@ final class TokscaleService {
                 }
             }
 
-            if let ompBinary = resolveBinary(for: .omp) {
-                group.enter()
-                concurrent.async { [self] in
-                    defer { group.leave() }
-                    ompResult = fetchCLIQuota(tool: .omp, binary: ompBinary) {
-                        try OmpUsageParser.parse(data: $0)
-                    }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                guard let ompBinary = resolveBinary(for: .omp) else { return }
+                ompResult = fetchCLIQuota(tool: .omp, binary: ompBinary) {
+                    try OmpUsageParser.parse(data: $0)
                 }
             }
 
-            if let agyBinary = resolveBinary(for: .agy) {
-                group.enter()
-                concurrent.async { [self] in
-                    defer { group.leave() }
-                    agyQuota = fetchCLIQuota(tool: .agy, binary: agyBinary) {
-                        try AgyUsageParser.parse(data: $0)
-                    }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                guard let agyBinary = resolveBinary(for: .agy) else { return }
+                agyQuota = fetchCLIQuota(tool: .agy, binary: agyBinary) {
+                    try AgyUsageParser.parse(data: $0)
                 }
             }
 
@@ -447,36 +455,70 @@ final class TokscaleService {
         }
     }
 
-    private func resolveBinary(for tool: CLITool) -> String? {
+    func resolveBinary(for tool: CLITool) -> String? {
         pathLock.lock()
-        if let cached = cachedBinaries[tool], FileManager.default.isExecutableFile(atPath: cached) {
-            pathLock.unlock()
+        let cached = cachedBinaries[tool]
+        pathLock.unlock()
+        if let cached, isExecutableFile(cached) {
             return cached
         }
         if let saved = userDefaults.string(forKey: tool.defaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+           isExecutableFile(saved) {
+            pathLock.lock()
             cachedBinaries[tool] = saved
+            negativeLookupTimestamps.removeValue(forKey: tool)
             pathLock.unlock()
             return saved
         }
-        pathLock.unlock()
 
-        let found = candidatePaths(for: tool)
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhichProvider(tool.command)
-        guard let found else { return nil }
+        let found: String?
+        if let candidate = candidatePaths(for: tool).first(where: { isExecutableFile($0) }) {
+            found = candidate
+        } else if isNegativelyCached(tool) {
+            return nil
+        } else {
+            found = shellWhichProvider(tool.command)
+        }
+        guard let found else {
+            recordNegativeLookup(tool)
+            return nil
+        }
 
         pathLock.lock()
         cachedBinaries[tool] = found
-        userDefaults.set(found, forKey: tool.defaultsKey)
+        negativeLookupTimestamps.removeValue(forKey: tool)
         pathLock.unlock()
+        userDefaults.set(found, forKey: tool.defaultsKey)
         return found
     }
 
-    private func invalidateBinary(for tool: CLITool) {
+    private func isNegativelyCached(_ tool: CLITool) -> Bool {
+        guard negativeCacheTTL > 0 else { return false }
+        let currentTime = now()
         pathLock.lock()
+        defer { pathLock.unlock() }
+        guard let failedAt = negativeLookupTimestamps[tool] else { return false }
+        let elapsed = currentTime.timeIntervalSince(failedAt)
+        if elapsed >= 0 && elapsed < negativeCacheTTL {
+            return true
+        }
+        negativeLookupTimestamps.removeValue(forKey: tool)
+        return false
+    }
+
+    private func recordNegativeLookup(_ tool: CLITool) {
+        guard negativeCacheTTL > 0 else { return }
+        let timestamp = now()
+        pathLock.lock()
+        negativeLookupTimestamps[tool] = timestamp
+        pathLock.unlock()
+    }
+
+    private func invalidateBinary(for tool: CLITool) {
         userDefaults.removeObject(forKey: tool.defaultsKey)
+        pathLock.lock()
         cachedBinaries[tool] = nil
+        negativeLookupTimestamps.removeValue(forKey: tool)
         pathLock.unlock()
     }
 
