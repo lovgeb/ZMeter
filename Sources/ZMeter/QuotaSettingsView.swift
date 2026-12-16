@@ -327,9 +327,7 @@ struct QuotaSettingsView: View {
     }
 
     private func alertsSection(settings: QuotaDisplaySettings) -> some View {
-        let authStatus = store.notificationAuthStatus
-
-        return VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 7) {
             Text(L("ALERTS"))
                 .font(ZType.microSemibold)
                 .foregroundStyle(.secondary)
@@ -349,76 +347,90 @@ struct QuotaSettingsView: View {
             }
             .hoverRowHighlight()
 
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Low threshold"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
-                Spacer(minLength: 6)
-                HStack(spacing: 4) {
-                    ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
-                        let selected = settings.lowThresholdPercent == percent
-                        Button {
-                            let apply = { store.setQuotaAlertThreshold(percent) }
-                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                                withAnimation(anim, apply)
-                            } else {
-                                apply()
-                            }
-                        } label: {
-                            Text("\(percent)%")
-                                .font((selected ? ZType.microSemibold : ZType.microMedium).monospacedDigit())
-                        }
-                        .buttonStyle(FilterPillButtonStyle(isSelected: selected))
-                    }
-                }
-                .disabled(!settings.alertsEnabled)
-                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
-            }
-
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Notify on reset"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
-                Spacer(minLength: 6)
-                Toggle("", isOn: Binding(
-                    get: { store.quotaSettings.notifyOnReset },
-                    set: { store.setQuotaAlertNotifyOnReset($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(ZSwitchStyle())
-                .fixedSize()
-                .disabled(!settings.alertsEnabled)
-                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
-            }
-            .hoverRowHighlight()
-
-            HStack(alignment: .center, spacing: 6) {
-                alertPermissionLabel(status: authStatus)
-                Spacer(minLength: 6)
-                if authStatus == .denied {
-                    Button {
-                        store.openNotificationSettings()
-                    } label: {
-                        Text(L("Open System Settings"))
-                            .font(ZType.microMedium)
-                            .foregroundStyle(.primary)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10))
-                } else {
-                    Button {
-                        store.sendTestQuotaNotification()
-                    } label: {
-                        Text(L("Send test"))
-                            .font(ZType.microMedium)
-                            .foregroundStyle(.primary)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10))
-                    .disabled(authStatus == .unavailable)
-                    .opacity(authStatus == .unavailable ? 0.45 : 1.0)
-                }
-            }
-            .padding(.top, 1)
+            alertsThresholdRow(settings: settings)
+            alertsResetRow(settings: settings)
+            alertsPermissionRow(status: store.notificationAuthStatus)
         }
+    }
+
+    private func alertsThresholdRow(settings: QuotaDisplaySettings) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(L("Low threshold"))
+                .font(ZType.rowTitle)
+                .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+            Spacer(minLength: 6)
+            HStack(spacing: 4) {
+                ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
+                    let selected = settings.lowThresholdPercent == percent
+                    Button {
+                        let apply = { store.setQuotaAlertThreshold(percent) }
+                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                            withAnimation(anim, apply)
+                        } else {
+                            apply()
+                        }
+                    } label: {
+                        Text("\(percent)%")
+                            .font((selected ? ZType.microSemibold : ZType.microMedium).monospacedDigit())
+                    }
+                    .buttonStyle(FilterPillButtonStyle(isSelected: selected))
+                }
+            }
+            .disabled(!settings.alertsEnabled)
+            .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+        }
+    }
+
+    private func alertsResetRow(settings: QuotaDisplaySettings) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(L("Notify on reset"))
+                .font(ZType.rowTitle)
+                .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+            Spacer(minLength: 6)
+            Toggle("", isOn: Binding(
+                get: { store.quotaSettings.notifyOnReset },
+                set: { store.setQuotaAlertNotifyOnReset($0) }
+            ))
+            .labelsHidden()
+            .toggleStyle(ZSwitchStyle())
+            .fixedSize()
+            .disabled(!settings.alertsEnabled)
+            .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+        }
+        .hoverRowHighlight()
+    }
+
+    private func alertsPermissionRow(status: QuotaNotificationAuthStatus) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            alertPermissionLabel(status: status)
+            Spacer(minLength: 6)
+            if status == .denied {
+                Button {
+                    store.openNotificationSettings()
+                } label: {
+                    Text(L("Open System Settings"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(
+                    HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10)
+                )
+            } else {
+                Button {
+                    store.sendTestQuotaNotification()
+                } label: {
+                    Text(L("Send test"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(
+                    HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10)
+                )
+                .disabled(status == .unavailable)
+                .opacity(status == .unavailable ? 0.45 : 1.0)
+            }
+        }
+        .padding(.top, 1)
     }
 
     private func alertPermissionLabel(status: QuotaNotificationAuthStatus) -> some View {

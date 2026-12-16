@@ -307,5 +307,5 @@ private let zhMap: [String: String] = [
     "Resets at": "重置于",
     "Next reset": "下次重置",
     "Quota is available again": "配额已恢复可用",
-    "ZMeter quota alerts active": "ZMeter 配额提醒已就绪",
+    "ZMeter quota alerts active": "ZMeter 配额提醒已就绪"
 ]

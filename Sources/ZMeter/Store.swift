@@ -1148,14 +1148,7 @@ final class Store: ObservableObject {
                     isDismissed: false
                 )
             }
-            let events = self.alertEvaluator.evaluate(
-                quotas: self.activeQuotas,
-                settings: self.quotaSettings,
-                now: now
-            )
-            for event in events {
-                self.notificationManager.deliver(event)
-            }
+            evaluateAndDeliverAlerts(now: now)
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                 if payload.quotas.isEmpty {
                     print("[ZMeter] quota: none")
@@ -1203,6 +1196,17 @@ final class Store: ObservableObject {
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                 print("[ZMeter] quota fetch failed: \(error)")
             }
+        }
+    }
+
+    private func evaluateAndDeliverAlerts(now: Date) {
+        let events = alertEvaluator.evaluate(
+            quotas: activeQuotas,
+            settings: quotaSettings,
+            now: now
+        )
+        for event in events {
+            notificationManager.deliver(event)
         }
     }
 

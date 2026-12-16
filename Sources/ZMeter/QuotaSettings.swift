@@ -126,7 +126,10 @@ struct QuotaDisplaySettings: Codable, Equatable {
         todayCardProviderKeys = Self.sanitizeKeys(rawToday, limit: nil)
         hasCustomized = try container.decodeIfPresent(Bool.self, forKey: .hasCustomized) ?? false
         alertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertsEnabled) ?? false
-        let rawThreshold = try container.decodeIfPresent(Int.self, forKey: .lowThresholdPercent) ?? Self.defaultLowThresholdPercent
+        let rawThreshold = try container.decodeIfPresent(
+            Int.self,
+            forKey: .lowThresholdPercent
+        ) ?? Self.defaultLowThresholdPercent
         lowThresholdPercent = Self.sanitizeThreshold(rawThreshold)
         notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
     }
