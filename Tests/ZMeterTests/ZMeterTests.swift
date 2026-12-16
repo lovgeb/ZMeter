@@ -4652,4 +4652,193 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    func testTreemapTileAccessibilityCoversAllLabelTiersAndLanguages() {
+        // Tiny tile that renders as .percentOnly or .none visually must still expose full name, tokens, share, and hint.
+        let tinyTile = TreemapTile(
+            item: TreemapItem(
+                id: "antigravity-cli",
+                label: "Antigravity CLI",
+                shortLabel: "AG CLI",
+                tokens: 1_250_000,
+                color: .teal
+            ),
+            rect: CGRect(x: 0, y: 0, width: 12, height: 12),
+            share: 0.004
+        )
+        XCTAssertEqual(TreemapGrid.effectiveLabelLayout(for: tinyTile.item, size: tinyTile.rect.size), .none)
+
+        let tinyEn = TreemapGrid.accessibilityInfo(
+            for: tinyTile,
+            isPinned: false,
+            tappable: true,
+            tapHint: L("Filter by agent", chinese: false),
+            chinese: false
+        )
+        XCTAssertEqual(tinyEn.label, "Antigravity CLI")
+        XCTAssertEqual(tinyEn.value, "\(Fmt.tokens(1_250_000)) tok, <1%")
+        XCTAssertEqual(tinyEn.hint, "Select to filter by agent")
+        XCTAssertFalse(tinyEn.isSelected)
+
+        // .percentOnly tile pinned state in English and Chinese
+        let pctOnlyTile = TreemapTile(
+            item: TreemapItem(
+                id: "claude-sonnet-4",
+                label: "claude-sonnet-4",
+                tokens: 30_400_000,
+                color: .blue
+            ),
+            rect: CGRect(x: 0, y: 0, width: 24, height: 20),
+            share: 0.48
+        )
+        XCTAssertEqual(TreemapGrid.effectiveLabelLayout(for: pctOnlyTile.item, size: pctOnlyTile.rect.size), .percentOnly)
+
+        let pinnedEn = TreemapGrid.accessibilityInfo(
+            for: pctOnlyTile,
+            isPinned: true,
+            tappable: true,
+            tapHint: L("Pin token breakdown", chinese: false),
+            pinnedHint: L("Unpin token breakdown", chinese: false),
+            chinese: false
+        )
+        XCTAssertEqual(pinnedEn.label, "claude-sonnet-4")
+        XCTAssertEqual(pinnedEn.value, "\(Fmt.tokens(30_400_000)) tok, 48%, Pinned")
+        XCTAssertEqual(pinnedEn.hint, "Select to unpin token breakdown")
+        XCTAssertTrue(pinnedEn.isSelected)
+
+        let pinnedZh = TreemapGrid.accessibilityInfo(
+            for: pctOnlyTile,
+            isPinned: true,
+            tappable: true,
+            tapHint: L("Pin token breakdown", chinese: true),
+            pinnedHint: L("Unpin token breakdown", chinese: true),
+            chinese: true
+        )
+        XCTAssertEqual(pinnedZh.label, "claude-sonnet-4")
+        XCTAssertEqual(pinnedZh.value, "\(Fmt.tokens(30_400_000)) token, 48%, 已固定")
+        XCTAssertEqual(pinnedZh.hint, "选择以取消固定 Token 构成")
+        XCTAssertTrue(pinnedZh.isSelected)
+
+        // Non-tappable tail tile omits action hint while preserving full label and metrics
+        let tailTile = TreemapTile(
+            item: TreemapItem(
+                id: TreemapGrid.tailID,
+                label: "Other",
+                tokens: 5_100_000,
+                color: .gray,
+                isTail: true
+            ),
+            rect: CGRect(x: 0, y: 0, width: 14, height: 14),
+            share: 0.08
+        )
+        let tailA11y = TreemapGrid.accessibilityInfo(
+            for: tailTile,
+            isPinned: false,
+            tappable: false,
+            tapHint: L("Filter by agent", chinese: false),
+            chinese: false
+        )
+        XCTAssertEqual(tailA11y.label, "Other")
+        XCTAssertEqual(tailA11y.value, "\(Fmt.tokens(5_100_000)) tok, 8%")
+        XCTAssertEqual(tailA11y.hint, "")
+        XCTAssertFalse(tailA11y.isSelected)
+    }
+
+    func testTreemapSelectionStateTransitions() {
+        let tileA = TreemapTile(
+            item: TreemapItem(id: "claude-sonnet-4", label: "claude-sonnet-4", tokens: 30_400_000, color: .blue),
+            rect: CGRect(x: 0, y: 0, width: 120, height: 80),
+            share: 0.48
+        )
+        let tileB = TreemapTile(
+            item: TreemapItem(id: "gpt-5", label: "gpt-5", tokens: 17_800_000, color: .teal),
+            rect: CGRect(x: 122, y: 0, width: 100, height: 40),
+            share: 0.28
+        )
+
+        var state = TreemapSelectionState<TreemapTile>()
+        XCTAssertNil(state.active)
+        XCTAssertFalse(state.isShowingPinned(state.active))
+
+        // Hover preview without pin
+        state.hover(tileA)
+        XCTAssertEqual(state.active?.id, "claude-sonnet-4")
+        XCTAssertFalse(state.isShowingPinned(state.active))
+        state.hover(nil)
+        XCTAssertNil(state.active)
+
+        // Pin tileA; remains active after pointer exits
+        state.togglePin(tileA)
+        XCTAssertEqual(state.active?.id, "claude-sonnet-4")
+        XCTAssertTrue(state.isPinned("claude-sonnet-4"))
+        XCTAssertTrue(state.isShowingPinned(state.active))
+
+        // Hovering tileB previews tileB temporarily, then exits back to pinned tileA
+        state.hover(tileB)
+        XCTAssertEqual(state.active?.id, "gpt-5")
+        XCTAssertFalse(state.isShowingPinned(state.active))
+        state.hover(nil)
+        XCTAssertEqual(state.active?.id, "claude-sonnet-4")
+        XCTAssertTrue(state.isShowingPinned(state.active))
+
+        // Clicking a different tile moves the pin to tileB
+        state.togglePin(tileB)
+        XCTAssertEqual(state.pinned?.id, "gpt-5")
+        XCTAssertFalse(state.isPinned("claude-sonnet-4"))
+        XCTAssertTrue(state.isPinned("gpt-5"))
+
+        // Re-clicking pinned tileB unpins it
+        state.togglePin(tileB)
+        XCTAssertNil(state.pinned)
+        XCTAssertNil(state.active)
+
+        // Explicit unpin and clear
+        state.togglePin(tileA)
+        state.hover(tileB)
+        state.unpin()
+        XCTAssertNil(state.pinned)
+        XCTAssertEqual(state.active?.id, "gpt-5")
+        state.togglePin(tileA)
+        state.clear()
+        XCTAssertNil(state.hovered)
+        XCTAssertNil(state.pinned)
+        XCTAssertNil(state.active)
+    }
+
+    func testTimeIdleFooterPromptInvitesHoverAndSelection() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 10_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-15",
+                    totals: GraphJSON.Totals(tokens: 10_000, messages: 2),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(input: 2_000, output: 1_000, cacheRead: 7_000, cacheWrite: 0, reasoning: 0)
+                        ),
+                    ]
+                ),
+            ]
+        )
+        let snap = SnapshotBuilder.build(from: json, now: now, calendar: cal)
+        let en = DashboardView.timeIdleFooterMetrics(
+            period: snap.period(.week),
+            snapshot: snap,
+            shortDay: { $0 },
+            chinese: false
+        )
+        let zh = DashboardView.timeIdleFooterMetrics(
+            period: snap.period(.week),
+            snapshot: snap,
+            shortDay: { $0 },
+            chinese: true
+        )
+        XCTAssertEqual(en.secondaryHint, "Hover or select model for cache / in / out")
+        XCTAssertEqual(zh.secondaryHint, "悬停或选择模型查看缓存 / 输入 / 输出")
+    }
 }
