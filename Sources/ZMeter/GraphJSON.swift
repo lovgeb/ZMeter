@@ -207,15 +207,15 @@ enum QuotaParser {
             let lp = sortPriority(lhs.element)
             let rp = sortPriority(rhs.element)
             if lp != rp { return lp < rp }
+            let lk = lhs.element.canonicalKey
+            let rk = rhs.element.canonicalKey
+            if lk != rk { return lk < rk }
             return lhs.offset < rhs.offset
         }.map(\.element)
     }
 
     private static func sortPriority(_ quota: ProviderQuota) -> Int {
-        if quota.canonicalKey == "z.ai" { return 0 }
-        if quota.canonicalKey == "google-one" { return 1 }
-        if quota.hasWindowQuota { return 2 }
-        return 3
+        quota.hasWindowQuota ? 0 : 1
     }
 
     static func parseDate(_ string: String?) -> Date? {
@@ -930,7 +930,7 @@ struct PeriodSnapshot {
     let modelClients: [String: [String]]
     let agentTotals: [ModelSegment]
     let modelsByAgent: [String: [ModelSegment]]
-    let subscriptionUsage: [SubscriptionSource: SubscriptionSourceUsage]
+    let subscriptionUsage: [String: SubscriptionSourceUsage]
     let trackedSubscriptionTokens: Int
 
     init(
@@ -954,7 +954,7 @@ struct PeriodSnapshot {
         modelClients: [String: [String]],
         agentTotals: [ModelSegment],
         modelsByAgent: [String: [ModelSegment]],
-        subscriptionUsage: [SubscriptionSource: SubscriptionSourceUsage],
+        subscriptionUsage: [String: SubscriptionSourceUsage],
         trackedSubscriptionTokens: Int
     ) {
         self.period = period
@@ -981,8 +981,9 @@ struct PeriodSnapshot {
         self.trackedSubscriptionTokens = trackedSubscriptionTokens
     }
 
-    func subscription(_ source: SubscriptionSource) -> SubscriptionSourceUsage {
-        subscriptionUsage[source] ?? SubscriptionSourceUsage.empty(source)
+    func subscription(for key: String) -> SubscriptionSourceUsage {
+        let canonical = SubscriptionAttribution.canonicalKey(for: key)
+        return subscriptionUsage[canonical] ?? SubscriptionSourceUsage.empty(canonical)
     }
 
     func modelBars(forAgent agentID: String) -> [DayContribution] {
@@ -1298,7 +1299,7 @@ enum SnapshotBuilder {
                 agentModels[client, default: [:]][model, default: 0] += row.tokens.total
             }
 
-            func finalize(_ source: SubscriptionSource) -> SubscriptionSourceUsage {
+            func finalize(_ providerKey: String) -> SubscriptionSourceUsage {
                 let agentList = agents
                     .sorted {
                         if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
@@ -1320,7 +1321,7 @@ enum SnapshotBuilder {
                         .map(\.key)
                 }
                 return SubscriptionSourceUsage(
-                    source: source,
+                    providerKey: providerKey,
                     bucket: bucket,
                     agents: agentList,
                     models: modelList,
@@ -1353,7 +1354,7 @@ enum SnapshotBuilder {
             var modelClients: [String: Set<String>] = [:]
             var agentTotals: [String: ModelAgg] = [:]
             var agentModels: [String: [String: ModelAgg]] = [:]
-            var subscriptions: [SubscriptionSource: SubscriptionAccumulator] = [:]
+            var subscriptions: [String: SubscriptionAccumulator] = [:]
 
             init(period: TimePeriod, offset: Int, granularity: PeriodChartGranularity,
                  startKey: String, endKey: String,
@@ -1416,15 +1417,15 @@ enum SnapshotBuilder {
                 agentTotals[client, default: ModelAgg()].add(rawRow)
                 agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
 
-                if let source = SubscriptionSource.classify(
+                if let providerKey = SubscriptionAttribution.classify(
                     client: client,
                     rawModelId: rawRow.modelId,
                     canonicalModelId: canonicalModel,
                     providerId: rawRow.providerId
                 ) {
-                    let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
+                    let subAcc = subscriptions[providerKey] ?? SubscriptionAccumulator()
                     subAcc.add(client: client, model: canonicalModel, row: rawRow)
-                    subscriptions[source] = subAcc
+                    subscriptions[providerKey] = subAcc
                 }
             }
 
@@ -1494,11 +1495,11 @@ enum SnapshotBuilder {
                     }
                 }
 
-                var finalSubs: [SubscriptionSource: SubscriptionSourceUsage] = [:]
+                var finalSubs: [String: SubscriptionSourceUsage] = [:]
                 var trackedTokens = 0
-                for source in SubscriptionSource.allCases {
-                    let usage = subscriptions[source]?.finalize(source) ?? SubscriptionSourceUsage.empty(source)
-                    finalSubs[source] = usage
+                for (providerKey, acc) in subscriptions {
+                    let usage = acc.finalize(providerKey)
+                    finalSubs[providerKey] = usage
                     trackedTokens += usage.bucket.tokens
                 }
 
@@ -2055,10 +2056,10 @@ enum SnapshotBuilder {
         var modelClients: [String: Set<String>] = [:]
         var agentTotals: [String: ModelAgg] = [:]
         var agentModels: [String: [String: ModelAgg]] = [:]
-        var subBuckets: [SubscriptionSource: Bucket] = [:]
-        var subAgents: [SubscriptionSource: [String: ModelAgg]] = [:]
-        var subModels: [SubscriptionSource: [String: ModelAgg]] = [:]
-        var subAgentModels: [SubscriptionSource: [String: [String: Int]]] = [:]
+        var subBuckets: [String: Bucket] = [:]
+        var subAgents: [String: [String: ModelAgg]] = [:]
+        var subModels: [String: [String: ModelAgg]] = [:]
+        var subAgentModels: [String: [String: [String: Int]]] = [:]
 
         for day in days {
             let date = day.date
@@ -2090,22 +2091,22 @@ enum SnapshotBuilder {
                 agentTotals[client, default: ModelAgg()].add(rawRow)
                 agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
 
-                if let source = SubscriptionSource.classify(
+                if let providerKey = SubscriptionAttribution.classify(
                     client: client,
                     rawModelId: row.rawModelId,
                     canonicalModelId: canonicalModel,
                     providerId: row.providerId
                 ) {
-                    subBuckets[source, default: Bucket()].add(
+                    subBuckets[providerKey, default: Bucket()].add(
                         tokens: rawRow.tokens.total,
                         input: rawRow.tokens.input,
                         output: rawRow.tokens.output,
                         cacheRead: rawRow.tokens.cacheRead,
                         reasoning: rawRow.tokens.reasoning
                     )
-                    subAgents[source, default: [:]][client, default: ModelAgg()].add(rawRow)
-                    subModels[source, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-                    subAgentModels[source, default: [:]][client, default: [:]][canonicalModel, default: 0] += rawRow.tokens.total
+                    subAgents[providerKey, default: [:]][client, default: ModelAgg()].add(rawRow)
+                    subModels[providerKey, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+                    subAgentModels[providerKey, default: [:]][client, default: [:]][canonicalModel, default: 0] += rawRow.tokens.total
                 }
             }
         }
@@ -2169,36 +2170,32 @@ enum SnapshotBuilder {
             }
         }
 
-        var finalSubs: [SubscriptionSource: SubscriptionSourceUsage] = [:]
+        var finalSubs: [String: SubscriptionSourceUsage] = [:]
         var trackedTokens = 0
-        for source in SubscriptionSource.allCases {
-            if let b = subBuckets[source] {
-                let sAgents = (subAgents[source] ?? [:]).sorted {
-                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+        for (providerKey, b) in subBuckets {
+            let sAgents = (subAgents[providerKey] ?? [:]).sorted {
+                if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+                return $0.key < $1.key
+            }.map { $0.value.segment(name: $0.key) }
+            let sModels = (subModels[providerKey] ?? [:]).sorted {
+                if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
+                return $0.key < $1.key
+            }.map { $0.value.segment(name: $0.key) }
+            let sAgentModels = (subAgentModels[providerKey] ?? [:]).mapValues { modelMap in
+                modelMap.sorted {
+                    if $0.value != $1.value { return $0.value > $1.value }
                     return $0.key < $1.key
-                }.map { $0.value.segment(name: $0.key) }
-                let sModels = (subModels[source] ?? [:]).sorted {
-                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                    return $0.key < $1.key
-                }.map { $0.value.segment(name: $0.key) }
-                let sAgentModels = (subAgentModels[source] ?? [:]).mapValues { modelMap in
-                    modelMap.sorted {
-                        if $0.value != $1.value { return $0.value > $1.value }
-                        return $0.key < $1.key
-                    }.map(\.key)
-                }
-                let usage = SubscriptionSourceUsage(
-                    source: source,
-                    bucket: b,
-                    agents: sAgents,
-                    models: sModels,
-                    agentModels: sAgentModels
-                )
-                finalSubs[source] = usage
-                trackedTokens += usage.bucket.tokens
-            } else {
-                finalSubs[source] = SubscriptionSourceUsage.empty(source)
+                }.map(\.key)
             }
+            let usage = SubscriptionSourceUsage(
+                providerKey: providerKey,
+                bucket: b,
+                agents: sAgents,
+                models: sModels,
+                agentModels: sAgentModels
+            )
+            finalSubs[providerKey] = usage
+            trackedTokens += usage.bucket.tokens
         }
 
         return PeriodSnapshot(

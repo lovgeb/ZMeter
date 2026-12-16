@@ -147,6 +147,8 @@ private let zhMap: [String: String] = [
     "No tracked subscription usage": "该周期暂无已跟踪订阅用量",
     "Tracked share": "订阅覆盖",
     "Untracked": "未归类/其他",
+    "covered": "已覆盖",
+    "Contributing agents": "归属智能体",
     "of total": "占总用量",
     "active months": "活跃月数",
     "vs yest": "较昨日",
