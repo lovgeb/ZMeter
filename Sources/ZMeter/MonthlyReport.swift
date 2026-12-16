@@ -428,16 +428,6 @@ private func periodLength(_ key: String) -> Int? {
     return nil
 }
 
-/// Non-generic home for the card's shared formatter — generic types can't
-/// hold static stored properties.
-private enum ReportStamps {
-    static let formatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = prefersChinese ? "yyyy年M月d日 HH:mm" : "MMM d, HH:mm"
-        return formatter
-    }()
-}
-
 /// The shareable report card (monthly and yearly). Rendered through
 /// ImageRenderer in a fixed light scheme so the exported PNG looks identical
 /// regardless of the system theme.
@@ -446,13 +436,11 @@ struct ReportCardView<D: ReportData>: View {
     let generatedAt: Date
     var subscriptions: [String: [AgentSubscription]] = [:]
 
-    private let ink = Color(white: 0.11)
-    private let sub = Color(white: 0.38)
-    private let hairline = Color(red: 0.90, green: 0.92, blue: 0.95)
-    private let headerRule = Color(red: 0.83, green: 0.86, blue: 0.90)
-    private let cardBorder = Color.black.opacity(0.08)
-    private let canvasTop = Color(red: 0.968, green: 0.974, blue: 0.984)
-    private let canvasBottom = Color(red: 0.948, green: 0.956, blue: 0.970)
+    private var ink: Color { ExportCardStyle.ink }
+    private var sub: Color { ExportCardStyle.sub }
+    private var hairline: Color { ExportCardStyle.hairline }
+    private var headerRule: Color { ExportCardStyle.headerRule }
+    private var cardBorder: Color { ExportCardStyle.cardBorder }
     // brand accent for the report eyebrow; same blue as ModelColor rank #1
     private let accent = ModelColor.palette[0]
     private let positiveColor = Color(red: 0.08, green: 0.54, blue: 0.27)
@@ -498,31 +486,7 @@ struct ReportCardView<D: ReportData>: View {
             }
             footer(hasSubs: !subs.isEmpty, hasRentalIncome: subs.values.joined().contains(where: \.isIncome))
         }
-        .padding(26)
-        .frame(width: 640, alignment: .topLeading)
-        .background(
-            LinearGradient(
-                colors: [canvasTop, canvasBottom],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .foregroundStyle(ink)
-        .environment(\.colorScheme, .light)
-    }
-
-    private func reportCard<Content: View>(
-        elevated: Bool = false,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        return content()
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white, in: shape)
-            .overlay(shape.strokeBorder(cardBorder, lineWidth: 0.6))
-            .shadow(color: .black.opacity(elevated ? 0.045 : 0.03), radius: 1, y: 0.5)
-            .shadow(color: .black.opacity(elevated ? 0.05 : 0.035), radius: elevated ? 7 : 4, y: 2)
+        .exportCardCanvas(width: 640, padding: 26)
     }
 
     private var header: some View {
@@ -542,7 +506,7 @@ struct ReportCardView<D: ReportData>: View {
                     .foregroundColor(ink)
             }
             Spacer()
-            Text(L("generated at") + " " + ReportStamps.formatter.string(from: generatedAt))
+            Text(L("generated at") + " " + ExportCardStyle.formattedStamp(from: generatedAt))
                 .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                 .foregroundColor(sub)
                 .padding(.horizontal, 9)
@@ -612,8 +576,7 @@ struct ReportCardView<D: ReportData>: View {
         )
         let totalDouble = Double(max(data.tokens, 1))
 
-        return reportCard(elevated: true) {
-            VStack(alignment: .leading, spacing: 11) {
+        return VStack(alignment: .leading, spacing: 11) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L("total tokens"))
@@ -725,7 +688,7 @@ struct ReportCardView<D: ReportData>: View {
                     }
                 }
             }
-        }
+            .exportCardSurface(elevated: true)
     }
 
     private var kpiDivider: some View {
@@ -897,8 +860,7 @@ struct ReportCardView<D: ReportData>: View {
     private func chart(colors: [String: Color]) -> some View {
         let days = paddedChart
         let peakTokens = days.map(\.totalTokens).max() ?? 0
-        return reportCard {
-            VStack(alignment: .leading, spacing: 9) {
+        return VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .center) {
                     sectionLabel(data.chartTitle)
                     Spacer()
@@ -949,7 +911,7 @@ struct ReportCardView<D: ReportData>: View {
                     .padding(.top, 1)
                 agentLegend(colors: colors)
             }
-        }
+            .exportCardSurface()
     }
 
     /// calendar-complete bars: inactive days keep their slot as honest gaps
@@ -1083,16 +1045,16 @@ struct ReportCardView<D: ReportData>: View {
             .map { MonthlyAgentRow(id: $0) }
         let allRows = data.agents + extraSubAgents
 
-        return reportCard {
-            let countText: String = {
-                if extraSubAgents.isEmpty {
-                    return "\(allRows.count) \(prefersChinese ? "个 Agent" : (allRows.count == 1 ? "agent" : "agents"))"
-                }
-                return prefersChinese
-                    ? "\(data.agents.count) 个活跃 · 共 \(allRows.count) 项"
-                    : "\(data.agents.count) active · \(allRows.count) total"
-            }()
-            VStack(alignment: .leading, spacing: 6) {
+        let countText: String = {
+            if extraSubAgents.isEmpty {
+                return "\(allRows.count) \(prefersChinese ? "个 Agent" : (allRows.count == 1 ? "agent" : "agents"))"
+            }
+            return prefersChinese
+                ? "\(data.agents.count) 个活跃 · 共 \(allRows.count) 项"
+                : "\(data.agents.count) active · \(allRows.count) total"
+        }()
+
+        return VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     sectionLabel(L("Agent detail"))
                     Spacer()
@@ -1154,7 +1116,7 @@ struct ReportCardView<D: ReportData>: View {
                         .padding(.top, 2)
                 }
             }
-        }
+            .exportCardSurface()
     }
 
     @ViewBuilder
@@ -1247,8 +1209,7 @@ struct ReportCardView<D: ReportData>: View {
         let rest = ranked.dropFirst(12)
         let total = Double(max(data.tokens, 1))
         let ownerIDs = mainAgentIDByModel
-        return reportCard {
-            VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     sectionLabel(L("Model detail"))
                     Spacer()
@@ -1317,7 +1278,7 @@ struct ReportCardView<D: ReportData>: View {
                         .padding(.top, 2)
                 }
             }
-        }
+            .exportCardSurface()
     }
 
     /// single neutral tint — model rows must not borrow the agent palette,
@@ -1421,75 +1382,46 @@ enum ReportExporter {
         print("[ZMeter] debug export written to \(dir.path)")
     }
 
+    private static let errorLogPrefix = "[ZMeter] export failed:"
+
     @discardableResult
     static func saveImage(_ data: some ReportData, subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        guard let url = savePanel(name: "ZMeter-\(data.key).png", type: .png) else { return nil }
-        guard let png = imageData(for: data, subscriptions: subscriptions) else { return nil }
-        do {
-            try png.write(to: url)
-            return url
-        } catch {
-            presentExportError(error)
-            return nil
+        ExportPipeline.save(
+            name: "ZMeter-\(data.key).png",
+            type: .png,
+            logPrefix: errorLogPrefix
+        ) {
+            imageData(for: data, subscriptions: subscriptions)
         }
     }
 
     @discardableResult
     static func saveCSV(_ months: [MonthReport], subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        guard let url = savePanel(name: "ZMeter-monthly-\(months.first?.key ?? "export").csv",
-                                  type: .commaSeparatedText) else { return nil }
-        do {
-            try csvData(for: months, subscriptions: subscriptions).write(to: url)
-            return url
-        } catch {
-            presentExportError(error)
-            return nil
+        ExportPipeline.save(
+            name: "ZMeter-monthly-\(months.first?.key ?? "export").csv",
+            type: .commaSeparatedText,
+            logPrefix: errorLogPrefix
+        ) {
+            csvData(for: months, subscriptions: subscriptions)
         }
     }
 
     @discardableResult
     static func saveYearCSV(_ years: [YearReport], subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        guard let url = savePanel(name: "ZMeter-yearly-\(years.first?.key ?? "export").csv",
-                                  type: .commaSeparatedText) else { return nil }
-        do {
-            try yearCSVData(for: years, subscriptions: subscriptions).write(to: url)
-            return url
-        } catch {
-            presentExportError(error)
-            return nil
+        ExportPipeline.save(
+            name: "ZMeter-yearly-\(years.first?.key ?? "export").csv",
+            type: .commaSeparatedText,
+            logPrefix: errorLogPrefix
+        ) {
+            yearCSVData(for: years, subscriptions: subscriptions)
         }
-    }
-
-    private static func presentExportError(_ error: Error) {
-        print("[ZMeter] export failed: \(error)")
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L("Export failed")
-        alert.informativeText = error.localizedDescription
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
     }
 
     private static func imageData(for data: some ReportData,
                                   subscriptions: [String: [AgentSubscription]] = [:]) -> Data? {
-        let renderer = ImageRenderer(
-            content: ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
+        ExportPipeline.renderPNG(
+            ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
         )
-        renderer.scale = 2
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
-    }
-
-    private static func savePanel(name: String, type: UTType) -> URL? {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        panel.allowedContentTypes = [type]
-        panel.canCreateDirectories = true
-        // accessory apps are never active; without this the panel lands behind
-        NSApp.activate(ignoringOtherApps: true)
-        return panel.runModal() == .OK ? panel.url : nil
     }
 
     // MARK: CSV
@@ -1503,7 +1435,7 @@ enum ReportExporter {
             summarySection: (en: "MONTHLY TOTALS", zh: "月度汇总"),
             subscriptions: subscriptions
         )
-        return Data(("\u{FEFF}" + lines.joined(separator: "\r\n")).utf8)
+        return CSVEncoding.encode(lines: lines)
     }
 
     static func yearCSVData(for years: [YearReport],
@@ -1514,17 +1446,7 @@ enum ReportExporter {
             summarySection: (en: "YEARLY TOTALS", zh: "年度汇总"),
             subscriptions: subscriptions
         )
-        return Data(("\u{FEFF}" + lines.joined(separator: "\r\n")).utf8)
-    }
-
-    private static func csvRow(_ fields: [String]) -> String {
-        fields.map { field -> String in
-            guard field.contains(",") || field.contains("\"") || field.contains("\n") else {
-                return field
-            }
-            return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-        }
-        .joined(separator: ",")
+        return CSVEncoding.encode(lines: lines)
     }
 
     static func periodWindow(forReportKey key: String, calendar: Calendar = .current) -> PeriodSnapshot? {
@@ -1606,11 +1528,11 @@ enum ReportExporter {
         var lines: [String] = []
 
         lines.append(zh ? summarySection.zh : summarySection.en)
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
             ? [periodCol, "总Token", "输入", "输出", "缓存读", "调用次数", "活跃天数"]
             : [periodCol, "Total tokens", "Input", "Output", "Cache read", "Messages", "Active days"]))
         for report in reports {
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 report.key, "\(report.tokens)", "\(report.input)", "\(report.output)",
                 "\(report.cacheRead)", "\(report.messages)", "\(report.activeDays)",
             ]))
@@ -1622,7 +1544,7 @@ enum ReportExporter {
             ? [periodCol, "Agent", "总Token", "输入", "输出", "缓存读", "调用次数", "活跃天数"]
             : [periodCol, "Agent", "Total tokens", "Input", "Output", "Cache read", "Messages", "Active days"]
         if hasSubs { agentHeader.append(zh ? "订阅" : "Subscription") }
-        lines.append(csvRow(agentHeader))
+        lines.append(CSVEncoding.row(agentHeader))
         for report in reports {
             let window = periodWindow(forReportKey: report.key)
             for agent in report.agents {
@@ -1641,19 +1563,19 @@ enum ReportExporter {
                     }
                     row.append(SubscriptionFmt.combinedSummary(activeSubs))
                 }
-                lines.append(csvRow(row))
+                lines.append(CSVEncoding.row(row))
             }
         }
 
         lines.append("")
         lines.append(zh ? "Agent×模型明细" : "AGENT×MODEL DETAIL")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
             ? [periodCol, "Agent", "模型", "输入", "输出", "缓存读", "缓存写", "推理", "总Token"]
             : [periodCol, "Agent", "Model", "Input", "Output", "Cache read", "Cache write", "Reasoning", "Total tokens"]))
         for report in reports {
             for agent in report.agents {
                 for model in agent.models {
-                    lines.append(csvRow([
+                    lines.append(CSVEncoding.row([
                         report.key, AgentStyle.displayName(for: agent.id), model.model,
                         "\(model.input)", "\(model.output)", "\(model.cacheRead)",
                         "\(model.cacheWrite)", "\(model.reasoning)", "\(model.tokens)",

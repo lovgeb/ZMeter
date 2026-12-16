@@ -4652,4 +4652,91 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    func testCSVEncodingEscapesRFC4180SpecialCharactersAndAddsBOM() {
+        let row = CSVEncoding.row(["plain", "a,b", "a\"b", "a\nb", "a\rb", "a\r\nb"])
+        XCTAssertEqual(row, "plain,\"a,b\",\"a\"\"b\",\"a\nb\",\"a\rb\",\"a\r\nb\"")
+
+        let data = CSVEncoding.encode(lines: ["h1,h2", "v1,v2"])
+        XCTAssertTrue(data.starts(with: [0xEF, 0xBB, 0xBF]))
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), "\u{FEFF}h1,h2\r\nv1,v2")
+    }
+
+    @MainActor
+    func testReportAndLedgerCSVEscapeCarriageReturns() {
+        let todayKey = localDayString(for: Date())
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 100),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "custom\ragent",
+                            modelId: "model\rline",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: base)
+
+        let monthCSVData = ReportExporter.csvData(for: snapshot.months)
+        XCTAssertTrue(monthCSVData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let monthCSV = String(decoding: monthCSVData, as: UTF8.self)
+        XCTAssertTrue(monthCSV.contains("\"Custom\ragent\""))
+        XCTAssertTrue(monthCSV.contains("\"model\rline\""))
+
+        let yearCSVData = ReportExporter.yearCSVData(for: snapshot.years)
+        XCTAssertTrue(yearCSVData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let yearCSV = String(decoding: yearCSVData, as: UTF8.self)
+        XCTAssertTrue(yearCSV.contains("\"Custom\ragent\""))
+        XCTAssertTrue(yearCSV.contains("\"model\rline\""))
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let subs: [String: [AgentSubscription]] = [
+            "custom\ragent": [
+                AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-06-15"),
+            ],
+        ]
+        let ledgerCSVData = SubscriptionLedgerExporter.csvData(year: 2026, subscriptions: subs, calendar: cal)
+        XCTAssertTrue(ledgerCSVData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let ledgerCSV = String(decoding: ledgerCSVData, as: UTF8.self)
+        XCTAssertTrue(ledgerCSV.contains("\"Custom\ragent\""))
+    }
+
+    @MainActor
+    func testExportPipelineRenderPNGProducesValidPNGData() throws {
+        let todayKey = localDayString(for: Date())
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 100),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: 100, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: base)
+        let month = try XCTUnwrap(snapshot.months.first)
+
+        let pngData = ExportPipeline.renderPNG(ReportCardView(data: month, generatedAt: Date()))
+        let data = try XCTUnwrap(pngData)
+        XCTAssertGreaterThan(data.count, 1000)
+        XCTAssertEqual(Array(data.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+    }
 }
