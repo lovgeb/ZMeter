@@ -32,15 +32,42 @@ final class TokscaleService {
     private static let defaultsKey = "tokscalePath"
     private static let ompDefaultsKey = "ompPath"
     private static let agyDefaultsKey = "agyPath"
+    private static let tokscaleNegativeCacheKey = "tokscale"
+    private static let ompNegativeCacheKey = "omp"
+    private static let agyNegativeCacheKey = "agy"
+    private static let npxNegativeCacheKey = "npx"
 
     private let graphQueue = DispatchQueue(label: "zmeter.tokscale.graph", qos: .utility)
     private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
+    private let userDefaults: UserDefaults
+    private let negativeCacheTTL: TimeInterval
+    private let now: () -> Date
+    private let shellWhichHandler: (String) -> String?
+    private let isExecutableFile: (String) -> Bool
+    private let fileExists: (String) -> Bool
     private let pathLock = NSLock()
     private var cachedBinary: String?
     private var cachedNpx: (node: String, cli: String)?
     private var cachedOmpBinary: String?
     private var cachedAgyBinary: String?
+    private var negativeLookupTimestamps: [String: Date] = [:]
+
+    init(
+        userDefaults: UserDefaults = .standard,
+        negativeCacheTTL: TimeInterval = 900,
+        now: @escaping () -> Date = Date.init,
+        shellWhich: ((String) -> String?)? = nil,
+        isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+        fileExists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) {
+        self.userDefaults = userDefaults
+        self.negativeCacheTTL = negativeCacheTTL
+        self.now = now
+        self.shellWhichHandler = shellWhich ?? Self.defaultShellWhich
+        self.isExecutableFile = isExecutableFile
+        self.fileExists = fileExists
+    }
 
     private let hourKeyFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -92,20 +119,18 @@ final class TokscaleService {
                 }
             }
 
-            if let ompBinary = resolveOmp() {
-                group.enter()
-                concurrent.async { [self] in
-                    defer { group.leave() }
-                    ompResult = fetchOmpQuota(binary: ompBinary)
-                }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                guard let ompBinary = resolveOmp() else { return }
+                ompResult = fetchOmpQuota(binary: ompBinary)
             }
 
-            if let agyBinary = resolveAgy() {
-                group.enter()
-                concurrent.async { [self] in
-                    defer { group.leave() }
-                    agyQuota = fetchAgyQuota(binary: agyBinary)
-                }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                guard let agyBinary = resolveAgy() else { return }
+                agyQuota = fetchAgyQuota(binary: agyBinary)
             }
 
             group.wait()
@@ -303,10 +328,12 @@ final class TokscaleService {
             throw error
         } catch {
             // Cached path can go stale (e.g. node version bump); invalidate both caches and retry once.
+            userDefaults.removeObject(forKey: Self.defaultsKey)
             pathLock.lock()
-            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
             cachedBinary = nil
             cachedNpx = nil
+            negativeLookupTimestamps.removeValue(forKey: Self.tokscaleNegativeCacheKey)
+            negativeLookupTimestamps.removeValue(forKey: Self.npxNegativeCacheKey)
             pathLock.unlock()
 
             let retry = try launchArguments(for: arguments)
@@ -385,25 +412,27 @@ final class TokscaleService {
         return out
     }
 
-    private func launchArguments(for arguments: [String]) throws -> [String] {
+    func launchArguments(for arguments: [String]) throws -> [String] {
         if let binary = resolveTokscale() { return [binary] + arguments }
         if let npx = resolveNpxFallback() { return [npx.node, npx.cli, "-y", "tokscale@latest"] + arguments }
         throw TokscaleError.binaryNotFound
     }
 
-    private func resolveTokscale() -> String? {
+    func resolveTokscale() -> String? {
         pathLock.lock()
-        if let cached = cachedBinary, FileManager.default.isExecutableFile(atPath: cached) {
-            pathLock.unlock()
+        let cached = cachedBinary
+        pathLock.unlock()
+        if let cached, isExecutableFile(cached) {
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.defaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+        if let saved = userDefaults.string(forKey: Self.defaultsKey),
+           isExecutableFile(saved) {
+            pathLock.lock()
             cachedBinary = saved
+            negativeLookupTimestamps.removeValue(forKey: Self.tokscaleNegativeCacheKey)
             pathLock.unlock()
             return saved
         }
-        pathLock.unlock()
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let standardCandidates = [
@@ -412,30 +441,42 @@ final class TokscaleService {
             home + "/.npm-global/bin/tokscale",
             home + "/.volta/bin/tokscale",
         ]
-        let found = standardCandidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("tokscale")
-        guard let found else { return nil }
+        let found: String?
+        if let candidate = standardCandidates.first(where: { isExecutableFile($0) }) {
+            found = candidate
+        } else if isNegativelyCached(Self.tokscaleNegativeCacheKey) {
+            return nil
+        } else {
+            found = shellWhich("tokscale")
+        }
+        guard let found else {
+            recordNegativeLookup(Self.tokscaleNegativeCacheKey)
+            return nil
+        }
 
         pathLock.lock()
         cachedBinary = found
-        UserDefaults.standard.set(found, forKey: Self.defaultsKey)
+        negativeLookupTimestamps.removeValue(forKey: Self.tokscaleNegativeCacheKey)
         pathLock.unlock()
+        userDefaults.set(found, forKey: Self.defaultsKey)
         return found
     }
 
-    private func resolveOmp() -> String? {
+    func resolveOmp() -> String? {
         pathLock.lock()
-        if let cached = cachedOmpBinary, FileManager.default.isExecutableFile(atPath: cached) {
-            pathLock.unlock()
+        let cached = cachedOmpBinary
+        pathLock.unlock()
+        if let cached, isExecutableFile(cached) {
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.ompDefaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+        if let saved = userDefaults.string(forKey: Self.ompDefaultsKey),
+           isExecutableFile(saved) {
+            pathLock.lock()
             cachedOmpBinary = saved
+            negativeLookupTimestamps.removeValue(forKey: Self.ompNegativeCacheKey)
             pathLock.unlock()
             return saved
         }
-        pathLock.unlock()
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let candidates = [
@@ -445,38 +486,51 @@ final class TokscaleService {
             home + "/.local/bin/omp",
             home + "/.bun/bin/omp",
         ]
-        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("omp")
-        guard let found else { return nil }
+        let found: String?
+        if let candidate = candidates.first(where: { isExecutableFile($0) }) {
+            found = candidate
+        } else if isNegativelyCached(Self.ompNegativeCacheKey) {
+            return nil
+        } else {
+            found = shellWhich("omp")
+        }
+        guard let found else {
+            recordNegativeLookup(Self.ompNegativeCacheKey)
+            return nil
+        }
 
         pathLock.lock()
         cachedOmpBinary = found
-        UserDefaults.standard.set(found, forKey: Self.ompDefaultsKey)
+        negativeLookupTimestamps.removeValue(forKey: Self.ompNegativeCacheKey)
         pathLock.unlock()
+        userDefaults.set(found, forKey: Self.ompDefaultsKey)
         return found
     }
 
     private func refreshOmpBinaryAfterFailure() -> String? {
+        userDefaults.removeObject(forKey: Self.ompDefaultsKey)
         pathLock.lock()
-        UserDefaults.standard.removeObject(forKey: Self.ompDefaultsKey)
         cachedOmpBinary = nil
+        negativeLookupTimestamps.removeValue(forKey: Self.ompNegativeCacheKey)
         pathLock.unlock()
         return resolveOmp()
     }
 
-    private func resolveAgy() -> String? {
+    func resolveAgy() -> String? {
         pathLock.lock()
-        if let cached = cachedAgyBinary, FileManager.default.isExecutableFile(atPath: cached) {
-            pathLock.unlock()
+        let cached = cachedAgyBinary
+        pathLock.unlock()
+        if let cached, isExecutableFile(cached) {
             return cached
         }
-        if let saved = UserDefaults.standard.string(forKey: Self.agyDefaultsKey),
-           FileManager.default.isExecutableFile(atPath: saved) {
+        if let saved = userDefaults.string(forKey: Self.agyDefaultsKey),
+           isExecutableFile(saved) {
+            pathLock.lock()
             cachedAgyBinary = saved
+            negativeLookupTimestamps.removeValue(forKey: Self.agyNegativeCacheKey)
             pathLock.unlock()
             return saved
         }
-        pathLock.unlock()
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let candidates = [
@@ -485,49 +539,97 @@ final class TokscaleService {
             home + "/.local/bin/agy",
             home + "/bin/agy",
         ]
-        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? shellWhich("agy")
-        guard let found else { return nil }
+        let found: String?
+        if let candidate = candidates.first(where: { isExecutableFile($0) }) {
+            found = candidate
+        } else if isNegativelyCached(Self.agyNegativeCacheKey) {
+            return nil
+        } else {
+            found = shellWhich("agy")
+        }
+        guard let found else {
+            recordNegativeLookup(Self.agyNegativeCacheKey)
+            return nil
+        }
 
         pathLock.lock()
         cachedAgyBinary = found
-        UserDefaults.standard.set(found, forKey: Self.agyDefaultsKey)
+        negativeLookupTimestamps.removeValue(forKey: Self.agyNegativeCacheKey)
         pathLock.unlock()
+        userDefaults.set(found, forKey: Self.agyDefaultsKey)
         return found
     }
 
     private func refreshAgyBinaryAfterFailure() -> String? {
+        userDefaults.removeObject(forKey: Self.agyDefaultsKey)
         pathLock.lock()
-        UserDefaults.standard.removeObject(forKey: Self.agyDefaultsKey)
         cachedAgyBinary = nil
+        negativeLookupTimestamps.removeValue(forKey: Self.agyNegativeCacheKey)
         pathLock.unlock()
         return resolveAgy()
     }
 
     /// Last-resort path when the global binary is missing: run via node + npx.
-    private func resolveNpxFallback() -> (node: String, cli: String)? {
+    func resolveNpxFallback() -> (node: String, cli: String)? {
         pathLock.lock()
-        if let cached = cachedNpx, FileManager.default.isExecutableFile(atPath: cached.node) {
-            pathLock.unlock()
+        let cached = cachedNpx
+        pathLock.unlock()
+        if let cached, isExecutableFile(cached.node), fileExists(cached.cli) {
             return cached
         }
-        pathLock.unlock()
 
-        guard let node = shellWhich("node"), let npx = shellWhich("npx") else { return nil }
+        if isNegativelyCached(Self.npxNegativeCacheKey) {
+            return nil
+        }
+
+        guard let node = shellWhich("node"), let npx = shellWhich("npx") else {
+            recordNegativeLookup(Self.npxNegativeCacheKey)
+            return nil
+        }
         let cli = URL(fileURLWithPath: npx)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("lib/node_modules/npm/bin/npx-cli.js")
             .path
-        guard FileManager.default.fileExists(atPath: cli) else { return nil }
+        guard fileExists(cli) else {
+            recordNegativeLookup(Self.npxNegativeCacheKey)
+            return nil
+        }
 
         pathLock.lock()
         cachedNpx = (node, cli)
+        negativeLookupTimestamps.removeValue(forKey: Self.npxNegativeCacheKey)
         pathLock.unlock()
         return (node, cli)
     }
 
+    private func isNegativelyCached(_ tool: String) -> Bool {
+        guard negativeCacheTTL > 0 else { return false }
+        let currentTime = now()
+        pathLock.lock()
+        defer { pathLock.unlock() }
+        guard let failedAt = negativeLookupTimestamps[tool] else { return false }
+        let elapsed = currentTime.timeIntervalSince(failedAt)
+        if elapsed >= 0 && elapsed < negativeCacheTTL {
+            return true
+        }
+        negativeLookupTimestamps.removeValue(forKey: tool)
+        return false
+    }
+
+    private func recordNegativeLookup(_ tool: String) {
+        guard negativeCacheTTL > 0 else { return }
+        let timestamp = now()
+        pathLock.lock()
+        negativeLookupTimestamps[tool] = timestamp
+        pathLock.unlock()
+    }
+
     private func shellWhich(_ command: String) -> String? {
+        shellWhichHandler(command)
+    }
+
+    private static func defaultShellWhich(_ command: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-l", "-c", "command -v \(command)"]

@@ -4652,4 +4652,380 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    private func makeIsolatedUserDefaults() throws -> UserDefaults {
+        let suiteName = "ZMeterTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        return defaults
+    }
+
+    private func makeExecutableScript(in dir: URL, name: String, contents: String) throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    func testTokscaleServiceNegativeCachesMissingLookupsWithinTTL() throws {
+        let defaults = try makeIsolatedUserDefaults()
+        let lock = NSLock()
+        var currentTime = Date(timeIntervalSince1970: 1_700_000_000)
+        var counts: [String: Int] = [:]
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            negativeCacheTTL: 900,
+            now: {
+                lock.lock()
+                defer { lock.unlock() }
+                return currentTime
+            },
+            shellWhich: { command in
+                lock.lock()
+                counts[command, default: 0] += 1
+                lock.unlock()
+                return nil
+            },
+            isExecutableFile: { _ in false },
+            fileExists: { _ in false }
+        )
+
+        for cycle in 0..<2 {
+            let exp = expectation(description: "fetchQuota cycle \(cycle)")
+            service.fetchQuota { result in
+                switch result {
+                case .success:
+                    XCTFail("Expected binaryNotFound when all CLIs are missing")
+                case .failure(let error):
+                    XCTAssertEqual(error as? TokscaleError, .binaryNotFound)
+                }
+                exp.fulfill()
+            }
+            wait(for: [exp], timeout: 5)
+
+            lock.lock()
+            currentTime = currentTime.addingTimeInterval(300)
+            lock.unlock()
+        }
+
+        lock.lock()
+        let recorded = counts
+        lock.unlock()
+
+        XCTAssertEqual(recorded["tokscale"], 1)
+        XCTAssertEqual(recorded["node"], 1)
+        XCTAssertEqual(recorded["omp"], 1)
+        XCTAssertEqual(recorded["agy"], 1)
+        XCTAssertNil(recorded["npx"])
+
+        // When node exists but npx-cli.js is missing, npx fallback should also be negatively cached.
+        let partialDefaults = try makeIsolatedUserDefaults()
+        var partialCounts: [String: Int] = [:]
+        let partialService = TokscaleService(
+            userDefaults: partialDefaults,
+            negativeCacheTTL: 900,
+            now: { Date(timeIntervalSince1970: 1_700_000_000) },
+            shellWhich: { command in
+                lock.lock()
+                partialCounts[command, default: 0] += 1
+                lock.unlock()
+                switch command {
+                case "node": return "/custom/bin/node"
+                case "npx": return "/custom/bin/npx"
+                default: return nil
+                }
+            },
+            isExecutableFile: { $0 == "/custom/bin/node" },
+            fileExists: { _ in false }
+        )
+
+        XCTAssertNil(partialService.resolveNpxFallback())
+        XCTAssertNil(partialService.resolveNpxFallback())
+
+        lock.lock()
+        let partialRecorded = partialCounts
+        lock.unlock()
+
+        XCTAssertEqual(partialRecorded["node"], 1)
+        XCTAssertEqual(partialRecorded["npx"], 1)
+    }
+
+    func testTokscaleServiceNegativeCacheExpiresAndStandardCandidatesStillProbe() throws {
+        let defaults = try makeIsolatedUserDefaults()
+        let lock = NSLock()
+        var currentTime = Date(timeIntervalSince1970: 1_700_000_000)
+        var counts: [String: Int] = [:]
+        var diskCandidates: Set<String> = []
+        var shellBinaries: [String: String] = [:]
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            negativeCacheTTL: 900,
+            now: {
+                lock.lock()
+                defer { lock.unlock() }
+                return currentTime
+            },
+            shellWhich: { command in
+                lock.lock()
+                counts[command, default: 0] += 1
+                let found = shellBinaries[command]
+                lock.unlock()
+                return found
+            },
+            isExecutableFile: { path in
+                lock.lock()
+                defer { lock.unlock() }
+                return diskCandidates.contains(path) || shellBinaries.values.contains(path)
+            },
+            fileExists: { _ in false }
+        )
+
+        // Initial lookups miss and populate the negative cache.
+        XCTAssertNil(service.resolveTokscale())
+        XCTAssertNil(service.resolveOmp())
+        XCTAssertNil(service.resolveAgy())
+
+        // During the active TTL window, installing into a standard candidate path is detected immediately.
+        lock.lock()
+        currentTime = currentTime.addingTimeInterval(300)
+        diskCandidates.insert("/opt/homebrew/bin/omp")
+        lock.unlock()
+
+        XCTAssertEqual(service.resolveOmp(), "/opt/homebrew/bin/omp")
+        XCTAssertNil(service.resolveTokscale())
+        XCTAssertNil(service.resolveAgy())
+
+        lock.lock()
+        XCTAssertEqual(counts["omp"], 1)
+        XCTAssertEqual(counts["tokscale"], 1)
+        XCTAssertEqual(counts["agy"], 1)
+        // Advance past the 900s TTL so missing tools re-probe shellWhich.
+        currentTime = currentTime.addingTimeInterval(600)
+        shellBinaries["tokscale"] = "/custom/bin/tokscale"
+        shellBinaries["agy"] = "/custom/bin/agy"
+        lock.unlock()
+
+        XCTAssertEqual(service.resolveTokscale(), "/custom/bin/tokscale")
+        XCTAssertEqual(service.resolveAgy(), "/custom/bin/agy")
+        // Subsequent lookups hit the positive cache without calling shellWhich again.
+        XCTAssertEqual(service.resolveTokscale(), "/custom/bin/tokscale")
+        XCTAssertEqual(service.resolveAgy(), "/custom/bin/agy")
+
+        lock.lock()
+        let finalCounts = counts
+        lock.unlock()
+
+        XCTAssertEqual(finalCounts["omp"], 1)
+        XCTAssertEqual(finalCounts["tokscale"], 2)
+        XCTAssertEqual(finalCounts["agy"], 2)
+    }
+
+    func testTokscaleServiceNpxFallbackSkipsRepeatedTokscaleLookups() throws {
+        let defaults = try makeIsolatedUserDefaults()
+        let lock = NSLock()
+        var currentTime = Date(timeIntervalSince1970: 1_700_000_000)
+        var counts: [String: Int] = [:]
+
+        let nodePath = "/custom/nvm/bin/node"
+        let npxPath = "/custom/nvm/bin/npx"
+        let cliPath = "/custom/nvm/lib/node_modules/npm/bin/npx-cli.js"
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            negativeCacheTTL: 900,
+            now: {
+                lock.lock()
+                defer { lock.unlock() }
+                return currentTime
+            },
+            shellWhich: { command in
+                lock.lock()
+                counts[command, default: 0] += 1
+                lock.unlock()
+                switch command {
+                case "node": return nodePath
+                case "npx": return npxPath
+                default: return nil
+                }
+            },
+            isExecutableFile: { $0 == nodePath },
+            fileExists: { $0 == cliPath }
+        )
+
+        let first = try service.launchArguments(for: ["usage", "--json"])
+        XCTAssertEqual(first, [nodePath, cliPath, "-y", "tokscale@latest", "usage", "--json"])
+
+        lock.lock()
+        currentTime = currentTime.addingTimeInterval(300)
+        lock.unlock()
+
+        let second = try service.launchArguments(for: ["graph", "--no-spinner"])
+        XCTAssertEqual(second, [nodePath, cliPath, "-y", "tokscale@latest", "graph", "--no-spinner"])
+
+        lock.lock()
+        let recorded = counts
+        lock.unlock()
+
+        XCTAssertEqual(recorded["tokscale"], 1)
+        XCTAssertEqual(recorded["node"], 1)
+        XCTAssertEqual(recorded["npx"], 1)
+    }
+
+    func testTokscaleServiceFetchQuotaResolvesOmpAndAgyInParallel() throws {
+        let defaults = try makeIsolatedUserDefaults()
+        let ompEntered = DispatchSemaphore(value: 0)
+        let agyEntered = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var ompSawAgyConcurrently = false
+        var agySawOmpConcurrently = false
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            negativeCacheTTL: 900,
+            shellWhich: { command in
+                switch command {
+                case "omp":
+                    ompEntered.signal()
+                    let matched = agyEntered.wait(timeout: .now() + 2) == .success
+                    lock.lock()
+                    ompSawAgyConcurrently = matched
+                    lock.unlock()
+                    return nil
+                case "agy":
+                    agyEntered.signal()
+                    let matched = ompEntered.wait(timeout: .now() + 2) == .success
+                    lock.lock()
+                    agySawOmpConcurrently = matched
+                    lock.unlock()
+                    return nil
+                default:
+                    return nil
+                }
+            },
+            isExecutableFile: { _ in false },
+            fileExists: { _ in false }
+        )
+
+        let exp = expectation(description: "parallel fetchQuota")
+        service.fetchQuota { _ in
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 5)
+
+        lock.lock()
+        let ompConcurrent = ompSawAgyConcurrently
+        let agyConcurrent = agySawOmpConcurrently
+        lock.unlock()
+
+        XCTAssertTrue(ompConcurrent, "Expected resolveOmp and resolveAgy to run concurrently")
+        XCTAssertTrue(agyConcurrent, "Expected resolveAgy and resolveOmp to run concurrently")
+    }
+
+    func testTokscaleServiceStaleBinaryRetryClearsNegativeCache() throws {
+        let defaults = try makeIsolatedUserDefaults()
+        let tempDir = try makeTempDir()
+        let staleNode = try makeExecutableScript(
+            in: tempDir,
+            name: "bin/node",
+            contents: "#!/nonexistent/zmeter-missing-interpreter\n"
+        )
+        let fakeNpx = tempDir.appendingPathComponent("bin/npx")
+        let cliURL = tempDir.appendingPathComponent("lib/node_modules/npm/bin/npx-cli.js")
+        try FileManager.default.createDirectory(
+            at: cliURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data().write(to: cliURL)
+
+        let freshTokscale = try makeExecutableScript(
+            in: tempDir,
+            name: "bin/tokscale",
+            contents: "#!/bin/sh\necho '[]'\n"
+        )
+        let failingOmp = try makeExecutableScript(
+            in: tempDir,
+            name: "bin/omp",
+            contents: "#!/bin/sh\nexit 1\n"
+        )
+        let failingAgy = try makeExecutableScript(
+            in: tempDir,
+            name: "bin/agy",
+            contents: "#!/bin/sh\nexit 1\n"
+        )
+
+        let lock = NSLock()
+        var counts: [String: Int] = [:]
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            negativeCacheTTL: 900,
+            now: { Date(timeIntervalSince1970: 1_700_000_000) },
+            shellWhich: { command in
+                lock.lock()
+                counts[command, default: 0] += 1
+                let count = counts[command, default: 0]
+                lock.unlock()
+
+                switch command {
+                case "tokscale":
+                    // First lookup misses (populates negative cache), retry after stale npx failure finds tokscale.
+                    return count == 1 ? nil : freshTokscale.path
+                case "node":
+                    return staleNode.path
+                case "npx":
+                    return fakeNpx.path
+                case "omp":
+                    return count == 1 ? failingOmp.path : nil
+                case "agy":
+                    return count == 1 ? failingAgy.path : nil
+                default:
+                    return nil
+                }
+            },
+            isExecutableFile: { path in
+                path.hasPrefix(tempDir.path) && FileManager.default.isExecutableFile(atPath: path)
+            },
+            fileExists: { path in
+                path.hasPrefix(tempDir.path) && FileManager.default.fileExists(atPath: path)
+            }
+        )
+
+        let firstExp = expectation(description: "first fetchQuota triggers retries")
+        service.fetchQuota { result in
+            switch result {
+            case .success(let payload):
+                XCTAssertTrue(payload.quotas.isEmpty)
+            case .failure(let error):
+                XCTFail("Expected retry to succeed with fresh tokscale, got error: \(error)")
+            }
+            firstExp.fulfill()
+        }
+        wait(for: [firstExp], timeout: 5)
+
+        // Second refresh within TTL should not re-probe missing omp/agy after their retry recorded negative entries.
+        let secondExp = expectation(description: "second fetchQuota uses caches")
+        service.fetchQuota { result in
+            if case .failure(let error) = result {
+                XCTFail("Expected cached fresh tokscale to succeed, got error: \(error)")
+            }
+            secondExp.fulfill()
+        }
+        wait(for: [secondExp], timeout: 5)
+
+        lock.lock()
+        let recorded = counts
+        lock.unlock()
+
+        XCTAssertEqual(recorded["tokscale"], 2)
+        XCTAssertEqual(recorded["omp"], 2)
+        XCTAssertEqual(recorded["agy"], 2)
+    }
 }
