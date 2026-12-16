@@ -106,19 +106,36 @@ final class Store: ObservableObject {
 
     private var isSyncingError = false
 
+    /// Dynamic default ranking context derived from configured subscriptions
+    /// and recent period attributed token usage.
+    var quotaDefaultContext: QuotaDefaultContext {
+        let subscribedKeys = Set(subscriptions.keys.map { SubscriptionAttribution.canonicalKey(for: $0) })
+        let recentPeriod = snapshot?.period(.month) ?? snapshot?.period(.day)
+        var usageByProvider: [String: Int] = [:]
+        if let recentPeriod {
+            for (providerKey, usage) in recentPeriod.subscriptionUsage where usage.bucket.tokens > 0 {
+                usageByProvider[providerKey] = usage.bucket.tokens
+            }
+        }
+        return QuotaDefaultContext(
+            subscribedProviderKeys: subscribedKeys,
+            providerTokenUsage: usageByProvider
+        )
+    }
+
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
     var statusBarQuotas: [ProviderQuota] {
-        quotaSettings.resolvedStatusBarQuotas(from: quotas)
+        quotaSettings.resolvedStatusBarQuotas(from: quotas, context: quotaDefaultContext)
     }
 
     /// Supplementary providers opted into the Today card (strictly excludes status bar providers).
     var todayCardQuotas: [ProviderQuota] {
-        quotaSettings.resolvedTodayCardQuotas(from: quotas)
+        quotaSettings.resolvedTodayCardQuotas(from: quotas, context: quotaDefaultContext)
     }
 
     /// All tracked quota providers across status bar and Today card.
     var activeQuotas: [ProviderQuota] {
-        quotaSettings.activeTrackedQuotas(from: quotas)
+        quotaSettings.activeTrackedQuotas(from: quotas, context: quotaDefaultContext)
     }
 
     /// Primary provider shown on the menu bar when displaying a single ring pair.
@@ -667,19 +684,19 @@ final class Store: ObservableObject {
 
     func toggleStatusBarProvider(_ canonicalKey: String) {
         var next = quotaSettings
-        next.toggleStatusBarProvider(canonicalKey, detected: quotas)
+        next.toggleStatusBarProvider(canonicalKey, detected: quotas, context: quotaDefaultContext)
         applyQuotaSettings(next)
     }
 
     func moveStatusBarProvider(_ canonicalKey: String, offset: Int) {
         var next = quotaSettings
-        next.moveStatusBarProvider(canonicalKey, offset: offset, detected: quotas)
+        next.moveStatusBarProvider(canonicalKey, offset: offset, detected: quotas, context: quotaDefaultContext)
         applyQuotaSettings(next)
     }
 
     func toggleTodayCardProvider(_ canonicalKey: String) {
         var next = quotaSettings
-        next.toggleTodayCardProvider(canonicalKey, detected: quotas)
+        next.toggleTodayCardProvider(canonicalKey, detected: quotas, context: quotaDefaultContext)
         applyQuotaSettings(next)
     }
 

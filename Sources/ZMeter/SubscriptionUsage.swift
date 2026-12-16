@@ -1,115 +1,202 @@
 import SwiftUI
 
-/// Tracked subscription sources for token attribution.
-enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
-    case zhipuGLM
-    case googleOne
+/// Unified canonical provider attribution registry aligned with `QuotaParser.canonicalKey`.
+///
+/// Maps usage rows (client, raw/canonical model ID, provider ID) and configured
+/// subscription keys to canonical provider identifiers (`z.ai`, `google-one`, `claude`,
+/// `codex`, `copilot`, `kimi`, `minimax`, `opencode-go`, `cursor`, and exact-key
+/// fallback for all other popular and custom agents).
+enum SubscriptionAttribution {
+    /// Known shared first-party subscription provider keys.
+    static let knownProviderKeys: [String] = [
+        "z.ai",
+        "google-one",
+        "claude",
+        "codex",
+        "copilot",
+        "kimi",
+        "minimax",
+        "opencode-go",
+        "cursor",
+    ]
 
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .zhipuGLM:
-            return prefersChinese ? "智谱 GLM" : "Zhipu GLM"
-        case .googleOne:
-            return "Google One"
+    /// Normalizes a subscription agent/provider key to its canonical provider key,
+    /// aligned with `QuotaParser.canonicalKey(for:)`.
+    static func canonicalKey(for raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty { return "" }
+        switch trimmed {
+        case "zcode", "glm":
+            return "z.ai"
+        case "antigravity-cli", "gemini":
+            return "google-one"
+        case "openai":
+            return "codex"
+        case "moonshot", "moonshotai":
+            return "kimi"
+        default:
+            return QuotaParser.canonicalKey(for: trimmed)
         }
     }
 
-    var color: Color {
-        switch self {
-        case .zhipuGLM:
-            return Color(red: 0.23, green: 0.38, blue: 0.90)
-        case .googleOne:
-            return Color(red: 0.05, green: 0.65, blue: 0.60)
+    static func displayName(for providerKey: String) -> String {
+        let canonical = canonicalKey(for: providerKey)
+        if canonical == "z.ai" {
+            return prefersChinese ? "智谱 GLM" : "Z.ai"
         }
+        return QuotaParser.displayName(forProvider: canonical)
     }
 
-    /// Classifies a usage row to a tracked subscription source based on client,
+    /// Classifies a usage row to a canonical subscription provider key based on client,
     /// raw/canonical model id, and tokscale `providerId`.
     ///
-    /// Third-party relays (qiniu, siliconflow, clinepass, magpie, standalone wecom_glm,
-    /// etc.) and search providers (`web`) return `nil`.
+    /// Third-party relays (`qiniu`, `siliconflow`, `clinepass`, `magpie`, standalone
+    /// `wecom_glm`, etc.) and search providers (`web`) return `nil`.
     static func classify(
         client: String,
         rawModelId: String,
         canonicalModelId: String,
         providerId: String?
-    ) -> SubscriptionSource? {
+    ) -> String? {
         let c = client.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let raw = rawModelId.lowercased()
+        let canon = canonicalModelId.lowercased()
+        let providerTokens = (providerId ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
 
+        // Direct bigmodel.cn endpoint override (e.g. ollama_launch pointing to bigmodel.cn).
+        if raw.contains("bigmodel.cn") {
+            return "z.ai"
+        }
+
+        // Bundled first-party clients whose subscription owns all usage in that client.
         if c == "antigravity" || c == "antigravity-cli" || c == "gemini" {
-            return .googleOne
+            return "google-one"
         }
-
-        var providerTokenCount = 0
-        var hasZhipuProvider = false
-
-        if let providerId, !providerId.isEmpty {
-            var segmentStart = providerId.startIndex
-            while segmentStart <= providerId.endIndex {
-                let segmentEnd = providerId[segmentStart...].firstIndex(of: ",") ?? providerId.endIndex
-                let trimmed = trimmedSlice(providerId[segmentStart..<segmentEnd])
-                if !trimmed.isEmpty {
-                    providerTokenCount += 1
-                    let token = trimmed.lowercased()
-                    if isGoogleProvider(token) {
-                        return .googleOne
-                    }
-                    if !hasZhipuProvider && isZhipuProvider(token) {
-                        hasZhipuProvider = true
-                    }
-                }
-                if segmentEnd == providerId.endIndex {
-                    break
-                }
-                segmentStart = providerId.index(after: segmentEnd)
-            }
-        }
-
-        var lowerRaw: String?
-        func rawLower() -> String {
-            if let cached = lowerRaw { return cached }
-            let value = rawModelId.lowercased()
-            lowerRaw = value
-            return value
-        }
-
-        var lowerCanon: String?
-        func canonLower() -> String {
-            if let cached = lowerCanon { return cached }
-            let value = canonicalModelId.lowercased()
-            lowerCanon = value
-            return value
-        }
-
-        if hasZhipuProvider {
-            if providerTokenCount == 1 || isGLMModel(raw: rawLower, canon: canonLower) {
-                return .zhipuGLM
-            }
-        }
-
         if c == "zcode" {
-            return .zhipuGLM
+            return "z.ai"
         }
 
-        if providerTokenCount == 0 {
-            if (c == "autoclaw" || c == "deveco" || c == "t3") && isGLMModel(raw: rawLower, canon: canonLower) {
-                return .zhipuGLM
+        // Explicit third-party relays & web search are never attributed to first-party plans.
+        if !providerTokens.isEmpty && providerTokens.allSatisfy(isExcludedRelayProvider) {
+            return nil
+        }
+
+        // Bundled IDE/plan clients (after explicit relay exclusion).
+        if c == "cursor" {
+            return "cursor"
+        }
+        if c == "copilot" {
+            return "copilot"
+        }
+
+        // Explicit provider tokens.
+        if !providerTokens.isEmpty {
+            if providerTokens.contains(where: isGoogleProvider) {
+                return "google-one"
+            }
+
+            if providerTokens.contains(where: isZhipuProvider) {
+                if providerTokens.count == 1 || isGLMModel(raw, canon) {
+                    return "z.ai"
+                }
+                return nil
+            }
+
+            if providerTokens.contains(where: isClaudeProvider) {
+                if providerTokens.count == 1 || isClaudeModel(raw, canon) {
+                    return "claude"
+                }
+                return nil
+            }
+
+            if providerTokens.contains(where: isCodexProvider) {
+                if providerTokens.count == 1 || isOpenAIModel(raw, canon) {
+                    return "codex"
+                }
+                return nil
+            }
+
+            if providerTokens.contains(where: isCopilotProvider) {
+                return "copilot"
+            }
+
+            if providerTokens.contains(where: isKimiProvider) {
+                if providerTokens.count == 1 || isKimiModel(raw, canon) {
+                    return "kimi"
+                }
+                return nil
+            }
+
+            if providerTokens.contains(where: isMiniMaxProvider) {
+                if providerTokens.count == 1 || isMiniMaxModel(raw, canon) {
+                    return "minimax"
+                }
+                return nil
+            }
+
+            if providerTokens.contains(where: isOpenCodeGoProvider) {
+                return "opencode-go"
+            }
+
+            if providerTokens.contains(where: isCursorProvider) {
+                return "cursor"
+            }
+
+            // If any token is an excluded relay, do not fall back.
+            if providerTokens.contains(where: isExcludedRelayProvider) {
+                return nil
+            }
+
+            // Exact-key fallback when providerId matches the client itself (e.g. cline, custom agent).
+            if providerTokens.count == 1, !c.isEmpty, providerTokens[0] == c, !multiProviderHostClients.contains(c) {
+                return canonicalKey(for: c)
+            }
+
+            return nil
+        }
+
+        // Empty providerId: infer from client + model for multi-provider hosts.
+        if c == "autoclaw" || c == "deveco" || c == "t3" {
+            if isGLMModel(raw, canon) {
+                return "z.ai"
             }
             if c == "t3" {
-                let canon = canonLower()
-                if canon.hasPrefix("gemini") || canon.hasPrefix("claude") {
-                    return .googleOne
+                if canon.hasPrefix("gemini") || raw.hasPrefix("gemini") {
+                    return "google-one"
+                }
+                if canon.hasPrefix("claude") || raw.hasPrefix("claude") {
+                    return "claude"
                 }
             }
+            return nil
         }
 
-        if rawLower().contains("bigmodel.cn") {
-            return .zhipuGLM
+        // Multi-provider harnesses without a providerId cannot be safely attributed.
+        if multiProviderHostClients.contains(c) {
+            return nil
         }
 
-        return nil
+        // Exact-key fallback for all other popular and custom agents (claude, codex,
+        // kimi, minimax, opencode, cline, custom agents, etc.).
+        guard !c.isEmpty else { return nil }
+        return canonicalKey(for: c)
+    }
+
+    private static let multiProviderHostClients: Set<String> = [
+        "autoclaw", "deveco", "t3", "hermes", "omp", "pi", "dsh",
+    ]
+
+    private static let excludedRelayProviders: Set<String> = [
+        "qiniu", "siliconflow", "clinepass", "magpie", "wecom_glm", "web",
+        "openrouter", "together", "fireworks", "bedrock", "vertex", "azure",
+        "ollama", "ollama_launch", "litellm",
+    ]
+
+    private static func isExcludedRelayProvider(_ p: String) -> Bool {
+        excludedRelayProviders.contains(p)
     }
 
     private static func trimmedSlice(_ slice: Substring) -> Substring {
@@ -150,37 +237,122 @@ enum SubscriptionSource: String, CaseIterable, Identifiable, Equatable {
         p == "zhipu"
             || p == "zhipuai"
             || p == "zai"
+            || p == "z.ai"
             || p == "bigmodel"
             || p.hasPrefix("zhipu")
             || p.hasPrefix("zai-")
             || p.hasPrefix("zai_")
     }
 
-    private static func isGLMModel(raw: () -> String, canon: () -> String) -> Bool {
-        let c = canon()
-        if c.hasPrefix("glm") || c.hasPrefix("zai") || c.contains("glm-") {
-            return true
-        }
-        let r = raw()
-        return r.contains("glm") || r.hasPrefix("zai") || r.contains("bigmodel.cn")
+    private static func isClaudeProvider(_ p: String) -> Bool {
+        p == "anthropic"
+            || p == "claude"
+            || p.hasPrefix("anthropic-")
+            || p.hasPrefix("anthropic_")
+            || p.hasPrefix("claude-")
+            || p.hasPrefix("claude_")
+    }
+
+    private static func isCodexProvider(_ p: String) -> Bool {
+        p == "openai"
+            || p == "openai-codex"
+            || p == "openai_codex"
+            || p == "codex"
+            || p.hasPrefix("openai-codex")
+            || p.hasPrefix("openai_codex")
+            || p.hasPrefix("codex-")
+            || p.hasPrefix("codex_")
+    }
+
+    private static func isCopilotProvider(_ p: String) -> Bool {
+        p == "copilot"
+            || p == "github-copilot"
+            || p == "github_copilot"
+            || p.hasPrefix("github-copilot")
+            || p.hasPrefix("github_copilot")
+    }
+
+    private static func isKimiProvider(_ p: String) -> Bool {
+        p == "kimi"
+            || p == "kimi-code"
+            || p == "kimi_code"
+            || p == "moonshot"
+            || p == "moonshotai"
+            || p.hasPrefix("kimi-")
+            || p.hasPrefix("kimi_")
+            || p.hasPrefix("moonshot")
+    }
+
+    private static func isMiniMaxProvider(_ p: String) -> Bool {
+        p == "minimax"
+            || p.hasPrefix("minimax-")
+            || p.hasPrefix("minimax_")
+    }
+
+    private static func isOpenCodeGoProvider(_ p: String) -> Bool {
+        p == "opencode"
+            || p == "opencode-go"
+            || p == "opencode_go"
+    }
+
+    private static func isCursorProvider(_ p: String) -> Bool {
+        p == "cursor"
+            || p.hasPrefix("cursor-")
+            || p.hasPrefix("cursor_")
+    }
+
+    private static func isGLMModel(_ raw: String, _ canon: String) -> Bool {
+        canon.hasPrefix("glm")
+            || canon.hasPrefix("zai")
+            || canon.contains("glm-")
+            || raw.contains("glm")
+            || raw.hasPrefix("zai")
+            || raw.contains("bigmodel.cn")
+    }
+
+    private static func isClaudeModel(_ raw: String, _ canon: String) -> Bool {
+        canon.hasPrefix("claude")
+            || raw.contains("claude")
+    }
+
+    private static func isOpenAIModel(_ raw: String, _ canon: String) -> Bool {
+        canon.hasPrefix("gpt")
+            || canon.hasPrefix("o1")
+            || canon.hasPrefix("o3")
+            || canon.hasPrefix("o4")
+            || canon.contains("codex")
+            || raw.contains("gpt")
+            || raw.contains("codex")
+    }
+
+    private static func isKimiModel(_ raw: String, _ canon: String) -> Bool {
+        canon.hasPrefix("kimi")
+            || canon.hasPrefix("moonshot")
+            || raw.contains("kimi")
+            || raw.contains("moonshot")
+    }
+
+    private static func isMiniMaxModel(_ raw: String, _ canon: String) -> Bool {
+        canon.hasPrefix("minimax")
+            || raw.contains("minimax")
     }
 }
 
-/// Aggregated usage under a single tracked subscription source within a period.
+/// Aggregated usage under a single canonical subscription provider within a period.
 struct SubscriptionSourceUsage: Identifiable {
-    var id: String { source.id }
-    let source: SubscriptionSource
+    var id: String { providerKey }
+    let providerKey: String
     let bucket: Bucket
     /// Sorted by tokens descending; `model` holds the client/agent ID.
     let agents: [ModelSegment]
     /// Sorted by tokens descending; canonical model names.
     let models: [ModelSegment]
-    /// clientID -> top canonical model names sorted by tokens descending under this source.
+    /// clientID -> top canonical model names sorted by tokens descending under this provider.
     let agentModels: [String: [String]]
 
-    static func empty(_ source: SubscriptionSource) -> SubscriptionSourceUsage {
+    static func empty(_ providerKey: String) -> SubscriptionSourceUsage {
         SubscriptionSourceUsage(
-            source: source,
+            providerKey: providerKey,
             bucket: Bucket(),
             agents: [],
             models: [],

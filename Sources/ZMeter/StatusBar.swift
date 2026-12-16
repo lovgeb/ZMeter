@@ -53,10 +53,11 @@ struct StatusBarQuotaMode: Equatable {
 
     static func resolve(
         from quotas: [ProviderQuota],
-        settings: QuotaDisplaySettings = .default
+        settings: QuotaDisplaySettings = .default,
+        context: QuotaDefaultContext = .empty
     ) -> StatusBarQuotaMode {
         let selected = Array(
-            settings.resolvedStatusBarQuotas(from: quotas)
+            settings.resolvedStatusBarQuotas(from: quotas, context: context)
                 .prefix(QuotaDisplaySettings.maxStatusBarProviders)
         )
         let items = selected.map { quota in
@@ -307,7 +308,11 @@ struct StatusBarView: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
-        let mode = StatusBarQuotaMode.resolve(from: store.quotas, settings: store.quotaSettings)
+        let mode = StatusBarQuotaMode.resolve(
+            from: store.quotas,
+            settings: store.quotaSettings,
+            context: store.quotaDefaultContext
+        )
         let tokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—"
         HStack(alignment: .center, spacing: 5) {
             StatusBarQuotaGauge(mode: mode, isStale: store.quotaHealth.isDegraded)

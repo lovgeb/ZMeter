@@ -1816,7 +1816,14 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(StatusBarQuotaMode.resolve(from: []), .rings([], style: .rainbowSegments))
         XCTAssertEqual(StatusBarQuotaMode.resolve(from: [copilot]), .rings([], style: .rainbowSegments))
         XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, copilot]), .rings([zai], style: .rainbowSegments))
-        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, claude]), .rings([zai], style: .rainbowSegments))
+        XCTAssertEqual(StatusBarQuotaMode.resolve(from: [zai, claude]), .rings([claude], style: .rainbowSegments))
+        XCTAssertEqual(
+            StatusBarQuotaMode.resolve(
+                from: [zai, claude],
+                context: QuotaDefaultContext(subscribedProviderKeys: ["z.ai"])
+            ),
+            .rings([zai], style: .rainbowSegments)
+        )
         XCTAssertEqual(StatusBarQuotaMode.resolve(from: [claude, codex]), .rings([claude], style: .rainbowSegments))
 
         let threeCustom = QuotaDisplaySettings(
@@ -1864,47 +1871,72 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testSubscriptionSourceAttribution() {
-        // Direct classification checks: Zhipu GLM
-        XCTAssertEqual(SubscriptionSource.classify(client: "zcode", rawModelId: "glm-5.4", canonicalModelId: "glm-5.4", providerId: "zhipu"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu-coding-plan"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "claude", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "dsh", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zai-coding-cn"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "opencode", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zhipuai_coding_plan"), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "custom, zai"), .zhipuGLM)
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "deepseek-v4-flash", canonicalModelId: "deepseek-v4-flash", providerId: "custom, zai"))
-        XCTAssertEqual(SubscriptionSource.classify(client: "autoclaw", rawModelId: "zai_auto", canonicalModelId: "zai_auto", providerId: nil), .zhipuGLM)
-        XCTAssertNil(SubscriptionSource.classify(client: "autoclaw", rawModelId: "qwen3.8-flash-next", canonicalModelId: "qwen3.8-flash-next", providerId: nil))
-        XCTAssertEqual(SubscriptionSource.classify(client: "deveco", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: nil), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: #"{"base_url":"https://open.bigmodel.cn/api/coding/paas/v4","default":"glm-5.1"}"#, canonicalModelId: "glm-5.1", providerId: "ollama_launch"), .zhipuGLM)
+        // Direct classification checks: Z.ai (Zhipu GLM)
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "zcode", rawModelId: "glm-5.4", canonicalModelId: "glm-5.4", providerId: "zhipu"), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu-coding-plan"), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "claude", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai"), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "dsh", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zai-coding-cn"), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "opencode", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "zhipuai_coding_plan"), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: "glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "custom, zai"), "z.ai")
+        XCTAssertNil(SubscriptionAttribution.classify(client: "hermes", rawModelId: "deepseek-v4-flash", canonicalModelId: "deepseek-v4-flash", providerId: "custom, zai"))
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "autoclaw", rawModelId: "zai_auto", canonicalModelId: "zai_auto", providerId: nil), "z.ai")
+        XCTAssertNil(SubscriptionAttribution.classify(client: "autoclaw", rawModelId: "qwen3.8-flash-next", canonicalModelId: "qwen3.8-flash-next", providerId: nil))
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "deveco", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: nil), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: #"{"base_url":"https://open.bigmodel.cn/api/coding/paas/v4","default":"glm-5.1"}"#, canonicalModelId: "glm-5.1", providerId: "ollama_launch"), "z.ai")
 
         // Direct classification checks: Google One
-        XCTAssertEqual(SubscriptionSource.classify(client: "antigravity-cli", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: "google-antigravity"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "omp", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google-ai-ultra"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "gemini-4-hydrogen", canonicalModelId: "gemini-4-hydrogen", providerId: "google, google_ai_ultra"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "antigravity", rawModelId: "claude-opus-5-5-high", canonicalModelId: "claude-opus-5-5", providerId: "anthropic"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "t3", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: nil), .googleOne)
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "antigravity-cli", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "omp", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: "google-antigravity"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "omp", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: "google-ai-ultra"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: "gemini-4-hydrogen", canonicalModelId: "gemini-4-hydrogen", providerId: "google, google_ai_ultra"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "antigravity", rawModelId: "claude-opus-5-5-high", canonicalModelId: "claude-opus-5-5", providerId: "anthropic"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "gemini-4-neon", canonicalModelId: "gemini-4-neon", providerId: nil), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "claude-opus-4-6", canonicalModelId: "claude-opus-4-6", providerId: "google-antigravity"), "google-one")
+
+        // Direct classification checks: Claude (including T3 Claude with empty providerId)
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "claude", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: "anthropic"), "claude")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "claude", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: nil), "claude")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "opencode", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: "anthropic"), "claude")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: nil), "claude")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "claude-opus-4-6", canonicalModelId: "claude-opus-4-6", providerId: ""), "claude")
+
+        // Direct classification checks: Codex, Cursor, Copilot, Kimi, MiniMax, OpenCode Go, Cline, custom agents
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "codex", rawModelId: "gpt-5-codex", canonicalModelId: "gpt-5-codex", providerId: "openai"), "codex")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "omp", rawModelId: "gpt-5-codex", canonicalModelId: "gpt-5-codex", providerId: "openai-codex"), "codex")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "cursor", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: nil), "cursor")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "cursor", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: "anthropic"), "cursor")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "copilot", rawModelId: "gpt-4o", canonicalModelId: "gpt-4o", providerId: "github-copilot"), "copilot")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "copilot", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: nil), "copilot")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "kimi", rawModelId: "kimi-k2", canonicalModelId: "kimi-k2", providerId: nil), "kimi")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "omp", rawModelId: "kimi-k2", canonicalModelId: "kimi-k2", providerId: "kimi-code"), "kimi")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "omp", rawModelId: "minimax-m2", canonicalModelId: "minimax-m2", providerId: "minimax"), "minimax")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "opencode", rawModelId: "glm-5", canonicalModelId: "glm-5", providerId: "opencode-go"), "opencode-go")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "cline", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: nil), "cline")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "cline", rawModelId: "claude-sonnet-4-5", canonicalModelId: "claude-sonnet-4-5", providerId: "cline"), "cline")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "my-custom-agent", rawModelId: "custom-model", canonicalModelId: "custom-model", providerId: nil), "my-custom-agent")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "my-custom-agent", rawModelId: "custom-model", canonicalModelId: "custom-model", providerId: "my-custom-agent"), "my-custom-agent")
 
         // Excluded third-party relays & web search
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "z-ai/glm-5.3", canonicalModelId: "glm-5.3", providerId: "qiniu"))
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "zai-org/glm-5.2", canonicalModelId: "glm-5.2", providerId: "siliconflow"))
-        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "cline-pass/glm-5.2", canonicalModelId: "glm-5.2", providerId: "clinepass"))
-        XCTAssertNil(SubscriptionSource.classify(client: "pi", rawModelId: "auto/glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "magpie"))
-        XCTAssertNil(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.2", canonicalModelId: "glm-5.2", providerId: "wecom_glm"))
-        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "google", canonicalModelId: "google", providerId: "web"))
+        XCTAssertNil(SubscriptionAttribution.classify(client: "hermes", rawModelId: "z-ai/glm-5.3", canonicalModelId: "glm-5.3", providerId: "qiniu"))
+        XCTAssertNil(SubscriptionAttribution.classify(client: "hermes", rawModelId: "zai-org/glm-5.2", canonicalModelId: "glm-5.2", providerId: "siliconflow"))
+        XCTAssertNil(SubscriptionAttribution.classify(client: "omp", rawModelId: "cline-pass/glm-5.2", canonicalModelId: "glm-5.2", providerId: "clinepass"))
+        XCTAssertNil(SubscriptionAttribution.classify(client: "pi", rawModelId: "auto/glm-5.3-flash", canonicalModelId: "glm-5.3-flash", providerId: "magpie"))
+        XCTAssertNil(SubscriptionAttribution.classify(client: "hermes", rawModelId: "glm-5.2", canonicalModelId: "glm-5.2", providerId: "wecom_glm"))
+        XCTAssertNil(SubscriptionAttribution.classify(client: "omp", rawModelId: "google", canonicalModelId: "google", providerId: "web"))
+        XCTAssertNil(SubscriptionAttribution.classify(client: "cursor", rawModelId: "z-ai/glm-5.3", canonicalModelId: "glm-5.3", providerId: "qiniu"))
 
         // Multi-provider precedence: Google One wins over Zhipu regardless of token order
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu, google"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "google, zhipu"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai-coding-cn, google-ai-ultra"), .googleOne)
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu, google"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "google, zhipu"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zai-coding-cn, google-ai-ultra"), "google-one")
 
         // Nil, empty, and whitespace/comma-only providerId handling & client fast paths
-        XCTAssertEqual(SubscriptionSource.classify(client: "autoclaw", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "t3", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: " , \n\t , "), .googleOne)
-        XCTAssertNil(SubscriptionSource.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "))
-        XCTAssertEqual(SubscriptionSource.classify(client: "hermes", rawModelId: "deepseek-v4", canonicalModelId: "deepseek-v4", providerId: " , zai , "), .zhipuGLM)
-        XCTAssertEqual(SubscriptionSource.classify(client: "  Gemini  ", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu"), .googleOne)
-        XCTAssertEqual(SubscriptionSource.classify(client: "ANTIGRAVITY-CLI", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu"), .googleOne)
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "autoclaw", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "t3", rawModelId: "claude-opus-5-5", canonicalModelId: "claude-opus-5-5", providerId: " , \n\t , "), "google-one")
+        XCTAssertNil(SubscriptionAttribution.classify(client: "omp", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: " , "))
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "hermes", rawModelId: "deepseek-v4", canonicalModelId: "deepseek-v4", providerId: " , zai , "), "z.ai")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "  Gemini  ", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu"), "google-one")
+        XCTAssertEqual(SubscriptionAttribution.classify(client: "ANTIGRAVITY-CLI", rawModelId: "glm-5.3", canonicalModelId: "glm-5.3", providerId: "zhipu"), "google-one")
 
         // End-to-end SnapshotBuilder check
         var calendar = Calendar(identifier: .gregorian)
@@ -1922,14 +1954,17 @@ final class ZMeterTests: XCTestCase {
         }
 
         let base = GraphJSON(
-            summary: GraphJSON.Summary(totalTokens: 1700),
+            summary: GraphJSON.Summary(totalTokens: 2900),
             contributions: [
                 GraphJSON.Contribution(
                     date: todayKey,
-                    totals: GraphJSON.Totals(tokens: 1700, messages: 5),
+                    totals: GraphJSON.Totals(tokens: 2900, messages: 8),
                     clients: [
                         clientRow("zcode", "glm-5.4", "zhipu", 500),
                         clientRow("omp", "claude-opus-5-5", "google-antigravity", 300),
+                        clientRow("claude", "claude-sonnet-4-5", "anthropic", 600),
+                        clientRow("t3", "claude-sonnet-4-5", nil, 350),
+                        clientRow("opencode", "claude-sonnet-4-5", "anthropic", 250),
                         clientRow("hermes", "z-ai/glm-5.3", "qiniu", 900), // untracked relay
                     ]
                 )
@@ -1947,20 +1982,34 @@ final class ZMeterTests: XCTestCase {
 
         let snapshot = SnapshotBuilder.build(from: base, autoclaw: ac, antigravity: ag, now: now, calendar: calendar)
         let day = snapshot.period(.day)
-        let zhipu = day.subscription(.zhipuGLM)
-        let google = day.subscription(.googleOne)
+        let zhipu = day.subscription(for: "z.ai")
+        let google = day.subscription(for: "google-one")
+        let claude = day.subscription(for: "claude")
 
         XCTAssertEqual(zhipu.bucket.tokens, 700) // zcode (500) + autoclaw zai_auto (200)
+        XCTAssertEqual(day.subscription(for: "zcode").bucket.tokens, 700)
         XCTAssertEqual(zhipu.agents.map(\.model), ["zcode", "autoclaw"])
         XCTAssertEqual(zhipu.agentModels["zcode"], ["glm-5.4"])
         XCTAssertEqual(zhipu.agentModels["autoclaw"], ["zai_auto"])
 
-        XCTAssertEqual(google.bucket.tokens, 700) // antigravity (400) + omp google-antigravity (300)
+        XCTAssertEqual(google.bucket.tokens, 700) // antigravity (400) + omp google-antigravity (300); never T3 Claude
         XCTAssertEqual(google.agents.map(\.model), ["antigravity", "omp"])
         XCTAssertEqual(google.models.map(\.model), ["gemini-4-neon", "claude-opus-5-5"])
 
-        XCTAssertEqual(day.trackedSubscriptionTokens, 1400)
-        XCTAssertEqual(day.bucket.tokens, 2400) // 1700 + 300 (autoclaw) + 400 (antigravity)
+        XCTAssertEqual(claude.bucket.tokens, 1200) // claude (600) + t3 (350) + opencode (250)
+        XCTAssertEqual(claude.agents.map(\.model), ["claude", "t3", "opencode"])
+        XCTAssertEqual(
+            SubscriptionSectionView.contributingAgentsSummary(for: "claude", usage: claude),
+            "Claude, T3, OpenCode"
+        )
+        // Multiple subscriptions mapped to the same canonical provider never double-count tokens.
+        XCTAssertEqual(
+            SubscriptionSectionView.deduplicatedAttributedTokens(for: ["zcode", "z.ai", "claude"], in: day),
+            1900
+        )
+
+        XCTAssertEqual(day.trackedSubscriptionTokens, 2600) // 700 + 700 + 1200
+        XCTAssertEqual(day.bucket.tokens, 3600) // 2900 + 300 (autoclaw) + 400 (antigravity)
 
         // Zero-token rows keep subscriptionSource as nil
         let zeroTokenJSON = GraphJSON(
@@ -1979,7 +2028,7 @@ final class ZMeterTests: XCTestCase {
         let zeroSnapshot = SnapshotBuilder.build(from: zeroTokenJSON, now: now, calendar: calendar)
         let rows = zeroSnapshot.dailyContributions.first?.rows ?? []
         XCTAssertEqual(rows.count, 2)
-        XCTAssertEqual(rows[0].subscriptionSource, .zhipuGLM)
+        XCTAssertEqual(rows[0].subscriptionSource, "z.ai")
         XCTAssertNil(rows[1].subscriptionSource)
     }
 
@@ -2903,9 +2952,10 @@ final class ZMeterTests: XCTestCase {
         )
 
         let merged = QuotaParser.merge(tokscale: [copilot, tokscaleZai], omp: parsed.quotas)
-        XCTAssertEqual(merged.map(\.canonicalKey), ["z.ai", "google-one", "copilot"])
+        XCTAssertEqual(merged.map(\.canonicalKey), ["google-one", "z.ai", "copilot"])
         // tokscale wins on canonicalKey collision when both have window quota
-        XCTAssertEqual(try XCTUnwrap(merged.first?.sessionRemainingPercent), 99.0, accuracy: 0.01)
+        let mergedZai = try XCTUnwrap(merged.first { $0.canonicalKey == "z.ai" })
+        XCTAssertEqual(try XCTUnwrap(mergedZai.sessionRemainingPercent), 99.0, accuracy: 0.01)
     }
 
     func testAgyUsageParserAndMergePriority() throws {
@@ -2997,7 +3047,7 @@ final class ZMeterTests: XCTestCase {
         )
 
         let merged = QuotaParser.merge(tokscale: [zai], omp: [ompGoogle], agy: [parsed])
-        XCTAssertEqual(merged.map(\.canonicalKey), ["z.ai", "google-one"])
+        XCTAssertEqual(merged.map(\.canonicalKey), ["google-one", "z.ai"])
         let mergedGoogle = try XCTUnwrap(merged.first { $0.canonicalKey == "google-one" })
         XCTAssertEqual(try XCTUnwrap(mergedGoogle.sessionRemainingPercent), 96.9792, accuracy: 0.01)
     }
@@ -3035,30 +3085,79 @@ final class ZMeterTests: XCTestCase {
         )
 
         let detected = [zai, google, claude, codex, copilot]
+        let zaiGoogleSubContext = QuotaDefaultContext(
+            subscribedProviderKeys: ["zcode", "antigravity"],
+            providerTokenUsage: ["z.ai": 5000, "google-one": 2000]
+        )
 
-        // 1. Default uncustomized picks only z.ai + google-one for menu bar, empty for Today card
+        // 1. Default uncustomized ranks dynamically: configured subscriptions -> highest usage -> alphabetical
         var settings = QuotaDisplaySettings.default
-        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "google-one"])
-        XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected), [])
+        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["claude"])
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(
+                from: detected,
+                context: QuotaDefaultContext(subscribedProviderKeys: ["codex", "claude"])
+            ).map(\.canonicalKey),
+            ["claude", "codex"]
+        )
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(
+                from: detected,
+                context: QuotaDefaultContext(
+                    subscribedProviderKeys: ["codex", "claude"],
+                    providerTokenUsage: ["codex": 9000, "claude": 3000]
+                )
+            ).map(\.canonicalKey),
+            ["codex", "claude"]
+        )
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(
+                from: detected,
+                context: QuotaDefaultContext(
+                    subscribedProviderKeys: [],
+                    providerTokenUsage: ["codex": 8000, "google-one": 4000, "z.ai": 1000]
+                )
+            ).map(\.canonicalKey),
+            ["codex", "google-one"]
+        )
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: detected, context: zaiGoogleSubContext).map(\.canonicalKey),
+            ["z.ai", "google-one"]
+        )
+        XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected, context: zaiGoogleSubContext), [])
 
-        // Changing style or ringStyle alone does not freeze the provider list, so newly arriving google-one auto-joins
+        // Changing style or ringStyle alone does not freeze the provider list
         settings.setStyle(.bars)
         settings.setRingStyle(.progressiveRainbow)
         XCTAssertFalse(settings.hasCustomized)
         XCTAssertEqual(settings.ringStyle, .progressiveRainbow)
-        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "google-one"])
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: detected, context: zaiGoogleSubContext).map(\.canonicalKey),
+            ["z.ai", "google-one"]
+        )
 
-        // Fallback when preferred providers are absent: picks first window provider
-        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: [copilot, claude, codex]).map(\.canonicalKey), ["claude"])
+        // Fallback when subscriptions and usage are absent: picks first window provider alphabetically
+        XCTAssertEqual(settings.resolvedStatusBarQuotas(from: [copilot, codex, claude]).map(\.canonicalKey), ["claude"])
 
-        // 2. Adding up to 3 providers succeeds; 4th is rejected
-        settings.toggleStatusBarProvider("claude", detected: detected)
+        // 2. Adding up to 3 providers succeeds; 4th is rejected (and freezes hasCustomized = true)
+        settings.toggleStatusBarProvider("claude", detected: detected, context: zaiGoogleSubContext)
+        XCTAssertTrue(settings.hasCustomized)
         XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai", "google-one", "claude"])
-        settings.toggleStatusBarProvider("codex", detected: detected)
+        settings.toggleStatusBarProvider("codex", detected: detected, context: zaiGoogleSubContext)
         XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai", "google-one", "claude"])
+
+        // Once customized, changing subscription/usage context does NOT overwrite user selections
+        let otherContext = QuotaDefaultContext(
+            subscribedProviderKeys: ["codex"],
+            providerTokenUsage: ["codex": 999_999]
+        )
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: detected, context: otherContext).map(\.canonicalKey),
+            ["z.ai", "google-one", "claude"]
+        )
 
         // 3. Reordering moves provider left/right in menu bar
-        settings.moveStatusBarProvider("claude", offset: -1, detected: detected)
+        settings.moveStatusBarProvider("claude", offset: -1, detected: detected, context: zaiGoogleSubContext)
         XCTAssertEqual(settings.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["z.ai", "claude", "google-one"])
 
         // 4. Today card strict deduplication: cannot opt in a provider already in menu bar
@@ -4591,13 +4690,13 @@ final class ZMeterTests: XCTestCase {
                 )
             }
             XCTAssertEqual(fromBuild.trackedSubscriptionTokens, fromPeriodBuilder.trackedSubscriptionTokens, ctx)
-            for source in SubscriptionSource.allCases {
-                let lSub = fromBuild.subscription(source)
-                let rSub = fromPeriodBuilder.subscription(source)
-                assertBucketsEqual(lSub.bucket, rSub.bucket, "\(ctx) sub[\(source.rawValue)]")
-                assertSegmentsEqual(lSub.agents, rSub.agents, "\(ctx) sub[\(source.rawValue)].agents")
-                assertSegmentsEqual(lSub.models, rSub.models, "\(ctx) sub[\(source.rawValue)].models")
-                XCTAssertEqual(lSub.agentModels, rSub.agentModels, "\(ctx) sub[\(source.rawValue)].agentModels")
+            for source in SubscriptionAttribution.knownProviderKeys {
+                let lSub = fromBuild.subscription(for: source)
+                let rSub = fromPeriodBuilder.subscription(for: source)
+                assertBucketsEqual(lSub.bucket, rSub.bucket, "\(ctx) sub[\(source)]")
+                assertSegmentsEqual(lSub.agents, rSub.agents, "\(ctx) sub[\(source)].agents")
+                assertSegmentsEqual(lSub.models, rSub.models, "\(ctx) sub[\(source)].models")
+                XCTAssertEqual(lSub.agentModels, rSub.agentModels, "\(ctx) sub[\(source)].agentModels")
             }
             XCTAssertEqual(fromBuild.peakDay, fromPeriodBuilder.peakDay, ctx)
         }
@@ -7664,10 +7763,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(currentMonth.modelTotals.map(\.tokens), rebuiltMonth.modelTotals.map(\.tokens))
         XCTAssertEqual(currentMonth.agentTotals.map(\.model), rebuiltMonth.agentTotals.map(\.model))
         XCTAssertEqual(currentMonth.agentTotals.map(\.tokens), rebuiltMonth.agentTotals.map(\.tokens))
-        for source in SubscriptionSource.allCases {
-            XCTAssertEqual(currentMonth.subscription(source).bucket.tokens, rebuiltMonth.subscription(source).bucket.tokens)
-            XCTAssertEqual(currentMonth.subscription(source).agents.map(\.model), rebuiltMonth.subscription(source).agents.map(\.model))
-            XCTAssertEqual(currentMonth.subscription(source).models.map(\.model), rebuiltMonth.subscription(source).models.map(\.model))
+        for source in SubscriptionAttribution.knownProviderKeys {
+            XCTAssertEqual(currentMonth.subscription(for: source).bucket.tokens, rebuiltMonth.subscription(for: source).bucket.tokens)
+            XCTAssertEqual(currentMonth.subscription(for: source).agents.map(\.model), rebuiltMonth.subscription(for: source).agents.map(\.model))
+            XCTAssertEqual(currentMonth.subscription(for: source).models.map(\.model), rebuiltMonth.subscription(for: source).models.map(\.model))
         }
 
         let expectedPrevMonth = baseline.period(.month, offset: -1)
@@ -7678,8 +7777,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertGreaterThan(expectedPrevWeek.bucket.tokens, 0)
         XCTAssertEqual(
             expectedPrevMonth.trackedSubscriptionTokens,
-            expectedPrevMonth.subscription(.zhipuGLM).bucket.tokens
-                + expectedPrevMonth.subscription(.googleOne).bucket.tokens
+            expectedPrevMonth.subscription(for: "z.ai").bucket.tokens
+                + expectedPrevMonth.subscription(for: "google-one").bucket.tokens
         )
 
         measure {

@@ -241,12 +241,13 @@ struct SubscriptionSectionView: View {
                         items: allocatedItems,
                         estimatedAPIUSD: period.estimatedCostUSD
                     )
-                    let subscribedPeriodTokens = activeEntries.reduce(0) {
-                        $0 + (period.agentSegment(for: $1.key)?.tokens ?? 0)
-                    }
+                    let subscribedPeriodTokens = Self.deduplicatedAttributedTokens(
+                        for: activeEntries.map(\.key),
+                        in: period
+                    )
                     let totalPlanCount = activeEntries.reduce(0) { $0 + $1.items.count }
                     let unusedPaidCount = activeEntries.filter {
-                        (period.agentSegment(for: $0.key)?.tokens ?? 0) == 0
+                        period.subscription(for: $0.key).bucket.tokens == 0
                             && SubscriptionFmt.hasPositiveNetCost(for: $0.items)
                     }.count
                     let agentLabel = prefersChinese
@@ -353,6 +354,13 @@ struct SubscriptionSectionView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                         }
+
+                        if period.bucket.tokens > 0 {
+                            attributionCoverageBar(
+                                trackedTokens: subscribedPeriodTokens,
+                                totalTokens: period.bucket.tokens
+                            )
+                        }
                     }
                     CardHairline()
                 }
@@ -361,8 +369,10 @@ struct SubscriptionSectionView: View {
                     ForEach(Array(activeEntries.enumerated()), id: \.element.key) { groupIndex, entry in
                         let id = entry.key
                         let items = entry.items
-                        let periodTokens = period.agentSegment(for: id)?.tokens ?? 0
-                        let agentCostUSD = period.estimatedCostUSD(forAgent: id)
+                        let attributedUsage = period.subscription(for: id)
+                        let agentCostUSD = attributedUsage.bucket.estimatedCostUSD > 0
+                            ? attributedUsage.bucket.estimatedCostUSD
+                            : period.estimatedCostUSD(forAgent: id)
 
                         if groupIndex > 0 {
                             CardHairline(leadingInset: 26)
@@ -374,20 +384,25 @@ struct SubscriptionSectionView: View {
                                 subscriptionMultiGroup(
                                     id: id,
                                     items: items,
-                                    periodTokens: periodTokens,
+                                    usage: attributedUsage,
                                     agentCostUSD: agentCostUSD
                                 )
                             } else if let allocated = items.first {
                                 subscriptionSingleRow(
                                     id: id,
                                     item: allocated,
-                                    periodTokens: periodTokens,
+                                    usage: attributedUsage,
                                     agentCostUSD: agentCostUSD
                                 )
                             }
                         }
                         .hoverRowHighlight()
-                        .help(subscriptionTooltip(id: id, items: items, periodTokens: periodTokens, agentCostUSD: agentCostUSD))
+                        .help(subscriptionTooltip(
+                            id: id,
+                            items: items,
+                            usage: attributedUsage,
+                            agentCostUSD: agentCostUSD
+                        ))
                     }
                 }
             }
@@ -553,17 +568,104 @@ struct SubscriptionSectionView: View {
 
     // MARK: - Display Rows & Tooltips
 
+    /// Sums attributed tokens across unique canonical provider keys so multiple
+    /// subscriptions mapped to the same provider never double-count tokens.
+    static func deduplicatedAttributedTokens(
+        for subscriptionKeys: [String],
+        in period: PeriodSnapshot
+    ) -> Int {
+        var seenCanonicalKeys = Set<String>()
+        var total = 0
+        for rawKey in subscriptionKeys {
+            let canonical = SubscriptionAttribution.canonicalKey(for: rawKey)
+            guard !canonical.isEmpty, seenCanonicalKeys.insert(canonical).inserted else { continue }
+            total += period.subscription(for: canonical).bucket.tokens
+        }
+        return total
+    }
+
+    static func contributingAgentsSummary(
+        for subscriptionID: String,
+        usage: SubscriptionSourceUsage
+    ) -> String? {
+        guard usage.bucket.tokens > 0, !usage.agents.isEmpty else { return nil }
+        if usage.agents.count > 1 {
+            let names = usage.agents.map { AgentStyle.shortName(for: $0.model) }
+            if names.count <= 3 {
+                return names.joined(separator: ", ")
+            }
+            let head = names.prefix(2).joined(separator: ", ")
+            return "\(head) +\(names.count - 2)"
+        }
+        if let onlyAgent = usage.agents.first?.model,
+           onlyAgent.lowercased() != subscriptionID.lowercased() {
+            return AgentStyle.shortName(for: onlyAgent)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func attributionCoverageBar(trackedTokens: Int, totalTokens: Int) -> some View {
+        let clampedTracked = min(max(0, trackedTokens), totalTokens)
+        let untrackedTokens = max(0, totalTokens - clampedTracked)
+        let ratio = totalTokens > 0 ? Double(clampedTracked) / Double(totalTokens) : 0
+        let pct = Int((ratio * 100.0).rounded())
+        let trackedCaption = prefersChinese
+            ? "\(L("Tracked share")) · \(pct)%"
+            : "\(L("Tracked share")) · \(pct)% \(L("covered"))"
+        let untrackedCaption = "\(L("Untracked")) · \(Fmt.tokens(untrackedTokens)) \(L("tok"))"
+
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                    if ratio > 0 {
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.accentColor, ZColor.positive(for: colorScheme)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(4, geo.size.width * CGFloat(ratio)))
+                    }
+                }
+            }
+            .frame(height: 5)
+
+            HStack(alignment: .center, spacing: 6) {
+                Text(trackedCaption)
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary.opacity(0.88))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(untrackedCaption)
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary.opacity(0.88))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.top, 2)
+    }
+
     private func subscriptionUsageSubtitle(
-        periodTokens: Int,
+        subscriptionID: String,
+        usage: SubscriptionSourceUsage,
         agentCostUSD: Double,
         hasPaidCost: Bool
     ) -> (text: String, color: Color) {
+        let periodTokens = usage.bucket.tokens
         if periodTokens > 0 {
-            let tokenPart = "\(Fmt.tokens(periodTokens)) \(L("tok"))"
-            if agentCostUSD > 0.0001 {
-                return ("\(tokenPart) · \(L("Est. API")) \(Fmt.usd(agentCostUSD))", .secondary.opacity(0.88))
+            var parts = ["\(Fmt.tokens(periodTokens)) \(L("tok"))"]
+            if let agentSummary = Self.contributingAgentsSummary(for: subscriptionID, usage: usage) {
+                parts.append(agentSummary)
             }
-            return (tokenPart, .secondary.opacity(0.88))
+            if agentCostUSD > 0.0001 {
+                parts.append("\(L("Est. API")) \(Fmt.usd(agentCostUSD))")
+            }
+            return (parts.joined(separator: " · "), .secondary.opacity(0.88))
         }
         let color = hasPaidCost
             ? ZColor.warning(for: colorScheme).opacity(0.92)
@@ -589,13 +691,14 @@ struct SubscriptionSectionView: View {
     private func subscriptionSingleRow(
         id: String,
         item: AllocatedSubscription,
-        periodTokens: Int,
+        usage: SubscriptionSourceUsage,
         agentCostUSD: Double
     ) -> some View {
         let sub = item.subscription
         let incomeColor = ZColor.positive(for: colorScheme)
-        let usage = subscriptionUsageSubtitle(
-            periodTokens: periodTokens,
+        let usageLabel = subscriptionUsageSubtitle(
+            subscriptionID: id,
+            usage: usage,
             agentCostUSD: agentCostUSD,
             hasPaidCost: item.allocatedAmount >= 0.005
         )
@@ -616,10 +719,11 @@ struct SubscriptionSectionView: View {
                     .font(ZType.rowTitleBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(usage.text)
+                Text(usageLabel.text)
                     .font(ZType.micro.monospacedDigit())
-                    .foregroundStyle(usage.color)
+                    .foregroundStyle(usageLabel.color)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .minimumScaleFactor(0.85)
             }
 
@@ -649,7 +753,7 @@ struct SubscriptionSectionView: View {
     private func subscriptionMultiGroup(
         id: String,
         items: [AllocatedSubscription],
-        periodTokens: Int,
+        usage: SubscriptionSourceUsage,
         agentCostUSD: Double
     ) -> some View {
         let incomeColor = ZColor.positive(for: colorScheme)
@@ -657,8 +761,9 @@ struct SubscriptionSectionView: View {
         let hasPaidCost = SubscriptionFmt.hasPositiveNetCost(for: items)
         let netPeriodTotal = SubscriptionFmt.periodTotal(for: items) ?? ""
         let slotCountLabel = prefersChinese ? "\(items.count) 项" : "\(items.count) plans"
-        let usage = subscriptionUsageSubtitle(
-            periodTokens: periodTokens,
+        let usageLabel = subscriptionUsageSubtitle(
+            subscriptionID: id,
+            usage: usage,
             agentCostUSD: agentCostUSD,
             hasPaidCost: hasPaidCost
         )
@@ -689,10 +794,11 @@ struct SubscriptionSectionView: View {
                             )
                             .fixedSize()
                     }
-                    Text(usage.text)
+                    Text(usageLabel.text)
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(usage.color)
+                        .foregroundStyle(usageLabel.color)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                         .minimumScaleFactor(0.85)
                 }
 
@@ -800,7 +906,7 @@ struct SubscriptionSectionView: View {
     private func subscriptionTooltip(
         id: String,
         items: [AllocatedSubscription],
-        periodTokens: Int,
+        usage: SubscriptionSourceUsage,
         agentCostUSD: Double
     ) -> String {
         var lines = [AgentStyle.displayName(for: id)]
@@ -829,8 +935,17 @@ struct SubscriptionSectionView: View {
            let total = SubscriptionFmt.periodTotal(for: items) {
             lines.append("\(L("Period total")): \(total)")
         }
+        let periodTokens = usage.bucket.tokens
         if periodTokens > 0 {
             lines.append("\(Fmt.tokens(periodTokens)) \(L("tok"))")
+            let showBreakdown = usage.agents.count > 1
+                || (usage.agents.count == 1 && usage.agents[0].model.lowercased() != id.lowercased())
+            if showBreakdown {
+                lines.append("\(L("Contributing agents")):")
+                for agent in usage.agents {
+                    lines.append("  \(AgentStyle.displayName(for: agent.model)): \(Fmt.tokens(agent.tokens)) \(L("tok"))")
+                }
+            }
         } else {
             lines.append(L("Unused in this period"))
         }
