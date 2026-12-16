@@ -181,6 +181,20 @@ struct SubscriptionSectionView: View {
         }
     }
 
+    static func partialCoverageText(
+        for period: PeriodSnapshot,
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        guard period.hasPartialCostCoverage else { return nil }
+        let unpriced = period.unpricedAgentCount
+        if unpriced > 0 {
+            return chinese
+                ? "部分估算（\(unpriced) 个本地 Agent 无定价）"
+                : "Partial (\(unpriced) local \(unpriced == 1 ? "agent" : "agents") unpriced)"
+        }
+        return L("Partial API pricing", chinese: chinese)
+    }
+
     // MARK: - Display Mode + Bottom Quick-Add
 
     @ViewBuilder
@@ -190,54 +204,116 @@ struct SubscriptionSectionView: View {
         periodTotal: String?,
         dailyAvg: String?
     ) -> some View {
+        let partialNote = Self.partialCoverageText(for: period, chinese: prefersChinese)
+
         if store.subscriptions.isEmpty {
-            if composerMode == .quickAdd {
-                entryComposer(mode: .quickAdd)
-            } else {
-                Button {
-                    openQuickAdd(dateKey: defaultStartDateKey)
-                } label: {
-                    HStack(alignment: .center, spacing: 7) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundColor(.accentColor)
-                        Text(L("Set subscriptions per agent"))
-                            .font(ZType.rowTitle)
-                            .foregroundColor(.secondary)
-                        Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 8) {
+                if period.hasEstimatedCost {
+                    MetricWell(horizontalPadding: 10, verticalPadding: 8, cornerRadius: 9) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(L("Est. API Value"))
+                                    .font(ZType.microMedium)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if period.bucket.tokens > 0 {
+                                    Text("\(Fmt.tokens(period.bucket.tokens)) \(L("tok"))")
+                                        .font(ZType.micro.monospacedDigit())
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Text(Fmt.usd(period.estimatedCostUSD))
+                                .font(ZType.cardHero)
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            if let partialNote {
+                                Text(partialNote)
+                                    .font(ZType.micro)
+                                    .foregroundColor(.secondary.opacity(0.85))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 7, cornerRadius: 8, baseOpacity: 0.05))
+
+                if composerMode == .quickAdd {
+                    entryComposer(mode: .quickAdd)
+                } else {
+                    Button {
+                        openQuickAdd(dateKey: defaultStartDateKey)
+                    } label: {
+                        HStack(alignment: .center, spacing: 7) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundColor(.accentColor)
+                            Text(L("Set subscriptions per agent"))
+                                .font(ZType.rowTitle)
+                                .foregroundColor(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 7, cornerRadius: 8, baseOpacity: 0.05))
+                }
             }
         } else {
             if activeEntries.isEmpty {
-                MetricWell(horizontalPadding: 11, verticalPadding: 12, cornerRadius: 9) {
-                    HStack(alignment: .center, spacing: 9) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
-                                .frame(width: 24, height: 24)
-                            Image(systemName: "creditcard")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(.secondary)
+                MetricWell(horizontalPadding: 11, verticalPadding: 10, cornerRadius: 9) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .center, spacing: 9) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
+                                    .frame(width: 24, height: 24)
+                                Image(systemName: "creditcard")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundColor(.secondary)
+                            }
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(L("No subscriptions in this period"))
+                                    .font(ZType.rowTitle)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                Text(periodHeaderLabel)
+                                    .font(ZType.micro.monospacedDigit())
+                                    .foregroundColor(.secondary.opacity(0.75))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if period.hasEstimatedCost {
+                                VStack(alignment: .trailing, spacing: 1) {
+                                    Text(Fmt.usd(period.estimatedCostUSD))
+                                        .font(ZType.subStat)
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    Text(L("Est. API"))
+                                        .font(ZType.micro)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
                         }
-                        VStack(alignment: .leading, spacing: 1.5) {
-                            Text(L("No subscriptions in this period"))
-                                .font(ZType.rowTitle)
-                                .foregroundColor(.secondary)
+                        if let partialNote {
+                            Text(partialNote)
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary.opacity(0.8))
                                 .lineLimit(1)
-                            Text(periodHeaderLabel)
-                                .font(ZType.micro.monospacedDigit())
-                                .foregroundColor(.secondary.opacity(0.75))
-                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
-                        Spacer(minLength: 0)
                     }
                 }
             } else {
                 if let periodTotal {
                     let isNetIncome = SubscriptionFmt.isNetIncome(for: allocatedItems)
+                    let roi = SubscriptionROI.evaluate(
+                        items: allocatedItems,
+                        estimatedAPIUSD: period.estimatedCostUSD
+                    )
                     let subscribedPeriodTokens = activeEntries.reduce(0) {
                         $0 + (period.agentSegment(for: $1.key)?.tokens ?? 0)
                     }
@@ -256,19 +332,67 @@ struct SubscriptionSectionView: View {
                         ? "\(Fmt.tokens(subscribedPeriodTokens)) \(L("tok"))"
                         : L("No usage in period")
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(periodTotal)
-                                .font(ZType.cardHero)
-                                .foregroundColor(isNetIncome ? ZColor.positive(for: colorScheme) : .primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Spacer(minLength: 4)
-                            if period.period != .day, let dailyAvg {
-                                Text("\(L("Daily avg")) \(dailyAvg)")
-                                    .font(ZType.microMedium.monospacedDigit())
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 8) {
+                            MetricWell(horizontalPadding: 9, verticalPadding: 7, cornerRadius: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(isNetIncome ? L("Net income") : L("Paid"))
+                                        .font(ZType.microMedium)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                    Text(periodTotal)
+                                        .font(ZType.cardHero)
+                                        .foregroundColor(isNetIncome ? ZColor.positive(for: colorScheme) : .primary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                    if period.period != .day, let dailyAvg {
+                                        Text("\(L("Daily avg")) \(dailyAvg)")
+                                            .font(ZType.micro.monospacedDigit())
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
+                                    } else {
+                                        Text(periodHeaderLabel)
+                                            .font(ZType.micro.monospacedDigit())
+                                            .foregroundColor(.secondary.opacity(0.85))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+
+                            MetricWell(horizontalPadding: 9, verticalPadding: 7, cornerRadius: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("Est. API Value"))
+                                        .font(ZType.microMedium)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                    Text(period.hasEstimatedCost
+                                         ? Fmt.usd(period.estimatedCostUSD)
+                                         : (period.bucket.tokens > 0 ? "—" : "$0.00"))
+                                        .font(ZType.cardHero)
+                                        .foregroundColor(period.hasEstimatedCost ? .primary : .secondary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                    if let subtitle = roi.headerSubtitle(chinese: prefersChinese) {
+                                        Text(subtitle.text)
+                                            .font(ZType.microMedium.monospacedDigit())
+                                            .foregroundColor(subtitle.isPositive ? ZColor.positive(for: colorScheme) : .secondary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.82)
+                                    } else if period.bucket.tokens > 0 {
+                                        Text(L("No API pricing"))
+                                            .font(ZType.micro)
+                                            .foregroundColor(.secondary.opacity(0.85))
+                                            .lineLimit(1)
+                                    } else {
+                                        Text(L("No usage in period"))
+                                            .font(ZType.micro)
+                                            .foregroundColor(.secondary.opacity(0.85))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
 
@@ -286,7 +410,21 @@ struct SubscriptionSectionView: View {
                                     .foregroundColor(ZColor.warning(for: colorScheme).opacity(0.92))
                                     .lineLimit(1)
                                     .fixedSize()
+                            } else if let partialNote {
+                                Text(partialNote)
+                                    .font(ZType.micro)
+                                    .foregroundColor(.secondary.opacity(0.8))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
                             }
+                        }
+
+                        if unusedPaidCount > 0, let partialNote {
+                            Text(partialNote)
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary.opacity(0.8))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                     }
                     CardHairline()
@@ -297,6 +435,7 @@ struct SubscriptionSectionView: View {
                         let id = entry.key
                         let items = entry.items
                         let periodTokens = period.agentSegment(for: id)?.tokens ?? 0
+                        let agentCostUSD = period.estimatedCostUSD(forAgent: id)
 
                         if groupIndex > 0 {
                             CardHairline(leadingInset: 26)
@@ -308,18 +447,20 @@ struct SubscriptionSectionView: View {
                                 subscriptionMultiGroup(
                                     id: id,
                                     items: items,
-                                    periodTokens: periodTokens
+                                    periodTokens: periodTokens,
+                                    agentCostUSD: agentCostUSD
                                 )
                             } else if let allocated = items.first {
                                 subscriptionSingleRow(
                                     id: id,
                                     item: allocated,
-                                    periodTokens: periodTokens
+                                    periodTokens: periodTokens,
+                                    agentCostUSD: agentCostUSD
                                 )
                             }
                         }
                         .hoverRowHighlight()
-                        .help(subscriptionTooltip(id: id, items: items, periodTokens: periodTokens))
+                        .help(subscriptionTooltip(id: id, items: items, periodTokens: periodTokens, agentCostUSD: agentCostUSD))
                     }
                 }
             }
@@ -1362,10 +1503,15 @@ struct SubscriptionSectionView: View {
 
     private func subscriptionUsageSubtitle(
         periodTokens: Int,
+        agentCostUSD: Double,
         hasPaidCost: Bool
     ) -> (text: String, color: Color) {
         if periodTokens > 0 {
-            return ("\(Fmt.tokens(periodTokens)) \(L("tok"))", .secondary.opacity(0.88))
+            let tokenPart = "\(Fmt.tokens(periodTokens)) \(L("tok"))"
+            if agentCostUSD > 0.0001 {
+                return ("\(tokenPart) · \(L("Est. API")) \(Fmt.usd(agentCostUSD))", .secondary.opacity(0.88))
+            }
+            return (tokenPart, .secondary.opacity(0.88))
         }
         let color = hasPaidCost
             ? ZColor.warning(for: colorScheme).opacity(0.92)
@@ -1391,17 +1537,21 @@ struct SubscriptionSectionView: View {
     private func subscriptionSingleRow(
         id: String,
         item: AllocatedSubscription,
-        periodTokens: Int
+        periodTokens: Int,
+        agentCostUSD: Double
     ) -> some View {
         let sub = item.subscription
         let incomeColor = ZColor.positive(for: colorScheme)
         let usage = subscriptionUsageSubtitle(
             periodTokens: periodTokens,
+            agentCostUSD: agentCostUSD,
             hasPaidCost: item.allocatedAmount >= 0.005
         )
         let allocatedText = SubscriptionFmt.amount(item.allocatedAmount, currency: sub.currency)
         let isProrated = abs(item.allocatedAmount - sub.amount) >= 0.01
         let metaLine = subscriptionMetaLine(for: sub, isProrated: isProrated)
+        let rowROI = SubscriptionROI.evaluate(items: [item], estimatedAPIUSD: agentCostUSD)
+        let roiDelta = rowROI.rowDeltaLabel(chinese: prefersChinese)
 
         return HStack(alignment: .center, spacing: 8) {
             AgentIconView(
@@ -1418,6 +1568,7 @@ struct SubscriptionSectionView: View {
                     .font(ZType.micro.monospacedDigit())
                     .foregroundColor(usage.color)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
 
             Spacer(minLength: 8)
@@ -1428,7 +1579,12 @@ struct SubscriptionSectionView: View {
                     .foregroundColor(item.allocatedAmount < -0.005 ? incomeColor : .primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
-                if !metaLine.isEmpty {
+                if let roiDelta {
+                    Text(roiDelta.text)
+                        .font(ZType.microMedium.monospacedDigit())
+                        .foregroundColor(roiDelta.isPositive ? incomeColor : .secondary)
+                        .lineLimit(1)
+                } else if !metaLine.isEmpty {
                     Text(metaLine)
                         .font(ZType.micro.monospacedDigit())
                         .foregroundColor(sub.isIncome && !isProrated ? incomeColor.opacity(0.9) : .secondary)
@@ -1441,7 +1597,8 @@ struct SubscriptionSectionView: View {
     private func subscriptionMultiGroup(
         id: String,
         items: [AllocatedSubscription],
-        periodTokens: Int
+        periodTokens: Int,
+        agentCostUSD: Double
     ) -> some View {
         let incomeColor = ZColor.positive(for: colorScheme)
         let isNetIncome = SubscriptionFmt.isNetIncome(for: items)
@@ -1450,8 +1607,11 @@ struct SubscriptionSectionView: View {
         let slotCountLabel = prefersChinese ? "\(items.count) 项" : "\(items.count) plans"
         let usage = subscriptionUsageSubtitle(
             periodTokens: periodTokens,
+            agentCostUSD: agentCostUSD,
             hasPaidCost: hasPaidCost
         )
+        let groupROI = SubscriptionROI.evaluate(items: items, estimatedAPIUSD: agentCostUSD)
+        let roiDelta = groupROI.rowDeltaLabel(chinese: prefersChinese)
         let refYear = snapshot.calendar.component(.year, from: period.calendarStartDate)
 
         return VStack(alignment: .leading, spacing: 7) {
@@ -1481,6 +1641,7 @@ struct SubscriptionSectionView: View {
                         .font(ZType.micro.monospacedDigit())
                         .foregroundColor(usage.color)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
 
                 Spacer(minLength: 8)
@@ -1495,6 +1656,11 @@ struct SubscriptionSectionView: View {
                         Text(L("Net income"))
                             .font(ZType.microMedium)
                             .foregroundColor(incomeColor.opacity(0.9))
+                    } else if let roiDelta {
+                        Text(roiDelta.text)
+                            .font(ZType.microMedium.monospacedDigit())
+                            .foregroundColor(roiDelta.isPositive ? incomeColor : .secondary)
+                            .lineLimit(1)
                     }
                 }
             }
@@ -1579,7 +1745,12 @@ struct SubscriptionSectionView: View {
         }
     }
 
-    private func subscriptionTooltip(id: String, items: [AllocatedSubscription], periodTokens: Int) -> String {
+    private func subscriptionTooltip(
+        id: String,
+        items: [AllocatedSubscription],
+        periodTokens: Int,
+        agentCostUSD: Double
+    ) -> String {
         var lines = [AgentStyle.displayName(for: id)]
         for (index, allocated) in items.enumerated() {
             let sub = allocated.subscription
@@ -1610,6 +1781,14 @@ struct SubscriptionSectionView: View {
             lines.append("\(Fmt.tokens(periodTokens)) \(L("tok"))")
         } else {
             lines.append(L("Unused in this period"))
+        }
+        if agentCostUSD > 0.0001 {
+            let roi = SubscriptionROI.evaluate(items: items, estimatedAPIUSD: agentCostUSD)
+            var apiLine = "\(L("Est. API Value")): \(Fmt.usd(agentCostUSD))"
+            if let subtitle = roi.headerSubtitle(chinese: prefersChinese), roi.isPureUSDComparison {
+                apiLine += " · \(subtitle.text)"
+            }
+            lines.append(apiLine)
         }
         return lines.joined(separator: "\n")
     }

@@ -4652,4 +4652,327 @@ final class ZMeterTests: XCTestCase {
             window.close()
         }
     }
+
+    func testTokscaleCostDecodingAndLegacyCompatibility() throws {
+        let pricedJSON = """
+        {
+          "summary": { "totalTokens": 22800000, "totalCost": 96.40 },
+          "contributions": [
+            {
+              "date": "2026-12-15",
+              "totals": { "tokens": 22800000, "messages": 120, "cost": 96.40 },
+              "clients": [
+                {
+                  "client": "claude",
+                  "modelId": "claude-sonnet-4",
+                  "tokens": { "input": 4200000, "output": 1000000, "cacheRead": 9000000, "cacheWrite": 0, "reasoning": 0 },
+                  "cost": 64.20
+                },
+                {
+                  "client": "codex",
+                  "modelId": "gpt-5-codex",
+                  "tokens": { "input": 2600000, "output": 1000000, "cacheRead": 5000000, "cacheWrite": 0, "reasoning": 0 },
+                  "cost": 32.20
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(GraphJSON.self, from: Data(pricedJSON.utf8))
+        XCTAssertEqual(decoded.summary.totalCost ?? 0, 96.40, accuracy: 0.001)
+        XCTAssertEqual(decoded.contributions.first?.totals.cost ?? 0, 96.40, accuracy: 0.001)
+        XCTAssertEqual(decoded.contributions.first?.clients[0].cost ?? 0, 64.20, accuracy: 0.001)
+        XCTAssertEqual(decoded.contributions.first?.clients[1].cost ?? 0, 32.20, accuracy: 0.001)
+
+        let legacyJSON = """
+        {
+          "summary": { "totalTokens": 1000 },
+          "contributions": [
+            {
+              "date": "2026-12-15",
+              "totals": { "tokens": 1000, "messages": 2 },
+              "clients": [
+                {
+                  "client": "claude",
+                  "modelId": "claude-sonnet-4",
+                  "tokens": { "input": 600, "output": 400, "cacheRead": 0, "cacheWrite": 0, "reasoning": 0 }
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let legacy = try JSONDecoder().decode(GraphJSON.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.summary.totalCost)
+        XCTAssertNil(legacy.contributions.first?.totals.cost)
+        XCTAssertNil(legacy.contributions.first?.clients.first?.cost)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+        let legacySnap = SnapshotBuilder.build(from: legacy, now: now, calendar: cal)
+        XCTAssertEqual(legacySnap.period(.month).estimatedCostUSD, 0, accuracy: 0.0001)
+        XCTAssertFalse(legacySnap.period(.month).hasEstimatedCost)
+        XCTAssertFalse(legacySnap.period(.month).hasPartialCostCoverage)
+    }
+
+    func testTokscaleCostPeriodAggregationAndPartialCoverage() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 25_800_000, totalCost: 111.40),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-11-20",
+                    totals: GraphJSON.Totals(tokens: 3_000_000, messages: 20, cost: 15.00),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 1_000_000, output: 500_000, cacheRead: 1_500_000, cacheWrite: 0, reasoning: 0
+                            ),
+                            cost: 15.00
+                        )
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-15",
+                    totals: GraphJSON.Totals(tokens: 22_800_000, messages: 120, cost: 96.40),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 4_200_000, output: 1_000_000, cacheRead: 9_000_000, cacheWrite: 0, reasoning: 0
+                            ),
+                            cost: 64.20
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "codex",
+                            modelId: "gpt-5-codex",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 2_600_000, output: 1_000_000, cacheRead: 5_000_000, cacheWrite: 0, reasoning: 0
+                            ),
+                            cost: 32.20
+                        ),
+                    ]
+                ),
+            ]
+        )
+
+        var autoclaw = AutoClawSummary()
+        autoclaw.daily["2026-12-15"] = [
+            "zai_auto": DayModelUsage(messages: 5, input: 400_000, output: 100_000, cacheRead: 500_000, cacheWrite: 0, reasoning: 0)
+        ]
+
+        let snapshot = SnapshotBuilder.build(from: json, autoclaw: autoclaw, now: now, calendar: cal)
+
+        let day = snapshot.period(.day)
+        let week = snapshot.period(.week)
+        let month = snapshot.period(.month)
+        let year = snapshot.period(.year)
+        let prevMonth = snapshot.period(.month, offset: -1)
+
+        XCTAssertEqual(day.estimatedCostUSD, 96.40, accuracy: 0.001)
+        XCTAssertEqual(week.estimatedCostUSD, 96.40, accuracy: 0.001)
+        XCTAssertEqual(month.estimatedCostUSD, 96.40, accuracy: 0.001)
+        XCTAssertEqual(year.estimatedCostUSD, 111.40, accuracy: 0.001)
+        XCTAssertEqual(prevMonth.estimatedCostUSD, 15.00, accuracy: 0.001)
+
+        XCTAssertEqual(month.estimatedCostUSD(forAgent: "claude"), 64.20, accuracy: 0.001)
+        XCTAssertEqual(month.estimatedCostUSD(forAgent: "codex"), 32.20, accuracy: 0.001)
+        XCTAssertEqual(month.estimatedCostUSD(forAgent: "autoclaw"), 0, accuracy: 0.001)
+
+        XCTAssertTrue(month.hasPartialCostCoverage)
+        XCTAssertEqual(month.pricedTokens, 22_800_000)
+        XCTAssertEqual(month.unpricedTokens, 1_000_000)
+        XCTAssertEqual(month.unpricedAgentCount, 1)
+        XCTAssertEqual(
+            SubscriptionSectionView.partialCoverageText(for: month, chinese: false),
+            "Partial (1 local agent unpriced)"
+        )
+        XCTAssertEqual(
+            SubscriptionSectionView.partialCoverageText(for: month, chinese: true),
+            "部分估算（1 个本地 Agent 无定价）"
+        )
+
+        XCTAssertFalse(prevMonth.hasPartialCostCoverage)
+        XCTAssertEqual(prevMonth.unpricedAgentCount, 0)
+        XCTAssertNil(SubscriptionSectionView.partialCoverageText(for: prevMonth, chinese: false))
+    }
+
+    func testSubscriptionROICalculationUSDAndCNYSideBySide() {
+        XCTAssertEqual(Fmt.usd(96.4), "$96.40")
+        XCTAssertEqual(Fmt.usd(0), "$0.00")
+        XCTAssertEqual(Fmt.usd(1250.4), "$1250")
+        XCTAssertEqual(Fmt.usdSigned(56.4), "+$56.40")
+        XCTAssertEqual(Fmt.usdSigned(-22.0), "-$22.00")
+        XCTAssertEqual(Fmt.usdCompact(96.4), "$96")
+        XCTAssertEqual(Fmt.usdCompact(2.67), "$2.67")
+        XCTAssertEqual(Fmt.usdCompact(1450), "$1.5K")
+        XCTAssertEqual(Fmt.roiMultiple(2.41), "2.4x")
+        XCTAssertEqual(Fmt.roiMultiple(12.3), "12x")
+
+        // Pure USD positive ROI
+        let usdItems = [
+            AllocatedSubscription(
+                subscription: AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
+                allocatedAmount: 20
+            ),
+            AllocatedSubscription(
+                subscription: AgentSubscription(amount: 20, currency: .usd, cycle: .monthly),
+                allocatedAmount: 20
+            ),
+        ]
+        let positiveROI = SubscriptionROI.evaluate(items: usdItems, estimatedAPIUSD: 96.40)
+        XCTAssertTrue(positiveROI.isPureUSDComparison)
+        XCTAssertEqual(positiveROI.netSavingsUSD ?? 0, 56.40, accuracy: 0.001)
+        XCTAssertEqual(positiveROI.valueMultiple ?? 0, 2.41, accuracy: 0.001)
+        XCTAssertEqual(positiveROI.headerSubtitle(chinese: false)?.text, "+$56.40 saved (2.4x)")
+        XCTAssertEqual(positiveROI.headerSubtitle(chinese: false)?.isPositive, true)
+        XCTAssertEqual(positiveROI.headerSubtitle(chinese: true)?.text, "省 $56.40 (2.4x)")
+        XCTAssertEqual(positiveROI.rowDeltaLabel(chinese: false)?.text, "+$56.40 value")
+
+        // Pure USD negative ROI (API value below paid subscription)
+        let negativeROI = SubscriptionROI.evaluate(items: usdItems, estimatedAPIUSD: 18.00)
+        XCTAssertTrue(negativeROI.isPureUSDComparison)
+        XCTAssertEqual(negativeROI.netSavingsUSD ?? 0, -22.00, accuracy: 0.001)
+        XCTAssertEqual(negativeROI.headerSubtitle(chinese: false)?.text, "-$22.00 (0.5x)")
+        XCTAssertEqual(negativeROI.headerSubtitle(chinese: false)?.isPositive, false)
+        XCTAssertEqual(negativeROI.rowDeltaLabel(chinese: false)?.text, "-$22.00")
+
+        // CNY subscription: side-by-side display without fabricated FX conversion
+        let cnyItems = [
+            AllocatedSubscription(
+                subscription: AgentSubscription(amount: 140, currency: .cny, cycle: .monthly),
+                allocatedAmount: 140
+            ),
+        ]
+        let cnyROI = SubscriptionROI.evaluate(items: cnyItems, estimatedAPIUSD: 96.40)
+        XCTAssertFalse(cnyROI.isPureUSDComparison)
+        XCTAssertNil(cnyROI.netSavingsUSD)
+        XCTAssertNil(cnyROI.valueMultiple)
+        XCTAssertEqual(cnyROI.headerSubtitle(chinese: false)?.text, "USD API est.")
+        XCTAssertEqual(cnyROI.headerSubtitle(chinese: true)?.text, "美元 API 估算")
+        XCTAssertNil(cnyROI.rowDeltaLabel(chinese: false))
+
+        // Mixed CNY + USD: no fabricated FX conversion
+        let mixedROI = SubscriptionROI.evaluate(items: usdItems + cnyItems, estimatedAPIUSD: 96.40)
+        XCTAssertFalse(mixedROI.isPureUSDComparison)
+        XCTAssertNil(mixedROI.netSavingsUSD)
+        XCTAssertEqual(mixedROI.headerSubtitle(chinese: false)?.text, "USD API est.")
+
+        // Net rental income: no misleading ROI multiple
+        let incomeItems = [
+            AllocatedSubscription(
+                subscription: AgentSubscription(amount: -30, currency: .usd, cycle: .monthly),
+                allocatedAmount: -30
+            ),
+        ]
+        let incomeROI = SubscriptionROI.evaluate(items: incomeItems, estimatedAPIUSD: 50.00)
+        XCTAssertFalse(incomeROI.isPureUSDComparison)
+        XCTAssertNil(incomeROI.netSavingsUSD)
+    }
+
+    func testDockPeriodCostSummaryAPIFallbackAndTooltip() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+
+        let json = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 22_800_000, totalCost: 96.40),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-15",
+                    totals: GraphJSON.Totals(tokens: 22_800_000, messages: 120, cost: 96.40),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 4_200_000, output: 1_000_000, cacheRead: 9_000_000, cacheWrite: 0, reasoning: 0
+                            ),
+                            cost: 64.20
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "codex",
+                            modelId: "gpt-5-codex",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 2_600_000, output: 1_000_000, cacheRead: 5_000_000, cacheWrite: 0, reasoning: 0
+                            ),
+                            cost: 32.20
+                        ),
+                    ]
+                )
+            ]
+        )
+        var autoclaw = AutoClawSummary()
+        autoclaw.daily["2026-12-15"] = [
+            "zai_auto": DayModelUsage(messages: 2, input: 100_000, output: 50_000, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+
+        let snapshot = SnapshotBuilder.build(from: json, autoclaw: autoclaw, now: now, calendar: cal)
+        let month = snapshot.period(.month)
+        let prevMonth = snapshot.period(.month, offset: -1)
+
+        // Non-subscriber sees estimated API spend in USD instead of $0
+        let apiFallback = DashboardView.dockPeriodCostSummary([:], in: month, calendar: cal, chinese: false)
+        XCTAssertTrue(apiFallback.isEstimatedAPI)
+        XCTAssertFalse(apiFallback.isZero)
+        XCTAssertEqual(apiFallback.amount, "$96.40")
+        XCTAssertTrue(apiFallback.hasPartialCostCoverage)
+        let fallbackTooltip = DashboardView.formatDockCostTooltip(
+            apiFallback,
+            activePeriod: month,
+            rangeLabel: "Dec 1 – Dec 15",
+            chinese: false
+        )
+        XCTAssertTrue(fallbackTooltip.contains("Est. API Value $96.40"))
+        XCTAssertTrue(fallbackTooltip.contains("Partial (1 local agent unpriced)"))
+
+        // Unpriced empty historical month still falls back to zero
+        let emptyPrev = DashboardView.dockPeriodCostSummary([:], in: prevMonth, calendar: cal, chinese: false)
+        XCTAssertTrue(emptyPrev.isZero)
+        XCTAssertFalse(emptyPrev.isEstimatedAPI)
+
+        // Active USD subscriptions keep paid total as primary amount and include API value + savings in tooltip
+        let usdSubs: [String: [AgentSubscription]] = [
+            "claude": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-01")],
+            "codex": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-12-01")],
+        ]
+        let usdSummary = DashboardView.dockPeriodCostSummary(usdSubs, in: month, calendar: cal, chinese: false)
+        XCTAssertFalse(usdSummary.isEstimatedAPI)
+        XCTAssertFalse(usdSummary.isZero)
+        XCTAssertEqual(usdSummary.amount, "$40")
+        XCTAssertEqual(usdSummary.estimatedCostUSD, 96.40, accuracy: 0.001)
+        let usdTooltip = DashboardView.formatDockCostTooltip(
+            usdSummary,
+            activePeriod: month,
+            rangeLabel: "Dec 1 – Dec 15",
+            chinese: false
+        )
+        XCTAssertTrue(usdTooltip.contains("Total cost $40"))
+        XCTAssertTrue(usdTooltip.contains("Est. API Value $96.40"))
+        XCTAssertTrue(usdTooltip.contains("+$56.40 saved (2.4x)"))
+
+        // Active CNY subscriptions show CNY total and USD API estimate side-by-side without FX conversion
+        let cnySubs: [String: [AgentSubscription]] = [
+            "claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01")],
+        ]
+        let cnySummary = DashboardView.dockPeriodCostSummary(cnySubs, in: month, calendar: cal, chinese: false)
+        XCTAssertEqual(cnySummary.amount, "¥140")
+        let cnyTooltip = DashboardView.formatDockCostTooltip(
+            cnySummary,
+            activePeriod: month,
+            rangeLabel: "Dec 1 – Dec 15",
+            chinese: false
+        )
+        XCTAssertTrue(cnyTooltip.contains("Total cost ¥140"))
+        XCTAssertTrue(cnyTooltip.contains("Est. API Value $96.40"))
+        XCTAssertFalse(cnyTooltip.contains("saved"))
+    }
 }

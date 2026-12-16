@@ -266,4 +266,13 @@ private let zhMap: [String: String] = [
     "Cost heatmap image (PNG)": "费用热力图图片 (PNG)",
     "Cost table (CSV)": "费用明细表格 (CSV)",
     "Click to view Subscriptions": "点击查看订阅费用",
+    "Paid": "已付订阅",
+    "Est. API Value": "估算 API 价值",
+    "Est. API": "估算 API",
+    "USD API est.": "美元 API 估算",
+    "No API pricing": "暂无 API 估价",
+    "saved": "省",
+    "value": "价值",
+    "Break-even": "持平",
+    "Partial API pricing": "部分 API 估价",
 ]

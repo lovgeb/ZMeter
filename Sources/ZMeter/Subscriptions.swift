@@ -269,6 +269,99 @@ struct AllocatedSubscription: Identifiable {
     let allocatedAmount: Double
 }
 
+/// Evaluates manual subscription spend against tokscale's USD API estimate.
+/// Never fabricates FX conversions when CNY or mixed currencies are present.
+struct SubscriptionROI: Equatable {
+    let estimatedAPIUSD: Double
+    let paidUSD: Double?
+    let hasNonUSDCurrency: Bool
+    let isNetIncome: Bool
+
+    var hasEstimatedCost: Bool {
+        estimatedAPIUSD > 0.0001
+    }
+
+    /// True only when all allocated fees are USD, net cost is positive, and API spend > 0.
+    var isPureUSDComparison: Bool {
+        guard !hasNonUSDCurrency, !isNetIncome, hasEstimatedCost,
+              let paidUSD, paidUSD >= 0.005 else {
+            return false
+        }
+        return true
+    }
+
+    var netSavingsUSD: Double? {
+        guard isPureUSDComparison, let paidUSD else { return nil }
+        return estimatedAPIUSD - paidUSD
+    }
+
+    var valueMultiple: Double? {
+        guard isPureUSDComparison, let paidUSD, paidUSD >= 0.005 else { return nil }
+        return estimatedAPIUSD / paidUSD
+    }
+
+    static func evaluate(
+        items: [AllocatedSubscription],
+        estimatedAPIUSD: Double
+    ) -> SubscriptionROI {
+        var usdTotal = 0.0
+        var hasUSD = false
+        var hasNonUSD = false
+        for item in items {
+            switch item.subscription.currency {
+            case .usd:
+                hasUSD = true
+                usdTotal += item.allocatedAmount
+            case .cny:
+                hasNonUSD = true
+            }
+        }
+        let cleanAPI = (estimatedAPIUSD.isFinite && estimatedAPIUSD > 0) ? estimatedAPIUSD : 0
+        return SubscriptionROI(
+            estimatedAPIUSD: cleanAPI,
+            paidUSD: hasUSD ? usdTotal : nil,
+            hasNonUSDCurrency: hasNonUSD,
+            isNetIncome: SubscriptionFmt.isNetIncome(for: items)
+        )
+    }
+
+    /// Header sub-label beneath Est. API Value (e.g. "+$56.40 saved (2.4x)" or "USD API est.").
+    func headerSubtitle(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
+        if let savings = netSavingsUSD, let multiple = valueMultiple {
+            let multText = Fmt.roiMultiple(multiple)
+            if savings >= 0.005 {
+                let text = chinese
+                    ? "\(L("saved", chinese: true)) \(Fmt.usd(savings)) (\(multText))"
+                    : "\(Fmt.usdSigned(savings)) \(L("saved", chinese: false)) (\(multText))"
+                return (text, true)
+            }
+            if savings <= -0.005 {
+                return ("\(Fmt.usdSigned(savings)) (\(multText))", false)
+            }
+            return (L("Break-even", chinese: chinese), false)
+        }
+        if hasEstimatedCost {
+            return (L("USD API est.", chinese: chinese), false)
+        }
+        return nil
+    }
+
+    /// Per-agent row ROI sub-label (e.g. "+$44.20 value") for pure USD plans.
+    func rowDeltaLabel(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
+        guard let savings = netSavingsUSD else { return nil }
+        if savings >= 0.005 {
+            let text = chinese
+                ? "\(L("saved", chinese: true)) \(Fmt.usd(savings))"
+                : "\(Fmt.usdSigned(savings)) \(L("value", chinese: false))"
+            return (text, true)
+        }
+        if savings <= -0.005 {
+            return (Fmt.usdSigned(savings), false)
+        }
+        return (L("Break-even", chinese: chinese), false)
+    }
+}
+
 enum SubscriptionFmt {
     static func plainNumber(_ value: Double) -> String {
         guard value.isFinite, abs(value) >= 0.005 else { return "0" }

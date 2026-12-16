@@ -569,6 +569,9 @@ struct DashboardView: View {
         let amount: String
         let isNetIncome: Bool
         let isZero: Bool
+        let isEstimatedAPI: Bool
+        let estimatedCostUSD: Double
+        let hasPartialCostCoverage: Bool
         let entries: [(key: String, items: [AllocatedSubscription])]
         let dailyAvg: String?
     }
@@ -629,10 +632,26 @@ struct DashboardView: View {
                 amount: total,
                 isNetIncome: SubscriptionFmt.isNetIncome(for: allocated),
                 isZero: false,
+                isEstimatedAPI: false,
+                estimatedCostUSD: period.estimatedCostUSD,
+                hasPartialCostCoverage: period.hasPartialCostCoverage,
                 entries: entries,
                 dailyAvg: period.period == .day
                     ? nil
                     : SubscriptionFmt.periodDailyAverage(for: allocated, in: period, calendar: calendar)
+            )
+        }
+        if period.hasEstimatedCost {
+            return DockPeriodCostSummary(
+                tag: tag,
+                amount: Fmt.usd(period.estimatedCostUSD),
+                isNetIncome: false,
+                isZero: false,
+                isEstimatedAPI: true,
+                estimatedCostUSD: period.estimatedCostUSD,
+                hasPartialCostCoverage: period.hasPartialCostCoverage,
+                entries: [],
+                dailyAvg: nil
             )
         }
         return DockPeriodCostSummary(
@@ -640,25 +659,54 @@ struct DashboardView: View {
             amount: SubscriptionFmt.amount(0, currency: fallbackZeroCurrency(for: subscriptions)),
             isNetIncome: false,
             isZero: true,
+            isEstimatedAPI: false,
+            estimatedCostUSD: 0,
+            hasPartialCostCoverage: false,
             entries: [],
             dailyAvg: nil
         )
     }
 
-    private func dockCostTooltip(
+    static func formatDockCostTooltip(
         _ summary: DockPeriodCostSummary,
-        activePeriod: PeriodSnapshot
+        activePeriod: PeriodSnapshot,
+        rangeLabel: String,
+        chinese: Bool = prefersChinese
     ) -> String {
-        var lines = ["\(L("Subscriptions")) · \(periodRangeLabel(activePeriod))"]
-        if summary.isZero {
-            lines.append(L("No subscriptions in this period"))
+        var lines = ["\(L("Subscriptions", chinese: chinese)) · \(rangeLabel)"]
+        if summary.isEstimatedAPI {
+            var apiLine = "\(L("Est. API Value", chinese: chinese)) \(summary.amount)"
+            if let partial = SubscriptionSectionView.partialCoverageText(for: activePeriod, chinese: chinese) {
+                apiLine += " · \(partial)"
+            }
+            lines.append(apiLine)
+            lines.append(L("No subscriptions in this period", chinese: chinese))
+        } else if summary.isZero {
+            lines.append(L("No subscriptions in this period", chinese: chinese))
         } else {
-            let kindLabel = summary.isNetIncome ? L("Net income") : L("Total cost")
+            let kindLabel = summary.isNetIncome
+                ? L("Net income", chinese: chinese)
+                : L("Total cost", chinese: chinese)
             var totalLine = "\(kindLabel) \(summary.amount)"
             if let dailyAvg = summary.dailyAvg {
-                totalLine += " · \(L("Daily avg")) \(dailyAvg)"
+                totalLine += " · \(L("Daily avg", chinese: chinese)) \(dailyAvg)"
             }
             lines.append(totalLine)
+            if summary.estimatedCostUSD > 0.0001 {
+                let allocated = summary.entries.flatMap(\.items)
+                let roi = SubscriptionROI.evaluate(
+                    items: allocated,
+                    estimatedAPIUSD: summary.estimatedCostUSD
+                )
+                var apiLine = "\(L("Est. API Value", chinese: chinese)) \(Fmt.usd(summary.estimatedCostUSD))"
+                if roi.isPureUSDComparison, let subtitle = roi.headerSubtitle(chinese: chinese) {
+                    apiLine += " · \(subtitle.text)"
+                }
+                if let partial = SubscriptionSectionView.partialCoverageText(for: activePeriod, chinese: chinese) {
+                    apiLine += " · \(partial)"
+                }
+                lines.append(apiLine)
+            }
             if !summary.entries.isEmpty {
                 let agentLines = summary.entries.prefix(6).compactMap { entry -> String? in
                     guard let total = SubscriptionFmt.periodTotal(for: entry.items) else { return nil }
@@ -669,8 +717,20 @@ struct DashboardView: View {
                 }
             }
         }
-        lines.append(L("Click to view Subscriptions"))
+        lines.append(L("Click to view Subscriptions", chinese: chinese))
         return lines.joined(separator: "\n")
+    }
+
+    private func dockCostTooltip(
+        _ summary: DockPeriodCostSummary,
+        activePeriod: PeriodSnapshot
+    ) -> String {
+        Self.formatDockCostTooltip(
+            summary,
+            activePeriod: activePeriod,
+            rangeLabel: periodRangeLabel(activePeriod),
+            chinese: prefersChinese
+        )
     }
 
     private func idleLiveTooltip(snapshot: UsageSnapshot?, activeAgents: [AgentUsage]) -> String {
@@ -2397,25 +2457,100 @@ private struct DockPeriodCostButton: View {
             : (summary.isNetIncome ? ZColor.positive(for: colorScheme) : .primary.opacity(0.9))
 
         return Button(action: onTap) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 3.5) {
-                    Text(summary.tag)
-                        .font(ZType.micro)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text(summary.amount)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundColor(amountColor)
-                        .lineLimit(1)
-                        .fixedSize()
+            Group {
+                if summary.isEstimatedAPI {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
+                            Text("\(summary.tag) API")
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text(summary.amount)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundColor(amountColor)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Text("API")
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text(summary.amount)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundColor(amountColor)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Text(summary.amount)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundColor(amountColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .allowsTightening(true)
+                    }
+                } else if !summary.isZero && summary.estimatedCostUSD >= 0.005 {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
+                            Text(summary.tag)
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text(summary.amount)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundColor(amountColor)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text("· API \(Fmt.usdCompact(summary.estimatedCostUSD))")
+                                .font(ZType.micro.monospacedDigit())
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
+                            Text(summary.tag)
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text(summary.amount)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundColor(amountColor)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Text(summary.amount)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundColor(amountColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .allowsTightening(true)
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
+                            Text(summary.tag)
+                                .font(ZType.micro)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text(summary.amount)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundColor(amountColor)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Text(summary.amount)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundColor(amountColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .allowsTightening(true)
+                    }
                 }
-                Text(summary.amount)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundColor(amountColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .allowsTightening(true)
             }
             .padding(.horizontal, 7.5)
             .frame(height: 22)
@@ -2432,7 +2567,11 @@ private struct DockPeriodCostButton: View {
             }
         }
         .help(tooltip)
-        .accessibilityLabel("\(L("Total cost")) \(summary.tag) \(summary.amount)")
+        .accessibilityLabel(
+            summary.isEstimatedAPI
+                ? "\(L("Est. API Value")) \(summary.tag) \(summary.amount)"
+                : "\(L("Total cost")) \(summary.tag) \(summary.amount)"
+        )
     }
 }
 

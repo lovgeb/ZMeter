@@ -12,4 +12,50 @@ enum Fmt {
         }
     }
 
+    static func usd(_ value: Double) -> String {
+        guard value.isFinite, abs(value) >= 0.005 else {
+            return "$0.00"
+        }
+        let sign = value < 0 ? "-" : ""
+        let mag = abs(value)
+        if mag >= 1_000 {
+            return String(format: "%@$%.0f", sign, mag)
+        }
+        return String(format: "%@$%.2f", sign, mag)
+    }
+
+    static func usdSigned(_ value: Double) -> String {
+        guard value.isFinite, abs(value) >= 0.005 else {
+            return "$0.00"
+        }
+        let sign = value > 0 ? "+" : "-"
+        let mag = abs(value)
+        if mag >= 1_000 {
+            return String(format: "%@$%.0f", sign, mag)
+        }
+        return String(format: "%@$%.2f", sign, mag)
+    }
+
+    static func usdCompact(_ value: Double) -> String {
+        guard value.isFinite, abs(value) >= 0.005 else {
+            return "$0"
+        }
+        let sign = value < 0 ? "-" : ""
+        let mag = abs(value)
+        if mag >= 1_000 {
+            return String(format: "%@$%.1fK", sign, mag / 1_000)
+        }
+        if mag >= 10 {
+            return String(format: "%@$%.0f", sign, mag)
+        }
+        return String(format: "%@$%.2f", sign, mag)
+    }
+
+    static func roiMultiple(_ ratio: Double) -> String {
+        guard ratio.isFinite, ratio > 0 else { return "0x" }
+        if ratio >= 10 {
+            return String(format: "%.0fx", ratio)
+        }
+        return String(format: "%.1fx", ratio)
+    }
 }
