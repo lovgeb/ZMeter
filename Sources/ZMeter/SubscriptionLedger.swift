@@ -1031,6 +1031,10 @@ enum SubscriptionLedgerExporter {
         generatedAt: Date = Date()
     ) -> Data? {
         let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
+        let clientIDs = Array(
+            Set(model.agentSummaries.map(\.agentID)).union(model.entries.map(\.agentID))
+        )
+        AgentIcon.prewarmSync(clientIDs: clientIDs)
         let renderer = ImageRenderer(
             content: SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
         )
