@@ -80,6 +80,16 @@ ZMeter 当前**只接入智谱一家**——为个人使用刻意收窄；其余
 
 从 [Releases](https://github.com/Henri3s/ZMeter/releases) 下载 `ZMeter.app.zip` 解压即用（ad-hoc 签名、未公证：首次打开被 Gatekeeper 拦截时**右键 → 打开**，或执行 `xattr -dr com.apple.quarantine ZMeter.app`）。
 
+下载后可连同 `SHA256SUMS.txt` 一并校验文件完整性与构建溯源（provenance attestation）：
+
+```bash
+# 校验 SHA-256 摘要
+shasum -a 256 -c SHA256SUMS.txt
+
+# 校验 GitHub 构建溯源证明（需安装 GitHub CLI）
+gh attestation verify ZMeter.app.zip --repo lovgeb/ZMeter
+```
+
 依赖 [tokscale](https://github.com/junhoyeo/tokscale)：
 
 ```bash
