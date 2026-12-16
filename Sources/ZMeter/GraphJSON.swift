@@ -197,7 +197,7 @@ enum QuotaParser {
     }
 
     static func parseDate(_ string: String?) -> Date? {
-        DateParsers().parse(string)
+        ReaderDateParsers().parseISO8601OrDay(string)
     }
 }
 
