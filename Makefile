@@ -1,5 +1,6 @@
 APP_NAME := ZMeter
 CONFIG ?= release
+CODESIGN_IDENTITY ?= -
 BIN := .build/$(CONFIG)/$(APP_NAME)
 APP := .build/$(APP_NAME).app
 
@@ -17,7 +18,8 @@ bundle: build
 	cp Resources/AppIcon.icns "$(APP)/Contents/Resources/AppIcon.icns"
 	rm -rf "$(APP)/Contents/Resources/icons"
 	if [ -d Resources/icons ]; then cp -R Resources/icons "$(APP)/Contents/Resources/icons"; fi
-	codesign --force --sign - "$(APP)" 2>/dev/null || true
+	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)"
+	codesign --verify --deep --strict "$(APP)"
 	@echo "Bundled at $(APP)"
 
 run: bundle
