@@ -137,20 +137,6 @@ final class AntigravityReader {
             }
         }
 
-        let fm = FileManager.default
-        guard let sessionDirs = try? fm.contentsOfDirectory(
-            at: brainRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: .skipsHiddenFiles
-        ) else {
-            if !cache.isEmpty {
-                cache.removeAll()
-                if let cacheName { ReaderDiskCache.save(cache, name: cacheName) }
-            }
-            return AntigravitySummary()
-        }
-
-        let watermarks = loadTokscaleWatermarks()
         let calendar = Calendar.current
         dayFormatter.timeZone = calendar.timeZone
         hourFormatter.timeZone = calendar.timeZone
@@ -158,6 +144,29 @@ final class AntigravityReader {
         let now = Date()
         let nowHourStamp = hourFormatter.string(from: now)
         let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+
+        let fm = FileManager.default
+        let sessionDirs: [URL]
+        do {
+            sessionDirs = try fm.contentsOfDirectory(
+                at: brainRoot,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: .skipsHiddenFiles
+            )
+        } catch {
+            if !fm.fileExists(atPath: brainRoot.path) {
+                if !cache.isEmpty {
+                    cache.removeAll()
+                    if let cacheName { ReaderDiskCache.save(cache, name: cacheName) }
+                }
+                return AntigravitySummary()
+            }
+            return mergedFromCache(now: now, nowHourStamp: nowHourStamp)
+        }
+
+        guard let watermarks = loadTokscaleWatermarks() else {
+            return mergedFromCache(now: now, nowHourStamp: nowHourStamp)
+        }
 
         var merged = AntigravitySummary()
         var latestReplies: [(date: Date, model: String)] = []
@@ -196,14 +205,17 @@ final class AntigravityReader {
             if let cached = cache[sessionID],
                cached.mtime == mtimeSec,
                cached.size == size,
+               size >= 0,
+               cached.offset == UInt64(size),
                cached.minTimestamp == minTimestamp,
                !(mtime >= hourStart && cached.hourStamp != nowHourStamp) {
                 entry = cached
             } else if let cached = cache[sessionID],
                       cached.minTimestamp == minTimestamp,
+                      size >= 0,
                       UInt64(size) > cached.offset,
                       cached.offset > 0 {
-                entry = tailParse(
+                if let parsed = tailParse(
                     transcriptURL,
                     existing: cached,
                     mtimeSec: mtimeSec,
@@ -215,11 +227,15 @@ final class AntigravityReader {
                     dayFormatter: dayFormatter,
                     iso: iso,
                     isoWithFraction: isoWithFraction
-                )
-                cache[sessionID] = entry
-                dirty = true
+                ) {
+                    entry = parsed
+                    cache[sessionID] = parsed
+                    dirty = true
+                } else {
+                    entry = cached
+                }
             } else {
-                entry = tailParse(
+                if let parsed = tailParse(
                     transcriptURL,
                     existing: nil,
                     mtimeSec: mtimeSec,
@@ -231,9 +247,15 @@ final class AntigravityReader {
                     dayFormatter: dayFormatter,
                     iso: iso,
                     isoWithFraction: isoWithFraction
-                )
-                cache[sessionID] = entry
-                dirty = true
+                ) {
+                    entry = parsed
+                    cache[sessionID] = parsed
+                    dirty = true
+                } else if let cached = cache[sessionID] {
+                    entry = cached
+                } else {
+                    continue
+                }
             }
 
             if mtime > (merged.lastWrite ?? .distantPast) {
@@ -274,7 +296,38 @@ final class AntigravityReader {
         return merged
     }
 
-    private func loadTokscaleWatermarks() -> [String: Date] {
+    private func mergedFromCache(now: Date, nowHourStamp: String) -> AntigravitySummary {
+        var merged = AntigravitySummary()
+        var latestReplies: [(date: Date, model: String)] = []
+        for entry in cache.values {
+            let mtime = Date(timeIntervalSince1970: entry.mtime)
+            if mtime > (merged.lastWrite ?? .distantPast) {
+                merged.lastWrite = mtime
+            }
+            let hour: AntigravityHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
+                ? AntigravityHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
+                : nil
+            let last = entry.last.map { Date(timeIntervalSince1970: $0) }
+            merge(entry.daily, hour: hour, last: last, into: &merged)
+            if let modelDate = entry.latestModelDate, let model = entry.latestModel {
+                latestReplies.append((Date(timeIntervalSince1970: modelDate), model))
+            }
+        }
+        if !latestReplies.isEmpty {
+            var seen = Set<String>()
+            merged.liveModels = latestReplies
+                .filter { now.timeIntervalSince($0.date) <= Self.liveWindow }
+                .sorted { $0.date > $1.date }
+                .map(\.model)
+                .filter { seen.insert($0).inserted }
+        }
+        if hasActiveRunningSession() {
+            merged.lastWrite = max(merged.lastWrite ?? .distantPast, now)
+        }
+        return merged
+    }
+
+    private func loadTokscaleWatermarks() -> [String: Date]? {
         let url = tokscaleManifestURL
         guard FileManager.default.fileExists(atPath: url.path) else {
             manifestCache = nil
@@ -288,7 +341,7 @@ final class AntigravityReader {
         }
         guard let data = try? Data(contentsOf: url),
               let manifest = try? JSONDecoder().decode(ManifestFile.self, from: data) else {
-            return [:]
+            return manifestCache?.watermarks
         }
         var map: [String: Date] = [:]
         for session in manifest.sessions ?? [] {
@@ -314,7 +367,7 @@ final class AntigravityReader {
         dayFormatter: DateFormatter,
         iso: ISO8601DateFormatter,
         isoWithFraction: ISO8601DateFormatter
-    ) -> CachedSession {
+    ) -> CachedSession? {
         var daily = existing?.daily ?? [:]
         var lastSec = existing?.last
         var latestModelDate = existing?.latestModelDate
@@ -324,62 +377,67 @@ final class AntigravityReader {
         var hourMessages = (existing?.hourStamp == nowHourStamp) ? (existing?.hourMessages ?? 0) : 0
         let startOffset = existing?.offset ?? 0
 
-        let newOffset = JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
-            guard lineData.range(of: Self.inputNeedle) != nil
-                    || lineData.range(of: Self.outputNeedle) != nil else {
+        let newOffset: UInt64
+        do {
+            newOffset = try JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
+                guard lineData.range(of: Self.inputNeedle) != nil
+                        || lineData.range(of: Self.outputNeedle) != nil else {
+                    return true
+                }
+                guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
+                    return false
+                }
+
+                if let modelName = entry["model"] as? String, !modelName.isEmpty {
+                    lastModel = modelName
+                }
+
+                let input = max(0, (entry["input_tokens"] as? NSNumber)?.intValue ?? 0)
+                let output = max(0, (entry["output_tokens"] as? NSNumber)?.intValue ?? 0)
+                let cacheRead = max(0, (entry["cache_read_tokens"] as? NSNumber)?.intValue ?? 0)
+                let step = input + output + cacheRead
+                guard step > 0,
+                      let ts = entry["created_at"] as? String,
+                      let date = iso.date(from: ts) ?? isoWithFraction.date(from: ts) else {
+                    return true
+                }
+
+                let tsSec = date.timeIntervalSince1970
+                if let minTimestamp, tsSec <= minTimestamp {
+                    return true
+                }
+
+                // CHECKPOINT rows omit `model`; inherit the most recent model in the same transcript.
+                let rawModel = (entry["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? lastModel
+                    ?? "unknown"
+
+                let dayKey = dayFormatter.string(from: date)
+                let usage = DayModelUsage(
+                    messages: 1,
+                    input: input,
+                    output: output,
+                    cacheRead: cacheRead,
+                    cacheWrite: 0,
+                    reasoning: 0
+                )
+                daily[dayKey, default: [:]][rawModel.lowercased(), default: DayModelUsage()].add(usage)
+
+                if tsSec > (lastSec ?? -Double.infinity) {
+                    lastSec = tsSec
+                }
+                if rawModel != "unknown", tsSec >= (latestModelDate ?? -Double.infinity) {
+                    latestModelDate = tsSec
+                    latestModel = rawModel
+                }
+                if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
+                    hourTokens += step
+                    hourMessages += 1
+                }
                 return true
             }
-            guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
-                return false
-            }
-
-            if let modelName = entry["model"] as? String, !modelName.isEmpty {
-                lastModel = modelName
-            }
-
-            let input = max(0, (entry["input_tokens"] as? NSNumber)?.intValue ?? 0)
-            let output = max(0, (entry["output_tokens"] as? NSNumber)?.intValue ?? 0)
-            let cacheRead = max(0, (entry["cache_read_tokens"] as? NSNumber)?.intValue ?? 0)
-            let step = input + output + cacheRead
-            guard step > 0,
-                  let ts = entry["created_at"] as? String,
-                  let date = iso.date(from: ts) ?? isoWithFraction.date(from: ts) else {
-                return true
-            }
-
-            let tsSec = date.timeIntervalSince1970
-            if let minTimestamp, tsSec <= minTimestamp {
-                return true
-            }
-
-            // CHECKPOINT rows omit `model`; inherit the most recent model in the same transcript.
-            let rawModel = (entry["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                ?? lastModel
-                ?? "unknown"
-
-            let dayKey = dayFormatter.string(from: date)
-            let usage = DayModelUsage(
-                messages: 1,
-                input: input,
-                output: output,
-                cacheRead: cacheRead,
-                cacheWrite: 0,
-                reasoning: 0
-            )
-            daily[dayKey, default: [:]][rawModel.lowercased(), default: DayModelUsage()].add(usage)
-
-            if tsSec > (lastSec ?? -Double.infinity) {
-                lastSec = tsSec
-            }
-            if rawModel != "unknown", tsSec >= (latestModelDate ?? -Double.infinity) {
-                latestModelDate = tsSec
-                latestModel = rawModel
-            }
-            if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
-                hourTokens += step
-                hourMessages += 1
-            }
-            return true
+        } catch {
+            return nil
         }
 
         return CachedSession(
@@ -407,9 +465,9 @@ final class AntigravityReader {
               AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
             LIMIT 1
             """
-        return ReadOnlySQLite.withDatabase(at: summariesDBURL.path, tempPrefix: "agy-sum") { db in
-            db.exists(sql) ? true : nil
-        } ?? false
+        return (try? ReadOnlySQLite.withDatabase(at: summariesDBURL.path, tempPrefix: "agy-sum") { db in
+            try db.exists(sql)
+        }) ?? false
     }
 
     private func merge(

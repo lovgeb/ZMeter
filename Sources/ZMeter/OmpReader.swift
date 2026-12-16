@@ -24,6 +24,7 @@ final class OmpReader {
     private static let usageNeedle = Data("\"usage\"".utf8)
 
     private let queue = DispatchQueue(label: "zmeter.omp", qos: .utility)
+    private let customSessionRoot: URL?
     private var cache: [String: (mtime: Date, size: Int, latest: LatestReply?)] = [:]
 
     private let iso: ISO8601DateFormatter = {
@@ -38,8 +39,12 @@ final class OmpReader {
         return formatter
     }()
 
+    init(sessionRoot: URL? = nil) {
+        self.customSessionRoot = sessionRoot
+    }
+
     private var sessionRoot: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        customSessionRoot ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".omp/agent/sessions")
     }
 
@@ -49,7 +54,7 @@ final class OmpReader {
         }
     }
 
-    private func summarySync() -> OmpSummary {
+    func summarySync() -> OmpSummary {
         var merged = OmpSummary()
         // a session file's last-modified date bounds its content dates, so
         // files untouched for over a month cannot name a model running now
@@ -85,8 +90,13 @@ final class OmpReader {
             if let cached = cache[key], cached.mtime == item.mtime, cached.size == item.size {
                 latest = cached.latest
             } else {
-                latest = parse(item.url, iso: iso, isoWithoutFraction: isoWithoutFraction)
-                cache[key] = (item.mtime, item.size, latest)
+                do {
+                    let parsed = try parse(item.url, iso: iso, isoWithoutFraction: isoWithoutFraction)
+                    cache[key] = (item.mtime, item.size, parsed)
+                    latest = parsed
+                } catch {
+                    latest = cache[key]?.latest
+                }
             }
             if let latest {
                 latestReplies.append(latest)
@@ -112,12 +122,12 @@ final class OmpReader {
         _ file: URL,
         iso: ISO8601DateFormatter,
         isoWithoutFraction: ISO8601DateFormatter
-    ) -> LatestReply? {
+    ) throws -> LatestReply? {
         // the session's newest reply that spent tokens names the model it
         // runs now; web-search calls log zero-token entries under the
         // search engine's name ("brave", "exa", …), which are not models
         var result: LatestReply?
-        JSONLStream.forEachLineReversed(in: file) { lineData in
+        try JSONLStream.forEachLineReversed(in: file) { lineData in
             guard lineData.range(of: Self.usageNeedle) != nil,
                   let root = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
                   let stamp = root["timestamp"] as? String,

@@ -135,10 +135,11 @@ final class T3Reader {
         }
 
         dayFormatter.timeZone = Calendar.current.timeZone
-        return ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { db in
-            guard let hosted = queryHosted(using: db) else { return nil }
-            return T3Summary(hosted: hosted, daily: queryDaily(using: db))
-        } ?? T3Summary()
+        return (try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { db in
+            let hosted = try queryHosted(using: db)
+            let daily = try queryDaily(using: db)
+            return T3Summary(hosted: hosted, daily: daily)
+        }) ?? T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
     }
 
     // MARK: - Working card
@@ -147,9 +148,9 @@ final class T3Reader {
     /// freshest turn names the moment. A pair last touched outside the
     /// active window is a parked session, not a running model — yesterday's
     /// claude-haiku must not trail today's antigravity on the card.
-    private func queryHosted(using db: ReadOnlySQLite) -> [HostedAgent]? {
+    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {
         var sessions: [(provider: String, model: String?, updated: Date)] = []
-        let sessionsOK = db.query("""
+        try db.query("""
             SELECT provider, updated_at, json_extract(payload_json, '$.model')
             FROM orchestration_v2_projection_provider_sessions
             """) { stmt in
@@ -157,10 +158,9 @@ final class T3Reader {
                       let updated = date(stmt, 1) else { return }
                 sessions.append((provider, ReadOnlySQLite.text(stmt, 2), updated))
             }
-        guard sessionsOK else { return nil }
 
         var turns: [String: Date] = [:]
-        let turnsOK = db.query("""
+        try db.query("""
             SELECT pth.provider, MAX(t.completed_at), MAX(t.started_at)
             FROM orchestration_v2_projection_provider_turns t
             JOIN orchestration_v2_projection_provider_threads pth
@@ -171,7 +171,6 @@ final class T3Reader {
                 let latest = [date(stmt, 1), date(stmt, 2)].compactMap { $0 }.max()
                 if let latest { turns[provider] = latest }
             }
-        guard turnsOK else { return nil }
 
         // newest session per provider+model pair
         var pairs: [String: (provider: String, model: String?, updated: Date)] = [:]
@@ -238,22 +237,21 @@ final class T3Reader {
         """
 
     /// Watermarked: idle databases cost one indexed aggregate per refresh.
-    private func queryDaily(using db: ReadOnlySQLite) -> [String: [String: DayModelUsage]] {
+    private func queryDaily(using db: ReadOnlySQLite) throws -> [String: [String: DayModelUsage]] {
         var watermark = (count: 0, maxWatermark: "")
-        let countOK = db.query("""
+        try db.query("""
             SELECT COUNT(*), COALESCE(MAX(COALESCE(completed_at, started_at)), '')
             FROM orchestration_v2_projection_provider_turns
             """) { stmt in
                 watermark = (Int(sqlite3_column_int64(stmt, 0)), ReadOnlySQLite.text(stmt, 1) ?? "")
             }
-        guard countOK else { return dailyCache?.daily ?? [:] }
         if let cached = dailyCache,
            cached.count == watermark.count, cached.maxWatermark == watermark.maxWatermark {
             return cached.daily
         }
 
         var daily: [String: [String: DayModelUsage]] = [:]
-        let ok = db.query(Self.turnSQL) { stmt in
+        try db.query(Self.turnSQL) { stmt in
             guard let provider = ReadOnlySQLite.text(stmt, 0),
                   !Self.isTokscaleVisible(provider),
                   let date = date(stmt, 2) else { return }
@@ -272,7 +270,6 @@ final class T3Reader {
             let model = (ReadOnlySQLite.text(stmt, 1)?.lowercased()) ?? "unknown"
             daily[dayFormatter.string(from: date), default: [:]][model, default: DayModelUsage()].add(usage)
         }
-        guard ok else { return dailyCache?.daily ?? [:] }
         let updated = CachedDaily(count: watermark.count, maxWatermark: watermark.maxWatermark, daily: daily)
         dailyCache = updated
         if let cacheName {

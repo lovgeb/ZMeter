@@ -469,7 +469,7 @@ final class ZMeterTests: XCTestCase {
         try content.write(to: file, atomically: true, encoding: .utf8)
 
         var seen: [String] = []
-        JSONLStream.forEachLineReversed(in: file, chunkSize: 13) { data in
+        try JSONLStream.forEachLineReversed(in: file, chunkSize: 13) { data in
             if let text = String(data: data, encoding: .utf8) {
                 seen.append(text)
             }
@@ -482,7 +482,7 @@ final class ZMeterTests: XCTestCase {
         ])
 
         var stoppedEarly: [String] = []
-        JSONLStream.forEachLineReversed(in: file, chunkSize: 13) { data in
+        try JSONLStream.forEachLineReversed(in: file, chunkSize: 13) { data in
             if let text = String(data: data, encoding: .utf8) {
                 stoppedEarly.append(text)
                 return text.contains("\"n\":2")
@@ -555,22 +555,30 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE items (id INTEGER, name TEXT);", nil, nil, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(db, "INSERT INTO items VALUES (1, 'alpha');", nil, nil, nil), SQLITE_OK)
 
+        var copyPrefixes: [String] = []
+        ReadOnlySQLite.onCopyAttempt = { copyPrefixes.append($0) }
+        defer { ReadOnlySQLite.onCopyAttempt = nil }
+
         var directName: String?
-        let directOK = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-direct") { ro in
-            ro.query("SELECT name FROM items WHERE id = 1") { stmt in
+        let directOK = try ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-direct") { ro -> Bool in
+            try ro.query("SELECT name FROM items WHERE id = 1") { stmt in
                 directName = ReadOnlySQLite.text(stmt, 0)
-            } ? true : nil
+            }
+            return true
         }
         XCTAssertEqual(directOK, true)
         XCTAssertEqual(directName, "alpha")
+        XCTAssertTrue(copyPrefixes.isEmpty)
 
-        // Force first (direct) pass to return nil so copy fallback executes and reads WAL sidecar
+        // Force first (direct) pass to throw a SQLiteError so copy fallback executes and reads WAL sidecar
         var attempts = 0
         var fallbackName: String?
-        let fallbackOK = ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-fallback") { ro -> Bool? in
+        let fallbackOK = try ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-fallback") { ro -> Bool in
             attempts += 1
-            if attempts == 1 { return nil }
-            _ = ro.query("SELECT name FROM items WHERE id = 1") { stmt in
+            if attempts == 1 {
+                throw ReadOnlySQLite.SQLiteError.stepFailed(code: SQLITE_BUSY)
+            }
+            try ro.query("SELECT name FROM items WHERE id = 1") { stmt in
                 fallbackName = ReadOnlySQLite.text(stmt, 0)
             }
             return true
@@ -578,6 +586,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(attempts, 2)
         XCTAssertEqual(fallbackOK, true)
         XCTAssertEqual(fallbackName, "alpha")
+        XCTAssertEqual(copyPrefixes, ["test-fallback"])
 
         let tempContents = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
@@ -718,7 +727,7 @@ final class ZMeterTests: XCTestCase {
         try initial.write(to: file, atomically: true, encoding: .utf8)
 
         var seen: [String] = []
-        let offset1 = JSONLStream.forEachLine(in: file, fromOffset: 0, chunkSize: 8) { data in
+        let offset1 = try JSONLStream.forEachLine(in: file, fromOffset: 0, chunkSize: 8) { data in
             let text = String(data: data, encoding: .utf8) ?? ""
             if text.hasSuffix("\"") || text.hasSuffix("}") {
                 seen.append(text)
@@ -735,7 +744,7 @@ final class ZMeterTests: XCTestCase {
         try fh.close()
 
         var resumed: [String] = []
-        let offset2 = JSONLStream.forEachLine(in: file, fromOffset: offset1, chunkSize: 8) { data in
+        let offset2 = try JSONLStream.forEachLine(in: file, fromOffset: offset1, chunkSize: 8) { data in
             resumed.append(String(data: data, encoding: .utf8) ?? "")
             return true
         }
@@ -4651,5 +4660,405 @@ final class ZMeterTests: XCTestCase {
             }
             window.close()
         }
+    }
+
+    func testJSONLStreamThrowsOnMissingAndUnreadableFiles() throws {
+        let dir = try makeTempDir()
+        let missing = dir.appendingPathComponent("does-not-exist.jsonl")
+
+        XCTAssertThrowsError(try JSONLStream.forEachLine(in: missing) { _ in true })
+        XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: missing) { _ in false })
+
+        // Passing a directory URL triggers a read/seek failure on both forward and reverse streams
+        XCTAssertThrowsError(try JSONLStream.forEachLine(in: dir) { _ in true })
+        XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: dir) { _ in false })
+
+        let unreadable = dir.appendingPathComponent("unreadable.jsonl")
+        try "{\"ok\":true}\n".write(to: unreadable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadable.path)
+        }
+        XCTAssertThrowsError(try JSONLStream.forEachLine(in: unreadable) { _ in true })
+        XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: unreadable) { _ in false })
+    }
+
+    func testAutoClawReaderSkipsCacheOnReadErrorAndSelfHealsShortOffset() throws {
+        let root = try makeTempDir()
+        let runDir = root.appendingPathComponent("acc1/runtime/traces/run1", isDirectory: true)
+        try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
+        let transcript = runDir.appendingPathComponent("transcript-1.jsonl")
+
+        let now = Date()
+        let dayKey = localDayString(for: now)
+        let line1 = """
+        {"entryType":"assistant","committedAt":"\(utcISOString(for: now))","payload":{"data":{"model":{"model":"zai_auto"},"usage":{"input":10,"output":20,"cacheRead":30,"cacheWrite":40}}}}
+        """
+        try (line1 + "\n").write(to: transcript, atomically: true, encoding: .utf8)
+
+        // Unreadable file must not poison cache under current mtime/size
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: transcript.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
+        }
+        let reader = AutoClawReader(traceRoots: [root], cacheName: nil)
+        let failed = reader.summarySync()
+        XCTAssertEqual(failed.allTokens, 0)
+
+        // Restoring readability without changing mtime/size must retry and parse cleanly
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
+        let recovered = reader.summarySync()
+        XCTAssertEqual(recovered.daily[dayKey]?["zai_auto"]?.tokens, 100)
+        XCTAssertEqual(recovered.daily[dayKey]?["zai_auto"]?.messages, 1)
+
+        // Previously poisoned disk cache with matching mtime/size but offset < size must self-heal
+        let cacheName = "test-autoclaw-heal-\(UUID().uuidString).json"
+        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let values = try transcript.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtimeSec = (values.contentModificationDate ?? .distantPast).timeIntervalSince1970
+        let size = values.fileSize ?? 0
+        let poisoned: [String: Any] = [
+            transcript.path: [
+                "mtime": mtimeSec,
+                "size": size,
+                "offset": 0,
+                "daily": [String: Any](),
+                "hourTokens": 0,
+                "hourMessages": 0,
+                "hourStamp": "",
+            ]
+        ]
+        try FileManager.default.createDirectory(at: ReaderDiskCache.cacheDir, withIntermediateDirectories: true)
+        let poisonedData = try JSONSerialization.data(withJSONObject: poisoned)
+        try poisonedData.write(to: cacheURL, options: .atomic)
+
+        let healingReader = AutoClawReader(traceRoots: [root], cacheName: cacheName)
+        let healed = healingReader.summarySync()
+        XCTAssertEqual(healed.daily[dayKey]?["zai_auto"]?.tokens, 100)
+        XCTAssertEqual(healed.daily[dayKey]?["zai_auto"]?.messages, 1)
+    }
+
+    func testAntigravityReaderSkipsCacheOnReadErrorAndSelfHealsShortOffset() throws {
+        let root = try makeTempDir()
+        let brain = root.appendingPathComponent("brain", isDirectory: true)
+        let sessDir = brain.appendingPathComponent("sess-a/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessDir, withIntermediateDirectories: true)
+        let transcript = sessDir.appendingPathComponent("transcript.jsonl")
+
+        let now = Date()
+        let dayKey = localDayString(for: now)
+        let line1 = """
+        {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: now))","model":"gemini-4-hydrogen-xhigh","input_tokens":100,"cache_read_tokens":200,"output_tokens":50}
+        """
+        try (line1 + "\n").write(to: transcript, atomically: true, encoding: .utf8)
+
+        // Unreadable transcript must not poison cache under current mtime/size
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: transcript.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
+        }
+        let reader = AntigravityReader(
+            brainRoot: brain,
+            manifestURL: root.appendingPathComponent("missing-manifest.json"),
+            summariesDBURL: root.appendingPathComponent("missing.db"),
+            cacheName: nil
+        )
+        let failed = reader.summarySync()
+        XCTAssertNil(failed.daily[dayKey])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
+        let recovered = reader.summarySync()
+        XCTAssertEqual(recovered.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 350)
+        XCTAssertEqual(recovered.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.messages, 1)
+
+        // Previously poisoned disk cache with matching mtime/size but offset < size must self-heal
+        let cacheName = "test-antigravity-heal-\(UUID().uuidString).json"
+        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let values = try transcript.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtimeSec = (values.contentModificationDate ?? .distantPast).timeIntervalSince1970
+        let size = values.fileSize ?? 0
+        let poisoned: [String: Any] = [
+            "sess-a": [
+                "mtime": mtimeSec,
+                "size": size,
+                "offset": 0,
+                "daily": [String: Any](),
+                "hourTokens": 0,
+                "hourMessages": 0,
+                "hourStamp": "",
+            ]
+        ]
+        try FileManager.default.createDirectory(at: ReaderDiskCache.cacheDir, withIntermediateDirectories: true)
+        let poisonedData = try JSONSerialization.data(withJSONObject: poisoned)
+        try poisonedData.write(to: cacheURL, options: .atomic)
+
+        let healingReader = AntigravityReader(
+            brainRoot: brain,
+            manifestURL: root.appendingPathComponent("missing-manifest.json"),
+            summariesDBURL: root.appendingPathComponent("missing.db"),
+            cacheName: cacheName
+        )
+        let healed = healingReader.summarySync()
+        XCTAssertEqual(healed.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 350)
+        XCTAssertEqual(healed.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.messages, 1)
+    }
+
+    func testOmpReaderDoesNotPoisonCacheOnReverseReadError() throws {
+        let root = try makeTempDir()
+        let sessionFile = root.appendingPathComponent("session-1.jsonl")
+        let now = Date()
+        let line1 = """
+        {"timestamp":"\(utcISOString(for: now.addingTimeInterval(-60)))","message":{"model":"claude-opus-5","usage":{"input":10,"output":20}}}
+        """
+        try (line1 + "\n").write(to: sessionFile, atomically: true, encoding: .utf8)
+
+        // Unreadable file must not store nil under (mtime, size)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sessionFile.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionFile.path)
+        }
+        let reader = OmpReader(sessionRoot: root)
+        XCTAssertTrue(reader.summarySync().liveModels.isEmpty)
+
+        // Restoring readability without changing mtime/size must retry and resolve the model
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionFile.path)
+        XCTAssertEqual(reader.summarySync().liveModels, ["claude-opus-5"])
+
+        // Transient read failure after file grows must preserve previous cached model
+        let line2 = """
+        {"timestamp":"\(utcISOString(for: now))","message":{"model":"gemini-4-neon","usage":{"input":5,"output":15}}}
+        """
+        let fh = try FileHandle(forUpdating: sessionFile)
+        try fh.seekToEnd()
+        fh.write(Data((line2 + "\n").utf8))
+        try fh.close()
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sessionFile.path)
+        XCTAssertEqual(reader.summarySync().liveModels, ["claude-opus-5"])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionFile.path)
+        XCTAssertEqual(reader.summarySync().liveModels, ["gemini-4-neon"])
+    }
+
+    func testReadOnlySQLiteIdleQueriesCreateZeroCopies() throws {
+        let dir = try makeTempDir()
+        var copyPrefixes: [String] = []
+        ReadOnlySQLite.onCopyAttempt = { copyPrefixes.append($0) }
+        defer { ReadOnlySQLite.onCopyAttempt = nil }
+
+        // 1. Idle Antigravity conversation_summaries.db (no running rows)
+        let agyDBURL = dir.appendingPathComponent("conversation_summaries.db")
+        var agyDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(agyDBURL.path, &agyDB), SQLITE_OK)
+        defer { sqlite3_close(agyDB) }
+        XCTAssertEqual(
+            sqlite3_exec(
+                agyDB,
+                """
+                CREATE TABLE conversation_summaries (status TEXT, not_fully_idle INTEGER, last_modified_time TEXT);
+                INSERT INTO conversation_summaries VALUES ('CASCADE_RUN_STATUS_IDLE', 0, datetime('now'));
+                """,
+                nil, nil, nil
+            ),
+            SQLITE_OK
+        )
+
+        let emptyBrain = dir.appendingPathComponent("brain", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyBrain, withIntermediateDirectories: true)
+        let agySummary = AntigravityReader(
+            brainRoot: emptyBrain,
+            manifestURL: dir.appendingPathComponent("missing-manifest.json"),
+            summariesDBURL: agyDBURL,
+            cacheName: nil
+        ).summarySync()
+        XCTAssertNil(agySummary.lastWrite)
+        XCTAssertTrue(copyPrefixes.isEmpty)
+
+        // 2. Empty OpenChamber session_v2 table
+        let ocDBURL = dir.appendingPathComponent("opencode.db")
+        var ocDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(ocDBURL.path, &ocDB), SQLITE_OK)
+        defer { sqlite3_close(ocDB) }
+        XCTAssertEqual(
+            sqlite3_exec(ocDB, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);", nil, nil, nil),
+            SQLITE_OK
+        )
+
+        let ocSummary = OpenChamberReader(dbURL: ocDBURL).summarySync()
+        XCTAssertTrue(ocSummary.hosted.isEmpty)
+        XCTAssertTrue(copyPrefixes.isEmpty)
+
+        // 3. Direct exists() returns false on zero rows and throws on query error
+        var directAttempts = 0
+        let idleExists = try ReadOnlySQLite.withDatabase(at: agyDBURL.path, tempPrefix: "test-idle-exists") { db -> Bool in
+            directAttempts += 1
+            return try db.exists("SELECT 1 FROM conversation_summaries WHERE not_fully_idle = 1 LIMIT 1")
+        }
+        XCTAssertFalse(idleExists)
+        XCTAssertEqual(directAttempts, 1)
+        XCTAssertTrue(copyPrefixes.isEmpty)
+
+        XCTAssertThrowsError(
+            try ReadOnlySQLite.withDatabase(at: agyDBURL.path, tempPrefix: "test-bad-sql") { db in
+                try db.exists("SELECT 1 FROM missing_table LIMIT 1")
+            }
+        )
+        XCTAssertEqual(copyPrefixes, ["test-bad-sql"])
+    }
+
+    func testAntigravityReaderPreservesCacheOnTransientBrainRootAndManifestErrors() throws {
+        let root = try makeTempDir()
+        let brain = root.appendingPathComponent("brain", isDirectory: true)
+        let manifestURL = root.appendingPathComponent("manifest.json")
+        let cacheName = "test-antigravity-transient-\(UUID().uuidString).json"
+        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let now = Date()
+        let t1 = now.addingTimeInterval(-120)
+        let dayKey = localDayString(for: t1)
+
+        // Session A: uncached in manifest -> should be counted
+        let sessADir = brain.appendingPathComponent("sess-a/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessADir, withIntermediateDirectories: true)
+        let sessAFile = sessADir.appendingPathComponent("transcript.jsonl")
+        let lineA = """
+        {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1))","model":"gemini-4-hydrogen-xhigh","input_tokens":100,"cache_read_tokens":50,"output_tokens":50}
+        """
+        try (lineA + "\n").write(to: sessAFile, atomically: true, encoding: .utf8)
+
+        // Session B: fully covered by manifest watermark -> must NOT be counted
+        let sessBDir = brain.appendingPathComponent("sess-b/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessBDir, withIntermediateDirectories: true)
+        let sessBFile = sessBDir.appendingPathComponent("transcript.jsonl")
+        let lineB = """
+        {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1))","model":"gemini-4-neon-high","input_tokens":900,"cache_read_tokens":0,"output_tokens":100}
+        """
+        try (lineB + "\n").write(to: sessBFile, atomically: true, encoding: .utf8)
+
+        let futureMs = Int64(now.addingTimeInterval(600).timeIntervalSince1970 * 1000)
+        try #"{"version":1,"sessions":[{"sessionId":"sess-b","lastModifiedMs":\#(futureMs)}]}"#
+            .write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        let reader = AntigravityReader(
+            brainRoot: brain,
+            manifestURL: manifestURL,
+            summariesDBURL: root.appendingPathComponent("missing.db"),
+            cacheName: cacheName
+        )
+
+        let initial = reader.summarySync()
+        XCTAssertEqual(initial.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 200)
+        XCTAssertNil(initial.daily[dayKey]?["gemini-4-neon-high"])
+
+        // Corrupt manifest.json: reader with prior manifestCache must reuse cached watermarks
+        try "{malformed-json".write(to: manifestURL, atomically: true, encoding: .utf8)
+        let afterBadManifest = reader.summarySync()
+        XCTAssertEqual(afterBadManifest.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 200)
+        XCTAssertNil(afterBadManifest.daily[dayKey]?["gemini-4-neon-high"])
+
+        // Cold reader with no prior manifestCache while manifest.json exists and is malformed
+        // must preserve its disk cache instead of counting unwatermarked Session B history
+        let coldReader = AntigravityReader(
+            brainRoot: brain,
+            manifestURL: manifestURL,
+            summariesDBURL: root.appendingPathComponent("missing.db"),
+            cacheName: cacheName
+        )
+        let coldSummary = coldReader.summarySync()
+        XCTAssertEqual(coldSummary.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 200)
+        XCTAssertNil(coldSummary.daily[dayKey]?["gemini-4-neon-high"])
+
+        // Transient brainRoot listing error must preserve memory & disk cache
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: brain.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brain.path)
+        }
+        let duringDirError = reader.summarySync()
+        XCTAssertEqual(duringDirError.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 200)
+
+        let savedDiskData = try Data(contentsOf: cacheURL)
+        XCTAssertTrue(String(decoding: savedDiskData, as: UTF8.self).contains("sess-a"))
+
+        // Removing brainRoot completely must clear memory and disk cache
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brain.path)
+        try FileManager.default.removeItem(at: brain)
+        let afterDelete = reader.summarySync()
+        XCTAssertTrue(afterDelete.daily.isEmpty)
+    }
+
+    func testT3ReaderPreservesDailyCacheWhenWithDatabaseFails() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let cacheName = "test-t3-fallback-\(UUID().uuidString).json"
+        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        let schema = """
+        CREATE TABLE orchestration_v2_projection_provider_sessions (
+            provider_session_id TEXT,
+            provider TEXT,
+            updated_at TEXT,
+            payload_json TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_threads (
+            provider_thread_id TEXT,
+            provider_session_id TEXT,
+            provider TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_turns (
+            provider_thread_id TEXT,
+            started_at TEXT,
+            completed_at TEXT,
+            payload_json TEXT
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        let now = Date()
+        let recentStamp = utcISOString(for: now.addingTimeInterval(-30))
+        let dayKey = localDayString(for: now)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        func exec(_ sql: String, _ params: [String]) {
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            for (i, val) in params.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), val, -1, transient)
+            }
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+            ["ps-agy", "antigravity", recentStamp, #"{"model":"gemini-4-neon-high"}"#]
+        )
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+            ["pt-agy", "ps-agy", "antigravity"]
+        )
+        exec(
+            "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+            ["pt-agy", recentStamp, recentStamp, #"{"turnTokenUsage":{"inputTokens":500,"outputTokens":100,"cachedInputTokens":200,"cacheCreationTokens":0,"reasoningTokens":0}}"#]
+        )
+        sqlite3_close(db)
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        let first = reader.summarySync()
+        XCTAssertEqual(first.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 600)
+
+        // Corrupt the existing database file so ReadOnlySQLite.withDatabase fails on both direct and copy attempts
+        try Data("not a valid sqlite database".utf8).write(to: dbURL, options: .atomic)
+
+        let fallback = reader.summarySync()
+        XCTAssertTrue(fallback.hosted.isEmpty)
+        XCTAssertEqual(fallback.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 600)
     }
 }

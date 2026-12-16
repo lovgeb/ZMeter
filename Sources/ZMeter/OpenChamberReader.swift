@@ -43,17 +43,17 @@ final class OpenChamberReader {
         guard FileManager.default.fileExists(atPath: path) else {
             return OpenChamberSummary()
         }
-        let hosted = ReadOnlySQLite.withDatabase(at: path, tempPrefix: "openchamber") { db in
-            queryHosted(using: db)
+        let hosted = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "openchamber") { db in
+            try queryHosted(using: db)
         }
         return OpenChamberSummary(hosted: hosted ?? [])
     }
 
     /// Newest sessions within the live window, one entry per model (recency
     /// order): parallel sessions on one model collapse into a single line.
-    private func queryHosted(using db: ReadOnlySQLite) -> [HostedAgent]? {
+    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {
         var sessions: [(model: String?, updated: Date)] = []
-        let ok = db.query("""
+        try db.query("""
             SELECT json_extract(model, '$.id'), time_updated
             FROM session_v2
             ORDER BY time_updated DESC LIMIT 25
@@ -61,7 +61,7 @@ final class OpenChamberReader {
                 let updated = Date(timeIntervalSince1970: Double(ReadOnlySQLite.int64(stmt, 1)) / 1000)
                 sessions.append((ReadOnlySQLite.text(stmt, 0), updated))
             }
-        guard ok, let newest = sessions.first?.updated else { return nil }
+        guard let newest = sessions.first?.updated else { return [] }
 
         var hosted: [HostedAgent] = []
         var seen = Set<String>()
