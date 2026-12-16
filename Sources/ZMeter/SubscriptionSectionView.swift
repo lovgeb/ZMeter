@@ -27,6 +27,8 @@ struct SubscriptionSectionView: View {
     @State private var selectedDayKey: String?
     @State private var hoveredDay: SubscriptionHeatmapDay?
     @State private var showAllLedgerRows = false
+    @State private var pendingDeleteEntryID: UUID?
+    @State private var hoveredDeleteEntryID: UUID?
 
     // Shared inline composer state (used by bottom quick-add and heatmap edit mode)
     @State private var composerMode: ComposerMode?
@@ -110,11 +112,24 @@ struct SubscriptionSectionView: View {
             if editingSubscriptions {
                 heatmapLedgerView
                     .onExitCommand {
-                        if composerMode != nil {
+                        if pendingDeleteEntryID != nil {
+                            cancelPendingDelete()
+                        } else if composerMode != nil {
                             closeComposer()
                         } else {
                             exitEditing()
                         }
+                    }
+                    .onChange(of: selectedDayKey) { _ in
+                        clearPendingDeleteState()
+                    }
+                    .onChange(of: showAllLedgerRows) { shown in
+                        if !shown {
+                            clearPendingDeleteState()
+                        }
+                    }
+                    .onDisappear {
+                        clearPendingDeleteState()
                     }
             } else {
                 displayModeContent(
@@ -765,12 +780,18 @@ struct SubscriptionSectionView: View {
     ) -> some View {
         let sub = entry.subscription
         let badgeColor = sub.isIncome ? rentalColor : expenseColor
+        let isPendingDelete = pendingDeleteEntryID == entry.id
+        let isDeleteHovered = hoveredDeleteEntryID == entry.id
+        let criticalColor = ZColor.critical(for: colorScheme)
+        let rowShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
         return HStack(alignment: .center, spacing: 6) {
             AgentIconView(
                 clientID: entry.agentID,
                 size: 14,
-                ringColor: Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
+                ringColor: isPendingDelete
+                    ? criticalColor.opacity(colorScheme == .dark ? 0.45 : 0.35)
+                    : Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
             )
 
             VStack(alignment: .leading, spacing: 1) {
@@ -785,6 +806,7 @@ struct SubscriptionSectionView: View {
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 0.5)
                         .background(Capsule().fill(badgeColor.opacity(colorScheme == .dark ? 0.18 : 0.11)))
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 if showDate {
                     Text(entry.dateKey ?? L("Undated"))
@@ -795,35 +817,106 @@ struct SubscriptionSectionView: View {
 
             Spacer(minLength: 4)
 
-            Text(sub.formatted)
-                .font(ZType.captionSemibold.monospacedDigit())
-                .foregroundColor(badgeColor)
-                .lineLimit(1)
+            if isPendingDelete {
+                HStack(spacing: 6) {
+                    Button {
+                        deleteLedgerEntry(entry)
+                    } label: {
+                        Text(L("Delete"))
+                            .font(ZType.microSemibold)
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(criticalColor))
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
 
-            Button {
-                openLedgerEdit(entry)
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(L("Edit"))
+                    Button {
+                        cancelPendingDelete()
+                    } label: {
+                        Text(L("Cancel"))
+                            .font(ZType.microMedium)
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .layoutPriority(1)
+            } else {
+                Text(sub.formatted)
+                    .font(ZType.captionSemibold.monospacedDigit())
+                    .foregroundColor(badgeColor)
+                    .lineLimit(1)
 
-            Button {
-                deleteLedgerEntry(entry)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(.secondary.opacity(0.78))
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
+                HStack(spacing: 10) {
+                    Button {
+                        openLedgerEdit(entry)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Edit"))
+
+                    Button {
+                        armPendingDelete(entry.id)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(isDeleteHovered ? criticalColor : .secondary.opacity(0.78))
+                            .frame(width: 18, height: 18)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(isDeleteHovered
+                                          ? criticalColor.opacity(colorScheme == .dark ? 0.20 : 0.12)
+                                          : .clear)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Remove"))
+                    .onHover { inside in
+                        let update = {
+                            if inside {
+                                hoveredDeleteEntryID = entry.id
+                            } else if hoveredDeleteEntryID == entry.id {
+                                hoveredDeleteEntryID = nil
+                            }
+                        }
+                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                            withAnimation(anim, update)
+                        } else {
+                            update()
+                        }
+                    }
+                }
+                .padding(.leading, 2)
             }
-            .buttonStyle(.plain)
-            .help(L("Remove"))
         }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+        .background(
+            rowShape.fill(
+                isPendingDelete
+                    ? criticalColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                    : .clear
+            )
+        )
+        .overlay(
+            rowShape.strokeBorder(
+                isPendingDelete
+                    ? criticalColor.opacity(colorScheme == .dark ? 0.34 : 0.26)
+                    : .clear,
+                lineWidth: 0.75
+            )
+        )
     }
 
     // MARK: - Shared Inline Entry Composer
@@ -1217,6 +1310,7 @@ struct SubscriptionSectionView: View {
     }
 
     private func openLedgerEdit(_ entry: SubscriptionLedgerEntry) {
+        clearPendingDeleteState()
         prepareComposer(
             mode: .ledgerEdit(originalAgentID: entry.agentID, originalID: entry.id),
             agentID: entry.agentID,
@@ -1237,6 +1331,7 @@ struct SubscriptionSectionView: View {
         cycle: BillingCycle,
         dateKey: String?
     ) {
+        clearPendingDeleteState()
         draftAgentID = agentID
         draftIsIncome = isIncome
         draftAmount = amount
@@ -1317,11 +1412,70 @@ struct SubscriptionSectionView: View {
         closeComposer()
     }
 
+    static func armPendingDelete(_ entryID: UUID, pendingID: inout UUID?) {
+        pendingID = entryID
+    }
+
+    static func cancelPendingDelete(pendingID: inout UUID?) {
+        pendingID = nil
+    }
+
+    @MainActor
+    @discardableResult
+    static func confirmPendingDelete(
+        _ entry: SubscriptionLedgerEntry,
+        pendingID: inout UUID?,
+        in store: Store
+    ) -> Bool {
+        guard pendingID == entry.id else { return false }
+        pendingID = nil
+        store.removeSubscription(id: entry.id, for: entry.agentID)
+        return true
+    }
+
+    private func armPendingDelete(_ entryID: UUID) {
+        let update = {
+            Self.armPendingDelete(entryID, pendingID: &pendingDeleteEntryID)
+            hoveredDeleteEntryID = nil
+        }
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(anim, update)
+        } else {
+            update()
+        }
+    }
+
+    private func cancelPendingDelete() {
+        let update = {
+            Self.cancelPendingDelete(pendingID: &pendingDeleteEntryID)
+            hoveredDeleteEntryID = nil
+        }
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(anim, update)
+        } else {
+            update()
+        }
+    }
+
+    private func clearPendingDeleteState() {
+        Self.cancelPendingDelete(pendingID: &pendingDeleteEntryID)
+        hoveredDeleteEntryID = nil
+    }
+
     private func deleteLedgerEntry(_ entry: SubscriptionLedgerEntry) {
         if case .ledgerEdit(_, let editingID) = composerMode, editingID == entry.id {
             closeComposer()
         }
-        store.removeSubscription(id: entry.id, for: entry.agentID)
+        if hoveredDeleteEntryID == entry.id {
+            hoveredDeleteEntryID = nil
+        }
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(anim) {
+                _ = Self.confirmPendingDelete(entry, pendingID: &pendingDeleteEntryID, in: store)
+            }
+        } else {
+            _ = Self.confirmPendingDelete(entry, pendingID: &pendingDeleteEntryID, in: store)
+        }
     }
 
     private func enterEditing() {
@@ -1330,6 +1484,7 @@ struct SubscriptionSectionView: View {
         showComposerDatePicker = false
         showCustomAgentField = false
         hoveredDay = nil
+        clearPendingDeleteState()
         editingSubscriptions = true
     }
 
@@ -1341,6 +1496,7 @@ struct SubscriptionSectionView: View {
         selectedDayKey = nil
         hoveredDay = nil
         showAllLedgerRows = false
+        clearPendingDeleteState()
     }
 
     private func shiftHeatmapYear(by delta: Int) {
@@ -1350,6 +1506,7 @@ struct SubscriptionSectionView: View {
             heatmapYear = next
             selectedDayKey = nil
             hoveredDay = nil
+            clearPendingDeleteState()
         }
         if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
             withAnimation(anim, update)

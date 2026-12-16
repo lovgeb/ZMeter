@@ -122,6 +122,7 @@ private let zhMap: [String: String] = [
     "Switch currency": "切换币种",
     "Switch billing cycle": "切换计费周期",
     "Remove": "移除",
+    "Delete": "删除",
     "Export failed": "导出失败",
     "Saved": "已保存",
     "Reveal in Finder": "在 Finder 中显示",
