@@ -1653,6 +1653,7 @@ enum SnapshotBuilder {
             agent.input += row.tokens.input
             agent.output += row.tokens.output
             agent.cacheRead += row.tokens.cacheRead
+            agent.cacheWrite += row.tokens.cacheWrite
             agent.reasoning += row.tokens.reasoning
             agent.dayTokens[date, default: 0] += row.tokens.total
             var model = agent.models[row.modelId] ?? MonthlyModelAcc()

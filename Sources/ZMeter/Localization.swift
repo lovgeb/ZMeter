@@ -266,4 +266,26 @@ private let zhMap: [String: String] = [
     "Cost heatmap image (PNG)": "费用热力图图片 (PNG)",
     "Cost table (CSV)": "费用明细表格 (CSV)",
     "Click to view Subscriptions": "点击查看订阅费用",
+    "Tokens": "Token",
+    "Could not render the report image. Please try exporting again.": "无法渲染报表图片，请重试导出。",
+    "Could not encode the report image as PNG. Please try exporting again.": "无法将报表图片编码为 PNG，请重试导出。",
 ]
+
+/// Typed errors surfaced when rendering or encoding an exported report image fails.
+enum ReportExportError: LocalizedError, Equatable {
+    case imageRenderFailed
+    case pngEncodingFailed
+
+    var errorDescription: String? {
+        localizedDescription(chinese: prefersChinese)
+    }
+
+    func localizedDescription(chinese: Bool) -> String {
+        switch self {
+        case .imageRenderFailed:
+            return L("Could not render the report image. Please try exporting again.", chinese: chinese)
+        case .pngEncodingFailed:
+            return L("Could not encode the report image as PNG. Please try exporting again.", chinese: chinese)
+        }
+    }
+}

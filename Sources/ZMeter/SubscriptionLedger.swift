@@ -994,13 +994,41 @@ enum SubscriptionLedgerExporter {
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current
     ) -> URL? {
-        guard let url = savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) else { return nil }
-        guard let png = imageData(year: year, subscriptions: subscriptions, calendar: calendar) else { return nil }
+        saveImage(
+            year: year,
+            subscriptions: subscriptions,
+            calendar: calendar,
+            chooseURL: { savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) },
+            renderPNG: { renderPNGData(year: year, subscriptions: subscriptions, calendar: calendar) },
+            writeData: { try $0.write(to: $1) },
+            onError: presentExportError
+        )
+    }
+
+    @discardableResult
+    static func saveImage(
+        year: Int,
+        subscriptions: [String: [AgentSubscription]],
+        calendar: Calendar = .current,
+        chooseURL: () -> URL?,
+        renderPNG: () -> Result<Data, ReportExportError>,
+        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
+        onError: (Error) -> Void
+    ) -> URL? {
+        guard let url = chooseURL() else { return nil }
+        let png: Data
+        switch renderPNG() {
+        case .success(let encoded):
+            png = encoded
+        case .failure(let error):
+            onError(error)
+            return nil
+        }
         do {
-            try png.write(to: url)
+            try writeData(png, url)
             return url
         } catch {
-            presentExportError(error)
+            onError(error)
             return nil
         }
     }
@@ -1024,12 +1052,12 @@ enum SubscriptionLedgerExporter {
         }
     }
 
-    static func imageData(
+    static func renderPNGData(
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
         generatedAt: Date = Date()
-    ) -> Data? {
+    ) -> Result<Data, ReportExportError> {
         let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
         let renderer = ImageRenderer(
             content: SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
@@ -1037,8 +1065,27 @@ enum SubscriptionLedgerExporter {
         renderer.scale = 2
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+              let rep = NSBitmapImageRep(data: tiff) else {
+            return .failure(.imageRenderFailed)
+        }
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            return .failure(.pngEncodingFailed)
+        }
+        return .success(png)
+    }
+
+    static func imageData(
+        year: Int,
+        subscriptions: [String: [AgentSubscription]],
+        calendar: Calendar = .current,
+        generatedAt: Date = Date()
+    ) -> Data? {
+        try? renderPNGData(
+            year: year,
+            subscriptions: subscriptions,
+            calendar: calendar,
+            generatedAt: generatedAt
+        ).get()
     }
 
     static func csvData(
