@@ -3,7 +3,7 @@ CONFIG ?= release
 BIN := .build/$(CONFIG)/$(APP_NAME)
 APP := .build/$(APP_NAME).app
 
-.PHONY: all build bundle run clean
+.PHONY: all build bundle run clean lint format format-check install-hooks
 
 all: bundle
 
@@ -25,3 +25,15 @@ run: bundle
 
 clean:
 	rm -rf .build
+
+format:
+	swiftformat Sources Tests
+
+format-check:
+	swiftformat --lint -- Sources Tests
+
+lint:
+	swiftlint lint --strict --baseline .swiftlint-baseline.json
+
+install-hooks:
+	pre-commit install

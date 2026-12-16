@@ -1,0 +1,25 @@
+included:
+  - Sources/ZMeter
+  - Tests/ZMeterTests
+
+excluded:
+  - .build
+
+opt_in_rules:
+  - force_unwrapping
+
+line_length:
+  warning: 120
+  error: 200
+
+custom_rules:
+  inline_semicolon:
+    name: "Inline Semicolon"
+    regex: ';[ \t]*\S'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+      - string_interpolation_anchor
+    message: "Avoid inline semicolons; put each statement on its own line."
+    severity: warning

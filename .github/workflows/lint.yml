@@ -1,0 +1,53 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SWIFTFORMAT_VERSION: 0.64.8
+  SWIFTLINT_VERSION: 0.65.1
+
+jobs:
+  lint:
+    name: SwiftFormat & SwiftLint
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned SwiftFormat and SwiftLint
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN_DIR="${RUNNER_TEMP}/lint-bin"
+          mkdir -p "${BIN_DIR}"
+
+          curl -fsSL "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip" \
+            -o "${RUNNER_TEMP}/swiftformat.zip"
+          unzip -qo "${RUNNER_TEMP}/swiftformat.zip" -d "${BIN_DIR}"
+          chmod +x "${BIN_DIR}/swiftformat"
+
+          curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip" \
+            -o "${RUNNER_TEMP}/portable_swiftlint.zip"
+          unzip -qo "${RUNNER_TEMP}/portable_swiftlint.zip" -d "${BIN_DIR}"
+          chmod +x "${BIN_DIR}/swiftlint"
+
+          echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+          "${BIN_DIR}/swiftformat" --version
+          "${BIN_DIR}/swiftlint" version
+
+      - name: Check Swift formatting
+        run: make format-check
+
+      - name: Run SwiftLint (strict)
+        run: make lint

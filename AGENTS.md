@@ -7,3 +7,11 @@
   1. 先终止正在运行的旧 `ZMeter` 进程（例如 `pkill -x ZMeter || true`），避免菜单栏出现重复图标或仍停留在旧版本进程。
   2. 将 `.build/ZMeter.app` 同步安装到 `/Applications/ZMeter.app`（如 `rm -rf /Applications/ZMeter.app && cp -R .build/ZMeter.app /Applications/ZMeter.app`），保持与登录启动项一致。
   3. 执行 `open /Applications/ZMeter.app` 启动新版，并校验进程已存活（如 `pgrep -fl ZMeter`）。
+
+## 提交前代码格式与静态检查
+
+- 首次配置本地开发环境时，运行 `make install-hooks` 安装 `.pre-commit-config.yaml` 中的 Git pre-commit 钩子，确保每次提交前自动检查暂存的 `.swift` 文件。
+- 提交或发起 Pull Request 前，**必须运行以下与 CI 完全一致的检查命令并全部通过**：
+  1. 运行 `make format`（`swiftformat Sources Tests`）按 `.swiftformat` 规则自动格式化 Swift 代码。
+  2. 运行 `make format-check`（`swiftformat --lint -- Sources Tests`）确认无未格式化代码。
+  3. 运行 `make lint`（`swiftlint lint --strict --baseline .swiftlint-baseline.json`）确认无新增 SwiftLint 违规（包括 force unwrap、行内/行尾分号与超长行等）。
