@@ -2222,7 +2222,6 @@ struct DashboardView: View {
                     shortLabel: AgentStyle.shortName(for: seg.model),
                     tokens: seg.tokens,
                     color: AgentStyle.color(for: seg.model),
-                    borderColor: AgentStyle.swatchBorder(for: seg.model, colorScheme: colorScheme),
                     iconClientID: seg.model,
                     detail: detail,
                     tooltip: agentTileTooltip(
