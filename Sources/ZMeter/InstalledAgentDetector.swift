@@ -630,12 +630,17 @@ final class InstalledAgentDetector {
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4, execute: timeoutItem)
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data: Data?
+        do {
+            data = try pipe.fileHandleForReading.readToEnd() ?? Data()
+        } catch {
+            data = nil
+        }
         process.waitUntilExit()
         timeoutItem.cancel()
         killItem.cancel()
 
-        guard process.terminationStatus == 0 else { return [] }
+        guard process.terminationStatus == 0, let data else { return [] }
         let raw = String(decoding: data, as: UTF8.self)
         let dirs = raw.split(separator: ":").map(String.init).filter { !$0.isEmpty }
         pathLock.lock()

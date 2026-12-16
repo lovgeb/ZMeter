@@ -359,11 +359,17 @@ final class TokscaleService {
         let errGroup = DispatchGroup()
         errGroup.enter()
         DispatchQueue.global(qos: .utility).async {
-            errData = stderr.fileHandleForReading.readDataToEndOfFile()
+            errData = (try? stderr.fileHandleForReading.readToEnd()) ?? Data()
             errGroup.leave()
         }
 
-        let out = stdout.fileHandleForReading.readDataToEndOfFile()
+        var out = Data()
+        var stdoutError: Error?
+        do {
+            out = try stdout.fileHandleForReading.readToEnd() ?? Data()
+        } catch {
+            stdoutError = error
+        }
         errGroup.wait()
         process.waitUntilExit()
         timer.cancel()
@@ -375,6 +381,9 @@ final class TokscaleService {
 
         if didTimeOut {
             throw TokscaleError.executionFailed(exitCode: -1, message: "\(toolLabel) timed out after \(Int(timeout))s")
+        }
+        if let stdoutError {
+            throw stdoutError
         }
         guard process.terminationStatus == 0 else {
             throw TokscaleError.executionFailed(
@@ -554,7 +563,7 @@ final class TokscaleService {
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8, execute: timeoutItem)
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
         process.waitUntilExit()
         timeoutItem.cancel()
         killItem.cancel()
