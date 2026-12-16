@@ -1,5 +1,4 @@
 import Foundation
-import SQLite3
 
 /// OpenChamber drives OpenCode instances; session state lives in OpenCode's
 /// own store `~/.local/share/opencode/opencode.db` (`session_v2`). Each

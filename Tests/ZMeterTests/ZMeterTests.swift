@@ -2310,7 +2310,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected), [])
 
         // Changing style or ringStyle alone does not freeze the provider list, so newly arriving google-one auto-joins
-        settings.setStyle(.bars, detected: [zai, copilot])
+        settings.setStyle(.bars)
         settings.setRingStyle(.progressiveRainbow)
         XCTAssertFalse(settings.hasCustomized)
         XCTAssertEqual(settings.ringStyle, .progressiveRainbow)
@@ -2353,7 +2353,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai"])
 
         // 6. Persistence round-trip + legacy v1 JSON compatibility without ringStyle
-        settings.setStyle(.bars, detected: detected)
+        settings.setStyle(.bars)
         settings.setRingStyle(.progressiveRainbow)
         let suiteName = "ZMeterQuotaTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
