@@ -1503,6 +1503,14 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("SETTINGS", chinese: false), "SETTINGS")
         XCTAssertEqual(L("Settings", chinese: false), "Settings")
         XCTAssertEqual(L("TOP BAR", chinese: false), "TOP BAR")
+        XCTAssertEqual(L("Inner ring", chinese: false), "Inner ring")
+        XCTAssertEqual(L("7-Day", chinese: false), "7-Day")
+        XCTAssertEqual(L("7-Fill", chinese: false), "7-Fill")
+        XCTAssertEqual(L("Classic", chinese: false), "Classic")
+        XCTAssertEqual(L("Inner ring", chinese: true), "内环样式")
+        XCTAssertEqual(L("7-Day", chinese: true), "彩虹七段")
+        XCTAssertEqual(L("7-Fill", chinese: true), "七色累加")
+        XCTAssertEqual(L("Classic", chinese: true), "单色")
     }
 
     @MainActor
