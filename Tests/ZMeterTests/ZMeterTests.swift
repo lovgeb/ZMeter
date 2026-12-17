@@ -3252,6 +3252,89 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(legacyDecoded?.statusBarProviderKeys, ["z.ai"])
     }
 
+    func testRefreshIntervalSchedulingAndLocalization() {
+        // 1. nextRefreshInterval covers Auto (AC/battery × active/idle), fixed presets, and Manual
+        XCTAssertEqual(Store.nextRefreshInterval(for: .auto, onBattery: false, isIdle: false), 60)
+        XCTAssertEqual(Store.nextRefreshInterval(for: .auto, onBattery: false, isIdle: true), 180)
+        XCTAssertEqual(Store.nextRefreshInterval(for: .auto, onBattery: true, isIdle: false), 180)
+        XCTAssertEqual(Store.nextRefreshInterval(for: .auto, onBattery: true, isIdle: true), 540)
+
+        for onBattery in [false, true] {
+            for isIdle in [false, true] {
+                XCTAssertEqual(
+                    Store.nextRefreshInterval(for: .oneMinute, onBattery: onBattery, isIdle: isIdle),
+                    60
+                )
+                XCTAssertEqual(
+                    Store.nextRefreshInterval(for: .fiveMinutes, onBattery: onBattery, isIdle: isIdle),
+                    300
+                )
+                XCTAssertEqual(
+                    Store.nextRefreshInterval(for: .fifteenMinutes, onBattery: onBattery, isIdle: isIdle),
+                    900
+                )
+                XCTAssertEqual(
+                    Store.nextRefreshInterval(for: .thirtyMinutes, onBattery: onBattery, isIdle: isIdle),
+                    1800
+                )
+                XCTAssertNil(
+                    Store.nextRefreshInterval(for: .manual, onBattery: onBattery, isIdle: isIdle)
+                )
+            }
+        }
+
+        // 2. Localization labels cover both English and Chinese
+        XCTAssertEqual(L("Refresh", chinese: false), "Refresh")
+        XCTAssertEqual(L("Refresh", chinese: true), "刷新频率")
+        XCTAssertEqual(RefreshInterval.auto.displayTitle(chinese: false), "Auto")
+        XCTAssertEqual(RefreshInterval.auto.displayTitle(chinese: true), "自动")
+        XCTAssertEqual(RefreshInterval.oneMinute.displayTitle(chinese: false), "1 min")
+        XCTAssertEqual(RefreshInterval.oneMinute.displayTitle(chinese: true), "1 分钟")
+        XCTAssertEqual(RefreshInterval.fiveMinutes.displayTitle(chinese: false), "5 min")
+        XCTAssertEqual(RefreshInterval.fiveMinutes.displayTitle(chinese: true), "5 分钟")
+        XCTAssertEqual(RefreshInterval.fifteenMinutes.displayTitle(chinese: false), "15 min")
+        XCTAssertEqual(RefreshInterval.fifteenMinutes.displayTitle(chinese: true), "15 分钟")
+        XCTAssertEqual(RefreshInterval.thirtyMinutes.displayTitle(chinese: false), "30 min")
+        XCTAssertEqual(RefreshInterval.thirtyMinutes.displayTitle(chinese: true), "30 分钟")
+        XCTAssertEqual(RefreshInterval.manual.displayTitle(chinese: false), "Manual")
+        XCTAssertEqual(RefreshInterval.manual.displayTitle(chinese: true), "手动")
+    }
+
+    func testRefreshIntervalPersistenceAndLegacyDecoding() throws {
+        // 1. Setting refresh interval does not flip hasCustomized and round-trips through persistence
+        let suiteName = "ZMeterRefreshIntervalTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        for interval in RefreshInterval.allCases {
+            var settings = QuotaDisplaySettings.default
+            settings.setRefreshInterval(interval)
+            XCTAssertFalse(settings.hasCustomized)
+            XCTAssertEqual(settings.refreshInterval, interval)
+
+            QuotaDisplayPersistence.save(settings, to: defaults)
+            let reloaded = QuotaDisplayPersistence.load(from: defaults)
+            XCTAssertEqual(reloaded, settings)
+            XCTAssertEqual(reloaded.refreshInterval, interval)
+            XCTAssertFalse(reloaded.hasCustomized)
+        }
+
+        // 2. Legacy JSON without refreshInterval decodes cleanly with default .auto
+        let legacyJSON = """
+        {
+          "statusBarStyle": "rings",
+          "ringStyle": "rainbowSegments",
+          "statusBarProviderKeys": ["z.ai"],
+          "todayCardProviderKeys": [],
+          "hasCustomized": true
+        }
+        """
+        let legacyDecoded = try JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.refreshInterval, .auto)
+        XCTAssertEqual(legacyDecoded.statusBarProviderKeys, ["z.ai"])
+        XCTAssertTrue(legacyDecoded.hasCustomized)
+    }
+
     @MainActor
     func testStatusBarAndQuotaSettingsViewsRenderCleanly() throws {
         let store = Store()

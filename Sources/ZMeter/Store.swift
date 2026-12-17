@@ -273,7 +273,7 @@ final class Store: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.quotaSettings.refreshInterval != .manual else { return }
                     self.lastActiveSeen = Date()
                     self.scheduleNextRefresh()
                     self.refresh(force: true)
@@ -287,7 +287,7 @@ final class Store: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.quotaSettings.refreshInterval != .manual else { return }
                     self.lastActiveSeen = Date()
                     self.scheduleNextRefresh()
                     self.refresh(force: true)
@@ -296,11 +296,37 @@ final class Store: ObservableObject {
         }
     }
 
+    nonisolated static func nextRefreshInterval(
+        for interval: RefreshInterval,
+        onBattery: Bool,
+        isIdle: Bool
+    ) -> TimeInterval? {
+        switch interval {
+        case .manual:
+            nil
+        case .oneMinute:
+            60
+        case .fiveMinutes:
+            300
+        case .fifteenMinutes:
+            900
+        case .thirtyMinutes:
+            1800
+        case .auto:
+            (onBattery ? 180 : 60) * (isIdle ? 3 : 1)
+        }
+    }
+
     private func scheduleNextRefresh() {
         refreshTimer?.invalidate()
-        var interval: TimeInterval = PowerSource.onBattery() ? 180 : 60
-        if Date().timeIntervalSince(lastActiveSeen) > 600 {
-            interval *= 3
+        refreshTimer = nil
+        let isIdle = Date().timeIntervalSince(lastActiveSeen) > 600
+        guard let interval = Self.nextRefreshInterval(
+            for: quotaSettings.refreshInterval,
+            onBattery: PowerSource.onBattery(),
+            isIdle: isIdle
+        ) else {
+            return
         }
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -721,6 +747,13 @@ final class Store: ObservableObject {
         var next = quotaSettings
         next.setNotifyOnReset(enabled)
         applyQuotaSettings(next)
+    }
+
+    func setRefreshInterval(_ interval: RefreshInterval) {
+        var next = quotaSettings
+        next.setRefreshInterval(interval)
+        applyQuotaSettings(next)
+        scheduleNextRefresh()
     }
 
     func refreshNotificationAuthorizationStatus() {

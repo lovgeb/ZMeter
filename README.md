@@ -124,6 +124,6 @@ ZMETER_SUBS=1                                         # 仪表盘默认展开订
 
 ## 自定义
 
-- 刷新间隔：`Sources/ZMeter/Store.swift` 里的 `scheduleNextRefresh`
+- 刷新间隔：在设置面板的「刷新频率」中选择自动（AC 60s / 电池 180s / 空闲 3× 退避）、固定间隔（1 / 5 / 15 / 30 分钟）或手动刷新
 - Agent 显示名/配色：`Sources/ZMeter/Charts.swift` 里的 `AgentStyle`
 - 紧凑格式化：`Sources/ZMeter/Formatters.swift`
