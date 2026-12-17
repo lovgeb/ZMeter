@@ -179,12 +179,12 @@ enum MonthlyBuilder {
                         }
                         .map { model, macc -> ModelSegment in
                             var total = modelTotals[model] ?? MonthlyModelAcc()
-                            total.tokens += macc.tokens
-                            total.input += macc.input
-                            total.output += macc.output
-                            total.cacheRead += macc.cacheRead
-                            total.cacheWrite += macc.cacheWrite
-                            total.reasoning += macc.reasoning
+                            total.tokens = total.tokens.addingSaturating(macc.tokens)
+                            total.input = total.input.addingSaturating(macc.input)
+                            total.output = total.output.addingSaturating(macc.output)
+                            total.cacheRead = total.cacheRead.addingSaturating(macc.cacheRead)
+                            total.cacheWrite = total.cacheWrite.addingSaturating(macc.cacheWrite)
+                            total.reasoning = total.reasoning.addingSaturating(macc.reasoning)
                             total.days.formUnion(macc.days)
                             modelTotals[model] = total
                             return ModelSegment(
@@ -249,18 +249,18 @@ enum MonthlyBuilder {
                 return DayContribution(
                     date: date,
                     segments: segments,
-                    totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                    totalTokens: SafeNumerics.sumSaturating(segments.map(\.tokens))
                 )
             }
 
             return MonthReport(
                 key: key,
-                tokens: agents.reduce(0) { $0 + $1.tokens },
-                input: agents.reduce(0) { $0 + $1.input },
-                output: agents.reduce(0) { $0 + $1.output },
-                cacheRead: agents.reduce(0) { $0 + $1.cacheRead },
-                cacheWrite: agents.reduce(0) { $0 + $1.cacheWrite },
-                reasoning: agents.reduce(0) { $0 + $1.reasoning },
+                tokens: SafeNumerics.sumSaturating(agents.map(\.tokens)),
+                input: SafeNumerics.sumSaturating(agents.map(\.input)),
+                output: SafeNumerics.sumSaturating(agents.map(\.output)),
+                cacheRead: SafeNumerics.sumSaturating(agents.map(\.cacheRead)),
+                cacheWrite: SafeNumerics.sumSaturating(agents.map(\.cacheWrite)),
+                reasoning: SafeNumerics.sumSaturating(agents.map(\.reasoning)),
                 messages: monthMessages[key] ?? 0,
                 agents: agents,
                 models: models,
@@ -303,47 +303,47 @@ enum YearlyBuilder {
             var agentDays: [String: Int] = [:]
 
             for month in ms {
-                report.tokens += month.tokens
-                report.input += month.input
-                report.output += month.output
-                report.cacheRead += month.cacheRead
-                report.cacheWrite += month.cacheWrite
-                report.reasoning += month.reasoning
-                report.messages += month.messages
-                report.activeDays += month.activeDays
+                report.tokens = report.tokens.addingSaturating(month.tokens)
+                report.input = report.input.addingSaturating(month.input)
+                report.output = report.output.addingSaturating(month.output)
+                report.cacheRead = report.cacheRead.addingSaturating(month.cacheRead)
+                report.cacheWrite = report.cacheWrite.addingSaturating(month.cacheWrite)
+                report.reasoning = report.reasoning.addingSaturating(month.reasoning)
+                report.messages = report.messages.addingSaturating(month.messages)
+                report.activeDays = report.activeDays.addingSaturating(month.activeDays)
                 for seg in month.models {
                     var total = modelTotals[seg.model] ?? MonthlyModelAcc()
-                    total.tokens += seg.tokens
-                    total.input += seg.input
-                    total.output += seg.output
-                    total.cacheRead += seg.cacheRead
-                    total.cacheWrite += seg.cacheWrite
-                    total.reasoning += seg.reasoning
+                    total.tokens = total.tokens.addingSaturating(seg.tokens)
+                    total.input = total.input.addingSaturating(seg.input)
+                    total.output = total.output.addingSaturating(seg.output)
+                    total.cacheRead = total.cacheRead.addingSaturating(seg.cacheRead)
+                    total.cacheWrite = total.cacheWrite.addingSaturating(seg.cacheWrite)
+                    total.reasoning = total.reasoning.addingSaturating(seg.reasoning)
                     modelTotals[seg.model] = total
                 }
                 for agent in month.agents {
-                    agentDays[agent.id, default: 0] += agent.activeDays
+                    agentDays[agent.id] = (agentDays[agent.id] ?? 0).addingSaturating(agent.activeDays)
                     var acc = agents[agent.id] ?? YearAgentAcc()
-                    acc.tokens += agent.tokens
-                    acc.input += agent.input
-                    acc.output += agent.output
-                    acc.cacheRead += agent.cacheRead
-                    acc.cacheWrite += agent.cacheWrite
-                    acc.reasoning += agent.reasoning
+                    acc.tokens = acc.tokens.addingSaturating(agent.tokens)
+                    acc.input = acc.input.addingSaturating(agent.input)
+                    acc.output = acc.output.addingSaturating(agent.output)
+                    acc.cacheRead = acc.cacheRead.addingSaturating(agent.cacheRead)
+                    acc.cacheWrite = acc.cacheWrite.addingSaturating(agent.cacheWrite)
+                    acc.reasoning = acc.reasoning.addingSaturating(agent.reasoning)
                     // partial-message sources stay honest: a year only
                     // reports counts if at least one month really knows
                     if let msgs = agent.messages {
-                        acc.messages += msgs
+                        acc.messages = acc.messages.addingSaturating(msgs)
                         acc.hasMessages = true
                     }
                     for seg in agent.models {
                         var macc = acc.models[seg.model] ?? MonthlyModelAcc()
-                        macc.tokens += seg.tokens
-                        macc.input += seg.input
-                        macc.output += seg.output
-                        macc.cacheRead += seg.cacheRead
-                        macc.cacheWrite += seg.cacheWrite
-                        macc.reasoning += seg.reasoning
+                        macc.tokens = macc.tokens.addingSaturating(seg.tokens)
+                        macc.input = macc.input.addingSaturating(seg.input)
+                        macc.output = macc.output.addingSaturating(seg.output)
+                        macc.cacheRead = macc.cacheRead.addingSaturating(seg.cacheRead)
+                        macc.cacheWrite = macc.cacheWrite.addingSaturating(seg.cacheWrite)
+                        macc.reasoning = macc.reasoning.addingSaturating(seg.reasoning)
                         acc.models[seg.model] = macc
                     }
                     agents[agent.id] = acc
@@ -498,9 +498,12 @@ struct ReportProjection: Equatable {
         let divisor: Double = isMonth
             ? Double(span.elapsed)
             : Double(span.elapsed) / (Double(span.total) / 12.0)
-        let paceTokens = Int((Double(tokens) / divisor).rounded())
+        guard divisor > 0,
+              let paceTokens = SafeNumerics.safeSaturatingRoundedInt(Double(tokens) / divisor) else {
+            return nil
+        }
         let projectedTotal: Int? = span.isRunning
-            ? Int((Double(tokens) * Double(span.total) / Double(span.elapsed)).rounded())
+            ? SafeNumerics.safeSaturatingRoundedInt(Double(tokens) * Double(span.total) / Double(span.elapsed))
             : nil
         return ReportProjection(
             isMonth: isMonth,
@@ -915,7 +918,15 @@ struct ReportCardView<D: ReportData>: View {
             paced = true
         }
         let pct = (now - base) / base * 100
-        let magnitude = abs(pct) < 1 ? "<1" : "\(Int(abs(pct).rounded()))"
+        guard pct.isFinite else { return nil }
+        let magnitude: String
+        if abs(pct) < 1 {
+            magnitude = "<1"
+        } else if let rounded = SafeNumerics.safeSaturatingRoundedInt(abs(pct)) {
+            magnitude = "\(rounded)"
+        } else {
+            return nil
+        }
         let isNeutral = abs(now - base) < 1e-9
         let change = isNeutral ? "0%" : "\(pct >= 0 ? "+" : "−")\(magnitude)%"
         let label = paced ? (prefersChinese ? "日均 " : "daily ") + prevLabel : prevLabel
@@ -1294,8 +1305,8 @@ struct ReportCardView<D: ReportData>: View {
     /// messages the headline counts but no agent row can claim — tokscale
     /// only reports per-day totals across clients — so the column reconciles
     private var unattributedMessages: Int? {
-        let attributed = data.agents.reduce(0) { $0 + ($1.messages ?? 0) }
-        let rest = data.messages - attributed
+        let attributed = SafeNumerics.sumSaturating(data.agents.compactMap(\.messages))
+        let rest = data.messages.subtractingClampedToZero(attributed)
         return rest > 0 ? rest : nil
     }
 
@@ -1369,9 +1380,11 @@ struct ReportCardView<D: ReportData>: View {
                     }
                 }
                 if !rest.isEmpty {
-                    Text(prefersChinese
-                         ? "其余 \(rest.count) 个模型合计 \(Fmt.tokens(rest.reduce(0) { $0 + $1.tokens }))"
-                         : "\(rest.count) more \(rest.count == 1 ? "model" : "models") · \(Fmt.tokens(rest.reduce(0) { $0 + $1.tokens }))")
+                    let restTokens = Fmt.tokens(SafeNumerics.sumSaturating(rest.map(\.tokens)))
+                    let restLabel = prefersChinese
+                        ? "其余 \(rest.count) 个模型合计 \(restTokens)"
+                        : "\(rest.count) more \(rest.count == 1 ? "model" : "models") · \(restTokens)"
+                    Text(restLabel)
                         .font(.system(size: 8.5))
                         .foregroundStyle(sub)
                         .padding(.top, 2)

@@ -123,8 +123,11 @@ final class OmpReader {
                   let usage = message["usage"] as? [String: Any] else {
                 return false
             }
-            let tokens = ["input", "output", "cacheRead", "cacheWrite"]
-                .reduce(0) { $0 + (usage[$1] as? Int ?? 0) }
+            let tokens = SafeNumerics.sumSaturating(
+                ["input", "output", "cacheRead", "cacheWrite"].map {
+                    SafeNumerics.clampNonNegative(usage[$0] as? Int ?? 0)
+                }
+            )
             if tokens > 0 {
                 result = (date, model)
                 return true

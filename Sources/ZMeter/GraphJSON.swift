@@ -169,7 +169,7 @@ enum QuotaParser {
             let items = entry.metrics.map { m in
                 QuotaMetricItem(
                     label: m.label,
-                    remainingPercent: m.remaining_percent,
+                    remainingPercent: m.remaining_percent.flatMap(SafeNumerics.clampedPercent),
                     remainingLabel: m.remaining_label,
                     resetsAt: parsers.parseISO8601OrDay(m.resets_at),
                     windowDuration: defaultDuration(for: m.label)
@@ -180,10 +180,10 @@ enum QuotaParser {
             return ProviderQuota(
                 provider: entry.provider,
                 plan: entry.plan ?? "",
-                sessionRemainingPercent: session?.remaining_percent,
+                sessionRemainingPercent: session?.remaining_percent.flatMap(SafeNumerics.clampedPercent),
                 sessionResetsAt: parsers.parseISO8601OrDay(session?.resets_at),
                 sessionWindowDuration: session != nil ? QuotaWindowDuration.session : nil,
-                weeklyRemainingPercent: weekly?.remaining_percent,
+                weeklyRemainingPercent: weekly?.remaining_percent.flatMap(SafeNumerics.clampedPercent),
                 weeklyResetsAt: parsers.parseISO8601OrDay(weekly?.resets_at),
                 weeklyWindowDuration: weekly != nil ? QuotaWindowDuration.weekly : nil,
                 metrics: items
@@ -464,10 +464,17 @@ enum OmpUsageParser {
             return nil
         }
         if let rem = amount.remaining, let total = amount.limit, total > 0 {
-            return "\(Int(rem.rounded()))/\(Int(total.rounded())) \(unit)"
+            guard let remInt = SafeNumerics.safeRoundedInt(rem),
+                  let totalInt = SafeNumerics.safeRoundedInt(total) else {
+                return nil
+            }
+            return "\(remInt)/\(totalInt) \(unit)"
         }
         if let rem = amount.remaining {
-            return "\(Int(rem.rounded())) \(unit)"
+            guard let remInt = SafeNumerics.safeRoundedInt(rem) else {
+                return nil
+            }
+            return "\(remInt) \(unit)"
         }
         return nil
     }
@@ -746,7 +753,9 @@ struct HourlyJSON: Decodable {
         let cacheWrite: Int
         let messageCount: Int?
 
-        var tokens: Int { input + output + cacheRead + cacheWrite }
+        var tokens: Int {
+            SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite)
+        }
     }
 
     let entries: [Entry]
@@ -769,7 +778,9 @@ struct GraphJSON: Decodable {
         var cacheWrite: Int
         var reasoning: Int
 
-        var total: Int { input + output + cacheRead + cacheWrite + reasoning }
+        var total: Int {
+            SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite, reasoning)
+        }
     }
 
     struct Totals: Decodable {
@@ -820,32 +831,32 @@ struct Bucket {
     var estimatedCostUSD: Double = 0
     var pricedTokens = 0
 
-    var unpricedTokens: Int { max(0, tokens - pricedTokens) }
+    var unpricedTokens: Int { tokens.subtractingClampedToZero(pricedTokens) }
     var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
     var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
 
     mutating func add(tokens: Int, input: Int, output: Int,
                       cacheRead: Int, reasoning: Int = 0,
                       estimatedCostUSD: Double = 0, pricedTokens: Int = 0) {
-        self.tokens += tokens
-        self.input += input
-        self.output += output
-        self.cacheRead += cacheRead
-        self.reasoning += reasoning
+        self.tokens = self.tokens.addingSaturating(tokens)
+        self.input = self.input.addingSaturating(input)
+        self.output = self.output.addingSaturating(output)
+        self.cacheRead = self.cacheRead.addingSaturating(cacheRead)
+        self.reasoning = self.reasoning.addingSaturating(reasoning)
         self.estimatedCostUSD += estimatedCostUSD
-        self.pricedTokens += pricedTokens
+        self.pricedTokens = self.pricedTokens.addingSaturating(pricedTokens)
     }
 
     /// Kind subtotals without tokens/messages — the day `Totals` add
     /// covers those, so the two together decompose a bucket exactly.
     mutating func addBreakdown(input: Int, output: Int, cacheRead: Int, reasoning: Int,
                                estimatedCostUSD: Double = 0, pricedTokens: Int = 0) {
-        self.input += input
-        self.output += output
-        self.cacheRead += cacheRead
-        self.reasoning += reasoning
+        self.input = self.input.addingSaturating(input)
+        self.output = self.output.addingSaturating(output)
+        self.cacheRead = self.cacheRead.addingSaturating(cacheRead)
+        self.reasoning = self.reasoning.addingSaturating(reasoning)
         self.estimatedCostUSD += estimatedCostUSD
-        self.pricedTokens += pricedTokens
+        self.pricedTokens = self.pricedTokens.addingSaturating(pricedTokens)
     }
 }
 
@@ -939,27 +950,27 @@ private struct ModelAgg {
     var pricedTokens = 0
 
     mutating func add(_ row: GraphJSON.ClientRow) {
-        tokens += row.tokens.total
-        input += row.tokens.input
-        output += row.tokens.output
-        cacheRead += row.tokens.cacheRead
-        cacheWrite += row.tokens.cacheWrite
-        reasoning += row.tokens.reasoning
+        tokens = tokens.addingSaturating(row.tokens.total)
+        input = input.addingSaturating(row.tokens.input)
+        output = output.addingSaturating(row.tokens.output)
+        cacheRead = cacheRead.addingSaturating(row.tokens.cacheRead)
+        cacheWrite = cacheWrite.addingSaturating(row.tokens.cacheWrite)
+        reasoning = reasoning.addingSaturating(row.tokens.reasoning)
         if let cost = row.validCostUSD {
             estimatedCostUSD += cost
-            pricedTokens += row.tokens.total
+            pricedTokens = pricedTokens.addingSaturating(row.tokens.total)
         }
     }
 
     mutating func add(_ other: ModelAgg) {
-        tokens += other.tokens
-        input += other.input
-        output += other.output
-        cacheRead += other.cacheRead
-        cacheWrite += other.cacheWrite
-        reasoning += other.reasoning
+        tokens = tokens.addingSaturating(other.tokens)
+        input = input.addingSaturating(other.input)
+        output = output.addingSaturating(other.output)
+        cacheRead = cacheRead.addingSaturating(other.cacheRead)
+        cacheWrite = cacheWrite.addingSaturating(other.cacheWrite)
+        reasoning = reasoning.addingSaturating(other.reasoning)
         estimatedCostUSD += other.estimatedCostUSD
-        pricedTokens += other.pricedTokens
+        pricedTokens = pricedTokens.addingSaturating(other.pricedTokens)
     }
 
     func segment(name: String) -> ModelSegment {
@@ -1104,13 +1115,20 @@ struct PeriodSnapshot {
 
     var deltaPercent: Double? {
         guard previousTokens > 0 else { return nil }
-        return Double(bucket.tokens - previousTokens) / Double(previousTokens) * 100.0
+        return (Double(bucket.tokens) - Double(previousTokens)) / Double(previousTokens) * 100.0
     }
 
     var formattedDeltaPercent: String? {
-        guard let pct = deltaPercent else { return nil }
+        guard let pct = deltaPercent, pct.isFinite else { return nil }
         if bucket.tokens == previousTokens { return "0%" }
-        let mag = abs(pct) < 1 ? "<1" : "\(Int(abs(pct).rounded()))"
+        let mag: String
+        if abs(pct) < 1 {
+            mag = "<1"
+        } else if let rounded = SafeNumerics.safeSaturatingRoundedInt(abs(pct)) {
+            mag = "\(rounded)"
+        } else {
+            return nil
+        }
         return "\(pct >= 0 ? "+" : "−")\(mag)%"
     }
 }
@@ -1132,7 +1150,7 @@ private func findPeakDay(in days: [DayContribution]) -> MaxDayInfo? {
 
 extension PeriodSnapshot {
     var cacheWriteTokens: Int {
-        modelTotals.reduce(0) { $0 + $1.cacheWrite }
+        SafeNumerics.sumSaturating(modelTotals.map(\.cacheWrite))
     }
 
     var dailyAverageTokens: Int {
@@ -1287,7 +1305,7 @@ struct UsageSnapshot {
     var recent30DailyAverageTokens: Int {
         let active = recentDays.filter { $0.totalTokens > 0 }
         guard !active.isEmpty else { return 0 }
-        return active.reduce(0) { $0 + $1.totalTokens } / active.count
+        return SafeNumerics.sumSaturating(active.map(\.totalTokens)) / active.count
     }
 
     var recent30PeakDay: MaxDayInfo? {
@@ -1341,7 +1359,8 @@ enum SnapshotBuilder {
             )
             agents[client, default: ModelAgg()].add(row)
             models[model, default: ModelAgg()].add(row)
-            agentModels[client, default: [:]][model, default: 0] += row.tokens.total
+            agentModels[client, default: [:]][model, default: 0] =
+                agentModels[client, default: [:]][model, default: 0].addingSaturating(row.tokens.total)
         }
 
         func finalize(_ providerKey: String) -> SubscriptionSourceUsage {
@@ -1429,15 +1448,15 @@ enum SnapshotBuilder {
         }
 
         func addPreviousDayTotals(_ totals: GraphJSON.Totals) {
-            previousTokens += totals.tokens
+            previousTokens = previousTokens.addingSaturating(totals.tokens)
         }
 
         func addDayTotals(_ totals: GraphJSON.Totals, on date: String, hadRowCost: Bool) {
-            bucket.tokens += totals.tokens
-            bucket.messages += totals.messages
+            bucket.tokens = bucket.tokens.addingSaturating(totals.tokens)
+            bucket.messages = bucket.messages.addingSaturating(totals.messages)
             if !hadRowCost, let dayCost = totals.cost, dayCost.isFinite, dayCost > 0 {
                 bucket.estimatedCostUSD += dayCost
-                bucket.pricedTokens += totals.tokens
+                bucket.pricedTokens = bucket.pricedTokens.addingSaturating(totals.tokens)
             }
             if totals.tokens > 0 {
                 activeDaySet.insert(date)
@@ -1507,7 +1526,7 @@ enum SnapshotBuilder {
                 return DayContribution(
                     date: slot,
                     segments: segments,
-                    totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                    totalTokens: SafeNumerics.sumSaturating(segments.map(\.tokens))
                 )
             }
 
@@ -1519,7 +1538,7 @@ enum SnapshotBuilder {
                 return DayContribution(
                     date: slot,
                     segments: segments,
-                    totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                    totalTokens: SafeNumerics.sumSaturating(segments.map(\.tokens))
                 )
             }
 
@@ -1543,7 +1562,7 @@ enum SnapshotBuilder {
                     return DayContribution(
                         date: slot,
                         segments: segments,
-                        totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                        totalTokens: SafeNumerics.sumSaturating(segments.map(\.tokens))
                     )
                 }
             }
@@ -1553,7 +1572,7 @@ enum SnapshotBuilder {
             for (providerKey, acc) in subscriptions {
                 let usage = acc.finalize(providerKey)
                 finalSubs[providerKey] = usage
-                trackedTokens += usage.bucket.tokens
+                trackedTokens = trackedTokens.addingSaturating(usage.bucket.tokens)
             }
 
             return PeriodSnapshot(
@@ -1752,12 +1771,12 @@ enum SnapshotBuilder {
                     if let existing = models[row.modelId] {
                         models[row.modelId] = AgentModelRow(
                             model: existing.model,
-                            tokens: existing.tokens + tokens,
-                            input: existing.input + row.tokens.input,
-                            output: existing.output + row.tokens.output,
-                            cacheRead: existing.cacheRead + row.tokens.cacheRead,
+                            tokens: existing.tokens.addingSaturating(tokens),
+                            input: existing.input.addingSaturating(row.tokens.input),
+                            output: existing.output.addingSaturating(row.tokens.output),
+                            cacheRead: existing.cacheRead.addingSaturating(row.tokens.cacheRead),
                             estimatedCostUSD: existing.estimatedCostUSD + rowCost,
-                            pricedTokens: existing.pricedTokens + rowPriced
+                            pricedTokens: existing.pricedTokens.addingSaturating(rowPriced)
                         )
                     } else {
                         models[row.modelId] = AgentModelRow(
@@ -1823,28 +1842,28 @@ enum SnapshotBuilder {
         func accumulateMonth(_ row: GraphJSON.ClientRow, client: String, date: String) {
             let monthKey = String(date.prefix(7))
             var agent = monthAgents[monthKey, default: [:]][client] ?? MonthlyAgentAcc()
-            agent.tokens += row.tokens.total
-            agent.input += row.tokens.input
-            agent.output += row.tokens.output
-            agent.cacheRead += row.tokens.cacheRead
-            agent.cacheWrite += row.tokens.cacheWrite
-            agent.reasoning += row.tokens.reasoning
-            agent.dayTokens[date, default: 0] += row.tokens.total
+            agent.tokens = agent.tokens.addingSaturating(row.tokens.total)
+            agent.input = agent.input.addingSaturating(row.tokens.input)
+            agent.output = agent.output.addingSaturating(row.tokens.output)
+            agent.cacheRead = agent.cacheRead.addingSaturating(row.tokens.cacheRead)
+            agent.cacheWrite = agent.cacheWrite.addingSaturating(row.tokens.cacheWrite)
+            agent.reasoning = agent.reasoning.addingSaturating(row.tokens.reasoning)
+            agent.dayTokens[date] = (agent.dayTokens[date] ?? 0).addingSaturating(row.tokens.total)
             var model = agent.models[row.modelId] ?? MonthlyModelAcc()
-            model.tokens += row.tokens.total
-            model.input += row.tokens.input
-            model.output += row.tokens.output
-            model.cacheRead += row.tokens.cacheRead
-            model.cacheWrite += row.tokens.cacheWrite
-            model.reasoning += row.tokens.reasoning
+            model.tokens = model.tokens.addingSaturating(row.tokens.total)
+            model.input = model.input.addingSaturating(row.tokens.input)
+            model.output = model.output.addingSaturating(row.tokens.output)
+            model.cacheRead = model.cacheRead.addingSaturating(row.tokens.cacheRead)
+            model.cacheWrite = model.cacheWrite.addingSaturating(row.tokens.cacheWrite)
+            model.reasoning = model.reasoning.addingSaturating(row.tokens.reasoning)
             model.days.insert(date)
             agent.models[row.modelId] = model
             monthAgents[monthKey, default: [:]][client] = agent
         }
 
         func add(_ totals: GraphJSON.Totals, to bucket: inout Bucket) {
-            bucket.tokens += totals.tokens
-            bucket.messages += totals.messages
+            bucket.tokens = bucket.tokens.addingSaturating(totals.tokens)
+            bucket.messages = bucket.messages.addingSaturating(totals.messages)
         }
 
         var dailyContributions: [NormalizedDay] = []
@@ -1853,9 +1872,13 @@ enum SnapshotBuilder {
 
         for contribution in json.contributions.sorted(by: { $0.date < $1.date }) {
             let date = contribution.date
-            all.messages += contribution.totals.messages
-            if date == todayKey { today.messages += contribution.totals.messages }
-            monthMessages[String(date.prefix(7)), default: 0] += contribution.totals.messages
+            all.messages = all.messages.addingSaturating(contribution.totals.messages)
+            if date == todayKey {
+                today.messages = today.messages.addingSaturating(contribution.totals.messages)
+            }
+            let contributionMonth = String(date.prefix(7))
+            monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
+                .addingSaturating(contribution.totals.messages)
             let matchingPeriods = periodAccumulators.filter { $0.includes(date) }
             var normalizedRows: [NormalizedClientRow] = []
             normalizedRows.reserveCapacity(contribution.clients.count)
@@ -1907,12 +1930,12 @@ enum SnapshotBuilder {
                 // sums to summary.totalTokens exactly (verified against the
                 // live payload), so the three subtotals decompose the
                 // displayed total. AutoClaw folds in via absorb() further down.
-                all.input += row.tokens.input
-                all.output += row.tokens.output
-                all.cacheRead += row.tokens.cacheRead
-                all.reasoning += row.tokens.reasoning
+                all.input = all.input.addingSaturating(row.tokens.input)
+                all.output = all.output.addingSaturating(row.tokens.output)
+                all.cacheRead = all.cacheRead.addingSaturating(row.tokens.cacheRead)
+                all.reasoning = all.reasoning.addingSaturating(row.tokens.reasoning)
                 all.estimatedCostUSD += rowCost
-                all.pricedTokens += rowPriced
+                all.pricedTokens = all.pricedTokens.addingSaturating(rowPriced)
                 agents[client]?.add(namedRow, on: date)
                 accumulateMonth(namedRow, client: client, date: date)
                 for pAcc in matchingPeriods {
@@ -1952,18 +1975,18 @@ enum SnapshotBuilder {
 
             if !dayHadRowCost, let dayCost = contribution.totals.cost, dayCost.isFinite, dayCost > 0 {
                 all.estimatedCostUSD += dayCost
-                all.pricedTokens += contribution.totals.tokens
+                all.pricedTokens = all.pricedTokens.addingSaturating(contribution.totals.tokens)
                 if date == todayKey {
                     today.estimatedCostUSD += dayCost
-                    today.pricedTokens += contribution.totals.tokens
+                    today.pricedTokens = today.pricedTokens.addingSaturating(contribution.totals.tokens)
                 }
                 if date >= weekStartKey && date <= todayKey {
                     week.estimatedCostUSD += dayCost
-                    week.pricedTokens += contribution.totals.tokens
+                    week.pricedTokens = week.pricedTokens.addingSaturating(contribution.totals.tokens)
                 }
                 if date.hasPrefix(monthKey) && date <= todayKey {
                     month.estimatedCostUSD += dayCost
-                    month.pricedTokens += contribution.totals.tokens
+                    month.pricedTokens = month.pricedTokens.addingSaturating(contribution.totals.tokens)
                 }
             }
 
@@ -2000,11 +2023,11 @@ enum SnapshotBuilder {
         ] {
             guard let daily else { continue }
             for (date, models) in daily {
-                let messages = models.values.reduce(0) { $0 + $1.messages }
+                let messages = SafeNumerics.sumSaturating(models.values.map(\.messages))
                 guard messages > 0 else { continue }
                 let monthKey = String(date.prefix(7))
                 guard var agent = monthAgents[monthKey]?[clientID] else { continue }
-                agent.messages += messages
+                agent.messages = agent.messages.addingSaturating(messages)
                 agent.hasMessages = true
                 monthAgents[monthKey]?[clientID] = agent
             }
@@ -2034,7 +2057,7 @@ enum SnapshotBuilder {
             return DayContribution(
                 date: date,
                 segments: segments,
-                totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                totalTokens: SafeNumerics.sumSaturating(segments.map(\.tokens))
             )
         }
 
@@ -2061,7 +2084,7 @@ enum SnapshotBuilder {
             return DayContribution(
                 date: date,
                 segments: segments,
-                totalTokens: segments.reduce(0) { $0 + $1.tokens }
+                totalTokens: SafeNumerics.sumSaturating(segments.map(\.tokens))
             )
         }
         let agentTotals = agentOrder.map { client -> ModelSegment in
@@ -2202,18 +2225,20 @@ enum SnapshotBuilder {
                         reasoning: usage.reasoning
                     )
                 ))
-                dayTokens += usage.tokens
+                dayTokens = dayTokens.addingSaturating(usage.tokens)
             }
             guard dayTokens > 0 else { continue }
             let totals = GraphJSON.Totals(
                 tokens: dayTokens,
-                messages: models.values.reduce(0) { $0 + $1.messages }
+                messages: SafeNumerics.sumSaturating(models.values.map(\.messages))
             )
-            totalTokens += dayTokens
+            totalTokens = totalTokens.addingSaturating(dayTokens)
             if let index = indexByDate[date] {
                 json.contributions[index].clients.append(contentsOf: rows)
-                json.contributions[index].totals.tokens += totals.tokens
-                json.contributions[index].totals.messages += totals.messages
+                json.contributions[index].totals.tokens =
+                    json.contributions[index].totals.tokens.addingSaturating(totals.tokens)
+                json.contributions[index].totals.messages =
+                    json.contributions[index].totals.messages.addingSaturating(totals.messages)
             } else {
                 indexByDate[date] = json.contributions.count
                 json.contributions.append(
@@ -2221,6 +2246,6 @@ enum SnapshotBuilder {
                 )
             }
         }
-        json.summary.totalTokens += totalTokens
+        json.summary.totalTokens = json.summary.totalTokens.addingSaturating(totalTokens)
     }
 }

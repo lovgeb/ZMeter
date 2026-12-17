@@ -237,7 +237,7 @@ enum QuotaNotificationContentBuilder {
 
         switch event.kind {
         case .low(let remainingPercent, _, let resetsAt):
-            let pct = max(0, Int(remainingPercent.rounded()))
+            let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
             let title = chinese
                 ? "\(event.providerName) \(windowLabel)配额偏低（剩 \(pct)%）"
                 : "\(event.providerName) \(windowLabel) quota low (\(pct)% left)"
@@ -251,7 +251,7 @@ enum QuotaNotificationContentBuilder {
             return (title, clickHint)
 
         case .reset(let remainingPercent, let resetsAt):
-            let pct = max(0, Int(remainingPercent.rounded()))
+            let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
             let title = chinese
                 ? "\(event.providerName) \(windowLabel)配额已重置（剩 \(pct)%）"
                 : "\(event.providerName) \(windowLabel) quota reset (\(pct)% left)"

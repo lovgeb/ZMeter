@@ -400,15 +400,15 @@ final class T3Reader {
             guard let date = date(stmt, 4) else { return }
             // inputTokens is the gross input (cache hits included); the
             // cache share moves to cacheRead like every other client's
-            let gross = ReadOnlySQLite.int(stmt, 5)
-            let cachedTokens = ReadOnlySQLite.int(stmt, 7)
+            let gross = SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 5))
+            let cachedTokens = SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 7))
             let usage = DayModelUsage(
                 messages: 1,
-                input: max(0, gross - cachedTokens),
-                output: ReadOnlySQLite.int(stmt, 6),
+                input: gross.subtractingClampedToZero(cachedTokens),
+                output: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 6)),
                 cacheRead: cachedTokens,
-                cacheWrite: ReadOnlySQLite.int(stmt, 8),
-                reasoning: ReadOnlySQLite.int(stmt, 9)
+                cacheWrite: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 8)),
+                reasoning: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 9))
             )
             let day = dates.dayKey(for: date)
             let model = (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown"
