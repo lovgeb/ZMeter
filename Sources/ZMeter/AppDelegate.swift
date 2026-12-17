@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var suppressedToggleEventNumber: Int?
     private var appearanceObservation: NSKeyValueObservation?
     private var didAutoOpenSetupPopover = false
+    private(set) var fitStatusItemCount = 0
+    private var lastFittedStatusBarContent: StatusBarContent?
+    private var isFitStatusItemScheduled = false
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -112,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.title = ""
-            let hosting = NSHostingView(rootView: AnyView(StatusBarView().environmentObject(store)))
+            let hosting = NSHostingView(rootView: AnyView(StatusBarView(state: store.statusBarState)))
             button.addSubview(hosting)
             button.action = #selector(statusClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -128,6 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// status item never shifts an open popover.
     func fitStatusItem() {
         guard let hosting = statusHosting, let item = statusItem, let button = item.button else { return }
+        fitStatusItemCount += 1
+        lastFittedStatusBarContent = store.statusBarState.content
         hosting.layoutSubtreeIfNeeded()
         let contentWidth = ceil(hosting.fittingSize.width)
         if item.length < 0 || abs(item.length - contentWidth) > 0.5 {
@@ -140,6 +145,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             hosting.frame = targetFrame
         }
         hosting.autoresizingMask = [.height]
+    }
+
+    private func scheduleFitStatusItem() {
+        guard !isFitStatusItemScheduled else { return }
+        isFitStatusItemScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            isFitStatusItemScheduled = false
+            if store.statusBarState.content != lastFittedStatusBarContent {
+                fitStatusItem()
+            }
+        }
     }
 
     @objc private func statusClicked() {
@@ -376,8 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // it on every store update; a released window here means SIGSEGV
         window.isReleasedWhenClosed = false
         // status-item preview strip on top: what the menu bar item renders
-        let preview = StatusBarView()
-            .environmentObject(store)
+        let preview = StatusBarView(state: store.statusBarState)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity)
@@ -416,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Store); this only maintains the tooltip.
     func updateTitle() {
         guard let button = statusItem?.button else { return }
-        button.toolTip = Self.statusTooltip(
+        let tooltip = Self.statusTooltip(
             snapshot: store.snapshot,
             installedInventory: store.installedAgentInventory,
             statusBarQuotas: store.statusBarQuotas,
@@ -429,9 +445,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             quotaHealth: store.quotaHealth,
             lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch
         )
-        fitStatusItem()
-        DispatchQueue.main.async { [weak self] in
-            self?.fitStatusItem()
+        if button.toolTip != tooltip {
+            button.toolTip = tooltip
+        }
+        if store.statusBarState.content != lastFittedStatusBarContent {
+            scheduleFitStatusItem()
         }
     }
 
