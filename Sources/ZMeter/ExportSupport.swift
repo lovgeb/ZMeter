@@ -113,31 +113,6 @@ enum ExportPipeline {
     }
 }
 
-// MARK: - Shared RFC 4180 CSV Encoding
-
-enum CSVEncoding {
-    /// Escapes a single CSV field per RFC 4180, quoting values that contain
-    /// commas, double quotes, line feeds, or carriage returns.
-    static func escape(_ field: String) -> String {
-        let needsQuotes = field.unicodeScalars.contains { scalar in
-            scalar == "," || scalar == "\"" || scalar == "\n" || scalar == "\r"
-        }
-        guard needsQuotes else { return field }
-        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-    }
-
-    /// Encodes a single CSV row.
-    static func row(_ fields: [String]) -> String {
-        fields.map(escape).joined(separator: ",")
-    }
-
-    /// Encodes CSV lines as UTF-8 with BOM and CRLF line endings so Excel and
-    /// Numbers open non-ASCII content cleanly.
-    static func encode(lines: [String]) -> Data {
-        Data(("\u{FEFF}" + lines.joined(separator: "\r\n")).utf8)
-    }
-}
-
 // MARK: - Shared Light-Theme Export Card Style
 
 enum ExportCardStyle {

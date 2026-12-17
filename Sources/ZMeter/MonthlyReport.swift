@@ -1591,6 +1591,10 @@ enum ReportExporter {
         CSVEncoding.row(fields)
     }
 
+    nonisolated static func csvRow(_ cells: [CSVCell]) -> String {
+        CSVEncoding.row(cells)
+    }
+
     nonisolated static func periodWindow(forReportKey key: String, calendar: Calendar = .current) -> PeriodSnapshot? {
         if key.contains("-") {
             let parts = key.split(separator: "-")
@@ -1681,17 +1685,17 @@ enum ReportExporter {
         var lines: [String] = []
 
         lines.append(zh ? summarySection.zh : summarySection.en)
-        lines.append(CSVEncoding.row(zh
+        lines.append(csvRow(zh
             ? [periodCol, "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
             : [
                 periodCol, "Total tokens", "Input", "Output",
                 "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
             ]))
         for report in reports {
-            lines.append(CSVEncoding.row([
-                report.key, "\(report.tokens)", "\(report.input)", "\(report.output)",
-                "\(report.cacheRead)", "\(report.cacheWrite)", "\(report.reasoning)",
-                "\(report.messages)", "\(report.activeDays)"
+            lines.append(csvRow([
+                .text(report.key), .numeric("\(report.tokens)"), .numeric("\(report.input)"),
+                .numeric("\(report.output)"), .numeric("\(report.cacheRead)"), .numeric("\(report.cacheWrite)"),
+                .numeric("\(report.reasoning)"), .numeric("\(report.messages)"), .numeric("\(report.activeDays)")
             ]))
         }
 
@@ -1704,39 +1708,39 @@ enum ReportExporter {
                 "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
             ]
         if hasSubs { agentHeader.append(zh ? "订阅" : "Subscription") }
-        lines.append(CSVEncoding.row(agentHeader))
+        lines.append(csvRow(agentHeader))
         for (report, reportSubs) in zip(reports, subsByReport) {
             let rows = ReportSubscriptionScope.agentRows(
                 for: report,
                 filteredSubscriptions: reportSubs
             ).all
             for agent in rows {
-                var row = [
-                    report.key, AgentStyle.displayName(for: agent.id),
-                    "\(agent.tokens)", "\(agent.input)", "\(agent.output)",
-                    "\(agent.cacheRead)", "\(agent.cacheWrite)", "\(agent.reasoning)",
-                    agent.messages.map(String.init) ?? "", "\(agent.activeDays)",
+                var row: [CSVCell] = [
+                    .text(report.key), .text(AgentStyle.displayName(for: agent.id)),
+                    .numeric("\(agent.tokens)"), .numeric("\(agent.input)"), .numeric("\(agent.output)"),
+                    .numeric("\(agent.cacheRead)"), .numeric("\(agent.cacheWrite)"), .numeric("\(agent.reasoning)"),
+                    agent.messages.map { .numeric(String($0)) } ?? .text(""), .numeric("\(agent.activeDays)")
                 ]
                 if hasSubs {
                     let activeSubs = reportSubs[agent.id] ?? []
-                    row.append(SubscriptionFmt.combinedSummary(activeSubs))
+                    row.append(.text(SubscriptionFmt.combinedSummary(activeSubs)))
                 }
-                lines.append(CSVEncoding.row(row))
+                lines.append(csvRow(row))
             }
         }
 
         lines.append("")
         lines.append(zh ? "Agent×模型明细" : "AGENT×MODEL DETAIL")
-        lines.append(CSVEncoding.row(zh
+        lines.append(csvRow(zh
             ? [periodCol, "Agent", "模型", "输入", "输出", "缓存读", "缓存写", "推理", "总Token"]
             : [periodCol, "Agent", "Model", "Input", "Output", "Cache read", "Cache write", "Reasoning", "Total tokens"]))
         for report in reports {
             for agent in report.agents {
                 for model in agent.models {
-                    lines.append(CSVEncoding.row([
-                        report.key, AgentStyle.displayName(for: agent.id), model.model,
-                        "\(model.input)", "\(model.output)", "\(model.cacheRead)",
-                        "\(model.cacheWrite)", "\(model.reasoning)", "\(model.tokens)",
+                    lines.append(csvRow([
+                        .text(report.key), .text(AgentStyle.displayName(for: agent.id)), .text(model.model),
+                        .numeric("\(model.input)"), .numeric("\(model.output)"), .numeric("\(model.cacheRead)"),
+                        .numeric("\(model.cacheWrite)"), .numeric("\(model.reasoning)"), .numeric("\(model.tokens)")
                     ]))
                 }
             }
