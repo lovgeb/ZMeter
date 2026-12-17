@@ -237,6 +237,7 @@ struct SubscriptionLedgerWindowView: View {
                 }
                 .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 6, baseOpacity: 0.06))
                 .disabled(state.year <= 2020)
+                .accessibleIconButton(L("Previous year"))
 
                 Text(prefersChinese ? "\(String(model.year))年" : "\(String(model.year))")
                     .font(ZType.rowMetric)
@@ -252,6 +253,7 @@ struct SubscriptionLedgerWindowView: View {
                 }
                 .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 6, baseOpacity: 0.06))
                 .disabled(state.year >= 2100)
+                .accessibleIconButton(L("Next year"))
             }
             .padding(.horizontal, 5)
             .padding(.vertical, 3)
@@ -518,7 +520,7 @@ struct SubscriptionLedgerWindowView: View {
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)
-                    .help(L("Dismiss"))
+                    .accessibleIconButton(L("Dismiss"))
                 } else {
                     Text(L("Ledger entries"))
                         .font(ZType.rowTitleBold)
@@ -750,7 +752,7 @@ struct SubscriptionLedgerWindowView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(L("Edit"))
+                    .accessibleIconButton(L("Edit"))
 
                     Button {
                         armPendingDelete(entry.id)
@@ -768,7 +770,7 @@ struct SubscriptionLedgerWindowView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(L("Remove"))
+                    .accessibleIconButton(L("Remove"))
                     .onHover { inside in
                         let update = {
                             if inside {
@@ -832,7 +834,7 @@ struct SubscriptionLedgerWindowView: View {
                     .frame(width: 16, height: 16)
             }
             .buttonStyle(.plain)
-            .help(L("Dismiss"))
+            .accessibleIconButton(L("Dismiss"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

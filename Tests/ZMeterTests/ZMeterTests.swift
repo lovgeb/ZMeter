@@ -10848,4 +10848,164 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(fallback.hosted.isEmpty)
         XCTAssertEqual(fallback.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 600)
     }
+
+    func testSwitchStyleAccessibilityValueLocalization() {
+        XCTAssertEqual(ZSwitchStyle.accessibilityValueText(isOn: true, chinese: false), "On")
+        XCTAssertEqual(ZSwitchStyle.accessibilityValueText(isOn: false, chinese: false), "Off")
+        XCTAssertEqual(ZSwitchStyle.accessibilityValueText(isOn: true, chinese: true), "开")
+        XCTAssertEqual(ZSwitchStyle.accessibilityValueText(isOn: false, chinese: true), "关")
+
+        XCTAssertEqual(L("Previous year", chinese: false), "Previous year")
+        XCTAssertEqual(L("Previous year", chinese: true), "上一年")
+        XCTAssertEqual(L("Next year", chinese: false), "Next year")
+        XCTAssertEqual(L("Next year", chinese: true), "下一年")
+        XCTAssertEqual(L("Opens popup menu", chinese: false), "Opens popup menu")
+        XCTAssertEqual(L("Opens popup menu", chinese: true), "打开弹出菜单")
+        XCTAssertEqual(L("Select to record entry", chinese: false), "Select to record entry")
+        XCTAssertEqual(L("Select to record entry", chinese: true), "选择以记一笔")
+        XCTAssertEqual(L("Select to view or record entries", chinese: false), "Select to view or record entries")
+        XCTAssertEqual(L("Select to view or record entries", chinese: true), "选择以查看或记录明细")
+    }
+
+    func testQuotaSettingsMenuBarAccessibility() {
+        let normalEn = QuotaSettingsView.menuBarRowAccessibility(
+            providerName: "Claude",
+            subtitle: "5h 82% · weekly 64%",
+            isSelected: true,
+            cannotDeselect: false,
+            atCapacity: false,
+            chinese: false
+        )
+        XCTAssertEqual(normalEn.label, "Claude")
+        XCTAssertEqual(normalEn.value, "5h 82% · weekly 64%")
+        XCTAssertEqual(normalEn.hint, "")
+        XCTAssertTrue(normalEn.isSelected)
+
+        let minEn = QuotaSettingsView.menuBarRowAccessibility(
+            providerName: "Claude",
+            subtitle: "5h 82% · weekly 64%",
+            isSelected: true,
+            cannotDeselect: true,
+            atCapacity: false,
+            chinese: false
+        )
+        XCTAssertEqual(minEn.hint, "Keep 1–3 providers in menu bar")
+
+        let minZh = QuotaSettingsView.menuBarRowAccessibility(
+            providerName: "Claude",
+            subtitle: "5h 82% · 周 64%",
+            isSelected: true,
+            cannotDeselect: true,
+            atCapacity: false,
+            chinese: true
+        )
+        XCTAssertEqual(minZh.hint, "状态栏至少保留 1 家、最多 3 家")
+
+        let fullEn = QuotaSettingsView.menuBarRowAccessibility(
+            providerName: "Gemini",
+            subtitle: "5h 90% · weekly 70%",
+            isSelected: false,
+            cannotDeselect: false,
+            atCapacity: true,
+            chinese: false
+        )
+        XCTAssertEqual(fullEn.hint, "Max 3")
+        XCTAssertFalse(fullEn.isSelected)
+
+        let fullZh = QuotaSettingsView.menuBarRowAccessibility(
+            providerName: "Gemini",
+            subtitle: "5h 90% · 周 70%",
+            isSelected: false,
+            cannotDeselect: false,
+            atCapacity: true,
+            chinese: true
+        )
+        XCTAssertEqual(fullZh.hint, "最多 3 家")
+    }
+
+    func testQuotaSettingsReorderLabels() {
+        XCTAssertEqual(
+            QuotaSettingsView.reorderActionLabel(providerName: "Claude", direction: .moveUp, chinese: false),
+            "Move up Claude"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.reorderActionLabel(providerName: "Claude", direction: .moveDown, chinese: false),
+            "Move down Claude"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.reorderActionLabel(providerName: "Claude", direction: .moveUp, chinese: true),
+            "上移 Claude"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.reorderActionLabel(providerName: "Claude", direction: .moveDown, chinese: true),
+            "下移 Claude"
+        )
+    }
+
+    func testSubscriptionHeatmapEmptyDayAccessibilityInfo() {
+        let sampleDate = Date(timeIntervalSince1970: 1_776_000_000)
+        let emptyDay = SubscriptionHeatmapDay(
+            dateKey: "2026-04-12",
+            date: sampleDate,
+            entries: [],
+            expenseCount: 0,
+            rentalCount: 0,
+            expenseTotal: nil,
+            rentalTotal: nil,
+            netTotal: nil,
+            kind: .empty
+        )
+
+        let emptyEn = SubscriptionHeatmapGridView.accessibilityInfo(for: emptyDay, isSelected: false, chinese: false)
+        XCTAssertEqual(emptyEn.label, "2026-04-12")
+        XCTAssertEqual(emptyEn.value, "No entries")
+        XCTAssertEqual(emptyEn.hint, "Select to record entry")
+        XCTAssertFalse(emptyEn.isSelected)
+
+        let emptyZh = SubscriptionHeatmapGridView.accessibilityInfo(for: emptyDay, isSelected: false, chinese: true)
+        XCTAssertEqual(emptyZh.label, "2026-04-12")
+        XCTAssertEqual(emptyZh.value, "暂无记录")
+        XCTAssertEqual(emptyZh.hint, "选择以记一笔")
+    }
+
+    func testSubscriptionHeatmapMixedDayAccessibilityInfo() {
+        let sampleDate = Date(timeIntervalSince1970: 1_776_000_000)
+        let entry = SubscriptionLedgerEntry(
+            id: UUID(),
+            agentID: "claude",
+            subscription: AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-04-12"),
+            dateKey: "2026-04-12"
+        )
+        let mixedDay = SubscriptionHeatmapDay(
+            dateKey: "2026-04-12",
+            date: sampleDate,
+            entries: [entry],
+            expenseCount: 1,
+            rentalCount: 1,
+            expenseTotal: "¥140",
+            rentalTotal: "¥50",
+            netTotal: "¥90",
+            kind: .mixed(expenseLevel: 2, rentalLevel: 1)
+        )
+
+        let mixedEn = SubscriptionHeatmapGridView.accessibilityInfo(for: mixedDay, isSelected: true, chinese: false)
+        XCTAssertEqual(mixedEn.label, "2026-04-12")
+        XCTAssertEqual(mixedEn.value, "Subscription ¥140, Rental income ¥50")
+        XCTAssertEqual(mixedEn.hint, "Select to view or record entries")
+        XCTAssertTrue(mixedEn.isSelected)
+
+        let mixedZh = SubscriptionHeatmapGridView.accessibilityInfo(for: mixedDay, isSelected: true, chinese: true)
+        XCTAssertEqual(mixedZh.label, "2026-04-12")
+        XCTAssertEqual(mixedZh.value, "订阅 ¥140，出租收益 ¥50")
+        XCTAssertEqual(mixedZh.hint, "选择以查看或记录明细")
+        XCTAssertTrue(mixedZh.isSelected)
+
+        let staticCell = SubscriptionHeatmapGridView.accessibilityInfo(
+            for: mixedDay,
+            isSelected: false,
+            interactive: false,
+            chinese: false
+        )
+        XCTAssertEqual(staticCell.hint, "")
+    }
 }

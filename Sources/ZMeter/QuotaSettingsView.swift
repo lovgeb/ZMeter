@@ -124,6 +124,7 @@ struct QuotaSettingsView: View {
                 .fixedSize()
             }
             .hoverRowHighlight()
+            .accessibilityElement(children: .combine)
 
             CardHairline()
 
@@ -346,6 +347,7 @@ struct QuotaSettingsView: View {
                 .fixedSize()
             }
             .hoverRowHighlight()
+            .accessibilityElement(children: .combine)
 
             alertsThresholdRow(settings: settings)
             alertsResetRow(settings: settings)
@@ -398,6 +400,7 @@ struct QuotaSettingsView: View {
             .opacity(settings.alertsEnabled ? 1.0 : 0.45)
         }
         .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
     }
 
     private func alertsPermissionRow(status: QuotaNotificationAuthStatus) -> some View {
@@ -735,6 +738,50 @@ struct QuotaSettingsView: View {
         return ([orderLine] + detailLines).joined(separator: "\n")
     }
 
+    enum ReorderDirection {
+        case moveUp
+        case moveDown
+    }
+
+    struct MenuBarRowAccessibilityInfo: Equatable {
+        let label: String
+        let value: String
+        let hint: String
+        let isSelected: Bool
+    }
+
+    static func reorderActionLabel(
+        providerName: String,
+        direction: ReorderDirection,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let action = L(direction == .moveUp ? "Move up" : "Move down", chinese: chinese)
+        return "\(action) \(providerName)"
+    }
+
+    static func menuBarRowAccessibility(
+        providerName: String,
+        subtitle: String,
+        isSelected: Bool,
+        cannotDeselect: Bool,
+        atCapacity: Bool,
+        chinese: Bool = prefersChinese
+    ) -> MenuBarRowAccessibilityInfo {
+        let hint: String = if cannotDeselect {
+            L("Keep 1–3 providers in menu bar", chinese: chinese)
+        } else if atCapacity {
+            L("Max 3", chinese: chinese)
+        } else {
+            ""
+        }
+        return MenuBarRowAccessibilityInfo(
+            label: providerName,
+            value: subtitle,
+            hint: hint,
+            isSelected: isSelected
+        )
+    }
+
     private func menuBarRow(
         item: MenuBarCandidate,
         settings: QuotaDisplaySettings,
@@ -747,6 +794,14 @@ struct QuotaSettingsView: View {
         let isLastActive = item.isSelected && item.quota != nil && activeSelectedCount <= 1
         let cannotDeselect = isOnlySelected || isLastActive
         let atCapacity = !item.isSelected && selectedCount >= QuotaDisplaySettings.maxStatusBarProviders
+        let subtitle = windowSubtitle(for: item.quota)
+        let rowA11y = Self.menuBarRowAccessibility(
+            providerName: item.displayName,
+            subtitle: subtitle,
+            isSelected: item.isSelected,
+            cannotDeselect: cannotDeselect,
+            atCapacity: atCapacity
+        )
 
         return HStack(alignment: .center, spacing: 7) {
             Button {
@@ -770,7 +825,7 @@ struct QuotaSettingsView: View {
                             .font(item.isSelected ? ZType.rowTitleBold : ZType.rowTitle)
                             .foregroundStyle(atCapacity ? .secondary : .primary)
                             .lineLimit(1)
-                        Text(windowSubtitle(for: item.quota))
+                        Text(subtitle)
                             .font(ZType.micro.monospacedDigit())
                             .foregroundStyle(item.quota == nil ? ZColor.warning(for: colorScheme) : Color.secondary)
                             .lineLimit(1)
@@ -781,7 +836,11 @@ struct QuotaSettingsView: View {
             }
             .buttonStyle(.plain)
             .disabled(cannotDeselect || atCapacity)
-            .help(cannotDeselect ? L("Keep 1–3 providers in menu bar") : (atCapacity ? L("Max 3") : ""))
+            .help(rowA11y.hint)
+            .accessibilityLabel(rowA11y.label)
+            .accessibilityValue(rowA11y.value)
+            .accessibilityHint(rowA11y.hint)
+            .accessibilityAddTraits(rowA11y.isSelected ? [.isButton, .isSelected] : [.isButton])
 
             if item.isSelected {
                 ProviderStyleMenuButton(
@@ -802,43 +861,56 @@ struct QuotaSettingsView: View {
                 Text(L("Max 3"))
                     .font(ZType.micro)
                     .foregroundStyle(Color.secondary.opacity(0.75))
+                    .accessibilityHidden(true)
             } else if let idx = selectedIndex, selectedCount > 1 {
-                HStack(spacing: 2) {
-                    Button {
-                        let move = { store.moveStatusBarProvider(item.key, offset: -1) }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, move)
-                        } else {
-                            move()
-                        }
-                    } label: {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(idx == 0 ? Color.secondary.opacity(0.3) : Color.secondary)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04))
-                    .disabled(idx == 0)
-                    .help(L("Move up"))
-
-                    Button {
-                        let move = { store.moveStatusBarProvider(item.key, offset: 1) }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, move)
-                        } else {
-                            move()
-                        }
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(idx == selectedCount - 1 ? Color.secondary.opacity(0.3) : Color.secondary)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04))
-                    .disabled(idx == selectedCount - 1)
-                    .help(L("Move down"))
-                }
+                menuBarReorderButtons(item: item, index: idx, selectedCount: selectedCount)
             }
         }
         .hoverRowHighlight()
+    }
+
+    private func menuBarReorderButtons(
+        item: MenuBarCandidate,
+        index: Int,
+        selectedCount: Int
+    ) -> some View {
+        HStack(spacing: 2) {
+            Button {
+                let move = { store.moveStatusBarProvider(item.key, offset: -1) }
+                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                    withAnimation(anim, move)
+                } else {
+                    move()
+                }
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(index == 0 ? Color.secondary.opacity(0.3) : Color.secondary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04)
+            )
+            .disabled(index == 0)
+            .accessibleIconButton(Self.reorderActionLabel(providerName: item.displayName, direction: .moveUp))
+
+            Button {
+                let move = { store.moveStatusBarProvider(item.key, offset: 1) }
+                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+                    withAnimation(anim, move)
+                } else {
+                    move()
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(index == selectedCount - 1 ? Color.secondary.opacity(0.3) : Color.secondary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04)
+            )
+            .disabled(index == selectedCount - 1)
+            .accessibleIconButton(Self.reorderActionLabel(providerName: item.displayName, direction: .moveDown))
+        }
     }
 
     private func todayCardRow(
@@ -879,6 +951,7 @@ struct QuotaSettingsView: View {
             }
         }
         .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
     }
 
     private func windowSubtitle(for quota: ProviderQuota?) -> String {
@@ -1011,6 +1084,7 @@ private struct ProviderStyleMenuButton: View {
         }
         .help(tooltipText)
         .accessibilityLabel(tooltipText)
+        .accessibilityHint(L("Opens popup menu"))
     }
 }
 

@@ -635,7 +635,7 @@ struct DashboardView: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
-            .help(L("Dismiss"))
+            .accessibleIconButton(L("Dismiss"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -695,8 +695,7 @@ struct DashboardView: View {
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
-                .help(L("Dismiss"))
-                .accessibilityLabel(L("Dismiss"))
+                .accessibleIconButton(L("Dismiss"))
             }
 
             HStack(spacing: 6) {
@@ -1053,8 +1052,7 @@ struct DashboardView: View {
                                 .frame(width: 18, height: 18)
                         }
                         .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
-                        .help(detailsExpanded ? L("Hide details") : L("Show details"))
-                        .accessibilityLabel(detailsExpanded ? L("Hide details") : L("Show details"))
+                        .accessibleIconButton(detailsExpanded ? L("Hide details") : L("Show details"))
                     }
 
                     Button(action: onRetry) {
@@ -1080,8 +1078,7 @@ struct DashboardView: View {
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
-                    .help(L("Dismiss"))
-                    .accessibilityLabel(L("Dismiss"))
+                    .accessibleIconButton(L("Dismiss"))
                 }
 
                 if detailsExpanded {

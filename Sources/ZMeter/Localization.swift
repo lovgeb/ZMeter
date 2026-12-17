@@ -363,7 +363,14 @@ private let zhMap: [String: String] = [
     "Hide details": "收起详情",
     "Tokens": "Token",
     "Could not render the report image. Please try exporting again.": "无法渲染报表图片，请重试导出。",
-    "Could not encode the report image as PNG. Please try exporting again.": "无法将报表图片编码为 PNG，请重试导出。"
+    "Could not encode the report image as PNG. Please try exporting again.": "无法将报表图片编码为 PNG，请重试导出。",
+    "On": "开",
+    "Off": "关",
+    "Previous year": "上一年",
+    "Next year": "下一年",
+    "Opens popup menu": "打开弹出菜单",
+    "Select to record entry": "选择以记一笔",
+    "Select to view or record entries": "选择以查看或记录明细"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

@@ -278,6 +278,50 @@ extension View {
     func hoverRowHighlight() -> some View {
         modifier(HoverRowHighlight())
     }
+
+    func accessibleIconButton(_ label: String, hint: String? = nil) -> some View {
+        modifier(AccessibleIconButtonModifier(label: label, hint: hint))
+    }
+}
+
+/// Binds a required localized label to both hover tooltip and VoiceOver label
+/// for icon-only buttons so neither assistive metadata nor pointer hints drift.
+struct AccessibleIconButtonModifier: ViewModifier {
+    let label: String
+    let hint: String?
+
+    func body(content: Content) -> some View {
+        if let hint, !hint.isEmpty {
+            content
+                .help(label)
+                .accessibilityLabel(label)
+                .accessibilityHint(hint)
+        } else {
+            content
+                .help(label)
+                .accessibilityLabel(label)
+        }
+    }
+}
+
+private struct ToggleAccessibilityModifier: ViewModifier {
+    @Binding var isOn: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content
+                .accessibilityRemoveTraits(.isButton)
+                .accessibilityAddTraits(.isToggle)
+                .accessibilityValue(ZSwitchStyle.accessibilityValueText(isOn: isOn))
+        } else {
+            content
+                .accessibilityRepresentation {
+                    Toggle("", isOn: $isOn)
+                        .labelsHidden()
+                }
+                .accessibilityValue(ZSwitchStyle.accessibilityValueText(isOn: isOn))
+        }
+    }
 }
 
 /// Custom capsule switch that renders unmistakably ON (accent color) even inside
@@ -285,6 +329,10 @@ extension View {
 struct ZSwitchStyle: ToggleStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func accessibilityValueText(isOn: Bool, chinese: Bool = prefersChinese) -> String {
+        L(isOn ? "On" : "Off", chinese: chinese)
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
@@ -320,8 +368,7 @@ struct ZSwitchStyle: ToggleStyle {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue(configuration.isOn ? "On" : "Off")
+            .modifier(ToggleAccessibilityModifier(isOn: configuration.$isOn))
         }
     }
 }
