@@ -1455,31 +1455,67 @@ struct ReportCardView<D: ReportData>: View {
 
 @MainActor
 enum ReportExporter {
+    #if DEBUG
     private static var debugExported = false
 
     /// ZMETER_EXPORT_TEST=1: on the first built snapshot, write the newest
-    /// month's and year's PNG plus both CSVs to /tmp/zmeter-export-test with
-    /// no save panels — verification hook.
+    /// month's and year's PNG plus both CSVs to a private per-user temporary
+    /// directory with no save panels — verification hook.
     static func debugExportIfRequested(snapshot: UsageSnapshot?,
                                        subscriptions: [String: [AgentSubscription]] = [:]) {
         guard ProcessInfo.processInfo.environment["ZMETER_EXPORT_TEST"] == "1",
               !debugExported,
               let snapshot, !snapshot.months.isEmpty else { return }
         debugExported = true
-        let dir = URL(filePath: "/tmp/zmeter-export-test")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let month = snapshot.months.first, let png = imageData(for: month, subscriptions: subscriptions) {
-            try? png.write(to: dir.appending(component: "ZMeter-\(month.key).png"))
-        }
-        if let year = snapshot.years.first, let png = imageData(for: year, subscriptions: subscriptions) {
-            try? png.write(to: dir.appending(component: "ZMeter-\(year.key).png"))
-        }
-        try? csvData(for: snapshot.months, subscriptions: subscriptions)
-            .write(to: dir.appending(component: "ZMeter-monthly.csv"))
-        try? yearCSVData(for: snapshot.years, subscriptions: subscriptions)
-            .write(to: dir.appending(component: "ZMeter-yearly.csv"))
-        print("[ZMeter] debug export written to \(dir.path(percentEncoded: false))")
+        _ = writeDebugExport(snapshot: snapshot, subscriptions: subscriptions)
     }
+
+    @discardableResult
+    static func writeDebugExport(
+        snapshot: UsageSnapshot,
+        subscriptions: [String: [AgentSubscription]] = [:],
+        directory: URL? = nil,
+        renderMonthPNG: ((MonthReport) -> Data?)? = nil,
+        renderYearPNG: ((YearReport) -> Data?)? = nil
+    ) -> URL? {
+        let fileManager = FileManager.default
+        let dir = directory ?? fileManager.temporaryDirectory.appendingPathComponent(
+            "zmeter-export-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        do {
+            try fileManager.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        } catch {
+            print("[ZMeter] debug export directory creation failed: \(error.localizedDescription)")
+            return nil
+        }
+
+        let monthRenderer = renderMonthPNG ?? { imageData(for: $0, subscriptions: subscriptions) }
+        let yearRenderer = renderYearPNG ?? { imageData(for: $0, subscriptions: subscriptions) }
+
+        do {
+            if let month = snapshot.months.first, let png = monthRenderer(month) {
+                try png.write(to: dir.appending(component: "ZMeter-\(month.key).png"), options: .atomic)
+            }
+            if let year = snapshot.years.first, let png = yearRenderer(year) {
+                try png.write(to: dir.appending(component: "ZMeter-\(year.key).png"), options: .atomic)
+            }
+            try csvData(for: snapshot.months, subscriptions: subscriptions)
+                .write(to: dir.appending(component: "ZMeter-monthly.csv"), options: .atomic)
+            try yearCSVData(for: snapshot.years, subscriptions: subscriptions)
+                .write(to: dir.appending(component: "ZMeter-yearly.csv"), options: .atomic)
+            print("[ZMeter] debug export written to \(dir.path(percentEncoded: false))")
+            return dir
+        } catch {
+            print("[ZMeter] debug export write failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+    #endif
 
     private static let errorLogPrefix = "[ZMeter] export failed:"
 
@@ -1545,10 +1581,12 @@ enum ReportExporter {
         )
     }
 
+    #if DEBUG
     private static func imageData(for data: some ReportData,
                                   subscriptions: [String: [AgentSubscription]] = [:]) -> Data? {
         try? renderPNGData(for: data, subscriptions: subscriptions).get()
     }
+    #endif
 
     // MARK: CSV
 

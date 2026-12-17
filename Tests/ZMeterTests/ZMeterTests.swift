@@ -10848,4 +10848,115 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(fallback.hosted.isEmpty)
         XCTAssertEqual(fallback.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 600)
     }
+
+    #if DEBUG
+    private func makeMinimalDebugExportSnapshot() -> UsageSnapshot {
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 150),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-01",
+                    totals: GraphJSON.Totals(tokens: 150, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-opus-4-6",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 100, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+        return SnapshotBuilder.build(from: base)
+    }
+
+    @MainActor
+    func testDebugExportWritesToPrivateUniqueTempDirectory() throws {
+        let snapshot = makeMinimalDebugExportSnapshot()
+        let firstDir = try XCTUnwrap(
+            ReportExporter.writeDebugExport(
+                snapshot: snapshot,
+                renderMonthPNG: { _ in Data("month-png".utf8) },
+                renderYearPNG: { _ in Data("year-png".utf8) }
+            )
+        )
+        let secondDir = try XCTUnwrap(
+            ReportExporter.writeDebugExport(
+                snapshot: snapshot,
+                renderMonthPNG: { _ in Data("month-png".utf8) },
+                renderYearPNG: { _ in Data("year-png".utf8) }
+            )
+        )
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: firstDir)
+            try? FileManager.default.removeItem(at: secondDir)
+        }
+
+        XCTAssertNotEqual(firstDir, secondDir)
+        let tempRoot = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        XCTAssertTrue(firstDir.standardizedFileURL.path.hasPrefix(tempRoot))
+        XCTAssertTrue(firstDir.lastPathComponent.hasPrefix("zmeter-export-"))
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: firstDir.path(percentEncoded: false))
+        let perms = try XCTUnwrap(attrs[.posixPermissions] as? NSNumber)
+        XCTAssertEqual(perms.intValue & 0o777, 0o700)
+
+        XCTAssertEqual(
+            try Data(contentsOf: firstDir.appending(component: "ZMeter-2026-12.png")),
+            Data("month-png".utf8)
+        )
+        XCTAssertEqual(
+            try Data(contentsOf: firstDir.appending(component: "ZMeter-2026.png")),
+            Data("year-png".utf8)
+        )
+        XCTAssertFalse(try Data(contentsOf: firstDir.appending(component: "ZMeter-monthly.csv")).isEmpty)
+        XCTAssertFalse(try Data(contentsOf: firstDir.appending(component: "ZMeter-yearly.csv")).isEmpty)
+    }
+
+    @MainActor
+    func testDebugExportReplacesSymlinkAtomicallyWithoutModifyingTarget() throws {
+        let root = try makeTempDir()
+        let exportDir = root.appendingPathComponent("export", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: exportDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let sentinel = Data("do-not-overwrite".utf8)
+        let victimURL = root.appendingPathComponent("victim.txt")
+        try sentinel.write(to: victimURL)
+
+        let csvLink = exportDir.appending(component: "ZMeter-monthly.csv")
+        let pngLink = exportDir.appending(component: "ZMeter-2026-12.png")
+        try FileManager.default.createSymbolicLink(at: csvLink, withDestinationURL: victimURL)
+        try FileManager.default.createSymbolicLink(at: pngLink, withDestinationURL: victimURL)
+
+        let snapshot = makeMinimalDebugExportSnapshot()
+        let resultDir = ReportExporter.writeDebugExport(
+            snapshot: snapshot,
+            directory: exportDir,
+            renderMonthPNG: { _ in Data("fresh-png".utf8) },
+            renderYearPNG: { _ in Data("year-png".utf8) }
+        )
+        XCTAssertEqual(resultDir, exportDir)
+        XCTAssertEqual(try Data(contentsOf: victimURL), sentinel)
+
+        let csvAttrs = try FileManager.default.attributesOfItem(atPath: csvLink.path(percentEncoded: false))
+        let pngAttrs = try FileManager.default.attributesOfItem(atPath: pngLink.path(percentEncoded: false))
+        XCTAssertEqual(csvAttrs[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertEqual(pngAttrs[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertEqual(try Data(contentsOf: pngLink), Data("fresh-png".utf8))
+
+        // Passing a regular file as directory fails cleanly without crashing
+        let failedDir = ReportExporter.writeDebugExport(
+            snapshot: snapshot,
+            directory: victimURL,
+            renderMonthPNG: { _ in Data("fresh-png".utf8) },
+            renderYearPNG: { _ in Data("year-png".utf8) }
+        )
+        XCTAssertNil(failedDir)
+    }
+    #endif
 }

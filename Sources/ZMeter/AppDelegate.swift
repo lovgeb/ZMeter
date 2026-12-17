@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
+        #if DEBUG
         if DebugSnapshot.isRequested {
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                 print("[ZMeter] DebugSnapshot timeout — terminating")
@@ -62,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 exit(0)
             }
         }
+        #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -75,10 +77,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Detects missing `tokscale` / `npx` on launch and opens the popover once
     /// to the inline setup card when no cached usage snapshot exists.
     private func checkFirstRunPrerequisites() {
-        guard ProcessInfo.processInfo.environment["ZMETER_WINDOW"] != "1",
-              !DebugSnapshot.isRequested else {
+        guard ProcessInfo.processInfo.environment["ZMETER_WINDOW"] != "1" else {
             return
         }
+        #if DEBUG
+        guard !DebugSnapshot.isRequested else {
+            return
+        }
+        #endif
         store.checkPrerequisites { [weak self] status in
             guard let self,
                   status.needsTokscaleSetup,

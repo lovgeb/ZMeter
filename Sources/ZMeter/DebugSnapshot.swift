@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import SwiftUI
 
@@ -22,7 +23,11 @@ enum DebugSnapshot {
 
         didCapture = true
         let dir = URL(filePath: dirPath)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
 
         if ProcessInfo.processInfo.environment["ZMETER_SNAPSHOT_EN_ONLY"] == "1" {
             let enDark = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
@@ -158,7 +163,10 @@ enum DebugSnapshot {
             subscriptions: subPreviewStore.subscriptions,
             calendar: snapshot.calendar
         ) {
-            try? ledgerPNG.write(to: dir.appending(component: "subscription_ledger_report.png"))
+            try? ledgerPNG.write(
+                to: dir.appending(component: "subscription_ledger_report.png"),
+                options: .atomic
+            )
         }
 
         let quickAddCard = SubscriptionSectionView(
@@ -583,7 +591,7 @@ enum DebugSnapshot {
         }
 
         if let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: url)
+            try? png.write(to: url, options: .atomic)
         }
         window.close()
     }
@@ -611,6 +619,7 @@ enum DebugSnapshot {
         guard let png = ExportPipeline.renderPNG(
             ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
         ) else { return }
-        try? png.write(to: url)
+        try? png.write(to: url, options: .atomic)
     }
 }
+#endif

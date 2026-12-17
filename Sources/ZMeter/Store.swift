@@ -917,6 +917,7 @@ final class Store: ObservableObject {
     }
 
     private func checkDebugExport() {
+        #if DEBUG
         let ready = isDebugExportReady
         ReportExporter.debugExportIfRequested(
             snapshot: ready ? snapshot : nil,
@@ -925,6 +926,7 @@ final class Store: ObservableObject {
         if ready {
             DebugSnapshot.captureIfRequested(store: self)
         }
+        #endif
     }
 
     private func fetchWorkingAgents() {
