@@ -721,50 +721,75 @@ final class TokscaleService {
     }
 
     /// Current-hour activity entries ("working now" signal for
-    /// tokscale-scanned agents). An hour shared by several clients is
-    /// re-queried with bounded concurrency per client (`hourly -c <id>`) so the
-    /// working-now card can show each agent's own numbers; empty when the
-    /// hour has no tokens yet.
-    func fetchCurrentHour(completion: @escaping ([HourlyJSON.Entry]) -> Void) {
+    /// tokscale-scanned agents). When `includePerClientBreakdown` is `true`
+    /// and multiple clients share the hour, each client is re-queried with
+    /// bounded concurrency (`hourly -c <id>`) so the working-now card can show
+    /// each agent's own numbers; when `false`, only the single unfiltered
+    /// query runs. Returns empty when the hour has no tokens yet.
+    func fetchCurrentHour(
+        includePerClientBreakdown: Bool = true,
+        completion: @escaping ([HourlyJSON.Entry]) -> Void
+    ) {
         hourlyQueue.async { [self] in
             hourKeyFormatter.timeZone = .current
-            let hourKey = hourKeyFormatter.string(from: Date())
+            let hourKey = hourKeyFormatter.string(from: now())
 
             guard let combined = currentHourEntry(hourKey, clientFilter: nil) else {
                 completion([])
                 return
             }
-            guard combined.clients.count > 1 else {
+            guard includePerClientBreakdown, combined.clients.count > 1 else {
                 completion(combined.clients.isEmpty ? [] : [combined])
                 return
             }
 
-            let clients = combined.clients
-            var slots = Array<HourlyJSON.Entry?>(repeating: nil, count: clients.count)
-            let slotLock = NSLock()
-            let semaphore = DispatchSemaphore(value: 3)
-            let group = DispatchGroup()
-            let concurrent = DispatchQueue.global(qos: .utility)
-
-            for (index, client) in clients.enumerated() {
-                group.enter()
-                concurrent.async { [self] in
-                    semaphore.wait()
-                    defer {
-                        semaphore.signal()
-                        group.leave()
-                    }
-                    let entry = currentHourEntry(hourKey, clientFilter: client)
-                    slotLock.lock()
-                    slots[index] = entry
-                    slotLock.unlock()
-                }
-            }
-            group.wait()
-
-            let split = slots.compactMap { $0 }
+            let split = fetchPerClientEntries(hourKey: hourKey, clients: combined.clients)
             completion(split.isEmpty ? [combined] : split)
         }
+    }
+
+    /// Fetches per-client current-hour entries (`hourly -c <id>`) for a known
+    /// list of active clients using bounded concurrency (max 3 subprocesses).
+    func fetchCurrentHourBreakdown(
+        for clients: [String],
+        completion: @escaping ([HourlyJSON.Entry]) -> Void
+    ) {
+        hourlyQueue.async { [self] in
+            guard !clients.isEmpty else {
+                completion([])
+                return
+            }
+            hourKeyFormatter.timeZone = .current
+            let hourKey = hourKeyFormatter.string(from: now())
+            let split = fetchPerClientEntries(hourKey: hourKey, clients: clients)
+            completion(split)
+        }
+    }
+
+    private func fetchPerClientEntries(hourKey: String, clients: [String]) -> [HourlyJSON.Entry] {
+        var slots = [HourlyJSON.Entry?](repeating: nil, count: clients.count)
+        let slotLock = NSLock()
+        let semaphore = DispatchSemaphore(value: 3)
+        let group = DispatchGroup()
+        let concurrent = DispatchQueue.global(qos: .utility)
+
+        for (index, client) in clients.enumerated() {
+            group.enter()
+            concurrent.async { [self] in
+                semaphore.wait()
+                defer {
+                    semaphore.signal()
+                    group.leave()
+                }
+                let entry = currentHourEntry(hourKey, clientFilter: client)
+                slotLock.lock()
+                slots[index] = entry
+                slotLock.unlock()
+            }
+        }
+        group.wait()
+
+        return slots.compactMap { $0 }
     }
 
     private func currentHourEntry(_ hourKey: String, clientFilter: String?) -> HourlyJSON.Entry? {

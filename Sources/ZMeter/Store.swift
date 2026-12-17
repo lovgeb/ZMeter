@@ -59,7 +59,17 @@ final class Store: ObservableObject {
     @Published var liveAgents: [LiveAgent] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
     @Published var subscriptions: [String: [AgentSubscription]] = SubscriptionPersistence.load()
-    @Published var isPopoverOpen = false
+    @Published var isPopoverOpen = false {
+        didSet {
+            if isPopoverOpen {
+                if !oldValue {
+                    requestHourlyBreakdownIfNeeded()
+                }
+            } else {
+                pendingHourlyBreakdown = false
+            }
+        }
+    }
     @Published var loading = false
     @Published var lastError: ScanError? {
         didSet {
@@ -166,18 +176,21 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
+    private let now: () -> Date
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
     private var hourlyInflight = false
+    private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
     private var snapshotRebuildInflight = false
     private var snapshotRevision: UInt64 = 0
     private var appliedSnapshotRevision: UInt64 = 0
     private var lastQuotaFetch: Date?
     private var lastHourlyFetch: Date?
+    private var lastHourlyBreakdownFetch: Date?
     private var lastInstalledScan: Date?
     private var baseJSON: GraphJSON?
     private var autoclaw: AutoClawSummary?
@@ -201,6 +214,8 @@ final class Store: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
     private var currentHourByClient: [String: HourlyJSON.Entry] = [:]
+    /// Hourly activity and per-client breakdown cache window.
+    private let hourlyTTL: TimeInterval = 120
     /// Quota comes from a network call; don't hit the provider every token refresh.
     private let quotaTTL: TimeInterval = 300
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
@@ -208,10 +223,13 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
+        now: @escaping () -> Date = Date.init,
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot
     ) {
         self.service = service
+        self.now = now
         self.snapshotBuilder = snapshotBuilder
+        self.lastActiveSeen = now()
         self.apiKeySource = service.currentAPIKeySource()
         self.hasKeychainAPIKey = service.hasKeychainAPIKey()
         self.notificationAuthStatus = notificationManager.authStatus
@@ -253,13 +271,13 @@ final class Store: ObservableObject {
     private var refreshTimer: Timer?
     /// While agents were active recently, refresh at the fast cadence;
     /// once the panel has been idle a while, back off 3×.
-    private var lastActiveSeen = Date()
+    private(set) var lastActiveSeen: Date
 
     /// Starts the self-rescheduling refresh loop. Battery machines refresh
     /// 3× slower than AC, and idle stretches back off another 3×; timers
     /// carry tolerance so the system can coalesce wakeups.
     func startScheduler() {
-        lastActiveSeen = Date()
+        lastActiveSeen = now()
         installLifecycleObservers()
         scheduleNextRefresh()
         refresh(force: true)
@@ -274,7 +292,7 @@ final class Store: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.lastActiveSeen = Date()
+                    self.lastActiveSeen = self.now()
                     self.scheduleNextRefresh()
                     self.refresh(force: true)
                 }
@@ -288,7 +306,7 @@ final class Store: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.lastActiveSeen = Date()
+                    self.lastActiveSeen = self.now()
                     self.scheduleNextRefresh()
                     self.refresh(force: true)
                 }
@@ -299,7 +317,7 @@ final class Store: ObservableObject {
     private func scheduleNextRefresh() {
         refreshTimer?.invalidate()
         var interval: TimeInterval = PowerSource.onBattery() ? 180 : 60
-        if Date().timeIntervalSince(lastActiveSeen) > 600 {
+        if now().timeIntervalSince(lastActiveSeen) > 600 {
             interval *= 3
         }
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
@@ -1003,21 +1021,88 @@ final class Store: ObservableObject {
                 self.applyAntigravitySummary(summary)
             }
         }
+        fetchHourlyActivityIfNeeded()
+    }
+
+    private var unsplitHourlyClients: [String] {
+        currentHourByClient.values.first { $0.clients.count > 1 }?.clients ?? []
+    }
+
+    func fetchHourlyActivityIfNeeded() {
         guard !hourlyInflight else { return }
-        if let lastHourlyFetch, Date().timeIntervalSince(lastHourlyFetch) < 120 { return }
+        if let lastHourlyFetch, now().timeIntervalSince(lastHourlyFetch) < hourlyTTL { return }
+        let includeBreakdown = isPopoverOpen
         hourlyInflight = true
-        service.fetchCurrentHour { [weak self] entries in
+        service.fetchCurrentHour(includePerClientBreakdown: includeBreakdown) { [weak self] entries in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.hourlyInflight = false
-                self.lastHourlyFetch = Date()
-                self.currentHourByClient = Dictionary(
-                    entries.flatMap { entry in entry.clients.map { ($0, entry) } },
-                    uniquingKeysWith: { first, _ in first }
-                )
-                self.scheduleFlush()
+                self?.completeHourlyFetch(entries, includedBreakdown: includeBreakdown)
             }
         }
+    }
+
+    func requestHourlyBreakdownIfNeeded() {
+        guard isPopoverOpen else { return }
+        if hourlyInflight {
+            pendingHourlyBreakdown = true
+            return
+        }
+        let clients = unsplitHourlyClients
+        guard clients.count > 1 else { return }
+        let currentTime = now()
+        if let lastHourlyBreakdownFetch, currentTime.timeIntervalSince(lastHourlyBreakdownFetch) < hourlyTTL {
+            return
+        }
+        hourlyInflight = true
+        if let lastHourlyFetch, currentTime.timeIntervalSince(lastHourlyFetch) < hourlyTTL {
+            service.fetchCurrentHourBreakdown(for: clients) { [weak self] entries in
+                DispatchQueue.main.async {
+                    self?.completeHourlyBreakdown(entries)
+                }
+            }
+        } else {
+            service.fetchCurrentHour(includePerClientBreakdown: true) { [weak self] entries in
+                DispatchQueue.main.async {
+                    self?.completeHourlyFetch(entries, includedBreakdown: true)
+                }
+            }
+        }
+    }
+
+    private func completeHourlyFetch(_ entries: [HourlyJSON.Entry], includedBreakdown: Bool) {
+        hourlyInflight = false
+        let finishedAt = now()
+        lastHourlyFetch = finishedAt
+        currentHourByClient = Dictionary(
+            entries.flatMap { entry in entry.clients.map { ($0, entry) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        if includedBreakdown, entries.count > 1, entries.allSatisfy({ $0.clients.count == 1 }) {
+            lastHourlyBreakdownFetch = finishedAt
+        }
+        scheduleFlush()
+        if pendingHourlyBreakdown {
+            pendingHourlyBreakdown = false
+            if isPopoverOpen {
+                requestHourlyBreakdownIfNeeded()
+            }
+        }
+    }
+
+    private func completeHourlyBreakdown(_ entries: [HourlyJSON.Entry]) {
+        hourlyInflight = false
+        let finishedAt = now()
+        if let activeHour = entries.first?.hour {
+            var updated = currentHourByClient.filter { $0.value.hour == activeHour }
+            for entry in entries {
+                for client in entry.clients {
+                    updated[client] = entry
+                }
+            }
+            currentHourByClient = updated
+            lastHourlyBreakdownFetch = finishedAt
+            scheduleFlush()
+        }
+        pendingHourlyBreakdown = false
     }
 
     /// Working now = token activity in the current hour (hourly), OR an
@@ -1052,7 +1137,7 @@ final class Store: ObservableObject {
             }
         }
         if !working.isEmpty {
-            lastActiveSeen = Date()
+            lastActiveSeen = now()
         }
         working = working.filter { isAgentInstalled($0) }
 
