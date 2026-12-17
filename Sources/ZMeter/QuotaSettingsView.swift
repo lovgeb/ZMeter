@@ -884,19 +884,19 @@ struct QuotaSettingsView: View {
     private func windowSubtitle(for quota: ProviderQuota?) -> String {
         guard let quota else { return L("Unavailable") }
         var parts: [String] = []
-        if let s = quota.sessionRemainingPercent {
-            parts.append("5h \(Int(s.rounded()))%")
+        if let s = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+            parts.append("5h \(s)%")
         }
-        if let w = quota.weeklyRemainingPercent {
-            parts.append((prefersChinese ? "周 " : "weekly ") + "\(Int(w.rounded()))%")
+        if let w = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+            parts.append((prefersChinese ? "周 " : "weekly ") + "\(w)%")
         }
         return parts.joined(separator: " · ")
     }
 
     private func metricsSummary(for quota: ProviderQuota) -> String {
         quota.metrics.prefix(3).compactMap { m in
-            if let pct = m.remainingPercent {
-                return "\(m.label) \(Int(pct.rounded()))%"
+            if let pct = m.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+                return "\(m.label) \(pct)%"
             }
             if let label = m.remainingLabel, !label.isEmpty {
                 return "\(m.label) \(label)"

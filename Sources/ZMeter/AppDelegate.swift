@@ -508,9 +508,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             lines.append("")
             lines.append(quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)")
             for metric in quota.metrics {
-                let value = metric.remainingPercent.map {
-                    let pct = Int($0.rounded())
-                    return chinese ? "剩 \(pct)%" : "\(pct)% left"
+                let value = metric.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent).map { pct in
+                    chinese ? "剩 \(pct)%" : "\(pct)% left"
                 } ?? (metric.remainingLabel ?? "")
                 guard !value.isEmpty else { continue }
                 var line = "\(metric.label) \(value)"

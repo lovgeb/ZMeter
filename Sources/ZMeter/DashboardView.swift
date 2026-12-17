@@ -1197,10 +1197,11 @@ struct DashboardView: View {
         let now = Date()
         let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
             let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now)
-            if let pct = metric.remainingPercent {
+            if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent),
+               let roundedPct = SafeNumerics.safeRoundedInt(pct) {
                 return QuotaRowMetricItem(
                     label: metric.label,
-                    value: "\(Int(pct.rounded()))%",
+                    value: "\(roundedPct)%",
                     percent: pct,
                     resetsAt: metric.resetsAt,
                     pace: pace
@@ -1271,10 +1272,10 @@ struct DashboardView: View {
     @ViewBuilder
     private func windowQuotaMetricRow(_ item: QuotaRowMetricItem) -> some View {
         let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
-        if let pct = item.percent {
+        if let pct = item.percent, let roundedPct = SafeNumerics.clampedRoundedPercent(pct) {
             let remainingText = prefersChinese
-                ? "剩 \(Int(pct.rounded()))%"
-                : "\(Int(pct.rounded()))% \(L("left"))"
+                ? "剩 \(roundedPct)%"
+                : "\(roundedPct)% \(L("left"))"
             let subtitle = quotaMetricSubtitle(item)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .center, spacing: 8) {
@@ -1510,8 +1511,8 @@ struct DashboardView: View {
         var lines = [quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)"]
         for metric in quota.metrics {
             var pieces: [String] = [metric.label]
-            if let pct = metric.remainingPercent {
-                pieces.append("\(Int(pct.rounded()))%")
+            if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+                pieces.append("\(pct)%")
             }
             if let label = metric.remainingLabel, !label.isEmpty {
                 pieces.append("(\(label))")

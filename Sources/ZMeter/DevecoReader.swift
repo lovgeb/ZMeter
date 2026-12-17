@@ -171,8 +171,8 @@ final class DevecoReader {
         return DevecoSummary(daily: daily, lastActivity: last)
     }
 
-    /// JSON null / missing / non-numeric all read as 0.
+    /// JSON null / missing / non-numeric / negative all read as 0.
     private func number(_ value: Any?) -> Int {
-        (value as? NSNumber)?.intValue ?? 0
+        SafeNumerics.clampNonNegative((value as? NSNumber)?.intValue ?? 0)
     }
 }

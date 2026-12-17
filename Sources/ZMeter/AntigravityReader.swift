@@ -353,10 +353,10 @@ final class AntigravityReader {
                     lastModel = modelName
                 }
 
-                let input = max(0, (entry["input_tokens"] as? NSNumber)?.intValue ?? 0)
-                let output = max(0, (entry["output_tokens"] as? NSNumber)?.intValue ?? 0)
-                let cacheRead = max(0, (entry["cache_read_tokens"] as? NSNumber)?.intValue ?? 0)
-                let step = input + output + cacheRead
+                let input = SafeNumerics.clampNonNegative((entry["input_tokens"] as? NSNumber)?.intValue ?? 0)
+                let output = SafeNumerics.clampNonNegative((entry["output_tokens"] as? NSNumber)?.intValue ?? 0)
+                let cacheRead = SafeNumerics.clampNonNegative((entry["cache_read_tokens"] as? NSNumber)?.intValue ?? 0)
+                let step = SafeNumerics.sumSaturating(input, output, cacheRead)
                 guard step > 0,
                       let ts = entry["created_at"] as? String,
                       let date = dates.parseISO8601(ts) else {
@@ -392,8 +392,8 @@ final class AntigravityReader {
                     latestModel = rawModel
                 }
                 if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
-                    hourTokens += step
-                    hourMessages += 1
+                    hourTokens = hourTokens.addingSaturating(step)
+                    hourMessages = hourMessages.addingSaturating(1)
                 }
                 return true
             }

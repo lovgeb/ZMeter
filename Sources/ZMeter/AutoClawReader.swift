@@ -220,11 +220,11 @@ final class AutoClawReader {
                     return true
                 }
 
-                let input = max(0, (usage["input"] as? NSNumber)?.intValue ?? 0)
-                let output = max(0, (usage["output"] as? NSNumber)?.intValue ?? 0)
-                let cacheRead = max(0, (usage["cacheRead"] as? NSNumber)?.intValue ?? 0)
-                let cacheWrite = max(0, (usage["cacheWrite"] as? NSNumber)?.intValue ?? 0)
-                let step = input + output + cacheRead + cacheWrite
+                let input = SafeNumerics.clampNonNegative((usage["input"] as? NSNumber)?.intValue ?? 0)
+                let output = SafeNumerics.clampNonNegative((usage["output"] as? NSNumber)?.intValue ?? 0)
+                let cacheRead = SafeNumerics.clampNonNegative((usage["cacheRead"] as? NSNumber)?.intValue ?? 0)
+                let cacheWrite = SafeNumerics.clampNonNegative((usage["cacheWrite"] as? NSNumber)?.intValue ?? 0)
+                let step = SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite)
                 let rawModel = ((body["model"] as? [String: Any])?["model"] as? String)
                     .flatMap { $0.isEmpty ? nil : $0 } ?? "unknown"
 
@@ -244,8 +244,8 @@ final class AutoClawReader {
                     lastSec = tsSec
                 }
                 if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
-                    hourTokens += step
-                    hourMessages += 1
+                    hourTokens = hourTokens.addingSaturating(step)
+                    hourMessages = hourMessages.addingSaturating(1)
                 }
                 return true
             }

@@ -1211,7 +1211,9 @@ final class Store: ObservableObject {
                 } else {
                     for q in payload.quotas {
                         let summary = q.metrics.map { m in
-                            let val = m.remainingPercent.map { "\(Int($0.rounded()))%" } ?? (m.remainingLabel ?? "-")
+                            let val = m.remainingPercent
+                                .flatMap(SafeNumerics.clampedRoundedPercent)
+                                .map { "\($0)%" } ?? (m.remainingLabel ?? "-")
                             return "\(m.label)=\(val)"
                         }.joined(separator: " ")
                         print("[ZMeter] quota \(q.provider): \(summary)")

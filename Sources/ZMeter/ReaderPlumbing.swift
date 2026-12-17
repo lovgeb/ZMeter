@@ -10,15 +10,17 @@ struct DayModelUsage: Codable, Equatable {
     var cacheWrite = 0
     var reasoning = 0
 
-    var tokens: Int { input + output + cacheRead + cacheWrite + reasoning }
+    var tokens: Int {
+        SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite, reasoning)
+    }
 
     mutating func add(_ other: DayModelUsage) {
-        messages += other.messages
-        input += other.input
-        output += other.output
-        cacheRead += other.cacheRead
-        cacheWrite += other.cacheWrite
-        reasoning += other.reasoning
+        messages = messages.addingSaturating(other.messages)
+        input = input.addingSaturating(other.input)
+        output = output.addingSaturating(other.output)
+        cacheRead = cacheRead.addingSaturating(other.cacheRead)
+        cacheWrite = cacheWrite.addingSaturating(other.cacheWrite)
+        reasoning = reasoning.addingSaturating(other.reasoning)
     }
 
     static func merge(_ source: DailyUsageTable, into target: inout DailyUsageTable) {
@@ -42,8 +44,8 @@ struct ReaderHourStats: Equatable {
     var messages = 0
 
     mutating func add(_ other: ReaderHourStats) {
-        tokens += other.tokens
-        messages += other.messages
+        tokens = tokens.addingSaturating(other.tokens)
+        messages = messages.addingSaturating(other.messages)
     }
 }
 
