@@ -5,24 +5,24 @@ import Foundation
 /// session names its agent mode and model, and tokscale already scans
 /// OpenCode as the "opencode" client — so this reader is metadata-only
 /// (OmpReader precedent): which sessions run, on which models, how fresh.
-struct OpenChamberSummary {
-    var hosted: [HostedAgent] = []
-    var lastActivity: Date? { hosted.first?.lastActivity }
+public struct OpenChamberSummary {
+    public var hosted: [HostedAgent] = []
+    public var lastActivity: Date? { hosted.first?.lastActivity }
 }
 
-final class OpenChamberReader {
-    static let shared = OpenChamberReader()
-    static let clientID = "openchamber"
+public final class OpenChamberReader {
+    public static let shared = OpenChamberReader()
+    public static let clientID = "openchamber"
     /// Activity within this window counts the host as "working now".
-    static let activeWindow: TimeInterval = 15 * 60
+    public static let activeWindow: TimeInterval = 15 * 60
     /// Sessions whose latest update falls this close to the newest one count
     /// as running together — parallel audit runs are the normal shape.
-    static let liveWindow: TimeInterval = 15 * 60
+    public static let liveWindow: TimeInterval = 15 * 60
 
     private let queue = DispatchQueue(label: "zmeter.openchamber", qos: .utility)
     private let customDBURL: URL?
 
-    init(dbURL: URL? = nil) {
+    public init(dbURL: URL? = nil) {
         self.customDBURL = dbURL
     }
 
@@ -31,13 +31,13 @@ final class OpenChamberReader {
             .appending(path: ".local/share/opencode/opencode.db")
     }
 
-    func summary(completion: @escaping (OpenChamberSummary) -> Void) {
+    public func summary(completion: @escaping (OpenChamberSummary) -> Void) {
         queue.async {
             completion(self.summarySync())
         }
     }
 
-    func summarySync() -> OpenChamberSummary {
+    public func summarySync() -> OpenChamberSummary {
         let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
             return OpenChamberSummary()
@@ -62,8 +62,8 @@ final class OpenChamberReader {
             }
         guard let newest = sessions.first?.updated else { return [] }
 
-        var hosted: [HostedAgent] = []
-        var seen = Set<String>()
+        public var hosted: [HostedAgent] = []
+        public var seen = Set<String>()
         for session in sessions where newest.timeIntervalSince(session.updated) <= Self.liveWindow {
             let model = session.model ?? "unknown"
             guard seen.insert(model).inserted else { continue }

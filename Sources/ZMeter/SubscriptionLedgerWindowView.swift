@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ZMeterCore
 
 /// Shared observable state for the reusable Subscription Ledger macOS window.
 @MainActor

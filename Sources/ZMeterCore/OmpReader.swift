@@ -3,21 +3,21 @@ import Foundation
 /// Oh My Pi's session JSONL names the model every reply ran on, while
 /// tokscale's omp aggregation only carries token totals. ZMeter parses the
 /// sessions to tell the working card what an omp session is running now.
-struct OmpSummary {
+public struct OmpSummary {
     /// what the most recent sessions run, newest first: each session's
     /// latest token-spending reply, over sessions within `liveWindow` of
     /// the newest reply anywhere. omp switches models mid-session, so
     /// today's token leaders say little about the model running now
-    var liveModels: [String] = []
+    public var liveModels: [String] = []
 }
 
-final class OmpReader {
-    static let shared = OmpReader()
-    static let clientID = "omp"
+public final class OmpReader {
+    public static let shared = OmpReader()
+    public static let clientID = "omp"
     /// A main session and its advisor/subagents reply in interleaved
     /// bursts; sessions whose latest reply falls this close to the newest
     /// one count as running together.
-    static let liveWindow: TimeInterval = 15 * 60
+    public static let liveWindow: TimeInterval = 15 * 60
 
     private typealias LatestReply = (date: Date, model: String)
 
@@ -29,7 +29,7 @@ final class OmpReader {
 
     private let dates = ReaderDateParsers()
 
-    init(sessionRoot: URL? = nil) {
+    public init(sessionRoot: URL? = nil) {
         self.customSessionRoot = sessionRoot
     }
 
@@ -38,13 +38,13 @@ final class OmpReader {
             .appending(path: ".omp/agent/sessions")
     }
 
-    func summary(completion: @escaping (OmpSummary) -> Void) {
+    public func summary(completion: @escaping (OmpSummary) -> Void) {
         queue.async {
             completion(self.summarySync())
         }
     }
 
-    func summarySync() -> OmpSummary {
+    public func summarySync() -> OmpSummary {
         var merged = OmpSummary()
         // a session file's last-modified date bounds its content dates, so
         // files untouched for over a month cannot name a model running now

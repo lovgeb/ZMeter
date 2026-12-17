@@ -1,16 +1,16 @@
 import Foundation
 
-struct AutoClawSummary {
+public struct AutoClawSummary {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
-    var daily: DailyUsageTable = [:]
-    var lastActivity: Date?
+    public var daily: DailyUsageTable = [:]
+    public var lastActivity: Date?
     /// Newest transcript-file mtime. A run can stretch far past the active
     /// window between model calls (long tool executions) while still
     /// appending entries, so the write time is a second, more responsive
     /// "working now" signal.
-    var lastWrite: Date?
+    public var lastWrite: Date?
     /// nil when no usage landed in the current local hour.
-    var currentHour: ReaderHourStats?
+    public var currentHour: ReaderHourStats?
 }
 
 /// AutoClaw embeds a pi runtime that records per-step usage in
@@ -25,11 +25,11 @@ struct AutoClawSummary {
 /// is only flushed when the run finishes, so an in-progress run would be
 /// invisible to both the token totals and the "working now" signals
 /// (transcripts are written live and are a superset of the trace entries).
-final class AutoClawReader {
-    static let shared = AutoClawReader()
-    static let clientID = "autoclaw"
+public final class AutoClawReader {
+    public static let shared = AutoClawReader()
+    public static let clientID = "autoclaw"
     /// A run within this window counts the agent as "working now".
-    static let activeWindow: TimeInterval = 15 * 60
+    public static let activeWindow: TimeInterval = 15 * 60
 
     private struct CachedFile: Codable {
         var mtime: Double
@@ -53,7 +53,7 @@ final class AutoClawReader {
 
     private let dates = ReaderDateParsers()
 
-    init(traceRoots: [URL]? = nil, cacheName: String? = "autoclaw-v1.json") {
+    public init(traceRoots: [URL]? = nil, cacheName: String? = "autoclaw-v1.json") {
         self.customTraceRoots = traceRoots
         self.cacheName = cacheName
     }
@@ -67,13 +67,13 @@ final class AutoClawReader {
         }
     }
 
-    func summary(completion: @escaping (AutoClawSummary) -> Void) {
+    public func summary(completion: @escaping (AutoClawSummary) -> Void) {
         queue.async {
             completion(self.summarySync())
         }
     }
 
-    func summarySync() -> AutoClawSummary {
+    public func summarySync() -> AutoClawSummary {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,

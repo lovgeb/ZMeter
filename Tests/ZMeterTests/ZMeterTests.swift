@@ -1,8 +1,9 @@
 import AppKit
+import SQLite3
 import SwiftUI
 import XCTest
-import SQLite3
 @testable import ZMeter
+@testable import ZMeterCore
 
 final class ZMeterTests: XCTestCase {
     private func makeTempDir() throws -> URL {

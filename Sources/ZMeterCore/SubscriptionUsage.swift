@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 /// Unified canonical provider attribution registry aligned with `QuotaParser.canonicalKey`.
 ///
@@ -6,9 +6,9 @@ import SwiftUI
 /// subscription keys to canonical provider identifiers (`z.ai`, `google-one`, `claude`,
 /// `codex`, `copilot`, `kimi`, `minimax`, `opencode-go`, `cursor`, and exact-key
 /// fallback for all other popular and custom agents).
-enum SubscriptionAttribution {
+public enum SubscriptionAttribution {
     /// Known shared first-party subscription provider keys.
-    static let knownProviderKeys: [String] = [
+    public static let knownProviderKeys: [String] = [
         "z.ai",
         "google-one",
         "claude",
@@ -22,7 +22,7 @@ enum SubscriptionAttribution {
 
     /// Normalizes a subscription agent/provider key to its canonical provider key,
     /// aligned with `QuotaParser.canonicalKey(for:)`.
-    static func canonicalKey(for raw: String) -> String {
+    public static func canonicalKey(for raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if trimmed.isEmpty { return "" }
         switch trimmed {
@@ -39,7 +39,7 @@ enum SubscriptionAttribution {
         }
     }
 
-    static func displayName(for providerKey: String) -> String {
+    public static func displayName(for providerKey: String) -> String {
         let canonical = canonicalKey(for: providerKey)
         if canonical == "z.ai" {
             return prefersChinese ? "智谱 GLM" : "Z.ai"
@@ -52,7 +52,7 @@ enum SubscriptionAttribution {
     ///
     /// Third-party relays (`qiniu`, `siliconflow`, `clinepass`, `magpie`, standalone
     /// `wecom_glm`, etc.) and search providers (`web`) return `nil`.
-    static func classify(
+    public static func classify(
         client: String,
         rawModelId: String,
         canonicalModelId: String,
@@ -339,18 +339,18 @@ enum SubscriptionAttribution {
 }
 
 /// Aggregated usage under a single canonical subscription provider within a period.
-struct SubscriptionSourceUsage: Identifiable {
-    var id: String { providerKey }
-    let providerKey: String
-    let bucket: Bucket
+public struct SubscriptionSourceUsage: Identifiable {
+    public var id: String { providerKey }
+    public let providerKey: String
+    public let bucket: Bucket
     /// Sorted by tokens descending; `model` holds the client/agent ID.
-    let agents: [ModelSegment]
+    public let agents: [ModelSegment]
     /// Sorted by tokens descending; canonical model names.
-    let models: [ModelSegment]
+    public let models: [ModelSegment]
     /// clientID -> top canonical model names sorted by tokens descending under this provider.
-    let agentModels: [String: [String]]
+    public let agentModels: [String: [String]]
 
-    static func empty(_ providerKey: String) -> SubscriptionSourceUsage {
+    public static func empty(_ providerKey: String) -> SubscriptionSourceUsage {
         SubscriptionSourceUsage(
             providerKey: providerKey,
             bucket: Bucket(),

@@ -1,32 +1,8 @@
 import AppKit
-import Foundation
 import Combine
+import Foundation
 import ServiceManagement
-
-/// One row of the "working now" card: an agent with recent activity plus
-/// the details the card can honestly show for it.
-struct LiveAgent: Identifiable, Equatable {
-    struct HourStat: Equatable {
-        let tokens: Int
-        let messages: Int
-    }
-
-    let id: String
-    /// current-hour stats from tokscale hourly — only set when the hour's
-    /// single active client is this agent (a shared hour can't be split)
-    let hour: HourStat?
-    /// precise last-activity stamp where a reader knows it (AutoClaw/DevEco)
-    let lastActivity: Date?
-    let today: Bucket
-    /// the models it runs now, top two (see Store.runningModels)
-    let models: [String]
-
-    static func == (lhs: LiveAgent, rhs: LiveAgent) -> Bool {
-        lhs.id == rhs.id && lhs.hour == rhs.hour && lhs.lastActivity == rhs.lastActivity
-            && lhs.today.tokens == rhs.today.tokens
-            && lhs.models == rhs.models
-    }
-}
+import ZMeterCore
 
 /// Main-thread state shared between the menu bar item and the dashboard UI.
 @MainActor
@@ -97,6 +73,8 @@ final class Store: ObservableObject {
     @Published var hasKeychainAPIKey = false
     @Published var isTestingAPIKey = false
     @Published var quotaStatusNotice: QuotaStatusNotice?
+    @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
+    @Published var cliInstallNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
@@ -166,6 +144,7 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
+    private let snapshotCache: SnapshotCache
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
     private var alertEvaluator = QuotaAlertEvaluator()
@@ -208,9 +187,11 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
+        snapshotCache: SnapshotCache = .shared,
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot
     ) {
         self.service = service
+        self.snapshotCache = snapshotCache
         self.snapshotBuilder = snapshotBuilder
         self.apiKeySource = service.currentAPIKeySource()
         self.hasKeychainAPIKey = service.hasKeychainAPIKey()
@@ -514,6 +495,7 @@ final class Store: ObservableObject {
                         message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
                     )
                 }
+                self.persistSnapshotCache()
                 self.onUpdate?()
             }
         }
@@ -742,6 +724,7 @@ final class Store: ObservableObject {
         guard sanitized != quotaSettings else { return }
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized)
+        persistSnapshotCache()
         onUpdate?()
         DispatchQueue.main.async { [weak self] in
             self?.onUpdate?()
@@ -777,11 +760,13 @@ final class Store: ObservableObject {
                 return
             }
             recomputeWorking()
+            persistSnapshotCache()
             checkDebugExport()
             onUpdate?()
         } else {
             checkDebugExport()
             recomputeWorking()
+            persistSnapshotCache()
             onUpdate?()
         }
     }
@@ -828,6 +813,7 @@ final class Store: ObservableObject {
         }
         checkDebugExport()
         if applied {
+            persistSnapshotCache()
             onUpdate?()
         }
     }
@@ -1173,8 +1159,46 @@ final class Store: ObservableObject {
                         )
                     }
                 }
+                self.persistSnapshotCache()
                 self.onUpdate?()
             }
+        }
+    }
+
+    func persistSnapshotCache(at now: Date = Date()) {
+        guard snapshot != nil || !quotas.isEmpty else { return }
+        let cached = CachedSnapshot.from(
+            snapshot: snapshot,
+            quotas: quotas,
+            quotaUpdatedAt: lastSuccessfulQuotaFetch,
+            isQuotaStale: quotaHealth.isDegraded,
+            liveAgents: liveAgents,
+            statusBarProviderKeys: statusBarQuotas.map(\.canonicalKey),
+            generatedAt: now
+        )
+        snapshotCache.writeAsync(cached)
+    }
+
+    func refreshCLIInstallPath() {
+        cliInstallPath = CLIInstaller.existingInstallPath()
+    }
+
+    @discardableResult
+    func installCLI() -> Result<CLIInstallResult, Error> {
+        do {
+            let result = try CLIInstaller.installBundledCLI()
+            cliInstallPath = result.destinationPath
+            cliInstallNotice = QuotaStatusNotice(
+                kind: .success,
+                message: String(format: L("CLI installed at %@"), result.destinationPath)
+            )
+            return .success(result)
+        } catch {
+            cliInstallNotice = QuotaStatusNotice(
+                kind: .error,
+                message: error.localizedDescription
+            )
+            return .failure(error)
         }
     }
 

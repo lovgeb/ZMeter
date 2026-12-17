@@ -3,7 +3,7 @@ import Security
 
 /// Abstraction over macOS Keychain storage for provider API keys so tests can
 /// substitute an in-memory store without touching the login keychain.
-protocol APIKeyStoring {
+public protocol APIKeyStoring {
     func readKey(account: String) -> String?
     @discardableResult func saveKey(_ value: String, account: String) -> Bool
     @discardableResult func deleteKey(account: String) -> Bool
@@ -11,18 +11,18 @@ protocol APIKeyStoring {
 
 /// Native macOS Keychain helper backed by the Security framework.
 /// Never writes secrets to UserDefaults, plaintext files, or debug logs.
-final class KeychainStore: APIKeyStoring {
-    static let shared = KeychainStore()
-    static let defaultService = "com.zmeter.menubar.provider-keys"
-    static let glmAccount = "z.ai-glm-api-key"
+public final class KeychainStore: APIKeyStoring {
+    public static let shared = KeychainStore()
+    public static let defaultService = "com.zmeter.menubar.provider-keys"
+    public static let glmAccount = "z.ai-glm-api-key"
 
-    let service: String
+    public let service: String
 
-    init(service: String = KeychainStore.defaultService) {
+    public init(service: String = KeychainStore.defaultService) {
         self.service = service
     }
 
-    func readKey(account: String) -> String? {
+    public func readKey(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -42,7 +42,7 @@ final class KeychainStore: APIKeyStoring {
     }
 
     @discardableResult
-    func saveKey(_ value: String, account: String) -> Bool {
+    public func saveKey(_ value: String, account: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
             return false
@@ -71,7 +71,7 @@ final class KeychainStore: APIKeyStoring {
     }
 
     @discardableResult
-    func deleteKey(account: String) -> Bool {
+    public func deleteKey(account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

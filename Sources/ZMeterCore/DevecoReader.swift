@@ -11,17 +11,17 @@ import SQLite3
 /// indexed column, which never touches the large `data` blobs) decides which
 /// sessions need a full re-aggregation; idle databases cost a few indexed
 /// pages per refresh.
-struct DevecoSummary {
+public struct DevecoSummary {
     /// day key ("yyyy-MM-dd", local) → model id (lowercased) → usage
-    var daily: DailyUsageTable = [:]
-    var lastActivity: Date?
+    public var daily: DailyUsageTable = [:]
+    public var lastActivity: Date?
 }
 
-final class DevecoReader {
-    static let shared = DevecoReader()
-    static let clientID = "deveco"
+public final class DevecoReader {
+    public static let shared = DevecoReader()
+    public static let clientID = "deveco"
     /// Activity within this window counts the agent as "working now".
-    static let activeWindow: TimeInterval = 15 * 60
+    public static let activeWindow: TimeInterval = 15 * 60
 
     private struct CachedSession: Codable {
         var watermark: Int64
@@ -39,7 +39,7 @@ final class DevecoReader {
     private var cacheLoaded = false
     private let dates = ReaderDateParsers()
 
-    init(dbURL: URL? = nil, cacheName: String? = "deveco-v1.json") {
+    public init(dbURL: URL? = nil, cacheName: String? = "deveco-v1.json") {
         self.customDBURL = dbURL
         self.cacheName = cacheName
     }
@@ -49,13 +49,13 @@ final class DevecoReader {
             .appending(path: ".local/share/deveco/deveco.db")
     }
 
-    func summary(completion: @escaping (DevecoSummary) -> Void) {
+    public func summary(completion: @escaping (DevecoSummary) -> Void) {
         queue.async {
             completion(self.summarySync())
         }
     }
 
-    func summarySync() -> DevecoSummary {
+    public func summarySync() -> DevecoSummary {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,

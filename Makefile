@@ -1,12 +1,15 @@
 APP_NAME := ZMeter
+CLI_NAME := zmeter
 CONFIG ?= release
 CODESIGN_IDENTITY ?= -
 BIN := .build/$(CONFIG)/$(APP_NAME)
+CLI_BIN := .build/$(CONFIG)/$(CLI_NAME)
 APP := .build/$(APP_NAME).app
 ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
+CLI_INSTALL_DIR ?= /usr/local/bin
 
-.PHONY: all build bundle dist checksum run clean lint format format-check install-hooks
+.PHONY: all build bundle install-cli dist checksum run clean lint format format-check install-hooks
 
 all: bundle
 
@@ -16,13 +19,28 @@ build:
 bundle: build
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp $(BIN) "$(APP)/Contents/MacOS/$(APP_NAME)"
+	cp $(CLI_BIN) "$(APP)/Contents/MacOS/$(CLI_NAME)"
 	cp Resources/Info.plist "$(APP)/Contents/Info.plist"
 	cp Resources/AppIcon.icns "$(APP)/Contents/Resources/AppIcon.icns"
 	rm -rf "$(APP)/Contents/Resources/icons"
 	if [ -d Resources/icons ]; then cp -R Resources/icons "$(APP)/Contents/Resources/icons"; fi
+	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)/Contents/MacOS/$(CLI_NAME)"
 	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 	codesign --verify --deep --strict "$(APP)"
 	@echo "Bundled at $(APP)"
+
+install-cli: bundle
+	@set -e; \
+	SRC="$(CURDIR)/$(APP)/Contents/MacOS/$(CLI_NAME)"; \
+	TARGET_DIR="$(CLI_INSTALL_DIR)"; \
+	if [ ! -d "$$TARGET_DIR" ]; then \
+		mkdir -p "$$TARGET_DIR" 2>/dev/null || TARGET_DIR="$(HOME)/.local/bin"; \
+	elif [ ! -w "$$TARGET_DIR" ]; then \
+		TARGET_DIR="$(HOME)/.local/bin"; \
+	fi; \
+	mkdir -p "$$TARGET_DIR"; \
+	ln -sfn "$$SRC" "$$TARGET_DIR/$(CLI_NAME)"; \
+	echo "Installed $(CLI_NAME) symlink at $$TARGET_DIR/$(CLI_NAME) -> $$SRC"
 
 dist: bundle
 	rm -f "$(ZIP)"

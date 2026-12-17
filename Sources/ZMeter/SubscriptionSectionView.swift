@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ZMeterCore
 
 /// Period-aware subscription cost/rental card and inline quick-add composer
 /// for the compact 368pt menu bar popover. Full annual heatmap bookkeeping

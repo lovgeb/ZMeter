@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ZMeterCore
 
 /// Inline quota display configuration panel embedded at the top of the popover.
 /// Lets the user pick 1–3 tracked window providers for the macOS menu bar,
@@ -278,6 +279,11 @@ struct QuotaSettingsView: View {
             // Section 3: Quota Alerts
             alertsSection(settings: settings)
 
+            CardHairline()
+
+            // Section 4: Command Line Tool
+            commandLineSection()
+
             // Discovery footer (non-PII)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 6) {
@@ -323,6 +329,66 @@ struct QuotaSettingsView: View {
         .cardSurface(.elevated)
         .onAppear {
             store.refreshNotificationAuthorizationStatus()
+            store.refreshCLIInstallPath()
+        }
+    }
+
+    private func commandLineSection() -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(L("COMMAND LINE"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text(store.cliInstallPath != nil ? L("Installed") : L("Not installed"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(
+                        store.cliInstallPath != nil
+                            ? ZColor.positive(for: colorScheme)
+                            : Color.secondary
+                    )
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("zmeter CLI"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                    Text(store.cliInstallPath ?? L("Symlink zmeter onto PATH for terminal statuslines and scripts."))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 6)
+                Button {
+                    _ = store.installCLI()
+                } label: {
+                    Text(store.cliInstallPath != nil ? L("Reinstall CLI…") : L("Install CLI…"))
+                        .font(ZType.microSemibold)
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(
+                    HoverPillButtonStyle(
+                        horizontalPadding: 8,
+                        verticalPadding: 3,
+                        cornerRadius: 6,
+                        baseOpacity: 0.08
+                    )
+                )
+            }
+            .hoverRowHighlight()
+
+            if let notice = store.cliInstallNotice {
+                Text(notice.message)
+                    .font(ZType.micro)
+                    .foregroundStyle(
+                        notice.kind == .error
+                            ? ZColor.warning(for: colorScheme)
+                            : ZColor.positive(for: colorScheme)
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

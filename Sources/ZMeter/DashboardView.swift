@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ZMeterCore
 
 struct DashboardView: View {
     @EnvironmentObject var store: Store

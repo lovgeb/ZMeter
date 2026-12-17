@@ -3,15 +3,15 @@ import SQLite3
 
 /// Lightweight read-only SQLite wrapper with busy-timeout handling and an
 /// automatic WAL-safe scratch-copy fallback when live read-only access fails.
-final class ReadOnlySQLite {
-    enum Stage: String {
+public final class ReadOnlySQLite {
+    public enum Stage: String {
         case open
         case copy
         case prepare
         case step
     }
 
-    enum SQLiteError: Error, Equatable {
+    public enum SQLiteError: Error, Equatable {
         case notFound
         case closed
         case openFailed(code: Int32)
@@ -20,10 +20,10 @@ final class ReadOnlySQLite {
         case copyFailed
     }
 
-    static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    static var onCopy: ((String) -> Void)?
+    public static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    public static var onCopy: ((String) -> Void)?
     /// Test hook invoked whenever `makeCopy` creates a WAL-safe scratch copy.
-    static var onCopyAttempt: ((String) -> Void)?
+    public static var onCopyAttempt: ((String) -> Void)?
 
     private var db: OpaquePointer?
     private let dbPath: String
@@ -39,7 +39,7 @@ final class ReadOnlySQLite {
         close()
     }
 
-    func close() {
+    public func close() {
         if let db {
             sqlite3_close_v2(db)
             self.db = nil
@@ -50,7 +50,7 @@ final class ReadOnlySQLite {
     /// a `SQLiteError` (for instance due to WAL shared-memory locking), copies
     /// the database plus `-wal` / `-shm` sidecars to a temporary directory and
     /// retries once. Valid empty query results return immediately without copying.
-    static func withDatabase<T>(
+    public static func withDatabase<T>(
         at path: String,
         tempPrefix: String,
         logger: ZMeterLogger = .shared,
@@ -81,7 +81,7 @@ final class ReadOnlySQLite {
         return try body(db)
     }
 
-    func query(
+    public func query(
         _ sql: String,
         bind: ((OpaquePointer) -> Void)? = nil,
         row: (OpaquePointer) -> Void
@@ -124,7 +124,7 @@ final class ReadOnlySQLite {
         }
     }
 
-    func exists(_ sql: String) throws -> Bool {
+    public func exists(_ sql: String) throws -> Bool {
         var found = false
         try query(sql) { _ in
             found = true
@@ -132,17 +132,17 @@ final class ReadOnlySQLite {
         return found
     }
 
-    static func text(_ stmt: OpaquePointer, _ index: Int32) -> String? {
+    public static func text(_ stmt: OpaquePointer, _ index: Int32) -> String? {
         guard let cString = sqlite3_column_text(stmt, index) else { return nil }
         return String(cString: cString)
     }
 
-    static func int(_ stmt: OpaquePointer, _ index: Int32) -> Int {
+    public static func int(_ stmt: OpaquePointer, _ index: Int32) -> Int {
         guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return 0 }
         return Int(sqlite3_column_int64(stmt, index))
     }
 
-    static func int64(_ stmt: OpaquePointer, _ index: Int32) -> Int64 {
+    public static func int64(_ stmt: OpaquePointer, _ index: Int32) -> Int64 {
         guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return 0 }
         return sqlite3_column_int64(stmt, index)
     }

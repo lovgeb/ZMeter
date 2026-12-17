@@ -1,4 +1,5 @@
 import SwiftUI
+import ZMeterCore
 
 struct StatusBarQuotaItem: Equatable, Identifiable {
     var id: String { quota.canonicalKey }
