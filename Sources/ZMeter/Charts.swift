@@ -1752,6 +1752,13 @@ struct TreemapGrid: View {
         return short
     }
 
+    static func fitsTailPercent(_ pctText: String, size: CGSize) -> Bool {
+        guard size.width >= 12, size.height >= 14 else { return false }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold)
+        let width = (pctText as NSString).size(withAttributes: [.font: font]).width
+        return width * 0.80 <= size.width - 2
+    }
+
     @ViewBuilder
     private func tileView(_ tile: TreemapTile, activeHighlight: String?) -> some View {
         let isDirectlyHovered = activeHighlight != nil && activeHighlight == tile.id
@@ -1872,10 +1879,19 @@ struct TreemapGrid: View {
 
             case .none:
                 if tile.item.isTail && w >= 10 && h >= 10 {
-                    Text("…")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(appearance.tertiaryText)
-                        .lineLimit(1)
+                    if Self.fitsTailPercent(pctText, size: tile.rect.size) {
+                        Text(pctText)
+                            .font(.system(size: 7.5, weight: .semibold).monospacedDigit())
+                            .foregroundColor(appearance.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                            .padding(.horizontal, 1)
+                    } else {
+                        Text("…")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(appearance.tertiaryText)
+                            .lineLimit(1)
+                    }
                 }
             }
         }
@@ -2070,17 +2086,31 @@ struct TreemapGrid: View {
             return layout(list, in: bounds, gap: gap)
         }
 
-        func hasBlankSliver(_ tiles: [TreemapTile]) -> Bool {
-            tiles.contains { tile in
-                if tile.item.isTail {
-                    return tile.rect.width < 22 || tile.rect.height < 16
-                }
-                return effectiveLabelLayout(for: tile.item, size: tile.rect.size) == .none
+        func canFoldNextToRescueTail() -> Bool {
+            guard head.count > 1, let candidate = head.last else { return false }
+            let candidateShare = Double(candidate.tokens) / Double(total)
+            let tailTokens = tailItems.reduce(0) { $0 + $1.tokens }
+            let mergedTailShare = Double(tailTokens + candidate.tokens) / Double(total)
+            // Keep major named tiles intact: never swallow a >15% tile or push "Other" past 25%
+            // solely to widen a narrow tail bar.
+            return candidateShare <= 0.15 && mergedTailShare <= 0.25
+        }
+
+        func needsFold(_ tiles: [TreemapTile]) -> Bool {
+            let hasUnreadableNamed = tiles.contains { tile in
+                !tile.item.isTail && effectiveLabelLayout(for: tile.item, size: tile.rect.size) == .none
             }
+            if hasUnreadableNamed {
+                return true
+            }
+            let hasSub10ptTail = tiles.contains { tile in
+                tile.item.isTail && (tile.rect.width < 10 || tile.rect.height < 10)
+            }
+            return hasSub10ptTail && canFoldNextToRescueTail()
         }
 
         var tiles = buildTiles()
-        while head.count > 1, hasBlankSliver(tiles) {
+        while head.count > 1, needsFold(tiles) {
             let folded = head.removeLast()
             tailItems.insert(folded, at: 0)
             tiles = buildTiles()
