@@ -2398,6 +2398,54 @@ final class ZMeterTests: XCTestCase {
         }
     }
 
+    func testTreemapTailFoldingAndNarrowPercent() {
+        // Two dominant agents (~49% + ~46%) with a ~5% tail must keep both dominant tiles separate
+        // instead of swallowing the 46% tile into Other.
+        let cardBounds = CGRect(x: 0, y: 0, width: 312, height: 122)
+        let twoDominantWithTail: [TreemapItem] = [
+            TreemapItem(id: "antigravity", label: "Antigravity", shortLabel: "AG", tokens: 526_000_000, color: .cyan),
+            TreemapItem(id: "deveco", label: "DevEco", shortLabel: "DevEco", tokens: 497_000_000, color: .blue),
+            TreemapItem(id: "pi", label: "Pi", shortLabel: "Pi", tokens: 42_200_000, color: .red),
+            TreemapItem(
+                id: "antigravity-cli",
+                label: "Antigravity CLI",
+                shortLabel: "AG CLI",
+                tokens: 14_200_000,
+                color: .teal
+            ),
+            TreemapItem(id: "hermes", label: "Hermes", shortLabel: "Hermes", tokens: 697_600, color: .pink)
+        ]
+        let twoDominantTiles = TreemapGrid.layoutReadable(
+            twoDominantWithTail,
+            in: cardBounds,
+            maxNamed: 10,
+            minShare: 0.015,
+            gap: 2.5
+        )
+        XCTAssertEqual(twoDominantTiles.map(\.id), ["antigravity", "deveco", TreemapGrid.tailID])
+        XCTAssertEqual(twoDominantTiles.last?.share ?? 0, 57_097_600.0 / 1_080_097_600.0, accuracy: 0.001)
+        if let tailTile = twoDominantTiles.last {
+            XCTAssertTrue(TreemapGrid.fitsTailPercent("5%", size: tailTile.rect.size))
+        }
+        XCTAssertFalse(TreemapGrid.fitsTailPercent("5%", size: CGSize(width: 9, height: 119.5)))
+
+        // Even when the tail bar is <10pt wide, a 49% named tile must never be folded into Other
+        let twoEqualMajorAndTinyTail: [TreemapItem] = [
+            TreemapItem(id: "a", label: "Alpha", tokens: 4900, color: .blue),
+            TreemapItem(id: "b", label: "Beta", tokens: 4900, color: .green),
+            TreemapItem(id: "c", label: "Gamma", tokens: 200, color: .orange)
+        ]
+        let protectedTiles = TreemapGrid.layoutReadable(
+            twoEqualMajorAndTinyTail,
+            in: cardBounds,
+            maxNamed: 10,
+            minShare: 0.015,
+            gap: 2.5
+        )
+        XCTAssertEqual(protectedTiles.map(\.id), ["a", "b", TreemapGrid.tailID])
+        XCTAssertEqual(protectedTiles.last?.share ?? 0, 0.02, accuracy: 0.001)
+    }
+
     func testTreemapTileAppearanceContrastAndSeparation() {
         let agentIDs = [
             "antigravity", "antigravity-cli", "claude", "omp", "hermes",
