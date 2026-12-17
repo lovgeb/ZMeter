@@ -1,7 +1,7 @@
 import Foundation
 
 /// User-configured background refresh cadence.
-public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equatable {
+public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
     case auto
     case oneMinute
     case fiveMinutes
@@ -24,7 +24,7 @@ public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equata
 }
 
 /// Visual presentation style for the 5h/weekly quota gauges in the macOS menu bar.
-public enum StatusBarQuotaStyle: String, Codable, CaseIterable, Identifiable, Equatable {
+public enum StatusBarQuotaStyle: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
     case rings
     case bars
 
@@ -32,7 +32,7 @@ public enum StatusBarQuotaStyle: String, Codable, CaseIterable, Identifiable, Eq
 }
 
 /// Visual style for the inner (weekly) ring in the dual-ring status bar gauge.
-public enum StatusBarRingStyle: String, Codable, CaseIterable, Identifiable, Equatable {
+public enum StatusBarRingStyle: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
     case rainbowSegments
     case progressiveRainbow
     case monochrome
@@ -41,7 +41,7 @@ public enum StatusBarRingStyle: String, Codable, CaseIterable, Identifiable, Equ
 }
 
 /// Single-line readout rendered beside the menu bar quota gauge.
-public enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+public enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
     case tokens
     case percent
     case resetCountdown
@@ -56,7 +56,7 @@ public enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, E
 }
 
 /// Whether quota gauges and percentage labels display remaining or used quota.
-public enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+public enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
     case remaining
     case used
 
@@ -77,7 +77,7 @@ public enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiab
 }
 
 /// Complete visual presentation style for a single tracked provider in the menu bar.
-public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
     case rainbowRings
     case progressiveRings
     case monochromeRings
@@ -117,7 +117,7 @@ public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable,
 
 /// Context used to rank default menu bar quota providers when the user
 /// has not customized their selection (`hasCustomized == false`).
-public struct QuotaDefaultContext: Equatable {
+public struct QuotaDefaultContext: Equatable, Sendable {
     /// Canonical provider keys that have a configured subscription.
     public let subscribedProviderKeys: Set<String>
     /// Recent period attributed token usage keyed by canonical provider key.
@@ -146,7 +146,7 @@ public struct QuotaDefaultContext: Equatable {
 
 /// User-configured quota display preferences for both the macOS menu bar and
 /// the Today card's supplementary quota section.
-public struct QuotaDisplaySettings: Codable, Equatable {
+public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let maxStatusBarProviders = 3
     public static let minStatusBarProviders = 1
     public static let defaultActiveQuotaCount = 2

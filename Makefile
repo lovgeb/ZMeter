@@ -1,15 +1,19 @@
 APP_NAME := ZMeter
 CLI_NAME := zmeter
+WIDGET_NAME := ZMeterWidget
 CONFIG ?= release
+XCODE_CONFIG ?= Release
 CODESIGN_IDENTITY ?= -
+DEVELOPMENT_TEAM ?=
 BIN := .build/$(CONFIG)/$(APP_NAME)
 CLI_BIN := .build/$(CONFIG)/zmeter-cli
 APP := .build/$(APP_NAME).app
+XCODE_DERIVED := .build/xcode
 ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
 CLI_INSTALL_DIR ?= /usr/local/bin
 
-.PHONY: all build bundle install-cli dist checksum run clean lint format format-check install-hooks
+.PHONY: all build bundle install-cli xcodeproj bundle-widget dist checksum run clean lint format format-check install-hooks
 
 all: bundle
 
@@ -41,6 +45,27 @@ install-cli: bundle
 	mkdir -p "$$TARGET_DIR"; \
 	ln -sfn "$$SRC" "$$TARGET_DIR/$(CLI_NAME)"; \
 	echo "Installed $(CLI_NAME) symlink at $$TARGET_DIR/$(CLI_NAME) -> $$SRC"
+
+xcodeproj:
+	xcodegen generate --spec project.yml
+
+bundle-widget: xcodeproj
+	@rm -rf "$(XCODE_DERIVED)" "$(APP)"
+	xcodebuild \
+		-project "$(APP_NAME).xcodeproj" \
+		-scheme "$(APP_NAME)" \
+		-configuration "$(XCODE_CONFIG)" \
+		-derivedDataPath "$(XCODE_DERIVED)" \
+		CODE_SIGN_IDENTITY="$(CODESIGN_IDENTITY)" \
+		DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" \
+		build
+	@mkdir -p .build
+	cp -R "$(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app" "$(APP)"
+	@test -d "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" || { \
+		echo "Missing $(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" >&2; exit 1; \
+	}
+	codesign --verify --deep --strict "$(APP)"
+	@echo "Bundled with WidgetKit extension at $(APP)"
 
 dist: bundle
 	rm -f "$(ZIP)"

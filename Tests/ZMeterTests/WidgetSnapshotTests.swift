@@ -1,0 +1,215 @@
+import Foundation
+import XCTest
+@testable import ZMeter
+import ZMeterShared
+
+final class WidgetSnapshotTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZMeterWidgetTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    private func makeSampleQuota(now: Date) -> ProviderQuota {
+        let sessionReset = now.addingTimeInterval(7200)
+        let weeklyReset = now.addingTimeInterval(259_200)
+        return ProviderQuota(
+            provider: "Z.ai",
+            canonicalKey: "z.ai",
+            plan: "GLM Coding Plan",
+            sessionRemainingPercent: 76.5,
+            sessionResetsAt: sessionReset,
+            sessionWindowDuration: QuotaWindowDuration.session,
+            weeklyRemainingPercent: 54.0,
+            weeklyResetsAt: weeklyReset,
+            weeklyWindowDuration: QuotaWindowDuration.weekly,
+            metrics: [
+                QuotaMetricItem(
+                    label: "5h",
+                    remainingPercent: 76.5,
+                    remainingLabel: nil,
+                    resetsAt: sessionReset,
+                    windowDuration: QuotaWindowDuration.session
+                ),
+                QuotaMetricItem(
+                    label: "Weekly",
+                    remainingPercent: 54.0,
+                    remainingLabel: nil,
+                    resetsAt: weeklyReset,
+                    windowDuration: QuotaWindowDuration.weekly
+                )
+            ]
+        )
+    }
+
+    private func makeSampleSnapshot(now: Date) -> WidgetSnapshot {
+        let settings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .progressiveRainbow,
+            providerStyles: ["z.ai": .bars],
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            todayCardProviderKeys: ["copilot"],
+            hasCustomized: true
+        )
+        return WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: WidgetTokenTotals(
+                todayTokens: 42_800_000,
+                weekTokens: 312_400_000,
+                todayInputTokens: 9_200_000,
+                todayOutputTokens: 2_600_000,
+                todayCacheTokens: 31_000_000
+            ),
+            quotas: [makeSampleQuota(now: now)],
+            displaySettings: settings,
+            isQuotaStale: false,
+            lastSuccessfulQuotaFetch: now,
+            subscribedProviderKeys: ["zcode", "GLM"],
+            providerTokenUsage: ["zcode": 120_000, "z.ai": 80000]
+        )
+    }
+
+    func testWidgetSnapshotEncodeDecodeRoundTripAndNoSensitiveKeys() throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let snapshot = makeSampleSnapshot(now: now)
+
+        let data = try WidgetSnapshotStore.makeEncoder().encode(snapshot)
+        let decoded = try WidgetSnapshotStore.makeDecoder().decode(WidgetSnapshot.self, from: data)
+
+        XCTAssertEqual(decoded, snapshot)
+        XCTAssertEqual(decoded.schemaVersion, WidgetSnapshot.currentSchemaVersion)
+        XCTAssertEqual(decoded.subscribedProviderKeys, ["z.ai"])
+        XCTAssertEqual(decoded.providerTokenUsage, ["z.ai": 200_000])
+        XCTAssertEqual(decoded.statusBarQuotaMode.items.count, 1)
+        XCTAssertEqual(decoded.statusBarQuotaMode.items.first?.style, .bars)
+
+        let jsonString = try XCTUnwrap(String(data: data, encoding: .utf8)).lowercased()
+        XCTAssertFalse(jsonString.contains("apikey"))
+        XCTAssertFalse(jsonString.contains("api_key"))
+        XCTAssertFalse(jsonString.contains("oauth"))
+        XCTAssertFalse(jsonString.contains("bearer"))
+        XCTAssertFalse(jsonString.contains("password"))
+    }
+
+    func testWidgetSnapshotStoreAtomicWriteAndOverwriteLeavesNoTempFiles() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appendingPathComponent("widget-snapshot.json", isDirectory: false)
+        let store = WidgetSnapshotStore(fileURL: fileURL)
+
+        let first = WidgetSnapshot(
+            generatedAt: Date(timeIntervalSince1970: 1_760_000_000),
+            tokenTotals: WidgetTokenTotals(todayTokens: 1000, weekTokens: 5000),
+            quotas: [],
+            displaySettings: .default
+        )
+        XCTAssertTrue(store.save(first))
+        XCTAssertEqual(store.load(), first)
+
+        let second = WidgetSnapshot(
+            generatedAt: Date(timeIntervalSince1970: 1_760_000_600),
+            tokenTotals: WidgetTokenTotals(todayTokens: 25000, weekTokens: 90000),
+            quotas: WidgetSnapshot.placeholder(now: Date(timeIntervalSince1970: 1_760_000_600)).quotas,
+            displaySettings: QuotaDisplaySettings(statusBarStyle: .bars, ringStyle: .monochrome)
+        )
+        XCTAssertTrue(store.save(second))
+        XCTAssertEqual(store.load(), second)
+
+        let entries = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertEqual(entries, ["widget-snapshot.json"])
+    }
+
+    func testWidgetSnapshotStoreGracefulFallbackOnMissingEmptyCorruptAndUnsupportedVersion() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appendingPathComponent("widget-snapshot.json", isDirectory: false)
+        let store = WidgetSnapshotStore(fileURL: fileURL)
+
+        // Missing file
+        XCTAssertNil(store.load())
+
+        // Empty file
+        try Data().write(to: fileURL)
+        XCTAssertNil(store.load())
+
+        // Corrupt JSON
+        try Data("{not valid json".utf8).write(to: fileURL)
+        XCTAssertNil(store.load())
+
+        // Unsupported future schema version
+        let futureSnapshot = WidgetSnapshot(
+            schemaVersion: WidgetSnapshot.currentSchemaVersion + 99,
+            generatedAt: Date(timeIntervalSince1970: 1_760_000_000),
+            tokenTotals: nil,
+            quotas: [],
+            displaySettings: .default
+        )
+        let futureData = try WidgetSnapshotStore.makeEncoder().encode(futureSnapshot)
+        try futureData.write(to: fileURL)
+        XCTAssertNil(store.load())
+    }
+
+    func testWidgetDeepLinkConstructionAndParsing() throws {
+        let dashboardURL = try XCTUnwrap(WidgetDeepLink.dashboardURL)
+        let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
+
+        XCTAssertEqual(dashboardURL.absoluteString, "zmeter://dashboard")
+        XCTAssertEqual(refreshURL.absoluteString, "zmeter://refresh")
+        XCTAssertEqual(WidgetDeepLink.parse(dashboardURL), .dashboard)
+        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh)
+
+        let openURL = try XCTUnwrap(URL(string: "zmeter://open"))
+        let bareURL = try XCTUnwrap(URL(string: "zmeter://"))
+        let reloadURL = try XCTUnwrap(URL(string: "zmeter://reload"))
+        let unknownHostURL = try XCTUnwrap(URL(string: "zmeter://unknown"))
+        let otherSchemeURL = try XCTUnwrap(URL(string: "https://example.com/dashboard"))
+
+        XCTAssertEqual(WidgetDeepLink.parse(openURL), .dashboard)
+        XCTAssertEqual(WidgetDeepLink.parse(bareURL), .dashboard)
+        XCTAssertEqual(WidgetDeepLink.parse(reloadURL), .refresh)
+        XCTAssertNil(WidgetDeepLink.parse(unknownHostURL))
+        XCTAssertNil(WidgetDeepLink.parse(otherSchemeURL))
+    }
+
+    @MainActor
+    func testDebouncedWidgetReloaderCoalescesRapidCalls() {
+        let expectation = expectation(description: "Single coalesced reload")
+        var reloadCount = 0
+        let reloader = DebouncedWidgetReloader(debounceInterval: 0.05) {
+            reloadCount += 1
+            expectation.fulfill()
+        }
+
+        reloader.scheduleReload()
+        reloader.scheduleReload()
+        reloader.scheduleReload()
+
+        wait(for: [expectation], timeout: 1.0)
+        XCTAssertEqual(reloadCount, 1)
+    }
+
+    @MainActor
+    func testStoreSyncsWidgetSnapshotOnFlushAndSettingsChange() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appendingPathComponent("widget-snapshot.json", isDirectory: false)
+        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
+        var reloadCount = 0
+        let reloader = DebouncedWidgetReloader(debounceInterval: 0) {
+            reloadCount += 1
+        }
+        let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
+
+        store.flushUpdates()
+        let afterFlush = try XCTUnwrap(snapshotStore.load())
+        XCTAssertEqual(afterFlush.schemaVersion, WidgetSnapshot.currentSchemaVersion)
+        XCTAssertEqual(reloadCount, 1)
+
+        let nextStyle: StatusBarQuotaStyle = store.quotaSettings.statusBarStyle == .rings ? .bars : .rings
+        store.setStatusBarStyle(nextStyle)
+        let afterStyle = try XCTUnwrap(snapshotStore.load())
+        XCTAssertEqual(afterStyle.displaySettings.statusBarStyle, nextStyle)
+        XCTAssertEqual(reloadCount, 2)
+    }
+}

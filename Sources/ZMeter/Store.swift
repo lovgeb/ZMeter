@@ -193,6 +193,8 @@ final class Store: ObservableObject {
     private let snapshotCache: SnapshotCache
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
+    private let widgetSnapshotStore: WidgetSnapshotStore
+    private let widgetReloader: DebouncedWidgetReloader
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
@@ -242,7 +244,9 @@ final class Store: ObservableObject {
         installedAgentDetector: InstalledAgentDetector = .shared,
         now: @escaping () -> Date = Date.init,
         snapshotCache: SnapshotCache = .shared,
-        snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot
+        snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
+        widgetSnapshotStore: WidgetSnapshotStore = .shared,
+        widgetReloader: DebouncedWidgetReloader? = nil
     ) {
         self.service = service
         self.installedAgentDetector = installedAgentDetector
@@ -250,6 +254,8 @@ final class Store: ObservableObject {
         self.snapshotCache = snapshotCache
         self.snapshotBuilder = snapshotBuilder
         self.lastActiveSeen = now()
+        self.widgetSnapshotStore = widgetSnapshotStore
+        self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.apiKeySource = service.currentAPIKeySource()
         self.hasKeychainAPIKey = service.hasKeychainAPIKey()
         self.notificationAuthStatus = notificationManager.authStatus
@@ -599,6 +605,7 @@ final class Store: ObservableObject {
                     )
                 }
                 self.persistSnapshotCache()
+                self.syncWidgetSnapshot()
                 self.onUpdate?()
             }
         }
@@ -845,7 +852,38 @@ final class Store: ObservableObject {
         QuotaDisplayPersistence.save(sanitized)
         updateReadoutCountdownTimer()
         persistSnapshotCache()
+        syncWidgetSnapshot()
         onUpdate?()
+    }
+
+    func makeWidgetSnapshot(now: Date = Date()) -> WidgetSnapshot {
+        let totals = snapshot.map { snap in
+            WidgetTokenTotals(
+                todayTokens: snap.today.tokens,
+                weekTokens: snap.week.tokens,
+                todayInputTokens: snap.today.input,
+                todayOutputTokens: snap.today.output,
+                todayCacheTokens: snap.today.cacheRead
+            )
+        }
+        let context = quotaDefaultContext
+        return WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: totals,
+            quotas: quotas,
+            displaySettings: quotaSettings,
+            isQuotaStale: quotaHealth.isDegraded,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            subscribedProviderKeys: Array(context.subscribedProviderKeys),
+            providerTokenUsage: context.providerTokenUsage
+        )
+    }
+
+    func syncWidgetSnapshot(now: Date = Date()) {
+        let widgetSnapshot = makeWidgetSnapshot(now: now)
+        if widgetSnapshotStore.save(widgetSnapshot) {
+            widgetReloader.scheduleReload()
+        }
     }
 
     /// Coalesces rapid concurrent reader arrivals within the same refresh
@@ -891,6 +929,7 @@ final class Store: ObservableObject {
             recomputeWorking()
             persistSnapshotCache()
             checkDebugExport()
+            syncWidgetSnapshot()
             if inventoryChanged {
                 onUpdate?()
             }
@@ -898,6 +937,7 @@ final class Store: ObservableObject {
             checkDebugExport()
             recomputeWorking()
             persistSnapshotCache()
+            syncWidgetSnapshot()
             if inventoryChanged {
                 onUpdate?()
             }
@@ -953,6 +993,7 @@ final class Store: ObservableObject {
         checkDebugExport()
         if applied {
             persistSnapshotCache()
+            syncWidgetSnapshot()
         }
         if applied || inventoryChanged {
             onUpdate?()
@@ -1371,6 +1412,7 @@ final class Store: ObservableObject {
                     }
                 }
                 self.persistSnapshotCache()
+                self.syncWidgetSnapshot()
                 self.onUpdate?()
             }
         }

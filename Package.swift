@@ -9,6 +9,10 @@ let package = Package(
             name: "ZMeterCore",
             targets: ["ZMeterCore"]
         ),
+        .library(
+            name: "ZMeterShared",
+            targets: ["ZMeterShared"]
+        ),
         .executable(
             name: "ZMeter",
             targets: ["ZMeter"]
@@ -23,9 +27,14 @@ let package = Package(
             name: "ZMeterCore",
             path: "Sources/ZMeterCore"
         ),
+        .target(
+            name: "ZMeterShared",
+            dependencies: ["ZMeterCore"],
+            path: "Sources/ZMeterShared"
+        ),
         .executableTarget(
             name: "ZMeter",
-            dependencies: ["ZMeterCore"],
+            dependencies: ["ZMeterCore", "ZMeterShared"],
             path: "Sources/ZMeter"
         ),
         .executableTarget(
@@ -35,7 +44,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ZMeterTests",
-            dependencies: ["ZMeter", "ZMeterCore"],
+            dependencies: ["ZMeter", "ZMeterCore", "ZMeterShared"],
             path: "Tests/ZMeterTests"
         )
     ]
