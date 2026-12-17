@@ -1,5 +1,7 @@
 included:
   - Sources/ZMeter
+  - Sources/ZMeterShared
+  - Sources/ZMeterWidget
   - Tests/ZMeterTests
 
 excluded:

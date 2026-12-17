@@ -23,20 +23,7 @@ enum SubscriptionAttribution {
     /// Normalizes a subscription agent/provider key to its canonical provider key,
     /// aligned with `QuotaParser.canonicalKey(for:)`.
     static func canonicalKey(for raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if trimmed.isEmpty { return "" }
-        switch trimmed {
-        case "zcode", "glm":
-            return "z.ai"
-        case "antigravity-cli", "gemini":
-            return "google-one"
-        case "openai":
-            return "codex"
-        case "moonshot", "moonshotai":
-            return "kimi"
-        default:
-            return QuotaParser.canonicalKey(for: trimmed)
-        }
+        QuotaProviderKey.subscriptionCanonicalKey(for: raw)
     }
 
     static func displayName(for providerKey: String) -> String {

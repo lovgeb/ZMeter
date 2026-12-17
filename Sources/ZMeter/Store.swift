@@ -168,6 +168,8 @@ final class Store: ObservableObject {
     private let service: TokscaleService
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
+    private let widgetSnapshotStore: WidgetSnapshotStore
+    private let widgetReloader: DebouncedWidgetReloader
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
@@ -208,10 +210,14 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
-        snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot
+        snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
+        widgetSnapshotStore: WidgetSnapshotStore = .shared,
+        widgetReloader: DebouncedWidgetReloader = DebouncedWidgetReloader()
     ) {
         self.service = service
         self.snapshotBuilder = snapshotBuilder
+        self.widgetSnapshotStore = widgetSnapshotStore
+        self.widgetReloader = widgetReloader
         self.apiKeySource = service.currentAPIKeySource()
         self.hasKeychainAPIKey = service.hasKeychainAPIKey()
         self.notificationAuthStatus = notificationManager.authStatus
@@ -514,6 +520,7 @@ final class Store: ObservableObject {
                         message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
                     )
                 }
+                self.syncWidgetSnapshot()
                 self.onUpdate?()
             }
         }
@@ -742,9 +749,40 @@ final class Store: ObservableObject {
         guard sanitized != quotaSettings else { return }
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized)
+        syncWidgetSnapshot()
         onUpdate?()
         DispatchQueue.main.async { [weak self] in
             self?.onUpdate?()
+        }
+    }
+
+    func makeWidgetSnapshot(now: Date = Date()) -> WidgetSnapshot {
+        let totals = snapshot.map { snap in
+            WidgetTokenTotals(
+                todayTokens: snap.today.tokens,
+                weekTokens: snap.week.tokens,
+                todayInputTokens: snap.today.input,
+                todayOutputTokens: snap.today.output,
+                todayCacheTokens: snap.today.cacheRead
+            )
+        }
+        let context = quotaDefaultContext
+        return WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: totals,
+            quotas: quotas,
+            displaySettings: quotaSettings,
+            isQuotaStale: quotaHealth.isDegraded,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            subscribedProviderKeys: Array(context.subscribedProviderKeys),
+            providerTokenUsage: context.providerTokenUsage
+        )
+    }
+
+    func syncWidgetSnapshot(now: Date = Date()) {
+        let widgetSnapshot = makeWidgetSnapshot(now: now)
+        if widgetSnapshotStore.save(widgetSnapshot) {
+            widgetReloader.scheduleReload()
         }
     }
 
@@ -778,10 +816,12 @@ final class Store: ObservableObject {
             }
             recomputeWorking()
             checkDebugExport()
+            syncWidgetSnapshot()
             onUpdate?()
         } else {
             checkDebugExport()
             recomputeWorking()
+            syncWidgetSnapshot()
             onUpdate?()
         }
     }
@@ -828,6 +868,7 @@ final class Store: ObservableObject {
         }
         checkDebugExport()
         if applied {
+            syncWidgetSnapshot()
             onUpdate?()
         }
     }
@@ -1173,6 +1214,7 @@ final class Store: ObservableObject {
                         )
                     }
                 }
+                self.syncWidgetSnapshot()
                 self.onUpdate?()
             }
         }

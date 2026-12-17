@@ -72,6 +72,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appearanceObservation = nil
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where handleDeepLink(url) {
+            break
+        }
+    }
+
+    @discardableResult
+    func handleDeepLink(_ url: URL) -> Bool {
+        guard let route = WidgetDeepLink.parse(url) else { return false }
+        NSApp.activate(ignoringOtherApps: true)
+        switch route {
+        case .dashboard:
+            if !popover.isShown {
+                showPopover()
+            }
+        case .refresh:
+            store.refresh(force: true)
+            if !popover.isShown, let button = statusItem?.button {
+                presentPopover(relativeTo: button)
+            }
+        }
+        return true
+    }
+
     /// Detects missing `tokscale` / `npx` on launch and opens the popover once
     /// to the inline setup card when no cached usage snapshot exists.
     private func checkFirstRunPrerequisites() {

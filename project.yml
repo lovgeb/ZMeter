@@ -1,0 +1,108 @@
+name: ZMeter
+options:
+  bundleIdPrefix: com.zmeter.menubar
+  deploymentTarget:
+    macOS: "13.0"
+  xcodeVersion: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
+
+targets:
+  ZMeterShared:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/ZMeterShared
+    settings:
+      base:
+        PRODUCT_NAME: ZMeterShared
+        PRODUCT_MODULE_NAME: ZMeterShared
+        DEFINES_MODULE: YES
+
+  ZMeterWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Sources/ZMeterWidget
+    dependencies:
+      - target: ZMeterShared
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Resources/ZMeterWidget-Info.plist
+    entitlements:
+      path: Resources/ZMeterWidget.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: ZMeterWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.zmeter.menubar.widget
+        INFOPLIST_FILE: Resources/ZMeterWidget-Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/ZMeterWidget.entitlements
+        SKIP_INSTALL: YES
+
+  ZMeter:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/ZMeter
+      - path: Resources/AppIcon.icns
+        buildPhase: resources
+      - path: Resources/icons
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: ZMeterShared
+      - target: ZMeterWidget
+        embed: true
+        codeSign: true
+      - sdk: WidgetKit.framework
+      - sdk: AppKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: ServiceManagement.framework
+      - sdk: UserNotifications.framework
+    info:
+      path: Resources/Info.plist
+    entitlements:
+      path: Resources/ZMeter.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: ZMeter
+        PRODUCT_BUNDLE_IDENTIFIER: com.zmeter.menubar
+        INFOPLIST_FILE: Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/ZMeter.entitlements
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+
+  ZMeterTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/ZMeterTests
+    dependencies:
+      - target: ZMeter
+      - target: ZMeterShared
+    settings:
+      base:
+        PRODUCT_NAME: ZMeterTests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ZMeter.app/Contents/MacOS/ZMeter"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  ZMeter:
+    build:
+      targets:
+        ZMeter: all
+        ZMeterWidget: all
+        ZMeterTests: [test]
+    test:
+      targets:
+        - ZMeterTests

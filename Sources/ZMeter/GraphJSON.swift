@@ -15,130 +15,13 @@ struct UsageEntry: Decodable {
     let metrics: [UsageMetric]
 }
 
-enum QuotaWindowDuration {
-    static let session: TimeInterval = 18_000
-    static let weekly: TimeInterval = 604_800
-}
-
-struct QuotaMetricItem: Equatable {
-    let label: String
-    let remainingPercent: Double?
-    let remainingLabel: String?
-    let resetsAt: Date?
-    let windowDuration: TimeInterval?
-
-    init(
-        label: String,
-        remainingPercent: Double?,
-        remainingLabel: String?,
-        resetsAt: Date?,
-        windowDuration: TimeInterval? = nil
-    ) {
-        self.label = label
-        self.remainingPercent = remainingPercent
-        self.remainingLabel = remainingLabel
-        self.resetsAt = resetsAt
-        self.windowDuration = windowDuration
-    }
-}
-
-struct ProviderQuota: Identifiable, Equatable {
-    var id: String { canonicalKey }
-    let canonicalKey: String
-    let provider: String
-    let plan: String
-    let sessionRemainingPercent: Double?
-    let sessionResetsAt: Date?
-    let sessionWindowDuration: TimeInterval?
-    let weeklyRemainingPercent: Double?
-    let weeklyResetsAt: Date?
-    let weeklyWindowDuration: TimeInterval?
-    let metrics: [QuotaMetricItem]
-
-    init(
-        provider: String,
-        canonicalKey: String? = nil,
-        plan: String,
-        sessionRemainingPercent: Double?,
-        sessionResetsAt: Date?,
-        sessionWindowDuration: TimeInterval? = nil,
-        weeklyRemainingPercent: Double?,
-        weeklyResetsAt: Date?,
-        weeklyWindowDuration: TimeInterval? = nil,
-        metrics: [QuotaMetricItem]
-    ) {
-        self.canonicalKey = canonicalKey ?? QuotaParser.canonicalKey(for: provider)
-        self.provider = provider
-        self.plan = plan
-        self.sessionRemainingPercent = sessionRemainingPercent
-        self.sessionResetsAt = sessionResetsAt
-        self.sessionWindowDuration = sessionWindowDuration
-        self.weeklyRemainingPercent = weeklyRemainingPercent
-        self.weeklyResetsAt = weeklyResetsAt
-        self.weeklyWindowDuration = weeklyWindowDuration
-        self.metrics = metrics
-    }
-
-    var hasWindowQuota: Bool {
-        sessionRemainingPercent != nil || weeklyRemainingPercent != nil
-    }
-}
-
 enum QuotaParser {
     static func canonicalKey(for raw: String) -> String {
-        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if key.isEmpty { return "" }
-        if key == "z.ai" || key == "zai" || key == "bigmodel"
-            || key.hasPrefix("zhipu") || key.contains("z.ai") || key.contains("zhipu") {
-            return "z.ai"
-        }
-        if key == "google-one" || key == "google_one" || key == "google one"
-            || key == "google-antigravity" || key == "google_antigravity"
-            || key == "google-ai-ultra" || key == "google_ai_ultra"
-            || key == "antigravity"
-            || key.hasPrefix("google-one") || key.hasPrefix("google_one")
-            || key.hasPrefix("google-antigravity") || key.hasPrefix("google-ai-") {
-            return "google-one"
-        }
-        if key == "anthropic" || key == "claude" {
-            return "claude"
-        }
-        if key == "openai-codex" || key == "codex" {
-            return "codex"
-        }
-        if key == "github-copilot" || key == "copilot" {
-            return "copilot"
-        }
-        if key == "kimi" || key == "kimi-code" {
-            return "kimi"
-        }
-        if key == "minimax" {
-            return "minimax"
-        }
-        if key == "opencode" || key == "opencode-go" {
-            return "opencode-go"
-        }
-        return key
+        QuotaProviderKey.canonicalKey(for: raw)
     }
 
     static func displayName(forProvider raw: String) -> String {
-        switch canonicalKey(for: raw) {
-        case "z.ai": return "Z.ai"
-        case "google-one": return "Google One"
-        case "claude": return "Claude"
-        case "codex": return "Codex"
-        case "copilot": return "Copilot"
-        case "kimi": return "Kimi"
-        case "minimax": return "MiniMax"
-        case "opencode-go": return "OpenCode Go"
-        case "cursor": return "Cursor"
-        case "grok": return "Grok"
-        case "amp": return "Amp"
-        case "sakana": return "Sakana"
-        default:
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? raw : trimmed
-        }
+        QuotaProviderKey.displayName(forProvider: raw)
     }
 
     static func build(from entries: [UsageEntry]) -> ProviderQuota? {

@@ -1,12 +1,16 @@
 APP_NAME := ZMeter
+WIDGET_NAME := ZMeterWidget
 CONFIG ?= release
+XCODE_CONFIG ?= Release
 CODESIGN_IDENTITY ?= -
+DEVELOPMENT_TEAM ?=
 BIN := .build/$(CONFIG)/$(APP_NAME)
 APP := .build/$(APP_NAME).app
+XCODE_DERIVED := .build/xcode
 ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
 
-.PHONY: all build bundle dist checksum run clean lint format format-check install-hooks
+.PHONY: all build bundle xcodeproj bundle-widget dist checksum run clean lint format format-check install-hooks
 
 all: bundle
 
@@ -23,6 +27,27 @@ bundle: build
 	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 	codesign --verify --deep --strict "$(APP)"
 	@echo "Bundled at $(APP)"
+
+xcodeproj:
+	xcodegen generate --spec project.yml
+
+bundle-widget: xcodeproj
+	@rm -rf "$(XCODE_DERIVED)" "$(APP)"
+	xcodebuild \
+		-project "$(APP_NAME).xcodeproj" \
+		-scheme "$(APP_NAME)" \
+		-configuration "$(XCODE_CONFIG)" \
+		-derivedDataPath "$(XCODE_DERIVED)" \
+		CODE_SIGN_IDENTITY="$(CODESIGN_IDENTITY)" \
+		DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" \
+		build
+	@mkdir -p .build
+	cp -R "$(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app" "$(APP)"
+	@test -d "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" || { \
+		echo "Missing $(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" >&2; exit 1; \
+	}
+	codesign --verify --deep --strict "$(APP)"
+	@echo "Bundled with WidgetKit extension at $(APP)"
 
 dist: bundle
 	rm -f "$(ZIP)"
