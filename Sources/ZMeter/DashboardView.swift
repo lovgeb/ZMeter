@@ -114,11 +114,11 @@ struct DashboardView: View {
                 }
                 topPeriodNavigator(period: activePeriod, extraTopEmpty: extraQuotas.isEmpty)
             }
-            .background(
+            .background {
                 GeometryReader { geo in
                     Color.clear.preference(key: HeaderHeightKey.self, value: geo.size.height)
                 }
-            )
+            }
             CardHairline()
 
             if isSnapshot && unclipped {
@@ -132,11 +132,11 @@ struct DashboardView: View {
                                 .id("dashboard-top")
                             scrollableBody(period: activePeriod)
                         }
-                        .background(
+                        .background {
                             GeometryReader { geo in
                                 Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
                             }
-                        )
+                        }
                     }
                     .onChange(of: store.showQuotaSettings) { shown in
                         guard shown else { return }
@@ -184,11 +184,11 @@ struct DashboardView: View {
                     scrollToSubscriptionsTrigger += 1
                 }
             )
-            .background(
+            .background {
                 GeometryReader { geo in
                     Color.clear.preference(key: FooterHeightKey.self, value: geo.size.height)
                 }
-            )
+            }
             .zIndex(10)
         }
         .frame(width: ZMetrics.popoverWidth)
@@ -641,10 +641,10 @@ struct DashboardView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(positiveColor.opacity(colorScheme == .dark ? 0.12 : 0.09), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(positiveColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
-        )
+        }
     }
 
     private func quotaHealthBanner() -> some View {
@@ -707,11 +707,12 @@ struct DashboardView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
                         .background(
-                            Capsule().fill(warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14))
+                            warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
+                            in: Capsule()
                         )
-                        .overlay(
+                        .overlay {
                             Capsule().strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30), lineWidth: 0.5)
-                        )
+                        }
                 }
                 .buttonStyle(.plain)
 
@@ -724,11 +725,12 @@ struct DashboardView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
                         .background(
-                            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                            Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
+                            in: Capsule()
                         )
-                        .overlay(
+                        .overlay {
                             Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 0.5)
-                        )
+                        }
                 }
                 .buttonStyle(.plain)
 
@@ -741,11 +743,12 @@ struct DashboardView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
                         .background(
-                            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                            Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
+                            in: Capsule()
                         )
-                        .overlay(
+                        .overlay {
                             Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 0.5)
-                        )
+                        }
                 }
                 .buttonStyle(.plain)
 
@@ -757,10 +760,10 @@ struct DashboardView: View {
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(warningColor.opacity(colorScheme == .dark ? 0.11 : 0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
-        )
+        }
     }
 
     private struct ErrorLogHeightKey: PreferenceKey {
@@ -788,11 +791,11 @@ struct DashboardView: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .background(
+                    .background {
                         GeometryReader { geo in
                             Color.clear.preference(key: ErrorLogHeightKey.self, value: geo.size.height)
                         }
-                    )
+                    }
             }
             .frame(height: resolvedHeight)
             .frame(maxHeight: maxHeight)
@@ -805,12 +808,12 @@ struct DashboardView: View {
                 (colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045)),
                 in: shape
             )
-            .overlay(
+            .overlay {
                 shape.strokeBorder(
                     Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
                     lineWidth: 0.5
                 )
-            )
+            }
         }
     }
 
@@ -916,12 +919,12 @@ struct DashboardView: View {
                                 (colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045)),
                                 in: commandShape
                             )
-                            .overlay(
+                            .overlay {
                                 commandShape.strokeBorder(
                                     Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
                                     lineWidth: 0.5
                                 )
-                            )
+                            }
                     }
                 }
 
@@ -986,7 +989,8 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                     .background(
-                        buttonShape.fill(warningColor.opacity(loading ? 0.65 : 1.0))
+                        warningColor.opacity(loading ? 0.65 : 1.0),
+                        in: buttonShape
                     )
                     .contentShape(buttonShape)
                 }
@@ -1132,10 +1136,10 @@ struct DashboardView: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(
+            .overlay {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.24), lineWidth: 0.5)
-            )
+            }
             .onChange(of: error) { _ in
                 copiedDetails = false
                 copiedCommand = false
@@ -1366,11 +1370,12 @@ struct DashboardView: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 2)
         .background(
-            Capsule().fill(tone.opacity(colorScheme == .dark ? 0.16 : 0.11))
+            tone.opacity(colorScheme == .dark ? 0.16 : 0.11),
+            in: Capsule()
         )
-        .overlay(
+        .overlay {
             Capsule().strokeBorder(tone.opacity(colorScheme == .dark ? 0.34 : 0.24), lineWidth: 0.5)
-        )
+        }
     }
 
     private func quotaMetricSubtitle(_ item: QuotaRowMetricItem) -> String? {
@@ -2066,7 +2071,7 @@ struct ModelUsageCardView: View {
             .fixedSize()
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2)
-            .background(Capsule().fill(bg))
+            .background(bg, in: Capsule())
             .help(periodDeltaTooltip(period, deltaText: deltaText))
     }
 
@@ -2141,7 +2146,7 @@ struct ModelUsageCardView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
+                                .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: Capsule())
                                 .fixedSize()
                             if isPinned, let onUnpin {
                                 TreemapUnpinButton(action: onUnpin)
@@ -2317,7 +2322,8 @@ struct AgentUsageCardView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(
-                                    Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                                    in: Capsule()
                                 )
                                 .lineLimit(1)
                                 .fixedSize()
@@ -2545,18 +2551,17 @@ struct AgentUsageCardView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
                     .background(
-                        Capsule().fill(
-                            overflowActive
-                                ? Color.accentColor.opacity(0.92)
-                                : (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
-                        )
+                        overflowActive
+                            ? Color.accentColor.opacity(0.92)
+                            : (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045)),
+                        in: Capsule()
                     )
-                    .overlay(
+                    .overlay {
                         Capsule().strokeBorder(
                             Color.primary.opacity(overflowActive ? 0.25 : 0.08),
                             lineWidth: 0.5
                         )
-                    )
+                    }
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -2699,7 +2704,7 @@ struct AgentUsageCardView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)))
+                            .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: Capsule())
                             .fixedSize()
                         if isPinned, let onUnpin {
                             TreemapUnpinButton(action: onUnpin)
@@ -2795,14 +2800,15 @@ struct BottomDockBarView: View {
                 .padding(.horizontal, 8)
                 .frame(height: 26)
                 .background(
-                    Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038))
+                    Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038),
+                    in: Capsule()
                 )
-                .overlay(
+                .overlay {
                     Capsule().strokeBorder(
                         Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
                         lineWidth: 0.5
                     )
-                )
+                }
                 .help(idleLiveTooltip(snapshot: snapshot, activeAgents: todayActiveAgents))
                 .accessibilityLabel(L("All agents idle"))
             } else {
@@ -2856,8 +2862,8 @@ struct BottomDockBarView: View {
                 .padding(.leading, 6.5)
                 .padding(.trailing, 4.5)
                 .frame(height: 26)
-                .background(Capsule().fill(trayFill))
-                .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.5))
+                .background(trayFill, in: Capsule())
+                .overlay { Capsule().strokeBorder(trayBorder, lineWidth: 0.5) }
                 .overlay(alignment: .topLeading) {
                     if let hovered = activeHoverAgent {
                         dockHoverCallout(for: hovered)
@@ -2946,11 +2952,10 @@ struct BottomDockBarView: View {
             .padding(.horizontal, 5.5)
             .padding(.vertical, 2)
             .background(
-                Capsule().fill(
-                    overflowSelected
-                        ? Color.accentColor.opacity(0.92)
-                        : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065)
-                )
+                overflowSelected
+                    ? Color.accentColor.opacity(0.92)
+                    : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065),
+                in: Capsule()
             )
         }
         .menuStyle(.borderlessButton)
@@ -3038,8 +3043,8 @@ struct BottomDockBarView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(Capsule().fill(fill))
-        .overlay(Capsule().strokeBorder(border, lineWidth: 0.6))
+        .background(fill, in: Capsule())
+        .overlay { Capsule().strokeBorder(border, lineWidth: 0.6) }
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 6, y: 2)
         .fixedSize()
     }
@@ -3493,8 +3498,8 @@ private struct DockPeriodCostButton: View {
             }
             .padding(.horizontal, 7.5)
             .frame(height: 22)
-            .background(Capsule().fill(fill))
-            .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
+            .background(fill, in: Capsule())
+            .overlay { Capsule().strokeBorder(border, lineWidth: 0.5) }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -164,7 +164,7 @@ private struct ExportCardSurfaceModifier: ViewModifier {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white, in: shape)
-            .overlay(shape.strokeBorder(ExportCardStyle.cardBorder, lineWidth: 0.6))
+            .overlay { shape.strokeBorder(ExportCardStyle.cardBorder, lineWidth: 0.6) }
             .shadow(color: .black.opacity(elevated ? 0.045 : 0.03), radius: 1, y: 0.5)
             .shadow(color: .black.opacity(elevated ? 0.05 : 0.035), radius: elevated ? 7 : 4, y: 2)
     }

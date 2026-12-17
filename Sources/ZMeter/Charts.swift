@@ -1232,10 +1232,10 @@ struct StackedBars: View {
                                 }()
                                 RoundedRectangle(cornerRadius: 1.5)
                                     .fill(sliceColor(slice))
-                                    .overlay(
+                                    .overlay {
                                         RoundedRectangle(cornerRadius: 1.5)
                                             .strokeBorder(sliceBorder(slice), lineWidth: 0.5)
-                                    )
+                                    }
                                     .frame(height: slice.height)
                                     .opacity(sliceOpacity)
                             }
@@ -2153,14 +2153,15 @@ struct TreemapGrid: View {
         }
         .padding(2)
         .background(
-            trayShape.fill(colorScheme == .dark ? Color.black.opacity(0.24) : Color.black.opacity(0.034))
+            colorScheme == .dark ? Color.black.opacity(0.24) : Color.black.opacity(0.034),
+            in: trayShape
         )
-        .overlay(
+        .overlay {
             trayShape.strokeBorder(
                 colorScheme == .dark ? Color.white.opacity(0.065) : Color.black.opacity(0.06),
                 lineWidth: 0.5
             )
-        )
+        }
     }
 
     static func resolvedLabel(for item: TreemapItem, size: CGSize, tier: TreemapLabelLayout) -> String {
@@ -2446,7 +2447,7 @@ struct TreemapGrid: View {
                     endPoint: .bottom
                 )
             )
-            .overlay(
+            .overlay {
                 shape.fill(
                     RadialGradient(
                         colors: [appearance.sheenColor, .clear],
@@ -2455,24 +2456,22 @@ struct TreemapGrid: View {
                         endRadius: max(size.width, size.height) * 0.85
                     )
                 )
-            )
-            .overlay(
-                Group {
-                    if min(size.width, size.height) >= 14 {
-                        shape
-                            .inset(by: 0.65)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [appearance.innerTopGlint, .clear, .clear],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.6
-                            )
-                    }
+            }
+            .overlay {
+                if min(size.width, size.height) >= 14 {
+                    shape
+                        .inset(by: 0.65)
+                        .stroke(
+                            LinearGradient(
+                                colors: [appearance.innerTopGlint, .clear, .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.6
+                        )
                 }
-            )
-            .overlay(
+            }
+            .overlay {
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [appearance.rimTop, appearance.rimMid, appearance.rimBottom],
@@ -2481,20 +2480,18 @@ struct TreemapGrid: View {
                     ),
                     lineWidth: 0.7
                 )
-            )
-            .overlay(
-                Group {
-                    if isEmphasized && min(size.width, size.height) >= 14 {
-                        shape
-                            .inset(by: ringWidth)
-                            .stroke(innerHaloColor, lineWidth: 0.75)
-                    }
+            }
+            .overlay {
+                if isEmphasized && min(size.width, size.height) >= 14 {
+                    shape
+                        .inset(by: ringWidth)
+                        .stroke(innerHaloColor, lineWidth: 0.75)
                 }
-            )
-            .overlay(
+            }
+            .overlay {
                 shape.strokeBorder(ringColor, lineWidth: ringWidth)
                     .opacity((isEmphasized || isDirectlyHovered) ? 1 : 0)
-            )
+            }
     }
 
     private func tileTooltip(_ tile: TreemapTile, pctText: String, tappable: Bool) -> String {
