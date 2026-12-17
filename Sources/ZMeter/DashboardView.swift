@@ -140,29 +140,17 @@ struct DashboardView: View {
                     }
                     .onChange(of: store.showQuotaSettings) { shown in
                         guard shown else { return }
-                        if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                            withAnimation(anim) {
-                                scrollProxy.scrollTo("dashboard-top", anchor: .top)
-                            }
-                        } else {
+                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                             scrollProxy.scrollTo("dashboard-top", anchor: .top)
                         }
                     }
                     .onChange(of: scrollToAgentTrigger) { _ in
-                        if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                            withAnimation(anim) {
-                                scrollProxy.scrollTo("card-by-agent", anchor: .top)
-                            }
-                        } else {
+                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                             scrollProxy.scrollTo("card-by-agent", anchor: .top)
                         }
                     }
                     .onChange(of: scrollToSubscriptionsTrigger) { _ in
-                        if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                            withAnimation(anim) {
-                                scrollProxy.scrollTo("card-subscriptions", anchor: .top)
-                            }
-                        } else {
+                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                             scrollProxy.scrollTo("card-subscriptions", anchor: .top)
                         }
                     }
@@ -294,18 +282,14 @@ struct DashboardView: View {
     private func stepPeriod(_ delta: Int) {
         let next = min(0, periodOffset + delta)
         guard next != periodOffset else { return }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim) { periodOffset = next }
-        } else {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             periodOffset = next
         }
     }
 
     private func jumpToCurrentPeriod() {
         guard periodOffset != 0 else { return }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim) { periodOffset = 0 }
-        } else {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             periodOffset = 0
         }
     }
@@ -543,16 +527,11 @@ struct DashboardView: View {
         return lines.joined(separator: "\n")
     }
     private func focusAgentFromLive(_ agentID: String, target: (TimePeriod, Int)) {
-        let apply = {
+        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
             selectedPeriod = target.0
             periodOffset = target.1
             selectedModelAgent = agentID
             scrollToAgentTrigger += 1
-        }
-        if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-            withAnimation(anim, apply)
-        } else {
-            apply()
         }
     }
 
@@ -929,11 +908,8 @@ struct DashboardView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .center, spacing: 6) {
                             Button {
-                                let toggle = { detailsExpanded.toggle() }
-                                if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                                    withAnimation(anim, toggle)
-                                } else {
-                                    toggle()
+                                withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                                    detailsExpanded.toggle()
                                 }
                             } label: {
                                 HStack(spacing: 4) {
@@ -1039,11 +1015,8 @@ struct DashboardView: View {
 
                     if hasExpandableContent {
                         Button {
-                            let toggle = { detailsExpanded.toggle() }
-                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                                withAnimation(anim, toggle)
-                            } else {
-                                toggle()
+                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                                detailsExpanded.toggle()
                             }
                         } label: {
                             Image(systemName: "chevron.down")
@@ -2738,9 +2711,7 @@ struct AgentUsageCardView: View {
     }
 
     private func selectAgentFilter(_ id: String?) {
-        if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-            withAnimation(anim) { selectedModelAgent = id }
-        } else {
+        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
             selectedModelAgent = id
         }
     }
@@ -2827,17 +2798,12 @@ struct BottomDockBarView: View {
                                     { onFocusAgentFromLive(agent.id, resolved) }
                                 },
                                 onHoverChanged: { inside in
-                                    let apply = {
+                                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                                         if inside {
                                             hoveredDockAgent = agent
                                         } else if hoveredDockAgent?.id == agent.id {
                                             hoveredDockAgent = nil
                                         }
-                                    }
-                                    if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                                        withAnimation(anim, apply)
-                                    } else {
-                                        apply()
                                     }
                                 }
                             )
@@ -2884,11 +2850,8 @@ struct BottomDockBarView: View {
                 exportMenu(snapshot, activePeriod: activePeriod)
             }
             Button {
-                let toggle = { store.showQuotaSettings.toggle() }
-                if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                    withAnimation(anim, toggle)
-                } else {
-                    toggle()
+                withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                    store.showQuotaSettings.toggle()
                 }
             } label: {
                 Image(systemName: effectiveShowSettings ? "gearshape.fill" : "gearshape")
@@ -3347,9 +3310,7 @@ private struct DockAgentLogoButton: View {
         .scaleEffect(shouldScale ? 1.09 : 1.0)
         .contentShape(Circle())
         .onHover { inside in
-            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                withAnimation(anim) { hovering = inside }
-            } else {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 hovering = inside
             }
             onHoverChanged(inside)
@@ -3498,9 +3459,7 @@ private struct DockPeriodCostButton: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                withAnimation(anim) { hovering = inside }
-            } else {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 hovering = inside
             }
         }

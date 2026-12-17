@@ -290,9 +290,7 @@ struct ZSwitchStyle: ToggleStyle {
         HStack(spacing: 6) {
             configuration.label
             Button {
-                if let anim = ZMotion.spring(reduceMotion: reduceMotion) {
-                    withAnimation(anim) { configuration.isOn.toggle() }
-                } else {
+                withAnimation(ZMotion.spring(reduceMotion: reduceMotion)) {
                     configuration.isOn.toggle()
                 }
             } label: {
@@ -340,9 +338,7 @@ struct ChromeIconButtonStyle: ButtonStyle {
             .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
             .contentShape(Rectangle())
             .onHover { inside in
-                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                    withAnimation(anim) { hovering = inside }
-                } else {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     hovering = inside
                 }
             }
@@ -360,9 +356,7 @@ struct ChromeIconMenuContainer<Content: View>: View {
             .frame(minWidth: ZMetrics.iconButtonSize, minHeight: ZMetrics.iconButtonSize)
             .contentShape(Rectangle())
             .onHover { inside in
-                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                    withAnimation(anim) { hovering = inside }
-                } else {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     hovering = inside
                 }
             }
@@ -391,9 +385,7 @@ struct HoverPillButtonStyle: ButtonStyle {
             )
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius))
             .onHover { inside in
-                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                    withAnimation(anim) { hovering = inside }
-                } else {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     hovering = inside
                 }
             }
@@ -416,9 +408,7 @@ struct HoverRowHighlight: ViewModifier {
             .padding(.vertical, -2.5)
             .contentShape(RoundedRectangle(cornerRadius: 6))
             .onHover { inside in
-                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                    withAnimation(anim) { hovering = inside }
-                } else {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     hovering = inside
                 }
             }
@@ -459,9 +449,7 @@ struct CapsuleSegmentedToggle: View {
 
     private func setSelection(_ right: Bool) {
         guard isRightSelected != right else { return }
-        if let anim = ZMotion.spring(reduceMotion: reduceMotion) {
-            withAnimation(anim) { isRightSelected = right }
-        } else {
+        withAnimation(ZMotion.spring(reduceMotion: reduceMotion)) {
             isRightSelected = right
         }
     }
@@ -497,9 +485,7 @@ struct CapsuleSegmentedToggle: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                withAnimation(anim) { hoveredSide = inside ? side : (hoveredSide == side ? nil : hoveredSide) }
-            } else {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 hoveredSide = inside ? side : (hoveredSide == side ? nil : hoveredSide)
             }
         }
@@ -541,9 +527,7 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
     private func select(_ option: Selection) {
         onSelect?(option)
         guard selection != option else { return }
-        if let anim = ZMotion.spring(reduceMotion: reduceMotion) {
-            withAnimation(anim) { selection = option }
-        } else {
+        withAnimation(ZMotion.spring(reduceMotion: reduceMotion)) {
             selection = option
         }
     }
@@ -589,9 +573,7 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                withAnimation(anim) { hovered = inside ? option : (hovered == option ? nil : hovered) }
-            } else {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 hovered = inside ? option : (hovered == option ? nil : hovered)
             }
         }
@@ -624,9 +606,7 @@ struct FilterPillButtonStyle: ButtonStyle {
             .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
             .contentShape(Capsule())
             .onHover { inside in
-                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                    withAnimation(anim) { hovering = inside }
-                } else {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     hovering = inside
                 }
             }

@@ -549,20 +549,14 @@ struct SubscriptionSectionView: View {
 
     private func openQuickAdd() {
         quickAddInitialAgentID = preferredDefaultAgent()
-        let show = { showQuickAdd = true }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, show)
-        } else {
-            show()
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            showQuickAdd = true
         }
     }
 
     private func closeQuickAdd() {
-        let hide = { showQuickAdd = false }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, hide)
-        } else {
-            hide()
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            showQuickAdd = false
         }
     }
 
@@ -1132,11 +1126,8 @@ struct SubscriptionEntryComposerView: View {
                 HStack(alignment: .center, spacing: 6) {
                     HStack(alignment: .center, spacing: 3) {
                         Button {
-                            let toggle = { showComposerDatePicker.toggle() }
-                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                                withAnimation(anim, toggle)
-                            } else {
-                                toggle()
+                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                                showComposerDatePicker.toggle()
                             }
                         } label: {
                             Image(systemName: "calendar")
