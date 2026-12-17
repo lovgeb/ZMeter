@@ -1,5 +1,28 @@
 import Foundation
 
+/// User-configured background refresh cadence.
+enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equatable {
+    case auto
+    case oneMinute
+    case fiveMinutes
+    case fifteenMinutes
+    case thirtyMinutes
+    case manual
+
+    var id: String { rawValue }
+
+    func displayTitle(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .auto: L("Auto", chinese: chinese)
+        case .oneMinute: L("1 min", chinese: chinese)
+        case .fiveMinutes: L("5 min", chinese: chinese)
+        case .fifteenMinutes: L("15 min", chinese: chinese)
+        case .thirtyMinutes: L("30 min", chinese: chinese)
+        case .manual: L("Manual", chinese: chinese)
+        }
+    }
+}
+
 /// Visual presentation style for the 5h/weekly quota gauges in the macOS menu bar.
 enum StatusBarQuotaStyle: String, Codable, CaseIterable, Identifiable, Equatable {
     case rings
@@ -141,6 +164,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
     var alertsEnabled: Bool = false
     var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
     var notifyOnReset: Bool = true
+    var refreshInterval: RefreshInterval = .auto
 
     static let `default` = QuotaDisplaySettings()
 
@@ -155,7 +179,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
         hasCustomized: Bool = false,
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
-        notifyOnReset: Bool = true
+        notifyOnReset: Bool = true,
+        refreshInterval: RefreshInterval = .auto
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
@@ -171,6 +196,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         self.alertsEnabled = alertsEnabled
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
         self.notifyOnReset = notifyOnReset
+        self.refreshInterval = refreshInterval
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -185,6 +211,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         case alertsEnabled
         case lowThresholdPercent
         case notifyOnReset
+        case refreshInterval
     }
 
     init(from decoder: Decoder) throws {
@@ -210,6 +237,10 @@ struct QuotaDisplaySettings: Codable, Equatable {
         ) ?? Self.defaultLowThresholdPercent
         lowThresholdPercent = Self.sanitizeThreshold(rawThreshold)
         notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
+        refreshInterval = try container.decodeIfPresent(
+            RefreshInterval.self,
+            forKey: .refreshInterval
+        ) ?? .auto
     }
 
     func encode(to encoder: Encoder) throws {
@@ -225,6 +256,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         try container.encode(alertsEnabled, forKey: .alertsEnabled)
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
         try container.encode(notifyOnReset, forKey: .notifyOnReset)
+        try container.encode(refreshInterval, forKey: .refreshInterval)
     }
 
     var defaultProviderStyle: StatusBarProviderStyle {
@@ -434,6 +466,10 @@ struct QuotaDisplaySettings: Codable, Equatable {
         notifyOnReset = enabled
     }
 
+    mutating func setRefreshInterval(_ interval: RefreshInterval) {
+        refreshInterval = interval
+    }
+
     var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
@@ -446,7 +482,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
             hasCustomized: hasCustomized,
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,
-            notifyOnReset: notifyOnReset
+            notifyOnReset: notifyOnReset,
+            refreshInterval: refreshInterval
         )
     }
 

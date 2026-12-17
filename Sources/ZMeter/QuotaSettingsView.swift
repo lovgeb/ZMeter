@@ -122,6 +122,29 @@ struct QuotaSettingsView: View {
             }
             .hoverRowHighlight()
 
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Refresh"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 6)
+                Picker(
+                    L("Refresh"),
+                    selection: Binding(
+                        get: { store.quotaSettings.refreshInterval },
+                        set: { store.setRefreshInterval($0) }
+                    )
+                ) {
+                    ForEach(RefreshInterval.allCases) { interval in
+                        Text(interval.displayTitle()).tag(interval)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            .hoverRowHighlight()
+
             CardHairline()
 
             // Section 0: Providers & Keys (Keychain-backed API key)
