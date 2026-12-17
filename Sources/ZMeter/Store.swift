@@ -206,6 +206,7 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
+    private let installedAgentDetector: InstalledAgentDetector
     private let now: () -> Date
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
@@ -254,10 +255,12 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
+        installedAgentDetector: InstalledAgentDetector = .shared,
         now: @escaping () -> Date = Date.init,
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot
     ) {
         self.service = service
+        self.installedAgentDetector = installedAgentDetector
         self.now = now
         self.snapshotBuilder = snapshotBuilder
         self.lastActiveSeen = now()
@@ -409,18 +412,18 @@ final class Store: ObservableObject {
                   Date().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else {
                 return true
             }
-            if InstalledAgentDetector.shared.applicationsDirectoryChanged(since: inventory) {
+            if installedAgentDetector.applicationsDirectoryChanged(since: inventory) {
                 return true
             }
             return inventory.needsCheck(for: additionalIDs)
         }()
         guard shouldScan, !installedScanInflight else { return }
         installedScanInflight = true
-        InstalledAgentDetector.shared.scan(additionalClientIDs: additionalIDs) { [weak self] inventory in
+        installedAgentDetector.scan(additionalClientIDs: additionalIDs) { [weak self] inventory in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.installedScanInflight = false
-                self.applyInstalledAgentInventory(inventory, force: force)
+                self.applyInstalledAgentInventory(inventory)
             }
         }
     }
