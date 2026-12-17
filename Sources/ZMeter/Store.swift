@@ -49,16 +49,34 @@ final class Store: ObservableObject {
 
     static let tokscaleInstallCommand = "npm install -g tokscale"
 
-    @Published var snapshot: UsageSnapshot?
-    @Published var quotas: [ProviderQuota] = []
+    @Published var snapshot: UsageSnapshot? {
+        didSet { syncStatusBarState() }
+    }
+
+    @Published var quotas: [ProviderQuota] = [] {
+        didSet { syncStatusBarState() }
+    }
+
     @Published var unavailableQuotaProviders: [String] = []
-    @Published var quotaHealth: QuotaHealthState = QuotaHealthState()
-    @Published var lastSuccessfulQuotaFetch: Date?
-    @Published var quotaSettings: QuotaDisplaySettings = QuotaDisplayPersistence.load()
+    @Published var quotaHealth = QuotaHealthState() {
+        didSet { syncStatusBarState() }
+    }
+
+    @Published var lastSuccessfulQuotaFetch: Date? {
+        didSet { syncStatusBarState() }
+    }
+
+    @Published var quotaSettings: QuotaDisplaySettings = QuotaDisplayPersistence.load() {
+        didSet { syncStatusBarState() }
+    }
+
     @Published var showQuotaSettings: Bool = ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1"
     @Published var liveAgents: [LiveAgent] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
-    @Published var subscriptions: [String: [AgentSubscription]] = SubscriptionPersistence.load()
+    @Published var subscriptions: [String: [AgentSubscription]] = SubscriptionPersistence.load() {
+        didSet { syncStatusBarState() }
+    }
+
     @Published var isPopoverOpen = false
     @Published var loading = false
     @Published var lastError: ScanError? {
@@ -102,9 +120,21 @@ final class Store: ObservableObject {
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
 
+    let statusBarState = StatusBarState()
     let notificationManager = QuotaNotificationManager()
 
     private var isSyncingError = false
+
+    private func syncStatusBarState() {
+        statusBarState.update(
+            snapshot: snapshot,
+            quotas: quotas,
+            quotaSettings: quotaSettings,
+            context: quotaDefaultContext,
+            quotaHealth: quotaHealth,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch
+        )
+    }
 
     /// Dynamic default ranking context derived from configured subscriptions
     /// and recent period attributed token usage.
@@ -198,6 +228,7 @@ final class Store: ObservableObject {
     private var flushWorkItem: DispatchWorkItem?
     private var exportNoticeWorkItem: DispatchWorkItem?
     private var pendingSnapshotRebuild = false
+    private var pendingInventoryUpdate = false
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
     private var currentHourByClient: [String: HourlyJSON.Entry] = [:]
@@ -218,6 +249,7 @@ final class Store: ObservableObject {
         notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
         }
+        syncStatusBarState()
     }
 
     nonisolated private static func buildDefaultSnapshot(
@@ -608,7 +640,6 @@ final class Store: ObservableObject {
         list.append(item)
         subscriptions[id] = list
         SubscriptionPersistence.save(subscriptions)
-        onUpdate?()
     }
 
     func updateSubscription(
@@ -642,7 +673,6 @@ final class Store: ObservableObject {
             subscriptions[newID] = targetList
         }
         SubscriptionPersistence.save(subscriptions)
-        onUpdate?()
     }
 
     func removeSubscription(id entryID: UUID, for agentID: String) {
@@ -655,7 +685,6 @@ final class Store: ObservableObject {
             subscriptions[id] = remaining
         }
         SubscriptionPersistence.save(subscriptions)
-        onUpdate?()
     }
 
     func setStatusBarStyle(_ style: StatusBarQuotaStyle) {
@@ -743,16 +772,20 @@ final class Store: ObservableObject {
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized)
         onUpdate?()
-        DispatchQueue.main.async { [weak self] in
-            self?.onUpdate?()
-        }
     }
 
     /// Coalesces rapid concurrent reader arrivals within the same refresh
     /// wave into a single rebuild + recompute + UI update pass.
-    private func scheduleFlush(needsSnapshotRebuild: Bool = false, immediate: Bool = false) {
+    private func scheduleFlush(
+        needsSnapshotRebuild: Bool = false,
+        installedInventoryChanged: Bool = false,
+        immediate: Bool = false
+    ) {
         if needsSnapshotRebuild {
             pendingSnapshotRebuild = true
+        }
+        if installedInventoryChanged {
+            pendingInventoryUpdate = true
         }
         if immediate || (pendingSnapshotRebuild && snapshot == nil && !snapshotRebuildInflight) {
             flushWorkItem?.cancel()
@@ -771,18 +804,27 @@ final class Store: ObservableObject {
     func flushUpdates() {
         flushWorkItem?.cancel()
         flushWorkItem = nil
+        let inventoryChanged = pendingInventoryUpdate
+        pendingInventoryUpdate = false
         if pendingSnapshotRebuild {
             if !snapshotRebuildInflight {
+                if inventoryChanged {
+                    pendingInventoryUpdate = true
+                }
                 startSnapshotRebuild()
                 return
             }
             recomputeWorking()
             checkDebugExport()
-            onUpdate?()
+            if inventoryChanged {
+                onUpdate?()
+            }
         } else {
             checkDebugExport()
             recomputeWorking()
-            onUpdate?()
+            if inventoryChanged {
+                onUpdate?()
+            }
         }
     }
 
@@ -794,9 +836,13 @@ final class Store: ObservableObject {
         guard !snapshotRebuildInflight else { return }
         guard let baseJSON else {
             pendingSnapshotRebuild = false
+            let inventoryChanged = pendingInventoryUpdate
+            pendingInventoryUpdate = false
             recomputeWorking()
             checkDebugExport()
-            onUpdate?()
+            if inventoryChanged {
+                onUpdate?()
+            }
             return
         }
         pendingSnapshotRebuild = false
@@ -821,13 +867,15 @@ final class Store: ObservableObject {
     private func completeSnapshotRebuild(_ built: UsageSnapshot, revision: UInt64) {
         snapshotRebuildInflight = false
         let applied = applyBuiltSnapshot(built, revision: revision)
+        let inventoryChanged = pendingInventoryUpdate
+        pendingInventoryUpdate = false
         if pendingSnapshotRebuild {
             flushWorkItem?.cancel()
             flushWorkItem = nil
             startSnapshotRebuild()
         }
         checkDebugExport()
-        if applied {
+        if applied || inventoryChanged {
             onUpdate?()
         }
     }
@@ -894,7 +942,8 @@ final class Store: ObservableObject {
     func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory, force: Bool = false) {
         installedScanArrived = true
         lastInstalledScan = Date()
-        if force || installedAgentInventory != inventory {
+        let changed = installedAgentInventory != inventory
+        if force || changed {
             AgentIcon.invalidateInstalledAppsCache()
             installedAgentInventory = inventory
             let prewarmIDs = Array(
@@ -905,7 +954,7 @@ final class Store: ObservableObject {
                 let installed = inventory.installedKnownIDs.sorted().joined(separator: ", ")
                 print("[ZMeter] installed agents: \(installed)")
             }
-            scheduleFlush()
+            scheduleFlush(installedInventoryChanged: changed)
         } else {
             checkDebugExport()
         }

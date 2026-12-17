@@ -301,37 +301,97 @@ struct StatusBarStyleGlyph: View {
     }
 }
 
+struct StatusBarContent: Equatable {
+    let mode: StatusBarQuotaMode
+    let formattedTodayTokens: String
+    let quotaHealth: QuotaHealthState
+    let lastSuccessfulQuotaFetch: Date?
+
+    init(
+        mode: StatusBarQuotaMode,
+        formattedTodayTokens: String,
+        quotaHealth: QuotaHealthState = QuotaHealthState(),
+        lastSuccessfulQuotaFetch: Date? = nil
+    ) {
+        self.mode = mode
+        self.formattedTodayTokens = formattedTodayTokens
+        if quotaHealth.isDegraded {
+            // Normalize out popover-only `isDismissed` and healthy source timestamps so
+            // dismissing the popover banner or unrelated refreshes never invalidate the menu bar.
+            self.quotaHealth = QuotaHealthState(
+                sources: quotaHealth.failedSources,
+                isStale: quotaHealth.isStale,
+                isDismissed: false
+            )
+            self.lastSuccessfulQuotaFetch = lastSuccessfulQuotaFetch
+        } else {
+            self.quotaHealth = QuotaHealthState()
+            self.lastSuccessfulQuotaFetch = nil
+        }
+    }
+}
+
+@MainActor
+final class StatusBarState: ObservableObject {
+    @Published private(set) var content: StatusBarContent
+
+    init(
+        content: StatusBarContent = StatusBarContent(
+            mode: StatusBarQuotaMode(items: []),
+            formattedTodayTokens: "—"
+        )
+    ) {
+        self.content = content
+    }
+
+    func update(
+        snapshot: UsageSnapshot?,
+        quotas: [ProviderQuota],
+        quotaSettings: QuotaDisplaySettings,
+        context: QuotaDefaultContext = .empty,
+        quotaHealth: QuotaHealthState = QuotaHealthState(),
+        lastSuccessfulQuotaFetch: Date? = nil
+    ) {
+        let next = StatusBarContent(
+            mode: StatusBarQuotaMode.resolve(
+                from: quotas,
+                settings: quotaSettings,
+                context: context
+            ),
+            formattedTodayTokens: snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—",
+            quotaHealth: quotaHealth,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch
+        )
+        if next != content {
+            content = next
+        }
+    }
+}
+
 /// Menu bar item content: remaining 5h/weekly quota indicator on the left
 /// (1–3 providers in concentric rings or tightly paired vertical health bars)
 /// and today's token total on the right.
 struct StatusBarView: View {
-    @EnvironmentObject var store: Store
+    @ObservedObject var state: StatusBarState
 
     var body: some View {
-        let mode = StatusBarQuotaMode.resolve(
-            from: store.quotas,
-            settings: store.quotaSettings,
-            context: store.quotaDefaultContext
-        )
-        let tokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—"
+        let content = state.content
         HStack(alignment: .center, spacing: 5) {
-            StatusBarQuotaGauge(mode: mode, isStale: store.quotaHealth.isDegraded)
-            Text(tokens)
+            StatusBarQuotaGauge(mode: content.mode, isStale: content.quotaHealth.isDegraded)
+            Text(content.formattedTodayTokens)
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .lineLimit(1)
                 .fixedSize()
         }
         .padding(.horizontal, 4)
         .frame(maxHeight: .infinity, alignment: .center)
-        .animation(nil, value: store.quotaSettings.statusBarStyle)
-        .animation(nil, value: store.quotaSettings.ringStyle)
-        .animation(nil, value: store.quotaSettings.providerStyles)
+        .animation(nil, value: content.mode)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.accessibilityText(
-            tokens: tokens,
-            mode: mode,
-            quotaHealth: store.quotaHealth,
-            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch
+            tokens: content.formattedTodayTokens,
+            mode: content.mode,
+            quotaHealth: content.quotaHealth,
+            lastSuccessfulQuotaFetch: content.lastSuccessfulQuotaFetch
         ))
     }
 

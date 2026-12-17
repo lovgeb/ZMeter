@@ -1,7 +1,8 @@
 import AppKit
+import Combine
+import SQLite3
 import SwiftUI
 import XCTest
-import SQLite3
 @testable import ZMeter
 
 final class ZMeterTests: XCTestCase {
@@ -3309,7 +3310,7 @@ final class ZMeterTests: XCTestCase {
                     todayCardProviderKeys: ["copilot"],
                     hasCustomized: true
                 )
-                let hosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+                let hosting = NSHostingView(rootView: StatusBarView(state: store.statusBarState))
                 hosting.layoutSubtreeIfNeeded()
                 let fit = hosting.fittingSize
                 XCTAssertGreaterThan(fit.width, 25)
@@ -3329,7 +3330,7 @@ final class ZMeterTests: XCTestCase {
                 todayCardProviderKeys: ["copilot"],
                 hasCustomized: true
             )
-            let hosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+            let hosting = NSHostingView(rootView: StatusBarView(state: store.statusBarState))
             hosting.layoutSubtreeIfNeeded()
             let fit = hosting.fittingSize
             XCTAssertGreaterThan(fit.width, 25)
@@ -6178,7 +6179,7 @@ final class ZMeterTests: XCTestCase {
                         .font(ZType.rowTitleBold)
                         .frame(width: 68, alignment: .leading)
                     MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
-                        StatusBarView().environmentObject(storeMixed)
+                        StatusBarView(state: storeMixed.statusBarState)
                     }
                 }
             }
@@ -6385,7 +6386,7 @@ final class ZMeterTests: XCTestCase {
             )
             store.quotas = detected
             store.quotaSettings = config
-            let hosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+            let hosting = NSHostingView(rootView: StatusBarView(state: store.statusBarState))
             hosting.layoutSubtreeIfNeeded()
             return hosting.fittingSize.width
         }
@@ -10847,5 +10848,237 @@ final class ZMeterTests: XCTestCase {
         let fallback = reader.summarySync()
         XCTAssertTrue(fallback.hosted.isEmpty)
         XCTAssertEqual(fallback.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 600)
+    }
+
+    private func makeMenuBarTestSnapshot(todayTokens: Int, totalTokens: Int? = nil) -> UsageSnapshot {
+        let todayKey = localDayString(for: Date())
+        let graph = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: totalTokens ?? todayTokens),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: todayKey,
+                    totals: GraphJSON.Totals(tokens: todayTokens, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-opus-4-6",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: todayTokens,
+                                output: 0,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+        return SnapshotBuilder.build(from: graph)
+    }
+
+    private func makeMenuBarTestQuotas() -> [ProviderQuota] {
+        [
+            ProviderQuota(
+                provider: "Z.ai",
+                plan: "GLM",
+                sessionRemainingPercent: 85,
+                sessionResetsAt: nil,
+                weeklyRemainingPercent: 40,
+                weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "Session", remainingPercent: 85, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 40, remainingLabel: nil, resetsAt: nil)
+                ]
+            ),
+            ProviderQuota(
+                provider: "Google One",
+                plan: "AI Ultra",
+                sessionRemainingPercent: 60,
+                sessionResetsAt: nil,
+                weeklyRemainingPercent: 50,
+                weeklyResetsAt: nil,
+                metrics: [
+                    QuotaMetricItem(label: "Session", remainingPercent: 60, remainingLabel: nil, resetsAt: nil),
+                    QuotaMetricItem(label: "Weekly", remainingPercent: 50, remainingLabel: nil, resetsAt: nil)
+                ]
+            )
+        ]
+    }
+
+    @MainActor
+    func testStatusBarStateIsolatesUnrelatedStoreMutations() {
+        let savedQuotaSettings = QuotaDisplayPersistence.load()
+        defer { QuotaDisplayPersistence.save(savedQuotaSettings) }
+
+        let store = Store()
+        store.snapshot = makeMenuBarTestSnapshot(todayTokens: 12345)
+        store.quotas = makeMenuBarTestQuotas()
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+
+        var stateEmissions = 0
+        let cancellable = store.statusBarState.objectWillChange.sink { stateEmissions += 1 }
+        defer { cancellable.cancel() }
+
+        // Unrelated Store mutations must never emit StatusBarState.objectWillChange
+        store.isPopoverOpen = true
+        store.isPopoverOpen = false
+        store.loading = true
+        store.loading = false
+        store.lastRefresh = Date()
+        store.liveAgents = [
+            LiveAgent(id: "claude", hour: nil, lastActivity: Date(), today: Bucket(), models: ["claude-opus-4-6"])
+        ]
+        store.errorMessage = "temporary failure"
+        store.errorMessage = nil
+        store.showQuotaSettings = true
+        store.showQuotaSettings = false
+        store.unavailableQuotaProviders = ["Codex"]
+        store.lastSuccessfulQuotaFetch = Date()
+        store.notifyExported(url: URL(fileURLWithPath: "/tmp/zmeter-test-export.csv"))
+        store.dismissExportNotice()
+        store.toggleTodayCardProvider("google-one")
+        store.snapshot = makeMenuBarTestSnapshot(todayTokens: 12345, totalTokens: 99999)
+        XCTAssertEqual(stateEmissions, 0)
+
+        // Changing today's formatted tokens, style, or degraded quota health emits once each
+        store.snapshot = makeMenuBarTestSnapshot(todayTokens: 25000)
+        XCTAssertEqual(stateEmissions, 1)
+        XCTAssertEqual(store.statusBarState.content.formattedTodayTokens, Fmt.tokens(25000))
+
+        store.setStatusBarStyle(.bars)
+        XCTAssertEqual(stateEmissions, 2)
+        XCTAssertEqual(store.statusBarState.content.mode.uniformStyle, .bars)
+
+        let failure = SourceHealth(
+            source: .tokscale, status: .failed, timestamp: Date(),
+            errorCategory: .timeout, exitCode: -1, message: "timed out"
+        )
+        store.quotaHealth = QuotaHealthState(sources: [failure], isStale: true, isDismissed: false)
+        XCTAssertEqual(stateEmissions, 3)
+        store.dismissQuotaWarning()
+        XCTAssertEqual(stateEmissions, 3)
+    }
+
+    @MainActor
+    func testStorePrunesRedundantOnUpdateCallbacks() {
+        let savedQuotaSettings = QuotaDisplayPersistence.load()
+        let savedSubscriptions = SubscriptionPersistence.load()
+        defer {
+            QuotaDisplayPersistence.save(savedQuotaSettings)
+            SubscriptionPersistence.save(savedSubscriptions)
+        }
+
+        let store = Store()
+        store.quotas = makeMenuBarTestQuotas()
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+
+        var onUpdateCount = 0
+        store.onUpdate = { onUpdateCount += 1 }
+
+        // Subscription CRUD must not fire onUpdate
+        let sub = AgentSubscription(amount: 20, currency: .usd, cycle: .monthly)
+        store.addSubscription(sub, for: "claude")
+        var updatedSub = sub
+        updatedSub.amount = 30
+        store.updateSubscription(updatedSub, fromAgentID: "claude", toAgentID: "claude")
+        store.removeSubscription(id: sub.id, for: "claude")
+        XCTAssertEqual(onUpdateCount, 0)
+
+        // OmpReader-only flush must not fire onUpdate
+        store.applyOmpSummary(OmpSummary())
+        store.flushUpdates()
+        XCTAssertEqual(onUpdateCount, 0)
+
+        // Installed inventory change fires onUpdate once; unchanged forced scan fires 0 times
+        let inventory = InstalledAgentInventory(
+            installedKnownIDs: ["claude"],
+            checkedDynamicIDs: [:],
+            installedAppNames: [],
+            applicationsDirectoryMtimes: [:],
+            scannedAt: Date()
+        )
+        store.applyInstalledAgentInventory(inventory)
+        store.flushUpdates()
+        XCTAssertEqual(onUpdateCount, 1)
+        store.applyInstalledAgentInventory(inventory, force: true)
+        store.flushUpdates()
+        XCTAssertEqual(onUpdateCount, 1)
+
+        // Quota settings mutations fire onUpdate exactly once (no duplicate async callback)
+        onUpdateCount = 0
+        store.toggleTodayCardProvider("google-one")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(onUpdateCount, 1)
+
+        onUpdateCount = 0
+        store.setStatusBarStyle(.bars)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(onUpdateCount, 1)
+    }
+
+    @MainActor
+    func testAppDelegateCoalescesFitStatusItemAndRefreshesTooltip() throws {
+        let savedQuotaSettings = QuotaDisplayPersistence.load()
+        defer { QuotaDisplayPersistence.save(savedQuotaSettings) }
+
+        let delegate = AppDelegate()
+        delegate.store.snapshot = makeMenuBarTestSnapshot(todayTokens: 123_456)
+        delegate.store.quotas = makeMenuBarTestQuotas()
+        delegate.store.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: [],
+            hasCustomized: true
+        )
+        delegate.store.onUpdate = { [weak delegate] in delegate?.updateTitle() }
+        delegate.setupStatusItem()
+        defer {
+            if let item = delegate.statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+                delegate.statusItem = nil
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+
+        let button = try XCTUnwrap(delegate.statusItem?.button)
+        XCTAssertEqual(delegate.fitStatusItemCount, 1)
+
+        // Initial updateTitle refreshes tooltip without scheduling an extra fitStatusItem pass
+        delegate.updateTitle()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(delegate.fitStatusItemCount, 1)
+        XCTAssertFalse((button.toolTip ?? "").contains("Google One"))
+
+        // toggleTodayCardProvider updates tooltip while skipping fitStatusItem entirely
+        delegate.store.toggleTodayCardProvider("google-one")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(delegate.fitStatusItemCount, 1)
+        XCTAssertTrue((button.toolTip ?? "").contains("Google One"))
+
+        // Single style switch runs exactly one deferred fitStatusItem pass
+        delegate.store.setStatusBarStyle(.bars)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(delegate.fitStatusItemCount, 2)
+
+        // Multiple style changes in the same run-loop turn coalesce into one fitStatusItem pass
+        delegate.store.setStatusBarStyle(.rings)
+        delegate.store.setStatusBarRingStyle(.monochrome)
+        delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(delegate.fitStatusItemCount, 3)
     }
 }
