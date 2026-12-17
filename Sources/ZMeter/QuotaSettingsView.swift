@@ -884,11 +884,11 @@ struct QuotaSettingsView: View {
     private func windowSubtitle(for quota: ProviderQuota?) -> String {
         guard let quota else { return L("Unavailable") }
         var parts: [String] = []
-        if let s = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-            parts.append("5h \(s)%")
+        if let sessionPct = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+            parts.append("5h \(sessionPct)%")
         }
-        if let w = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-            parts.append((prefersChinese ? "周 " : "weekly ") + "\(w)%")
+        if let weeklyPct = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+            parts.append((prefersChinese ? "周 " : "weekly ") + "\(weeklyPct)%")
         }
         return parts.joined(separator: " · ")
     }

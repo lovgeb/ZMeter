@@ -364,16 +364,16 @@ struct StatusBarView: View {
         var parts = [chinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
         for quota in quotas {
             var qParts: [String] = []
-            if let s = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                var text = chinese ? "5小时剩余 \(s)%" : "5h \(s)% remaining"
+            if let sessionPct = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+                var text = chinese ? "5小时剩余 \(sessionPct)%" : "5h \(sessionPct)% remaining"
                 if let pace = QuotaPaceCalculator.evaluateSession(for: quota, now: now),
                    let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
                     text += chinese ? "（\(summary)）" : " (\(summary))"
                 }
                 qParts.append(text)
             }
-            if let w = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                var text = chinese ? "本周剩余 \(w)%" : "weekly \(w)% remaining"
+            if let weeklyPct = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+                var text = chinese ? "本周剩余 \(weeklyPct)%" : "weekly \(weeklyPct)% remaining"
                 if let pace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
                    let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
                     text += chinese ? "（\(summary)）" : " (\(summary))"

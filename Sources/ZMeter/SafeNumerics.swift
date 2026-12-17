@@ -18,9 +18,9 @@ enum SafeNumerics {
     /// Saturating non-negative addition clamped to `0...Int.max`.
     /// Negative operands are clamped to `0`, and overflow saturates at `Int.max`.
     static func addingSaturating(_ lhs: Int, _ rhs: Int) -> Int {
-        let a = clampNonNegative(lhs)
-        let b = clampNonNegative(rhs)
-        let (sum, overflow) = a.addingReportingOverflow(b)
+        let left = clampNonNegative(lhs)
+        let right = clampNonNegative(rhs)
+        let (sum, overflow) = left.addingReportingOverflow(right)
         return overflow ? Int.max : sum
     }
 
