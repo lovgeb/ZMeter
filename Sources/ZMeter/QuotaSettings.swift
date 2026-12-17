@@ -17,6 +17,42 @@ enum StatusBarRingStyle: String, Codable, CaseIterable, Identifiable, Equatable 
     var id: String { rawValue }
 }
 
+/// Single-line readout rendered beside the menu bar quota gauge.
+enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+    case tokens
+    case percent
+    case resetCountdown
+    case percentAndReset
+    case iconOnly
+
+    var id: String { rawValue }
+
+    var showsResetCountdown: Bool {
+        self == .resetCountdown || self == .percentAndReset
+    }
+}
+
+/// Whether quota gauges and percentage labels display remaining or used quota.
+enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+    case remaining
+    case used
+
+    var id: String { rawValue }
+
+    /// Converts a remaining percentage (0...100) into the displayed percentage
+    /// for this orientation, clamped to 0...100.
+    func displayedPercent(fromRemaining remainingPercent: Double?) -> Double? {
+        guard let remainingPercent, remainingPercent.isFinite else { return nil }
+        let clamped = min(max(remainingPercent, 0), 100)
+        switch self {
+        case .remaining:
+            return clamped
+        case .used:
+            return 100.0 - clamped
+        }
+    }
+}
+
 /// Complete visual presentation style for a single tracked provider in the menu bar.
 enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
     case rainbowRings
@@ -96,6 +132,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
 
     var statusBarStyle: StatusBarQuotaStyle = .rings
     var ringStyle: StatusBarRingStyle = .rainbowSegments
+    var readoutMode: StatusBarReadoutMode = .tokens
+    var quotaOrientation: StatusBarQuotaOrientation = .remaining
     var providerStyles: [String: StatusBarProviderStyle] = [:]
     var statusBarProviderKeys: [String] = []
     var todayCardProviderKeys: [String] = []
@@ -109,6 +147,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
     init(
         statusBarStyle: StatusBarQuotaStyle = .rings,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
+        readoutMode: StatusBarReadoutMode = .tokens,
+        quotaOrientation: StatusBarQuotaOrientation = .remaining,
         providerStyles: [String: StatusBarProviderStyle] = [:],
         statusBarProviderKeys: [String] = [],
         todayCardProviderKeys: [String] = [],
@@ -119,6 +159,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
+        self.readoutMode = readoutMode
+        self.quotaOrientation = quotaOrientation
         self.providerStyles = Self.sanitizeProviderStyles(providerStyles)
         self.statusBarProviderKeys = Self.sanitizeKeys(
             statusBarProviderKeys,
@@ -134,6 +176,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case statusBarStyle
         case ringStyle
+        case readoutMode
+        case quotaOrientation
         case providerStyles
         case statusBarProviderKeys
         case todayCardProviderKeys
@@ -147,6 +191,11 @@ struct QuotaDisplaySettings: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         statusBarStyle = try container.decodeIfPresent(StatusBarQuotaStyle.self, forKey: .statusBarStyle) ?? .rings
         ringStyle = try container.decodeIfPresent(StatusBarRingStyle.self, forKey: .ringStyle) ?? .rainbowSegments
+        readoutMode = try container.decodeIfPresent(StatusBarReadoutMode.self, forKey: .readoutMode) ?? .tokens
+        quotaOrientation = try container.decodeIfPresent(
+            StatusBarQuotaOrientation.self,
+            forKey: .quotaOrientation
+        ) ?? .remaining
         let rawStyles = try container.decodeIfPresent([String: StatusBarProviderStyle].self, forKey: .providerStyles) ?? [:]
         providerStyles = Self.sanitizeProviderStyles(rawStyles)
         let rawBar = try container.decodeIfPresent([String].self, forKey: .statusBarProviderKeys) ?? []
@@ -167,6 +216,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(statusBarStyle, forKey: .statusBarStyle)
         try container.encode(ringStyle, forKey: .ringStyle)
+        try container.encode(readoutMode, forKey: .readoutMode)
+        try container.encode(quotaOrientation, forKey: .quotaOrientation)
         try container.encode(Self.sanitizeProviderStyles(providerStyles), forKey: .providerStyles)
         try container.encode(Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders), forKey: .statusBarProviderKeys)
         try container.encode(Self.sanitizeKeys(todayCardProviderKeys, limit: nil), forKey: .todayCardProviderKeys)
@@ -287,6 +338,14 @@ struct QuotaDisplaySettings: Codable, Equatable {
         ringStyle = style
     }
 
+    mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
+        readoutMode = mode
+    }
+
+    mutating func setQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
+        quotaOrientation = orientation
+    }
+
     mutating func setProviderStyle(_ style: StatusBarProviderStyle?, forProvider rawKey: String) {
         let key = QuotaParser.canonicalKey(for: rawKey)
         guard !key.isEmpty else { return }
@@ -379,6 +438,8 @@ struct QuotaDisplaySettings: Codable, Equatable {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
+            readoutMode: readoutMode,
+            quotaOrientation: quotaOrientation,
             providerStyles: providerStyles,
             statusBarProviderKeys: statusBarProviderKeys,
             todayCardProviderKeys: todayCardProviderKeys,

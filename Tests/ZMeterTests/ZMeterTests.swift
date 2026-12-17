@@ -1868,6 +1868,223 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(QuotaBars.fillHeight(percent: 50, totalHeight: 15), 7.5, accuracy: 0.001)
         XCTAssertEqual(QuotaBars.fillHeight(percent: 100, totalHeight: 15), 15, accuracy: 0.001)
         XCTAssertEqual(QuotaBars.fillHeight(percent: 150, totalHeight: 15), 15, accuracy: 0.001)
+
+        // Reset countdown formatting
+        let baseNow = Date(timeIntervalSince1970: 1_750_000_000)
+        XCTAssertNil(Fmt.resetCountdown(until: nil, now: baseNow))
+        XCTAssertEqual(Fmt.resetCountdown(until: baseNow.addingTimeInterval(-120), now: baseNow), "0m")
+        XCTAssertEqual(Fmt.resetCountdown(until: baseNow, now: baseNow), "0m")
+        XCTAssertEqual(Fmt.resetCountdown(until: baseNow.addingTimeInterval(30), now: baseNow), "1m")
+        XCTAssertEqual(Fmt.resetCountdown(until: baseNow.addingTimeInterval(35 * 60), now: baseNow), "35m")
+        XCTAssertEqual(
+            Fmt.resetCountdown(until: baseNow.addingTimeInterval(4 * 3600 + 20 * 60), now: baseNow),
+            "4h20m"
+        )
+        XCTAssertEqual(Fmt.resetCountdown(until: baseNow.addingTimeInterval(4 * 3600), now: baseNow), "4h")
+        XCTAssertEqual(Fmt.resetCountdown(until: baseNow.addingTimeInterval(2 * 86_400), now: baseNow), "2d")
+        XCTAssertEqual(
+            Fmt.resetCountdown(until: baseNow.addingTimeInterval(2 * 86_400 + 5 * 3600), now: baseNow),
+            "2d5h"
+        )
+
+        // Quota orientation conversion
+        XCTAssertNil(StatusBarQuotaOrientation.remaining.displayedPercent(fromRemaining: nil))
+        XCTAssertNil(StatusBarQuotaOrientation.used.displayedPercent(fromRemaining: .nan))
+        XCTAssertEqual(
+            try XCTUnwrap(StatusBarQuotaOrientation.remaining.displayedPercent(fromRemaining: 75)),
+            75,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(StatusBarQuotaOrientation.used.displayedPercent(fromRemaining: 75)),
+            25,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(StatusBarQuotaOrientation.used.displayedPercent(fromRemaining: -10)),
+            100,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(StatusBarQuotaOrientation.used.displayedPercent(fromRemaining: 150)),
+            0,
+            accuracy: 0.001
+        )
+        let usedBarPercent = StatusBarQuotaOrientation.used.displayedPercent(fromRemaining: 75)
+        XCTAssertEqual(QuotaBars.fillHeight(percent: usedBarPercent, totalHeight: 15), 3.75, accuracy: 0.001)
+
+        // Readout modes & fallback behavior
+        let quotaWithResets = ProviderQuota(
+            provider: "Claude",
+            plan: "Max",
+            sessionRemainingPercent: 80,
+            sessionResetsAt: baseNow.addingTimeInterval(4 * 3600 + 20 * 60),
+            weeklyRemainingPercent: 40,
+            weeklyResetsAt: baseNow.addingTimeInterval(2 * 86_400),
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 80, remainingLabel: nil, resetsAt: nil),
+                QuotaMetricItem(label: "7d", remainingPercent: 40, remainingLabel: nil, resetsAt: nil)
+            ]
+        )
+        let weeklyOnlyQuota = ProviderQuota(
+            provider: "WeeklyOnly",
+            plan: "Pro",
+            sessionRemainingPercent: nil,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 35,
+            weeklyResetsAt: baseNow.addingTimeInterval(2 * 86_400),
+            metrics: []
+        )
+        let pastResetQuota = ProviderQuota(
+            provider: "Past",
+            plan: "Pro",
+            sessionRemainingPercent: 100,
+            sessionResetsAt: baseNow.addingTimeInterval(-300),
+            weeklyRemainingPercent: nil,
+            weeklyResetsAt: nil,
+            metrics: []
+        )
+
+        let fullMode = StatusBarQuotaMode.rings([quotaWithResets])
+        XCTAssertEqual(
+            StatusBarView.readoutText(mode: fullMode, tokens: "12.3K", readoutMode: .tokens, now: baseNow),
+            "12.3K"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(
+                mode: fullMode,
+                tokens: "12.3K",
+                readoutMode: .percent,
+                quotaOrientation: .remaining,
+                now: baseNow
+            ),
+            "80%"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(
+                mode: fullMode,
+                tokens: "12.3K",
+                readoutMode: .percent,
+                quotaOrientation: .used,
+                now: baseNow
+            ),
+            "20%"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(mode: fullMode, tokens: "12.3K", readoutMode: .resetCountdown, now: baseNow),
+            "4h20m"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(
+                mode: fullMode,
+                tokens: "12.3K",
+                readoutMode: .percentAndReset,
+                quotaOrientation: .remaining,
+                now: baseNow
+            ),
+            "80% · 4h20m"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(
+                mode: fullMode,
+                tokens: "12.3K",
+                readoutMode: .percentAndReset,
+                quotaOrientation: .used,
+                now: baseNow
+            ),
+            "20% · 4h20m"
+        )
+        XCTAssertNil(
+            StatusBarView.readoutText(mode: fullMode, tokens: "12.3K", readoutMode: .iconOnly, now: baseNow)
+        )
+
+        let weeklyMode = StatusBarQuotaMode.rings([weeklyOnlyQuota])
+        XCTAssertEqual(
+            StatusBarView.readoutText(
+                mode: weeklyMode,
+                tokens: "12.3K",
+                readoutMode: .percent,
+                quotaOrientation: .used,
+                now: baseNow
+            ),
+            "65%"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(mode: weeklyMode, tokens: "12.3K", readoutMode: .resetCountdown, now: baseNow),
+            "2d"
+        )
+
+        let pastMode = StatusBarQuotaMode.rings([pastResetQuota])
+        XCTAssertEqual(
+            StatusBarView.readoutText(mode: pastMode, tokens: "12.3K", readoutMode: .resetCountdown, now: baseNow),
+            "0m"
+        )
+
+        let emptyMode = StatusBarQuotaMode.rings([])
+        XCTAssertEqual(
+            StatusBarView.readoutText(mode: emptyMode, tokens: "12.3K", readoutMode: .percent, now: baseNow),
+            "—"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(mode: emptyMode, tokens: "12.3K", readoutMode: .resetCountdown, now: baseNow),
+            "—"
+        )
+        XCTAssertEqual(
+            StatusBarView.readoutText(mode: emptyMode, tokens: "12.3K", readoutMode: .percentAndReset, now: baseNow),
+            "—"
+        )
+
+        // Accessibility and tooltip orientation wording
+        let a11yUsedEN = StatusBarView.accessibilityText(
+            tokens: "12.3K",
+            mode: fullMode,
+            quotaOrientation: .used,
+            now: baseNow,
+            chinese: false
+        )
+        XCTAssertTrue(a11yUsedEN.contains("5h 20% used"))
+        XCTAssertTrue(a11yUsedEN.contains("weekly 60% used"))
+        let a11yUsedZH = StatusBarView.accessibilityText(
+            tokens: "12.3K",
+            mode: fullMode,
+            quotaOrientation: .used,
+            now: baseNow,
+            chinese: true
+        )
+        XCTAssertTrue(a11yUsedZH.contains("5小时已用 20%"))
+        XCTAssertTrue(a11yUsedZH.contains("本周已用 60%"))
+
+        let snapshot = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 12_300), contributions: [])
+        )
+        let usedTooltipEN = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: nil,
+            statusBarQuotas: [quotaWithResets],
+            activeQuotas: [quotaWithResets],
+            statusBarStyle: .bars,
+            quotaOrientation: .used,
+            chinese: false,
+            now: baseNow
+        )
+        XCTAssertTrue(usedTooltipEN.contains(L("Bars used legend", chinese: false)))
+        XCTAssertTrue(usedTooltipEN.contains("5h 20% used"))
+        XCTAssertTrue(usedTooltipEN.contains("7d 60% used"))
+
+        let usedTooltipZH = AppDelegate.statusTooltip(
+            snapshot: snapshot,
+            installedInventory: nil,
+            statusBarQuotas: [quotaWithResets],
+            activeQuotas: [quotaWithResets],
+            statusBarStyle: .rings,
+            ringStyle: .monochrome,
+            quotaOrientation: .used,
+            chinese: true,
+            now: baseNow
+        )
+        XCTAssertTrue(usedTooltipZH.contains(L("Rings used legend", chinese: true)))
+        XCTAssertTrue(usedTooltipZH.contains("5h 已用 20%"))
+        XCTAssertTrue(usedTooltipZH.contains("7d 已用 60%"))
     }
 
     func testSubscriptionSourceAttribution() {
@@ -3175,11 +3392,17 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertEqual(settings.resolvedTodayCardQuotas(from: detected, context: zaiGoogleSubContext), [])
 
-        // Changing style or ringStyle alone does not freeze the provider list
+        // Changing style, ringStyle, readoutMode, or quotaOrientation alone does not freeze the provider list
+        XCTAssertEqual(settings.readoutMode, .tokens)
+        XCTAssertEqual(settings.quotaOrientation, .remaining)
         settings.setStyle(.bars)
         settings.setRingStyle(.progressiveRainbow)
+        settings.setReadoutMode(.percentAndReset)
+        settings.setQuotaOrientation(.used)
         XCTAssertFalse(settings.hasCustomized)
         XCTAssertEqual(settings.ringStyle, .progressiveRainbow)
+        XCTAssertEqual(settings.readoutMode, .percentAndReset)
+        XCTAssertEqual(settings.quotaOrientation, .used)
         XCTAssertEqual(
             settings.resolvedStatusBarQuotas(from: detected, context: zaiGoogleSubContext).map(\.canonicalKey),
             ["z.ai", "google-one"]
@@ -3232,9 +3455,11 @@ final class ZMeterTests: XCTestCase {
         settings.toggleStatusBarProvider("z.ai", detected: detected)
         XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai"])
 
-        // 6. Persistence round-trip + legacy v1 JSON compatibility without ringStyle
+        // 6. Persistence round-trip + legacy v1 JSON compatibility without ringStyle/readoutMode/quotaOrientation
         settings.setStyle(.bars)
         settings.setRingStyle(.progressiveRainbow)
+        settings.setReadoutMode(.iconOnly)
+        settings.setQuotaOrientation(.used)
         let suiteName = "ZMeterQuotaTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -3242,12 +3467,16 @@ final class ZMeterTests: XCTestCase {
         let loaded = QuotaDisplayPersistence.load(from: defaults)
         XCTAssertEqual(loaded, settings)
         XCTAssertEqual(loaded.ringStyle, .progressiveRainbow)
+        XCTAssertEqual(loaded.readoutMode, .iconOnly)
+        XCTAssertEqual(loaded.quotaOrientation, .used)
 
         let legacyJSON = """
         {"statusBarStyle":"rings","statusBarProviderKeys":["z.ai"],"todayCardProviderKeys":[],"hasCustomized":true}
         """
         let legacyDecoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(legacyDecoded?.ringStyle, .rainbowSegments)
+        XCTAssertEqual(legacyDecoded?.readoutMode, .tokens)
+        XCTAssertEqual(legacyDecoded?.quotaOrientation, .remaining)
         XCTAssertEqual(legacyDecoded?.statusBarStyle, .rings)
         XCTAssertEqual(legacyDecoded?.statusBarProviderKeys, ["z.ai"])
     }
@@ -3338,6 +3567,33 @@ final class ZMeterTests: XCTestCase {
         }
         XCTAssertLessThan(barWidths[0], barWidths[1])
         XCTAssertLessThan(barWidths[1], barWidths[2])
+
+        // Icon-only mode omits the text readout and must be strictly narrower than tokens mode
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            readoutMode: .tokens,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: ["copilot"],
+            hasCustomized: true
+        )
+        let tokensHosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+        tokensHosting.layoutSubtreeIfNeeded()
+        let tokensWidth = tokensHosting.fittingSize.width
+
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            readoutMode: .iconOnly,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: ["copilot"],
+            hasCustomized: true
+        )
+        let iconOnlyHosting = NSHostingView(rootView: StatusBarView().environmentObject(store))
+        iconOnlyHosting.layoutSubtreeIfNeeded()
+        let iconOnlyWidth = iconOnlyHosting.fittingSize.width
+        XCTAssertGreaterThan(iconOnlyWidth, 16)
+        XCTAssertLessThan(iconOnlyWidth, tokensWidth)
 
         // Render QuotaSettingsView in Dark & Light across all 4 style combinations
         // (.rings x 3 ring styles + .bars); switching styles must produce zero width or height jump.
