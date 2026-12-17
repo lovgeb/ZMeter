@@ -10848,4 +10848,370 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(fallback.hosted.isEmpty)
         XCTAssertEqual(fallback.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 600)
     }
+
+    private func fixedMiddayDate() -> Date {
+        var components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        components.hour = 12
+        components.minute = 15
+        components.second = 0
+        return Calendar.current.date(from: components) ?? Date()
+    }
+
+    private func localHourKey(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:00"
+        formatter.timeZone = .current
+        return formatter.string(from: date)
+    }
+
+    private func makeHourlyJSON(
+        hour: String,
+        clients: [String],
+        models: [String],
+        tokens: Int,
+        messages: Int
+    ) -> Data {
+        let clientsJSON = clients.map { "\"\($0)\"" }.joined(separator: ",")
+        let modelsJSON = models.map { "\"\($0)\"" }.joined(separator: ",")
+        let json = """
+        {
+          "entries": [
+            {
+              "hour": "\(hour)",
+              "clients": [\(clientsJSON)],
+              "models": [\(modelsJSON)],
+              "input": \(tokens),
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "messageCount": \(messages)
+            }
+          ]
+        }
+        """
+        return Data(json.utf8)
+    }
+
+    private func makeHourlyTestSnapshot(for date: Date) -> UsageSnapshot {
+        let graph = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 11000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: localDayString(for: date),
+                    totals: GraphJSON.Totals(tokens: 11000, messages: 10),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-sonnet-4-5",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 5000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-opus-4-6",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 1200, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "codex",
+                            modelId: "gpt-5.2",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 4000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        ),
+                        GraphJSON.ClientRow(
+                            client: "codex",
+                            modelId: "gpt-5.4",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: 800, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+        return SnapshotBuilder.build(from: graph, autoclaw: nil, deveco: nil, t3: nil, antigravity: nil)
+    }
+
+    private final class HourlyMockClock {
+        private let lock = NSLock()
+        private var current: Date
+        private var recorded: [[String]] = []
+        private var claudeTokens = 1200
+
+        init(_ initial: Date) {
+            current = initial
+        }
+
+        func now() -> Date {
+            lock.lock()
+            defer { lock.unlock() }
+            return current
+        }
+
+        func setTime(_ date: Date) {
+            lock.lock()
+            current = date
+            lock.unlock()
+        }
+
+        func setClaudeTokens(_ tokens: Int) {
+            lock.lock()
+            claudeTokens = tokens
+            lock.unlock()
+        }
+
+        func currentClaudeTokens() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return claudeTokens
+        }
+
+        func record(_ argv: [String]) {
+            lock.lock()
+            recorded.append(argv)
+            lock.unlock()
+        }
+
+        func calls() -> [[String]] {
+            lock.lock()
+            defer { lock.unlock() }
+            return recorded
+        }
+    }
+
+    @MainActor
+    private func makeHourlyStore(
+        clock: HourlyMockClock,
+        handler: @escaping ([String], String) -> Data
+    ) throws -> Store {
+        let suiteName = "ZMeterTests.Hourly.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            now: { clock.now() },
+            tokscaleCandidatePaths: ["/mock/tokscale"],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            shellWhichProvider: { _ in nil },
+            isExecutableFile: { $0 == "/mock/tokscale" },
+            commandRunner: { argv, _, _, _ in
+                clock.record(argv)
+                let hourKey = self.localHourKey(for: clock.now())
+                return handler(argv, hourKey)
+            }
+        )
+        let store = Store(service: service, now: { clock.now() })
+        store.applyBuiltSnapshot(makeHourlyTestSnapshot(for: clock.now()), revision: 1)
+        return store
+    }
+
+    private func multiClientHourlyResponse(argv: [String], hourKey: String, claudeTokens: Int) -> Data {
+        if let clientIdx = argv.firstIndex(of: "-c"), clientIdx + 1 < argv.count {
+            let client = argv[clientIdx + 1]
+            if client == "claude" {
+                return makeHourlyJSON(
+                    hour: hourKey, clients: ["claude"], models: ["claude-opus-4-6"],
+                    tokens: claudeTokens, messages: 4
+                )
+            }
+            return makeHourlyJSON(
+                hour: hourKey, clients: ["codex"], models: ["gpt-5.4"],
+                tokens: 800, messages: 2
+            )
+        }
+        return makeHourlyJSON(
+            hour: hourKey, clients: ["claude", "codex"], models: ["claude-opus-4-6", "gpt-5.4"],
+            tokens: claudeTokens + 800, messages: 6
+        )
+    }
+
+    @MainActor
+    private func waitForStoreUpdate(
+        _ store: Store,
+        description: String,
+        matching predicate: @escaping (Store) -> Bool
+    ) {
+        let settled = expectation(description: description)
+        var fulfilled = false
+        store.onUpdate = { [weak store] in
+            guard let store, !fulfilled, predicate(store) else { return }
+            fulfilled = true
+            settled.fulfill()
+        }
+        wait(for: [settled], timeout: 5.0)
+    }
+
+    @MainActor
+    func testStoreClosedPopoverDefersPerClientHourlyBreakdown() throws {
+        let baseTime = fixedMiddayDate()
+        let clock = HourlyMockClock(baseTime)
+        let store = try makeHourlyStore(clock: clock) { argv, hourKey in
+            self.multiClientHourlyResponse(argv: argv, hourKey: hourKey, claudeTokens: clock.currentClaudeTokens())
+        }
+
+        clock.setTime(baseTime.addingTimeInterval(10))
+        store.fetchHourlyActivityIfNeeded()
+        waitForStoreUpdate(store, description: "Closed popover unfiltered hourly settled") { target in
+            Set(target.liveAgents.map(\.id)).isSuperset(of: ["claude", "codex"])
+        }
+
+        let closedCalls = clock.calls()
+        XCTAssertEqual(closedCalls.count, 1, "Closed popover must spawn only 1 unfiltered tokscale hourly subprocess")
+        XCTAssertFalse(closedCalls[0].contains("-c"), "Closed popover must never run per-client -c fan-out")
+        XCTAssertEqual(store.lastActiveSeen, baseTime.addingTimeInterval(10))
+        let closedByID = Dictionary(uniqueKeysWithValues: store.liveAgents.map { ($0.id, $0) })
+        XCTAssertNil(closedByID["claude"]?.hour, "Unsplit shared hour must not double-count tokens")
+        XCTAssertNil(closedByID["codex"]?.hour, "Unsplit shared hour must not double-count tokens")
+
+        // Opening popover reuses fresh unfiltered clients and spawns only N=2 per-client queries.
+        clock.setTime(baseTime.addingTimeInterval(20))
+        store.isPopoverOpen = true
+        waitForStoreUpdate(store, description: "Open popover breakdown settled") { target in
+            let byID = Dictionary(uniqueKeysWithValues: target.liveAgents.map { ($0.id, $0) })
+            return byID["claude"]?.hour != nil && byID["codex"]?.hour != nil
+        }
+
+        let afterOpenCalls = clock.calls()
+        XCTAssertEqual(afterOpenCalls.count, 3, "Opening popover should spawn only N=2 per-client queries")
+        XCTAssertEqual(afterOpenCalls.filter { $0.contains("-c") }.count, 2)
+        let openByID = Dictionary(uniqueKeysWithValues: store.liveAgents.map { ($0.id, $0) })
+        XCTAssertEqual(openByID["claude"]?.hour, LiveAgent.HourStat(tokens: 1200, messages: 4))
+        XCTAssertEqual(openByID["claude"]?.models, ["claude-opus-4-6"])
+        XCTAssertEqual(openByID["codex"]?.hour, LiveAgent.HourStat(tokens: 800, messages: 2))
+        XCTAssertEqual(openByID["codex"]?.models, ["gpt-5.4"])
+    }
+
+    @MainActor
+    func testStoreOpenPopoverBreakdownRespectsTTLAndRefreshesAfterExpiry() throws {
+        let baseTime = fixedMiddayDate()
+        let clock = HourlyMockClock(baseTime)
+        let store = try makeHourlyStore(clock: clock) { argv, hourKey in
+            self.multiClientHourlyResponse(argv: argv, hourKey: hourKey, claudeTokens: clock.currentClaudeTokens())
+        }
+
+        store.fetchHourlyActivityIfNeeded()
+        waitForStoreUpdate(store, description: "Initial unfiltered settled") { target in
+            Set(target.liveAgents.map(\.id)).isSuperset(of: ["claude", "codex"])
+        }
+
+        clock.setTime(baseTime.addingTimeInterval(20))
+        store.isPopoverOpen = true
+        waitForStoreUpdate(store, description: "Initial breakdown settled") { target in
+            target.liveAgents.first { $0.id == "claude" }?.hour?.tokens == 1200
+        }
+        XCTAssertEqual(clock.calls().count, 3)
+
+        // Closing and reopening within the 120s TTL must not spawn extra subprocesses.
+        clock.setTime(baseTime.addingTimeInterval(40))
+        store.isPopoverOpen = false
+        store.isPopoverOpen = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(clock.calls().count, 3, "Reopening within 120s TTL must reuse cached breakdown")
+
+        // Regular 120s refresh while popover remains open runs 1 unfiltered + N per-client.
+        clock.setTime(baseTime.addingTimeInterval(145))
+        clock.setClaudeTokens(1800)
+        store.fetchHourlyActivityIfNeeded()
+        waitForStoreUpdate(store, description: "Open popover 120s refresh settled") { target in
+            target.liveAgents.first { $0.id == "claude" }?.hour?.tokens == 1800
+        }
+        XCTAssertEqual(clock.calls().count, 6, "Open popover 120s refresh should run 1 unfiltered + N per-client")
+    }
+
+    @MainActor
+    func testStoreHourlyZeroActiveClientsNeverFansOut() throws {
+        let baseTime = fixedMiddayDate()
+        let clock = HourlyMockClock(baseTime)
+        let store = try makeHourlyStore(clock: clock) { _, _ in
+            Data(#"{"entries":[]}"#.utf8)
+        }
+
+        store.fetchHourlyActivityIfNeeded()
+        waitForStoreUpdate(store, description: "Zero-client hourly settled") { _ in true }
+
+        store.isPopoverOpen = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        let calls = clock.calls()
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertTrue(calls.allSatisfy { !$0.contains("-c") })
+    }
+
+    @MainActor
+    func testStoreHourlySingleActiveClientReusesUnfilteredEntry() throws {
+        let baseTime = fixedMiddayDate()
+        let clock = HourlyMockClock(baseTime)
+        let store = try makeHourlyStore(clock: clock) { _, hourKey in
+            self.makeHourlyJSON(
+                hour: hourKey, clients: ["claude"], models: ["claude-opus-4-6"],
+                tokens: 900, messages: 3
+            )
+        }
+
+        // Closed popover: 1 subprocess populates LiveAgent.hour and models directly.
+        store.fetchHourlyActivityIfNeeded()
+        waitForStoreUpdate(store, description: "Single-client closed hourly settled") { target in
+            target.liveAgents.contains { $0.id == "claude" && $0.hour?.tokens == 900 }
+        }
+        let claude = store.liveAgents.first { $0.id == "claude" }
+        XCTAssertEqual(claude?.hour, LiveAgent.HourStat(tokens: 900, messages: 3))
+        XCTAssertEqual(claude?.models, ["claude-opus-4-6"])
+
+        // Opening popover spawns 0 extra subprocesses.
+        store.isPopoverOpen = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(clock.calls().count, 1)
+
+        // Open-popover 120s refresh still spawns only 1 subprocess.
+        clock.setTime(baseTime.addingTimeInterval(125))
+        store.fetchHourlyActivityIfNeeded()
+        waitForStoreUpdate(store, description: "Single-client open refresh settled") { _ in true }
+
+        let finalCalls = clock.calls()
+        XCTAssertEqual(finalCalls.count, 2)
+        XCTAssertTrue(finalCalls.allSatisfy { !$0.contains("-c") })
+    }
+
+    @MainActor
+    func testStorePopoverOpenDuringInflightHourlyFetchQueuesBreakdown() throws {
+        let baseTime = fixedMiddayDate()
+        let clock = HourlyMockClock(baseTime)
+        let unfilteredStarted = DispatchSemaphore(value: 0)
+        let allowUnfilteredFinish = DispatchSemaphore(value: 0)
+
+        let store = try makeHourlyStore(clock: clock) { argv, hourKey in
+            if !argv.contains("-c") {
+                unfilteredStarted.signal()
+                _ = allowUnfilteredFinish.wait(timeout: .now() + 5)
+            }
+            return self.multiClientHourlyResponse(argv: argv, hourKey: hourKey, claudeTokens: 1200)
+        }
+
+        store.fetchHourlyActivityIfNeeded()
+        XCTAssertEqual(unfilteredStarted.wait(timeout: .now() + 2), .success)
+
+        // Open popover while unfiltered request is in flight: must queue without overlapping.
+        store.isPopoverOpen = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(clock.calls().count, 1, "Must not overlap a second hourly wave while unfiltered is in flight")
+
+        // Release unfiltered query; queued per-client breakdown must run immediately after.
+        allowUnfilteredFinish.signal()
+        waitForStoreUpdate(store, description: "Queued per-client breakdown settled") { target in
+            let byID = Dictionary(uniqueKeysWithValues: target.liveAgents.map { ($0.id, $0) })
+            return byID["claude"]?.hour?.tokens == 1200 && byID["codex"]?.hour?.tokens == 800
+        }
+
+        let finalCalls = clock.calls()
+        XCTAssertEqual(finalCalls.count, 3, "Expected 1 unfiltered query followed by 2 queued per-client queries")
+        XCTAssertEqual(finalCalls.filter { $0.contains("-c") }.count, 2)
+        let byID = Dictionary(uniqueKeysWithValues: store.liveAgents.map { ($0.id, $0) })
+        XCTAssertEqual(byID["claude"]?.hour, LiveAgent.HourStat(tokens: 1200, messages: 4))
+        XCTAssertEqual(byID["codex"]?.hour, LiveAgent.HourStat(tokens: 800, messages: 2))
+    }
 }
