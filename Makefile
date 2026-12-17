@@ -21,6 +21,7 @@ build:
 	swift build -c $(CONFIG)
 
 bundle: build
+	@rm -rf "$(APP)"
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Helpers" "$(APP)/Contents/Resources"
 	cp $(BIN) "$(APP)/Contents/MacOS/$(APP_NAME)"
 	cp $(CLI_BIN) "$(APP)/Contents/Helpers/$(CLI_NAME)"
