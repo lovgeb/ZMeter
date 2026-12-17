@@ -1,54 +1,53 @@
-import AppKit
 import Foundation
 import OSLog
 
 /// Shared structured logger writing to `OSLog` and a size-bounded rotating JSONL file
 /// at `~/Library/Logs/ZMeter/zmeter.log`. All messages, metadata, and exported diagnostics
 /// are redacted to strip API keys, OAuth/Bearer tokens, and home directory usernames.
-final class ZMeterLogger: @unchecked Sendable {
-    enum Level: String, Codable, Equatable, Sendable {
+public final class ZMeterLogger: @unchecked Sendable {
+    public enum Level: String, Codable, Equatable, Sendable {
         case debug
         case info
         case warning
         case error
     }
 
-    struct LogEntry: Codable, Equatable, Sendable {
-        let timestamp: String
-        let level: Level
-        let category: String
-        let stage: String?
-        let code: Int32?
-        let message: String
-        let metadata: [String: String]?
+    public struct LogEntry: Codable, Equatable, Sendable {
+        public let timestamp: String
+        public let level: Level
+        public let category: String
+        public let stage: String?
+        public let code: Int32?
+        public let message: String
+        public let metadata: [String: String]?
     }
 
-    struct DiagnosticHeader: Codable, Equatable, Sendable {
-        let type: String
-        let timestamp: String
-        let appVersion: String
-        let osVersion: String
-        let isQuotaStale: Bool
-        let lastSuccessfulQuotaFetch: String?
-        let errorMessage: String?
-        let sourceHealth: [SourceHealth]
+    public struct DiagnosticHeader: Codable, Equatable, Sendable {
+        public let type: String
+        public let timestamp: String
+        public let appVersion: String
+        public let osVersion: String
+        public let isQuotaStale: Bool
+        public let lastSuccessfulQuotaFetch: String?
+        public let errorMessage: String?
+        public let sourceHealth: [SourceHealth]
     }
 
-    static let shared = ZMeterLogger()
+    public static let shared = ZMeterLogger()
 
-    static let defaultMaxFileSizeBytes: UInt64 = 2 * 1024 * 1024 // 2 MB
-    static let defaultMaxRotatedFiles: Int = 3
-    static let troubleshootingURL = URL(string: "https://github.com/lovgeb/ZMeter#readme")!
+    public static let defaultMaxFileSizeBytes: UInt64 = 2 * 1024 * 1024 // 2 MB
+    public static let defaultMaxRotatedFiles: Int = 3
+    public static let troubleshootingURL = URL(string: "https://github.com/lovgeb/ZMeter#readme")!
 
-    static var defaultLogURL: URL {
+    public static var defaultLogURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/ZMeter", isDirectory: true)
             .appendingPathComponent("zmeter.log", isDirectory: false)
     }
 
-    let logURL: URL
-    let maxFileSizeBytes: UInt64
-    let maxRotatedFiles: Int
+    public let logURL: URL
+    public let maxFileSizeBytes: UInt64
+    public let maxRotatedFiles: Int
 
     private let lock = NSLock()
     private let osLogger: Logger
@@ -59,7 +58,7 @@ final class ZMeterLogger: @unchecked Sendable {
         return enc
     }()
 
-    init(
+    public init(
         logURL: URL = ZMeterLogger.defaultLogURL,
         maxFileSizeBytes: UInt64 = ZMeterLogger.defaultMaxFileSizeBytes,
         maxRotatedFiles: Int = ZMeterLogger.defaultMaxRotatedFiles,
@@ -75,7 +74,7 @@ final class ZMeterLogger: @unchecked Sendable {
         )
     }
 
-    func log(
+    public func log(
         level: Level,
         category: String,
         stage: String? = nil,
@@ -107,24 +106,24 @@ final class ZMeterLogger: @unchecked Sendable {
         writeJSONL(entry)
     }
 
-    func debug(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func debug(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
         log(level: .debug, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
-    func info(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func info(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
         log(level: .info, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
-    func warning(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func warning(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
         log(level: .warning, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
-    func error(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func error(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
         log(level: .error, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
     /// Reads up to `maxLines` recent redacted lines from the active log file.
-    func recentLines(maxLines: Int = 80) -> [String] {
+    public func recentLines(maxLines: Int = 80) -> [String] {
         guard maxLines > 0 else { return [] }
         lock.lock()
         defer { lock.unlock() }
@@ -142,7 +141,7 @@ final class ZMeterLogger: @unchecked Sendable {
     }
 
     /// Builds a redacted JSONL diagnostic bundle suitable for clipboard sharing or bug reports.
-    func exportDiagnosticBundle(
+    public func exportDiagnosticBundle(
         quotaHealth: QuotaHealthState,
         lastSuccessfulQuotaFetch: Date?,
         errorMessage: String?,
@@ -182,43 +181,13 @@ final class ZMeterLogger: @unchecked Sendable {
     }
 
     /// Ensures the log directory and file exist so Finder always has a file to reveal.
-    func ensureLogFileExists() {
+    public func ensureLogFileExists() {
         lock.lock()
         let exists = FileManager.default.fileExists(atPath: logURL.path)
         lock.unlock()
         if !exists {
             info("ZMeter log initialized", category: "diagnostics")
         }
-    }
-
-    @MainActor
-    func revealLogInFinder() {
-        ensureLogFileExists()
-        NSWorkspace.shared.activateFileViewerSelecting([logURL])
-    }
-
-    @MainActor
-    @discardableResult
-    func copyDiagnosticsToPasteboard(
-        quotaHealth: QuotaHealthState,
-        lastSuccessfulQuotaFetch: Date?,
-        errorMessage: String?
-    ) -> String {
-        let bundle = exportDiagnosticBundle(
-            quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            errorMessage: errorMessage
-        )
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(bundle, forType: .string)
-        info("Copied redacted diagnostics bundle", category: "diagnostics")
-        return bundle
-    }
-
-    @MainActor
-    func openTroubleshootingGuide() {
-        NSWorkspace.shared.open(Self.troubleshootingURL)
     }
 
     // MARK: - Redaction
@@ -245,7 +214,7 @@ final class ZMeterLogger: @unchecked Sendable {
         pattern: #"/home/[^/\s"']+"#
     )
 
-    static func redact(
+    public static func redact(
         _ input: String,
         homePath: String = FileManager.default.homeDirectoryForCurrentUser.path,
         extraSecrets: [String] = []
@@ -380,7 +349,7 @@ final class ZMeterLogger: @unchecked Sendable {
         try? fm.moveItem(at: logURL, to: firstRotated)
     }
 
-    func rotatedURL(index: Int) -> URL {
+    public func rotatedURL(index: Int) -> URL {
         logURL.appendingPathExtension("\(index)")
     }
 

@@ -2,32 +2,32 @@ import Foundation
 
 // Shapes for `tokscale usage --json` output (subscription quota).
 
-struct UsageMetric: Decodable {
-    let label: String
-    let remaining_percent: Double?
-    let remaining_label: String?
-    let resets_at: String?
+public struct UsageMetric: Decodable {
+    public let label: String
+    public let remaining_percent: Double?
+    public let remaining_label: String?
+    public let resets_at: String?
 }
 
-struct UsageEntry: Decodable {
-    let provider: String
-    let plan: String?
-    let metrics: [UsageMetric]
+public struct UsageEntry: Decodable {
+    public let provider: String
+    public let plan: String?
+    public let metrics: [UsageMetric]
 }
 
-enum QuotaWindowDuration {
-    static let session: TimeInterval = 18_000
-    static let weekly: TimeInterval = 604_800
+public enum QuotaWindowDuration {
+    public static let session: TimeInterval = 18_000
+    public static let weekly: TimeInterval = 604_800
 }
 
-struct QuotaMetricItem: Equatable {
-    let label: String
-    let remainingPercent: Double?
-    let remainingLabel: String?
-    let resetsAt: Date?
-    let windowDuration: TimeInterval?
+public struct QuotaMetricItem: Codable, Equatable, Sendable {
+    public let label: String
+    public let remainingPercent: Double?
+    public let remainingLabel: String?
+    public let resetsAt: Date?
+    public let windowDuration: TimeInterval?
 
-    init(
+    public init(
         label: String,
         remainingPercent: Double?,
         remainingLabel: String?,
@@ -42,20 +42,20 @@ struct QuotaMetricItem: Equatable {
     }
 }
 
-struct ProviderQuota: Identifiable, Equatable {
-    var id: String { canonicalKey }
-    let canonicalKey: String
-    let provider: String
-    let plan: String
-    let sessionRemainingPercent: Double?
-    let sessionResetsAt: Date?
-    let sessionWindowDuration: TimeInterval?
-    let weeklyRemainingPercent: Double?
-    let weeklyResetsAt: Date?
-    let weeklyWindowDuration: TimeInterval?
-    let metrics: [QuotaMetricItem]
+public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { canonicalKey }
+    public let canonicalKey: String
+    public let provider: String
+    public let plan: String
+    public let sessionRemainingPercent: Double?
+    public let sessionResetsAt: Date?
+    public let sessionWindowDuration: TimeInterval?
+    public let weeklyRemainingPercent: Double?
+    public let weeklyResetsAt: Date?
+    public let weeklyWindowDuration: TimeInterval?
+    public let metrics: [QuotaMetricItem]
 
-    init(
+    public init(
         provider: String,
         canonicalKey: String? = nil,
         plan: String,
@@ -79,13 +79,13 @@ struct ProviderQuota: Identifiable, Equatable {
         self.metrics = metrics
     }
 
-    var hasWindowQuota: Bool {
+    public var hasWindowQuota: Bool {
         sessionRemainingPercent != nil || weeklyRemainingPercent != nil
     }
 }
 
-enum QuotaParser {
-    static func canonicalKey(for raw: String) -> String {
+public enum QuotaParser {
+    public static func canonicalKey(for raw: String) -> String {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if key.isEmpty { return "" }
         if key == "z.ai" || key == "zai" || key == "bigmodel"
@@ -121,7 +121,7 @@ enum QuotaParser {
         return key
     }
 
-    static func displayName(forProvider raw: String) -> String {
+    public static func displayName(forProvider raw: String) -> String {
         switch canonicalKey(for: raw) {
         case "z.ai": return "Z.ai"
         case "google-one": return "Google One"
@@ -141,11 +141,11 @@ enum QuotaParser {
         }
     }
 
-    static func build(from entries: [UsageEntry]) -> ProviderQuota? {
+    public static func build(from entries: [UsageEntry]) -> ProviderQuota? {
         buildAll(from: entries).first { $0.canonicalKey == "z.ai" }
     }
 
-    static func buildAll(from entries: [UsageEntry]) -> [ProviderQuota] {
+    public static func buildAll(from entries: [UsageEntry]) -> [ProviderQuota] {
         let parsers = ReaderDateParsers()
 
         let mapped = entries.compactMap { entry -> ProviderQuota? in
@@ -195,7 +195,7 @@ enum QuotaParser {
     /// Merges live quotas from `agy`, `tokscale`, and `omp` by canonical provider key.
     /// Official first-party `agy` takes precedence over `tokscale` and `omp` on key collision,
     /// while still allowing a later source carrying 5h/weekly window metrics to replace one without.
-    static func merge(
+    public static func merge(
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
         agy: [ProviderQuota] = []
@@ -236,14 +236,14 @@ enum QuotaParser {
         quota.hasWindowQuota ? 0 : 1
     }
 
-    static func parseDate(_ string: String?) -> Date? {
+    public static func parseDate(_ string: String?) -> Date? {
         ReaderDateParsers().parseISO8601OrDay(string)
     }
 }
 
 // Shapes and parser for `omp usage --json` live quota output.
 
-enum OmpUsageParser {
+public enum OmpUsageParser {
     private struct FlexibleDateValue: Decodable {
         let date: Date?
 
@@ -319,10 +319,10 @@ enum OmpUsageParser {
         let status: String?
     }
 
-    struct ParsedResult: Equatable {
-        let quotas: [ProviderQuota]
+    public struct ParsedResult: Equatable {
+        public let quotas: [ProviderQuota]
         /// Canonical display names for OAuth accounts without live usage data (zero PII).
-        let unavailableProviders: [String]
+        public let unavailableProviders: [String]
     }
 
     private enum WindowKind {
@@ -337,7 +337,7 @@ enum OmpUsageParser {
         let dedupKey: String
     }
 
-    static func parse(data: Data) throws -> ParsedResult {
+    public static func parse(data: Data) throws -> ParsedResult {
         let output = try JSONDecoder().decode(UsageOutput.self, from: data)
         var quotas: [ProviderQuota] = []
         var liveKeys = Set<String>()
@@ -549,7 +549,7 @@ enum OmpUsageParser {
 
 // Shapes and parser for official `agy usage --json` quota output.
 
-enum AgyUsageParser {
+public enum AgyUsageParser {
     private struct UsageOutput: Decodable {
         let status: String?
         let command: Command?
@@ -596,7 +596,7 @@ enum AgyUsageParser {
         "3p", "claude", "gpt", "openai", "anthropic", "argon", "shared"
     ]
 
-    static func parse(data: Data) throws -> ProviderQuota? {
+    public static func parse(data: Data) throws -> ProviderQuota? {
         let output = try JSONDecoder().decode(UsageOutput.self, from: data)
         if let status = output.status, status.caseInsensitiveCompare("SUCCESS") != .orderedSame {
             return nil
@@ -742,61 +742,61 @@ enum AgyUsageParser {
 
 // Shapes for `tokscale hourly --today --json` (current-hour activity).
 
-struct HourlyJSON: Decodable {
-    struct Entry: Decodable {
-        let hour: String
-        let clients: [String]
-        let models: [String]?
-        let input: Int
-        let output: Int
-        let cacheRead: Int
-        let cacheWrite: Int
-        let messageCount: Int?
+public struct HourlyJSON: Decodable {
+    public struct Entry: Decodable {
+        public let hour: String
+        public let clients: [String]
+        public let models: [String]?
+        public let input: Int
+        public let output: Int
+        public let cacheRead: Int
+        public let cacheWrite: Int
+        public let messageCount: Int?
 
-        var tokens: Int {
+        public var tokens: Int {
             SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite)
         }
     }
 
-    let entries: [Entry]
+    public let entries: [Entry]
 }
 
 // Shapes for `tokscale graph --no-spinner` JSON output (all clients).
 
-struct GraphJSON: Decodable {
+public struct GraphJSON: Decodable {
     // fields are var so SnapshotBuilder can fold merged-in clients
     // (AutoClaw, DevEco, T3, Antigravity) into the decoded payload
-    struct Summary: Decodable {
-        var totalTokens: Int
-        var totalCost: Double? = nil
+    public struct Summary: Decodable {
+        public var totalTokens: Int
+        public var totalCost: Double? = nil
     }
 
-    struct TokenBreakdown: Decodable {
-        var input: Int
-        var output: Int
-        var cacheRead: Int
-        var cacheWrite: Int
-        var reasoning: Int
+    public struct TokenBreakdown: Decodable {
+        public var input: Int
+        public var output: Int
+        public var cacheRead: Int
+        public var cacheWrite: Int
+        public var reasoning: Int
 
-        var total: Int {
+        public var total: Int {
             SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite, reasoning)
         }
     }
 
-    struct Totals: Decodable {
-        var tokens: Int
-        var messages: Int
-        var cost: Double? = nil
+    public struct Totals: Decodable {
+        public var tokens: Int
+        public var messages: Int
+        public var cost: Double? = nil
     }
 
-    struct ClientRow: Decodable {
-        var client: String
-        var modelId: String
-        var providerId: String? = nil
-        var tokens: TokenBreakdown
-        var cost: Double? = nil
+    public struct ClientRow: Decodable {
+        public var client: String
+        public var modelId: String
+        public var providerId: String? = nil
+        public var tokens: TokenBreakdown
+        public var cost: Double? = nil
 
-        init(client: String, modelId: String, providerId: String? = nil, tokens: TokenBreakdown, cost: Double? = nil) {
+        public init(client: String, modelId: String, providerId: String? = nil, tokens: TokenBreakdown, cost: Double? = nil) {
             self.client = client
             self.modelId = modelId
             self.providerId = providerId
@@ -805,37 +805,57 @@ struct GraphJSON: Decodable {
         }
 
         /// Finite, non-negative USD cost reported by tokscale, or `nil` when unpriced.
-        var validCostUSD: Double? {
+        public var validCostUSD: Double? {
             guard let cost, cost.isFinite, cost > 0 else { return nil }
             return cost
         }
     }
 
-    struct Contribution: Decodable {
-        let date: String
-        var totals: Totals
-        var clients: [ClientRow]
+    public struct Contribution: Decodable {
+        public let date: String
+        public var totals: Totals
+        public var clients: [ClientRow]
     }
 
-    var summary: Summary
-    var contributions: [Contribution]
+    public var summary: Summary
+    public var contributions: [Contribution]
 }
 
-struct Bucket {
-    var tokens = 0
-    var messages = 0
-    var input = 0
-    var output = 0
-    var cacheRead = 0
-    var reasoning = 0
-    var estimatedCostUSD: Double = 0
-    var pricedTokens = 0
+public struct Bucket: Codable, Equatable, Sendable {
+    public var tokens = 0
+    public var messages = 0
+    public var input = 0
+    public var output = 0
+    public var cacheRead = 0
+    public var reasoning = 0
+    public var estimatedCostUSD: Double = 0
+    public var pricedTokens = 0
 
-    var unpricedTokens: Int { tokens.subtractingClampedToZero(pricedTokens) }
-    var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
-    var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
+    public init(
+        tokens: Int = 0,
+        messages: Int = 0,
+        input: Int = 0,
+        output: Int = 0,
+        cacheRead: Int = 0,
+        reasoning: Int = 0,
+        estimatedCostUSD: Double = 0,
+        pricedTokens: Int = 0
+    ) {
+        self.tokens = tokens
+        self.messages = messages
+        self.input = input
+        self.output = output
+        self.cacheRead = cacheRead
+        self.reasoning = reasoning
+        self.estimatedCostUSD = estimatedCostUSD
+        self.pricedTokens = pricedTokens
+    }
 
-    mutating func add(tokens: Int, input: Int, output: Int,
+    public var unpricedTokens: Int { tokens.subtractingClampedToZero(pricedTokens) }
+    public var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
+    public var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
+
+    public mutating func add(tokens: Int, input: Int, output: Int,
                       cacheRead: Int, reasoning: Int = 0,
                       estimatedCostUSD: Double = 0, pricedTokens: Int = 0) {
         self.tokens = self.tokens.addingSaturating(tokens)
@@ -849,7 +869,7 @@ struct Bucket {
 
     /// Kind subtotals without tokens/messages — the day `Totals` add
     /// covers those, so the two together decompose a bucket exactly.
-    mutating func addBreakdown(input: Int, output: Int, cacheRead: Int, reasoning: Int,
+    public mutating func addBreakdown(input: Int, output: Int, cacheRead: Int, reasoning: Int,
                                estimatedCostUSD: Double = 0, pricedTokens: Int = 0) {
         self.input = self.input.addingSaturating(input)
         self.output = self.output.addingSaturating(output)
@@ -860,17 +880,17 @@ struct Bucket {
     }
 }
 
-struct AgentModelRow: Identifiable {
-    var id: String { model }
-    let model: String
-    let tokens: Int
-    let input: Int
-    let output: Int
-    let cacheRead: Int
-    let estimatedCostUSD: Double
-    let pricedTokens: Int
+public struct AgentModelRow: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { model }
+    public let model: String
+    public let tokens: Int
+    public let input: Int
+    public let output: Int
+    public let cacheRead: Int
+    public let estimatedCostUSD: Double
+    public let pricedTokens: Int
 
-    init(
+    public init(
         model: String,
         tokens: Int,
         input: Int,
@@ -889,34 +909,50 @@ struct AgentModelRow: Identifiable {
     }
 }
 
-struct AgentUsage: Identifiable {
-    let id: String
-    let today: Bucket
-    let week: Bucket
-    let month: Bucket
-    let all: Bucket
-    let models: [AgentModelRow]
+public struct AgentUsage: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let today: Bucket
+    public let week: Bucket
+    public let month: Bucket
+    public let all: Bucket
+    public let models: [AgentModelRow]
 
-    var isActiveToday: Bool { today.tokens > 0 }
+    public init(
+        id: String,
+        today: Bucket,
+        week: Bucket,
+        month: Bucket,
+        all: Bucket,
+        models: [AgentModelRow]
+    ) {
+        self.id = id
+        self.today = today
+        self.week = week
+        self.month = month
+        self.all = all
+        self.models = models
+    }
+
+    public var isActiveToday: Bool { today.tokens > 0 }
 }
 
 /// One day's usage split by model, stacked in a fixed model order.
-struct ModelSegment: Identifiable {
-    var id: String { model }
-    let model: String
-    let tokens: Int
-    let input: Int
-    let output: Int
-    let cacheRead: Int
-    let cacheWrite: Int
-    let reasoning: Int
-    let estimatedCostUSD: Double
-    let pricedTokens: Int
+public struct ModelSegment: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { model }
+    public let model: String
+    public let tokens: Int
+    public let input: Int
+    public let output: Int
+    public let cacheRead: Int
+    public let cacheWrite: Int
+    public let reasoning: Int
+    public let estimatedCostUSD: Double
+    public let pricedTokens: Int
 
-    var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
-    var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
+    public var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
+    public var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
 
-    init(
+    public init(
         model: String,
         tokens: Int,
         input: Int,
@@ -989,15 +1025,15 @@ private struct ModelAgg {
 }
 
 /// Time windows supported by the main dashboard cards.
-enum TimePeriod: String, CaseIterable, Identifiable, Equatable {
+public enum TimePeriod: String, CaseIterable, Identifiable, Equatable {
     case day
     case week
     case month
     case year
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var shortLabel: String {
+    public var shortLabel: String {
         switch self {
         case .day: return L("Day")
         case .week: return L("Week (tab)")
@@ -1006,7 +1042,7 @@ enum TimePeriod: String, CaseIterable, Identifiable, Equatable {
         }
     }
 
-    var next: TimePeriod {
+    public var next: TimePeriod {
         switch self {
         case .day: return .week
         case .week: return .month
@@ -1015,7 +1051,7 @@ enum TimePeriod: String, CaseIterable, Identifiable, Equatable {
         }
     }
 
-    static func fromEnv(_ raw: String?) -> TimePeriod {
+    public static func fromEnv(_ raw: String?) -> TimePeriod {
         switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "day", "today": return .day
         case "week": return .week
@@ -1026,37 +1062,37 @@ enum TimePeriod: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-enum PeriodChartGranularity: Equatable {
+public enum PeriodChartGranularity: Equatable {
     case singleDay
     case daily
 }
 
 /// Precomputed usage snapshot for a single `TimePeriod`.
-struct PeriodSnapshot {
-    let period: TimePeriod
-    let offset: Int
-    let granularity: PeriodChartGranularity
-    let startKey: String
-    let endKey: String
-    let calendarStartDate: Date
-    let calendarEndDate: Date
-    let spanDays: Int
-    let activeDays: Int
-    let bucket: Bucket
-    let previousTokens: Int
-    let previousStartKey: String
-    let previousEndKey: String
-    let modelBars: [DayContribution]
-    let agentBars: [DayContribution]
-    let agentModelBars: [String: [DayContribution]]
-    let modelTotals: [ModelSegment]
-    let modelClients: [String: [String]]
-    let agentTotals: [ModelSegment]
-    let modelsByAgent: [String: [ModelSegment]]
-    let subscriptionUsage: [String: SubscriptionSourceUsage]
-    let trackedSubscriptionTokens: Int
+public struct PeriodSnapshot {
+    public let period: TimePeriod
+    public let offset: Int
+    public let granularity: PeriodChartGranularity
+    public let startKey: String
+    public let endKey: String
+    public let calendarStartDate: Date
+    public let calendarEndDate: Date
+    public let spanDays: Int
+    public let activeDays: Int
+    public let bucket: Bucket
+    public let previousTokens: Int
+    public let previousStartKey: String
+    public let previousEndKey: String
+    public let modelBars: [DayContribution]
+    public let agentBars: [DayContribution]
+    public let agentModelBars: [String: [DayContribution]]
+    public let modelTotals: [ModelSegment]
+    public let modelClients: [String: [String]]
+    public let agentTotals: [ModelSegment]
+    public let modelsByAgent: [String: [ModelSegment]]
+    public let subscriptionUsage: [String: SubscriptionSourceUsage]
+    public let trackedSubscriptionTokens: Int
 
-    init(
+    public init(
         period: TimePeriod,
         offset: Int = 0,
         granularity: PeriodChartGranularity,
@@ -1104,21 +1140,21 @@ struct PeriodSnapshot {
         self.trackedSubscriptionTokens = trackedSubscriptionTokens
     }
 
-    func subscription(for key: String) -> SubscriptionSourceUsage {
+    public func subscription(for key: String) -> SubscriptionSourceUsage {
         let canonical = SubscriptionAttribution.canonicalKey(for: key)
         return subscriptionUsage[canonical] ?? SubscriptionSourceUsage.empty(canonical)
     }
 
-    func modelBars(forAgent agentID: String) -> [DayContribution] {
+    public func modelBars(forAgent agentID: String) -> [DayContribution] {
         agentModelBars[agentID] ?? []
     }
 
-    var deltaPercent: Double? {
+    public var deltaPercent: Double? {
         guard previousTokens > 0 else { return nil }
         return (Double(bucket.tokens) - Double(previousTokens)) / Double(previousTokens) * 100.0
     }
 
-    var formattedDeltaPercent: String? {
+    public var formattedDeltaPercent: String? {
         guard let pct = deltaPercent, pct.isFinite else { return nil }
         if bucket.tokens == previousTokens { return "0%" }
         let mag: String
@@ -1149,76 +1185,87 @@ private func findPeakDay(in days: [DayContribution]) -> MaxDayInfo? {
 }
 
 extension PeriodSnapshot {
-    var cacheWriteTokens: Int {
+    public var cacheWriteTokens: Int {
         SafeNumerics.sumSaturating(modelTotals.map(\.cacheWrite))
     }
 
-    var dailyAverageTokens: Int {
+    public var dailyAverageTokens: Int {
         guard activeDays > 0 else { return 0 }
         return bucket.tokens / activeDays
     }
 
     /// Highest positive-token day inside this period; ties favor the latest date.
-    var peakDay: MaxDayInfo? {
+    public var peakDay: MaxDayInfo? {
         findPeakDay(in: modelBars)
     }
 
-    func agentSegment(for agentID: String) -> ModelSegment? {
+    public func agentSegment(for agentID: String) -> ModelSegment? {
         agentTotals.first { $0.model == agentID }
     }
 
-    func activeDays(forAgent agentID: String) -> Int {
+    public func activeDays(forAgent agentID: String) -> Int {
         modelBars(forAgent: agentID).filter { $0.totalTokens > 0 }.count
     }
 
-    func dailyAverageTokens(forAgent agentID: String) -> Int {
+    public func dailyAverageTokens(forAgent agentID: String) -> Int {
         let days = activeDays(forAgent: agentID)
         guard days > 0, let seg = agentSegment(for: agentID) else { return 0 }
         return seg.tokens / days
     }
 
-    func peakDay(forAgent agentID: String) -> MaxDayInfo? {
+    public func peakDay(forAgent agentID: String) -> MaxDayInfo? {
         findPeakDay(in: modelBars(forAgent: agentID))
     }
 
-    var estimatedCostUSD: Double { bucket.estimatedCostUSD }
-    var pricedTokens: Int { bucket.pricedTokens }
-    var unpricedTokens: Int { bucket.unpricedTokens }
-    var hasEstimatedCost: Bool { bucket.hasEstimatedCost }
-    var hasPartialCostCoverage: Bool { bucket.hasPartialCostCoverage }
+    public var estimatedCostUSD: Double { bucket.estimatedCostUSD }
+    public var pricedTokens: Int { bucket.pricedTokens }
+    public var unpricedTokens: Int { bucket.unpricedTokens }
+    public var hasEstimatedCost: Bool { bucket.hasEstimatedCost }
+    public var hasPartialCostCoverage: Bool { bucket.hasPartialCostCoverage }
 
     /// Count of active agents in this period whose tokens lack tokscale API pricing.
-    var unpricedAgentCount: Int {
+    public var unpricedAgentCount: Int {
         agentTotals.filter { $0.tokens > 0 && $0.pricedTokens == 0 }.count
     }
 
-    func estimatedCostUSD(forAgent agentID: String) -> Double {
+    public func estimatedCostUSD(forAgent agentID: String) -> Double {
         agentSegment(for: agentID)?.estimatedCostUSD ?? 0
     }
 }
 
-struct DayContribution: Identifiable {
-    var id: String { date }
-    let date: String
-    let segments: [ModelSegment]
-    let totalTokens: Int
+public struct DayContribution: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { date }
+    public let date: String
+    public let segments: [ModelSegment]
+    public let totalTokens: Int
+
+    public init(date: String, segments: [ModelSegment], totalTokens: Int) {
+        self.date = date
+        self.segments = segments
+        self.totalTokens = totalTokens
+    }
 }
 
-struct MaxDayInfo: Equatable {
-    let date: String
-    let tokens: Int
+public struct MaxDayInfo: Codable, Equatable, Sendable {
+    public let date: String
+    public let tokens: Int
+
+    public init(date: String, tokens: Int) {
+        self.date = date
+        self.tokens = tokens
+    }
 }
 
-struct NormalizedClientRow {
-    let client: String
-    let canonicalModel: String
-    let rawModelId: String
-    let providerId: String?
-    let tokens: GraphJSON.TokenBreakdown
-    let subscriptionSource: String?
-    let cost: Double?
+public struct NormalizedClientRow {
+    public let client: String
+    public let canonicalModel: String
+    public let rawModelId: String
+    public let providerId: String?
+    public let tokens: GraphJSON.TokenBreakdown
+    public let subscriptionSource: String?
+    public let cost: Double?
 
-    init(
+    public init(
         client: String,
         canonicalModel: String,
         rawModelId: String,
@@ -1236,7 +1283,7 @@ struct NormalizedClientRow {
         self.cost = cost
     }
 
-    var asClientRow: GraphJSON.ClientRow {
+    public var asClientRow: GraphJSON.ClientRow {
         GraphJSON.ClientRow(
             client: client,
             modelId: rawModelId,
@@ -1247,10 +1294,10 @@ struct NormalizedClientRow {
     }
 }
 
-struct NormalizedDay {
-    let date: String
-    let totals: GraphJSON.Totals
-    let rows: [NormalizedClientRow]
+public struct NormalizedDay {
+    public let date: String
+    public let totals: GraphJSON.Totals
+    public let rows: [NormalizedClientRow]
 }
 
 private final class HistoricalPeriodCache: @unchecked Sendable {
@@ -1275,44 +1322,44 @@ private final class HistoricalPeriodCache: @unchecked Sendable {
     }
 }
 
-struct UsageSnapshot {
-    let generatedAt: Date
-    let calendar: Calendar
-    let agents: [AgentUsage]
-    let agentByID: [String: AgentUsage]
-    let recentDays: [DayContribution]
-    let modelTotals: [ModelSegment]
-    let modelClients: [String: [String]]
-    let agentRecentDays: [DayContribution]
-    let agentTotals: [ModelSegment]
-    let activeDays: Int
-    let maxDay: MaxDayInfo?
-    let today: Bucket
-    let week: Bucket
-    let month: Bucket
-    let all: Bucket
+public struct UsageSnapshot {
+    public let generatedAt: Date
+    public let calendar: Calendar
+    public let agents: [AgentUsage]
+    public let agentByID: [String: AgentUsage]
+    public let recentDays: [DayContribution]
+    public let modelTotals: [ModelSegment]
+    public let modelClients: [String: [String]]
+    public let agentRecentDays: [DayContribution]
+    public let agentTotals: [ModelSegment]
+    public let activeDays: Int
+    public let maxDay: MaxDayInfo?
+    public let today: Bucket
+    public let week: Bucket
+    public let month: Bucket
+    public let all: Bucket
     /// Precomputed multi-period breakdowns (day, natural week/month/year at offset 0).
-    let periods: [TimePeriod: PeriodSnapshot]
+    public let periods: [TimePeriod: PeriodSnapshot]
     /// Normalized daily contributions powering arbitrary historical period queries.
-    let dailyContributions: [NormalizedDay]
+    public let dailyContributions: [NormalizedDay]
     /// calendar-month rollups over the full history, newest first
     /// (monthly export)
-    let months: [MonthReport]
+    public let months: [MonthReport]
     /// same months rolled up per calendar year, newest first (yearly export)
-    let years: [YearReport]
+    public let years: [YearReport]
     private let historicalPeriodCache = HistoricalPeriodCache()
 
-    var recent30DailyAverageTokens: Int {
+    public var recent30DailyAverageTokens: Int {
         let active = recentDays.filter { $0.totalTokens > 0 }
         guard !active.isEmpty else { return 0 }
         return SafeNumerics.sumSaturating(active.map(\.totalTokens)) / active.count
     }
 
-    var recent30PeakDay: MaxDayInfo? {
+    public var recent30PeakDay: MaxDayInfo? {
         findPeakDay(in: recentDays)
     }
 
-    func period(_ target: TimePeriod, offset: Int = 0) -> PeriodSnapshot {
+    public func period(_ target: TimePeriod, offset: Int = 0) -> PeriodSnapshot {
         let clamped = min(0, offset)
         if clamped == 0, let found = periods[target] {
             return found
@@ -1332,12 +1379,12 @@ struct UsageSnapshot {
     }
 }
 
-enum SnapshotBuilder {
-    static let recentDaysCount = 30
-    static let autoclawID = "autoclaw"
-    static let devecoID = "deveco"
-    static let t3ID = "t3"
-    static let antigravityID = AntigravityReader.clientID
+public enum SnapshotBuilder {
+    public static let recentDaysCount = 30
+    public static let autoclawID = "autoclaw"
+    public static let devecoID = "deveco"
+    public static let t3ID = "t3"
+    public static let antigravityID = AntigravityReader.clientID
 
     private final class SubscriptionAccumulator {
         var bucket = Bucket()
@@ -1707,7 +1754,7 @@ enum SnapshotBuilder {
         }
     }
 
-    static func build(from json: GraphJSON, autoclaw: AutoClawSummary? = nil,
+    public static func build(from json: GraphJSON, autoclaw: AutoClawSummary? = nil,
                       deveco: DevecoSummary? = nil, t3: T3Summary? = nil,
                       antigravity: AntigravitySummary? = nil,
                       now: Date = Date(),
@@ -2141,7 +2188,7 @@ enum SnapshotBuilder {
     }
 
     /// Computes a `PeriodSnapshot` for any `(period, offset)` from normalized daily contributions.
-    static func buildPeriodSnapshot(
+    public static func buildPeriodSnapshot(
         period: TimePeriod,
         offset: Int,
         days: [NormalizedDay],

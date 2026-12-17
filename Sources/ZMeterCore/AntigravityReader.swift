@@ -1,15 +1,15 @@
 import Foundation
 
-struct AntigravitySummary {
+public struct AntigravitySummary {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
-    var daily: DailyUsageTable = [:]
-    var lastActivity: Date?
+    public var daily: DailyUsageTable = [:]
+    public var lastActivity: Date?
     /// Newest transcript-file mtime (or active summary DB heartbeat).
-    var lastWrite: Date?
+    public var lastWrite: Date?
     /// nil when no uncached usage landed in the current local hour.
-    var currentHour: ReaderHourStats?
+    public var currentHour: ReaderHourStats?
     /// Models from uncached sessions active within `liveWindow`, newest first.
-    var liveModels: [String] = []
+    public var liveModels: [String] = []
 }
 
 /// Antigravity Desktop writes per-step JSONL transcripts to
@@ -20,13 +20,13 @@ struct AntigravitySummary {
 /// double-counting historical cache (while picking up resumed older
 /// conversations past `lastModifiedMs`), and checks `conversation_summaries.db`
 /// read-only so long in-flight turns stay lit on the working-now card.
-final class AntigravityReader {
-    static let shared = AntigravityReader()
-    static let clientID = "antigravity"
+public final class AntigravityReader {
+    public static let shared = AntigravityReader()
+    public static let clientID = "antigravity"
     /// Activity within this window counts the agent as "working now".
-    static let activeWindow: TimeInterval = 15 * 60
+    public static let activeWindow: TimeInterval = 15 * 60
     /// Sessions whose latest reply falls within this window contribute live models.
-    static let liveWindow: TimeInterval = 15 * 60
+    public static let liveWindow: TimeInterval = 15 * 60
 
     private struct ManifestFile: Decodable {
         struct Session: Decodable {
@@ -66,7 +66,7 @@ final class AntigravityReader {
 
     private let dates = ReaderDateParsers()
 
-    init(
+    public init(
         brainRoot: URL? = nil,
         manifestURL: URL? = nil,
         summariesDBURL: URL? = nil,
@@ -93,13 +93,13 @@ final class AntigravityReader {
             .appending(path: ".gemini/antigravity/conversation_summaries.db")
     }
 
-    func summary(completion: @escaping (AntigravitySummary) -> Void) {
+    public func summary(completion: @escaping (AntigravitySummary) -> Void) {
         queue.async {
             completion(self.summarySync())
         }
     }
 
-    func summarySync() -> AntigravitySummary {
+    public func summarySync() -> AntigravitySummary {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,

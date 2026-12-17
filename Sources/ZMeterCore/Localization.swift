@@ -3,7 +3,7 @@ import Foundation
 /// Minimal localization: Chinese UI when the system's preferred language is
 /// Chinese, English otherwise. `L(_:)` translates a fixed English key.
 /// `ZMETER_LANG=en|zh` overrides for deterministic visual verification.
-let prefersChinese: Bool = {
+public let prefersChinese: Bool = {
     if let override = ProcessInfo.processInfo.environment["ZMETER_LANG"]?.lowercased() {
         if override.hasPrefix("en") { return false }
         if override.hasPrefix("zh") { return true }
@@ -11,11 +11,11 @@ let prefersChinese: Bool = {
     return Locale.preferredLanguages.first?.hasPrefix("zh") == true
 }()
 
-func L(_ en: String) -> String {
+public func L(_ en: String) -> String {
     L(en, chinese: prefersChinese)
 }
 
-func L(_ en: String, chinese: Bool) -> String {
+public func L(_ en: String, chinese: Bool) -> String {
     if chinese {
         return zhMap[en] ?? enMap[en] ?? en
     }
@@ -390,19 +390,32 @@ private let zhMap: [String: String] = [
     "Hide details": "收起详情",
     "Tokens": "Token",
     "Could not render the report image. Please try exporting again.": "无法渲染报表图片，请重试导出。",
-    "Could not encode the report image as PNG. Please try exporting again.": "无法将报表图片编码为 PNG，请重试导出。"
+    "Could not encode the report image as PNG. Please try exporting again.": "无法将报表图片编码为 PNG，请重试导出。",
+    "COMMAND LINE": "命令行工具",
+    "Install CLI…": "安装 CLI…",
+    "Reinstall CLI…": "重新安装 CLI…",
+    "zmeter CLI": "zmeter CLI",
+    "Installed": "已安装",
+    "Not installed": "未安装",
+    "CLI installed at %@": "CLI 已安装至 %@",
+    "CLI Installation": "安装 CLI",
+    "CLI Installation Failed": "CLI 安装失败",
+    "Bundled zmeter binary not found inside ZMeter.app.": "在 ZMeter.app 中未找到内置的 zmeter 可执行文件。",
+    "Cannot replace non-symlink file at %@.": "无法覆盖非符号链接文件：%@。",
+    "Failed to install CLI symlink at %@: %@": "无法在 %@ 创建 CLI 符号链接：%@",
+    "Symlink zmeter onto PATH for terminal statuslines and scripts.": "将 zmeter 链接到 PATH，用于终端状态栏与脚本查询。"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
-enum ReportExportError: LocalizedError, Equatable {
+public enum ReportExportError: LocalizedError, Equatable {
     case imageRenderFailed
     case pngEncodingFailed
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         localizedDescription(chinese: prefersChinese)
     }
 
-    func localizedDescription(chinese: Bool) -> String {
+    public func localizedDescription(chinese: Bool) -> String {
         switch self {
         case .imageRenderFailed:
             return L("Could not render the report image. Please try exporting again.", chinese: chinese)

@@ -2,6 +2,7 @@ import Foundation
 import SQLite3
 import XCTest
 @testable import ZMeter
+@testable import ZMeterCore
 
 final class DevecoReaderTests: XCTestCase {
     func testIdleStatSkipAndWALOnlyWrites() throws {

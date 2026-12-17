@@ -2,16 +2,16 @@ import Foundation
 import SQLite3
 
 /// One agent running inside a host tool (T3 Code, OpenChamber).
-struct HostedAgent {
-    let agentID: String
+public struct HostedAgent {
+    public let agentID: String
     /// model id the agent runs now, where the host knows one
-    let model: String?
-    let lastActivity: Date
+    public let model: String?
+    public let lastActivity: Date
 
     /// working-card line: "Antigravity · gemini-4-hydrogen" (agent ·
     /// model), or just the agent when the host doesn't know a model
-    var label: String {
-        let agent = AgentStyle.displayName(for: agentID)
+    public var label: String {
+        let agent = AgentNaming.displayName(for: agentID)
         guard let model else { return agent }
         return agent + " · " + ModelName.canonical(model)
     }
@@ -31,18 +31,18 @@ struct HostedAgent {
 ///    October while T3 burns millions of tokens a day. claudeAgent /
 ///    opencode / codebuddy are excluded — tokscale already counts those
 ///    from the agents' own session logs.
-struct T3Summary {
-    var hosted: [HostedAgent] = []
+public struct T3Summary {
+    public var hosted: [HostedAgent] = []
     /// day key → model id → usage for the merge providers only
-    var daily: DailyUsageTable = [:]
-    var lastActivity: Date? { hosted.map(\.lastActivity).max() }
+    public var daily: DailyUsageTable = [:]
+    public var lastActivity: Date? { hosted.map(\.lastActivity).max() }
 }
 
-final class T3Reader {
-    static let shared = T3Reader()
-    static let clientID = "t3"
+public final class T3Reader {
+    public static let shared = T3Reader()
+    public static let clientID = "t3"
     /// Activity within this window counts the host as "working now".
-    static let activeWindow: TimeInterval = 15 * 60
+    public static let activeWindow: TimeInterval = 15 * 60
 
     private struct CachedDaily: Codable {
         var count: Int
@@ -91,7 +91,7 @@ final class T3Reader {
 
     private let dates = ReaderDateParsers()
 
-    init(dbURL: URL? = nil, cacheName: String? = "t3-v2.json") {
+    public init(dbURL: URL? = nil, cacheName: String? = "t3-v2.json") {
         self.customDBURL = dbURL
         self.cacheName = cacheName
     }
@@ -101,13 +101,13 @@ final class T3Reader {
             .appending(path: ".t3/userdata/statev2.sqlite")
     }
 
-    func summary(completion: @escaping (T3Summary) -> Void) {
+    public func summary(completion: @escaping (T3Summary) -> Void) {
         queue.async {
             completion(self.summarySync())
         }
     }
 
-    func summarySync() -> T3Summary {
+    public func summarySync() -> T3Summary {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,

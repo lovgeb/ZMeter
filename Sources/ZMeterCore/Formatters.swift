@@ -1,7 +1,7 @@
 import Foundation
 
-enum Fmt {
-    static func tokens(_ n: Int) -> String {
+public enum Fmt {
+    public static func tokens(_ n: Int) -> String {
         let d = Double(n)
         switch n {
         case ..<1_000: return "\(n)"
@@ -14,7 +14,7 @@ enum Fmt {
 
     /// Formats a compact remaining duration until a quota reset timestamp
     /// (for example `4h20m`, `35m`, `2d`, or `0m` when already elapsed).
-    static func resetCountdown(until date: Date?, now: Date = Date()) -> String? {
+    public static func resetCountdown(until date: Date?, now: Date = Date()) -> String? {
         guard let date else { return nil }
         let remaining = date.timeIntervalSince(now)
         guard remaining.isFinite else { return nil }
@@ -37,7 +37,7 @@ enum Fmt {
         return "\(max(1, totalMinutes))m"
     }
 
-    static func usd(_ value: Double) -> String {
+    public static func usd(_ value: Double) -> String {
         guard value.isFinite, abs(value) >= 0.005 else {
             return "$0.00"
         }
@@ -49,7 +49,7 @@ enum Fmt {
         return String(format: "%@$%.2f", sign, mag)
     }
 
-    static func usdSigned(_ value: Double) -> String {
+    public static func usdSigned(_ value: Double) -> String {
         guard value.isFinite, abs(value) >= 0.005 else {
             return "$0.00"
         }
@@ -61,7 +61,7 @@ enum Fmt {
         return String(format: "%@$%.2f", sign, mag)
     }
 
-    static func usdCompact(_ value: Double) -> String {
+    public static func usdCompact(_ value: Double) -> String {
         guard value.isFinite, abs(value) >= 0.005 else {
             return "$0"
         }
@@ -77,7 +77,7 @@ enum Fmt {
         return String(format: "%@$%.2f", sign, mag)
     }
 
-    static func roiMultiple(_ ratio: Double) -> String {
+    public static func roiMultiple(_ ratio: Double) -> String {
         guard ratio.isFinite, ratio > 0 else { return "0x" }
         if ratio >= 10 {
             return String(format: "%.0fx", ratio)

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ZMeterCore
 
 enum ZMetrics {
     static let popoverWidth: CGFloat = 368

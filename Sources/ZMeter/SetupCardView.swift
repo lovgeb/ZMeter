@@ -1,4 +1,5 @@
 import SwiftUI
+import ZMeterCore
 
 /// Inline first-run setup checklist card shown inside the popover when `tokscale`
 /// and `npx` are unavailable. Replaces the non-actionable 2-line error banner.

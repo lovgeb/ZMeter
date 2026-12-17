@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import UserNotifications
+import ZMeterCore
 
 /// Manages macOS `UNUserNotificationCenter` authorization, delegate registration,
 /// and delivery of quota alert banners.

@@ -1,4 +1,5 @@
 import Foundation
+import ZMeterCore
 
 /// Pace classification for an active quota window based on window-average burn rate.
 enum QuotaPaceTier: String, Equatable, Sendable {

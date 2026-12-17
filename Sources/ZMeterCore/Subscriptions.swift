@@ -1,34 +1,34 @@
 import Foundation
 
-enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable {
+public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable {
     case cny
     case usd
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .cny: return "¥"
         case .usd: return "$"
         }
     }
 
-    var toggled: SubscriptionCurrency {
+    public var toggled: SubscriptionCurrency {
         self == .cny ? .usd : .cny
     }
 
-    static var defaultForLocale: SubscriptionCurrency {
+    public static var defaultForLocale: SubscriptionCurrency {
         prefersChinese ? .cny : .usd
     }
 }
 
-enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable {
+public enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable {
     case daily
     case weekly
     case monthly
     case yearly
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var toggled: BillingCycle {
+    public var toggled: BillingCycle {
         switch self {
         case .daily: return .weekly
         case .weekly: return .monthly
@@ -37,7 +37,7 @@ enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable {
         }
     }
 
-    var label: String {
+    public var label: String {
         switch self {
         case .daily: return L("Day")
         case .weekly: return L("Week (tab)")
@@ -46,7 +46,7 @@ enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable {
         }
     }
 
-    var shortUnit: String {
+    public var shortUnit: String {
         switch self {
         case .daily: return prefersChinese ? "/日" : "/d"
         case .weekly: return prefersChinese ? "/周" : "/wk"
@@ -56,16 +56,16 @@ enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable {
     }
 }
 
-struct AgentSubscription: Codable, Equatable, Identifiable {
-    let id: UUID
-    var amount: Double
-    var currency: SubscriptionCurrency
-    var cycle: BillingCycle
+public struct AgentSubscription: Codable, Equatable, Identifiable {
+    public let id: UUID
+    public var amount: Double
+    public var currency: SubscriptionCurrency
+    public var cycle: BillingCycle
     /// Canonical "yyyy-MM-dd" start date for subscription or rental income.
     /// `nil` preserves legacy evergreen behavior across all periods.
-    var startDate: String?
+    public var startDate: String?
 
-    init(
+    public init(
         id: UUID = UUID(),
         amount: Double,
         currency: SubscriptionCurrency,
@@ -83,7 +83,7 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
         case id, amount, currency, cycle, startDate
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         amount = try container.decode(Double.self, forKey: .amount)
@@ -93,15 +93,15 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
         startDate = rawDate.flatMap { SubscriptionFmt.parseDateKey($0) }
     }
 
-    var isValid: Bool {
+    public var isValid: Bool {
         amount.isFinite && abs(amount) >= 0.005
     }
 
-    var isIncome: Bool {
+    public var isIncome: Bool {
         amount < 0
     }
 
-    var monthlyAmount: Double {
+    public var monthlyAmount: Double {
         switch cycle {
         case .daily: return amount * 30.0
         case .weekly: return amount * (30.0 / 7.0)
@@ -110,7 +110,7 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
         }
     }
 
-    var yearlyAmount: Double {
+    public var yearlyAmount: Double {
         switch cycle {
         case .daily: return amount * 365.0
         case .weekly: return amount * (365.0 / 7.0)
@@ -119,15 +119,15 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
         }
     }
 
-    var formatted: String {
+    public var formatted: String {
         SubscriptionFmt.amount(amount, currency: currency) + cycle.shortUnit
     }
 
-    var formattedMonthly: String {
+    public var formattedMonthly: String {
         SubscriptionFmt.amount(monthlyAmount, currency: currency) + BillingCycle.monthly.shortUnit
     }
 
-    var formattedYearly: String {
+    public var formattedYearly: String {
         SubscriptionFmt.amount(yearlyAmount, currency: currency) + BillingCycle.yearly.shortUnit
     }
 
@@ -139,7 +139,7 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
     }
 
     /// Inclusive [start, end] natural calendar date span covered by this dated subscription/rental entry.
-    func coverageRange(calendar: Calendar = .current) -> (start: Date, end: Date, totalDays: Int)? {
+    public func coverageRange(calendar: Calendar = .current) -> (start: Date, end: Date, totalDays: Int)? {
         guard let startDate,
               let parsed = SubscriptionFmt.date(from: startDate, calendar: calendar) else {
             return nil
@@ -170,7 +170,7 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
     /// Natural-period cost/income overlapping `[start, end]`. Dated entries belong strictly to
     /// the natural period of their `startDate` (zero cross-period leak) and amortize downward
     /// when viewed at finer granularities. Undated (`startDate == nil`) legacy entries scale smoothly.
-    func allocatedAmount(
+    public func allocatedAmount(
         in start: Date,
         end: Date,
         period: TimePeriod,
@@ -241,7 +241,7 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
         }
     }
 
-    func allocatedAmount(for period: PeriodSnapshot, calendar: Calendar = .current) -> Double? {
+    public func allocatedAmount(for period: PeriodSnapshot, calendar: Calendar = .current) -> Double? {
         allocatedAmount(
             in: period.calendarStartDate,
             end: period.calendarEndDate,
@@ -250,7 +250,7 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
         )
     }
 
-    func formattedStartDate(referenceYear: Int? = nil, calendar: Calendar = .current) -> String? {
+    public func formattedStartDate(referenceYear: Int? = nil, calendar: Calendar = .current) -> String? {
         guard let startDate,
               let date = SubscriptionFmt.date(from: startDate, calendar: calendar) else {
             return nil
@@ -263,26 +263,31 @@ struct AgentSubscription: Codable, Equatable, Identifiable {
     }
 }
 
-struct AllocatedSubscription: Identifiable {
-    var id: UUID { subscription.id }
-    let subscription: AgentSubscription
-    let allocatedAmount: Double
+public struct AllocatedSubscription: Identifiable {
+    public var id: UUID { subscription.id }
+    public let subscription: AgentSubscription
+    public let allocatedAmount: Double
+
+    public init(subscription: AgentSubscription, allocatedAmount: Double) {
+        self.subscription = subscription
+        self.allocatedAmount = allocatedAmount
+    }
 }
 
 /// Evaluates manual subscription spend against tokscale's USD API estimate.
 /// Never fabricates FX conversions when CNY or mixed currencies are present.
-struct SubscriptionROI: Equatable {
-    let estimatedAPIUSD: Double
-    let paidUSD: Double?
-    let hasNonUSDCurrency: Bool
-    let isNetIncome: Bool
+public struct SubscriptionROI: Equatable {
+    public let estimatedAPIUSD: Double
+    public let paidUSD: Double?
+    public let hasNonUSDCurrency: Bool
+    public let isNetIncome: Bool
 
-    var hasEstimatedCost: Bool {
+    public var hasEstimatedCost: Bool {
         estimatedAPIUSD > 0.0001
     }
 
     /// True only when all allocated fees are USD, net cost is positive, and API spend > 0.
-    var isPureUSDComparison: Bool {
+    public var isPureUSDComparison: Bool {
         guard !hasNonUSDCurrency, !isNetIncome, hasEstimatedCost,
               let paidUSD, paidUSD >= 0.005 else {
             return false
@@ -290,17 +295,17 @@ struct SubscriptionROI: Equatable {
         return true
     }
 
-    var netSavingsUSD: Double? {
+    public var netSavingsUSD: Double? {
         guard isPureUSDComparison, let paidUSD else { return nil }
         return estimatedAPIUSD - paidUSD
     }
 
-    var valueMultiple: Double? {
+    public var valueMultiple: Double? {
         guard isPureUSDComparison, let paidUSD, paidUSD >= 0.005 else { return nil }
         return estimatedAPIUSD / paidUSD
     }
 
-    static func evaluate(
+    public static func evaluate(
         items: [AllocatedSubscription],
         estimatedAPIUSD: Double
     ) -> SubscriptionROI {
@@ -326,7 +331,7 @@ struct SubscriptionROI: Equatable {
     }
 
     /// Header sub-label beneath Est. API Value (e.g. "+$56.40 saved (2.4x)" or "USD API est.").
-    func headerSubtitle(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
+    public func headerSubtitle(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
         if let savings = netSavingsUSD, let multiple = valueMultiple {
             let multText = Fmt.roiMultiple(multiple)
             if savings >= 0.005 {
@@ -347,7 +352,7 @@ struct SubscriptionROI: Equatable {
     }
 
     /// Per-agent row ROI sub-label (e.g. "+$44.20 value") for pure USD plans.
-    func rowDeltaLabel(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
+    public func rowDeltaLabel(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
         guard let savings = netSavingsUSD else { return nil }
         if savings >= 0.005 {
             let text = chinese
@@ -362,8 +367,8 @@ struct SubscriptionROI: Equatable {
     }
 }
 
-enum SubscriptionFmt {
-    static func plainNumber(_ value: Double) -> String {
+public enum SubscriptionFmt {
+    public static func plainNumber(_ value: Double) -> String {
         guard value.isFinite, abs(value) >= 0.005 else { return "0" }
         var text = String(format: "%.2f", value)
         if text.contains(".") {
@@ -377,7 +382,7 @@ enum SubscriptionFmt {
         return text == "-0" ? "0" : text
     }
 
-    static func amount(_ value: Double, currency: SubscriptionCurrency) -> String {
+    public static func amount(_ value: Double, currency: SubscriptionCurrency) -> String {
         guard value.isFinite, abs(value) >= 0.005 else {
             return currency.symbol + "0"
         }
@@ -397,7 +402,7 @@ enum SubscriptionFmt {
         return groups.dropFirst().allSatisfy { $0.count == 3 }
     }
 
-    static func parseAmount(_ raw: String) -> Double? {
+    public static func parseAmount(_ raw: String) -> Double? {
         var text = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "−", with: "-")
@@ -487,11 +492,11 @@ enum SubscriptionFmt {
         return value
     }
 
-    static func todayDateKey(now: Date = Date(), calendar: Calendar = .current) -> String {
+    public static func todayDateKey(now: Date = Date(), calendar: Calendar = .current) -> String {
         dateKey(from: now, calendar: calendar)
     }
 
-    static func dateKey(from date: Date, calendar: Calendar = .current) -> String {
+    public static func dateKey(from date: Date, calendar: Calendar = .current) -> String {
         let comps = calendar.dateComponents([.year, .month, .day], from: date)
         guard let year = comps.year, let month = comps.month, let day = comps.day else {
             return ""
@@ -499,7 +504,7 @@ enum SubscriptionFmt {
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
-    static func date(from key: String, calendar: Calendar = .current) -> Date? {
+    public static func date(from key: String, calendar: Calendar = .current) -> Date? {
         let parts = key.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3,
               parts[0].count == 4,
@@ -524,7 +529,7 @@ enum SubscriptionFmt {
 
     /// Parses "YYYY-MM-DD", "YYYY/MM/DD", "YYYY.MM.DD" (single-digit month/day allowed)
     /// into canonical "yyyy-MM-dd" after verifying calendar validity.
-    static func parseDateKey(_ raw: String, calendar: Calendar = .current) -> String? {
+    public static func parseDateKey(_ raw: String, calendar: Calendar = .current) -> String? {
         let trimmed = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
@@ -546,7 +551,7 @@ enum SubscriptionFmt {
         return candidate
     }
 
-    static func activeEntries(
+    public static func activeEntries(
         _ subscriptions: [String: [AgentSubscription]],
         in period: PeriodSnapshot,
         calendar: Calendar = .current
@@ -564,11 +569,11 @@ enum SubscriptionFmt {
             let lTotal = lhs.items.reduce(0.0) { $0 + $1.allocatedAmount }
             let rTotal = rhs.items.reduce(0.0) { $0 + $1.allocatedAmount }
             if abs(lTotal - rTotal) >= 0.005 { return lTotal > rTotal }
-            return AgentStyle.displayName(for: lhs.key) < AgentStyle.displayName(for: rhs.key)
+            return AgentNaming.displayName(for: lhs.key) < AgentNaming.displayName(for: rhs.key)
         }
     }
 
-    static func periodTotal(
+    public static func periodTotal(
         _ subscriptions: [String: [AgentSubscription]],
         in period: PeriodSnapshot,
         calendar: Calendar = .current
@@ -577,11 +582,11 @@ enum SubscriptionFmt {
         return periodTotal(for: items)
     }
 
-    static func periodTotal(for items: [AllocatedSubscription]) -> String? {
+    public static func periodTotal(for items: [AllocatedSubscription]) -> String? {
         formatCurrencyTotals(items.map { ($0.subscription.currency, $0.allocatedAmount) }, unit: "")
     }
 
-    static func periodDailyAverage(
+    public static func periodDailyAverage(
         _ subscriptions: [String: [AgentSubscription]],
         in period: PeriodSnapshot,
         calendar: Calendar = .current
@@ -590,7 +595,7 @@ enum SubscriptionFmt {
         return periodDailyAverage(for: items, in: period, calendar: calendar)
     }
 
-    static func periodDailyAverage(
+    public static func periodDailyAverage(
         for items: [AllocatedSubscription],
         in period: PeriodSnapshot,
         calendar: Calendar = .current
@@ -604,7 +609,7 @@ enum SubscriptionFmt {
         )
     }
 
-    static func isNetIncome(for items: [AllocatedSubscription]) -> Bool {
+    public static func isNetIncome(for items: [AllocatedSubscription]) -> Bool {
         var totals: [SubscriptionCurrency: Double] = [:]
         for item in items {
             totals[item.subscription.currency, default: 0] += item.allocatedAmount
@@ -613,7 +618,7 @@ enum SubscriptionFmt {
         return !nonZero.isEmpty && nonZero.allSatisfy { $0 < 0 }
     }
 
-    static func isNetIncome(
+    public static func isNetIncome(
         _ subscriptions: [String: [AgentSubscription]],
         in period: PeriodSnapshot,
         calendar: Calendar = .current
@@ -622,7 +627,7 @@ enum SubscriptionFmt {
         return isNetIncome(for: items)
     }
 
-    static func hasPositiveNetCost(for items: [AllocatedSubscription]) -> Bool {
+    public static func hasPositiveNetCost(for items: [AllocatedSubscription]) -> Bool {
         var totals: [SubscriptionCurrency: Double] = [:]
         for item in items {
             totals[item.subscription.currency, default: 0] += item.allocatedAmount
@@ -630,7 +635,7 @@ enum SubscriptionFmt {
         return totals.values.contains { $0 >= 0.005 }
     }
 
-    static func combinedSummary(_ items: [AgentSubscription]) -> String {
+    public static func combinedSummary(_ items: [AgentSubscription]) -> String {
         let valid = items.filter(\.isValid)
         guard let first = valid.first else { return "" }
         var summary = first.formatted
@@ -644,31 +649,31 @@ enum SubscriptionFmt {
         return summary
     }
 
-    static func monthlyTotal(_ subscriptions: [String: [AgentSubscription]]) -> String? {
+    public static func monthlyTotal(_ subscriptions: [String: [AgentSubscription]]) -> String? {
         total(subscriptions.values.joined(), unit: BillingCycle.monthly.shortUnit) { $0.monthlyAmount }
     }
 
-    static func yearlyTotal(_ subscriptions: [String: [AgentSubscription]]) -> String? {
+    public static func yearlyTotal(_ subscriptions: [String: [AgentSubscription]]) -> String? {
         total(subscriptions.values.joined(), unit: BillingCycle.yearly.shortUnit) { $0.yearlyAmount }
     }
 
-    static func monthlyTotal(for items: [AgentSubscription]) -> String? {
+    public static func monthlyTotal(for items: [AgentSubscription]) -> String? {
         total(items, unit: BillingCycle.monthly.shortUnit) { $0.monthlyAmount }
     }
 
-    static func yearlyTotal(for items: [AgentSubscription]) -> String? {
+    public static func yearlyTotal(for items: [AgentSubscription]) -> String? {
         total(items, unit: BillingCycle.yearly.shortUnit) { $0.yearlyAmount }
     }
 
-    static func isNetIncome(_ subscriptions: [String: [AgentSubscription]]) -> Bool {
+    public static func isNetIncome(_ subscriptions: [String: [AgentSubscription]]) -> Bool {
         isNetIncome(subscriptions.values.joined())
     }
 
-    static func isNetIncome(for items: [AgentSubscription]) -> Bool {
+    public static func isNetIncome(for items: [AgentSubscription]) -> Bool {
         isNetIncome(items)
     }
 
-    static func hasPositiveNetCost(for items: [AgentSubscription]) -> Bool {
+    public static func hasPositiveNetCost(for items: [AgentSubscription]) -> Bool {
         var totals: [SubscriptionCurrency: Double] = [:]
         for sub in items where sub.isValid {
             totals[sub.currency, default: 0] += sub.monthlyAmount
@@ -697,7 +702,7 @@ enum SubscriptionFmt {
         return formatCurrencyTotals(pairs, unit: unit)
     }
 
-    static func formatCurrencyTotals(
+    public static func formatCurrencyTotals(
         _ pairs: [(SubscriptionCurrency, Double)],
         unit: String
     ) -> String? {
@@ -732,17 +737,17 @@ enum SubscriptionFmt {
     }
 }
 
-enum SubscriptionPersistence {
-    static let defaultsKey = "agentSubscriptions"
+public enum SubscriptionPersistence {
+    public static let defaultsKey = "agentSubscriptions"
 
-    static func load(from defaults: UserDefaults = .standard) -> [String: [AgentSubscription]] {
+    public static func load(from defaults: UserDefaults = .standard) -> [String: [AgentSubscription]] {
         guard let data = defaults.data(forKey: defaultsKey) else {
             return [:]
         }
         return decode(from: data)
     }
 
-    static func decode(from data: Data) -> [String: [AgentSubscription]] {
+    public static func decode(from data: Data) -> [String: [AgentSubscription]] {
         let rawMap: [String: [AgentSubscription]]
         if let decoded = try? JSONDecoder().decode([String: [AgentSubscription]].self, from: data) {
             rawMap = decoded
@@ -763,7 +768,7 @@ enum SubscriptionPersistence {
         return cleaned
     }
 
-    static func save(_ map: [String: [AgentSubscription]], to defaults: UserDefaults = .standard) {
+    public static func save(_ map: [String: [AgentSubscription]], to defaults: UserDefaults = .standard) {
         var filtered: [String: [AgentSubscription]] = [:]
         for (rawID, subs) in map {
             let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

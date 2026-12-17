@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ZMeterCore
 
 /// Installation detection metadata for a single agent client ID.
 struct AgentInstallSpec {

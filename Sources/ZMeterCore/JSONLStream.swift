@@ -3,8 +3,8 @@ import Foundation
 /// Streams UTF-8 JSONL lines from a byte offset in fixed chunks so large
 /// transcripts never materialize whole-file strings in memory, and appended
 /// files only scan newly written bytes.
-enum JSONLStream {
-    enum StreamError: Error, Equatable {
+public enum JSONLStream {
+    public enum StreamError: Error, Equatable {
         case unexpectedEOF
     }
 
@@ -19,7 +19,7 @@ enum JSONLStream {
     /// Throws on file open, seek, or read failures so callers never mistake
     /// I/O errors for EOF.
     @discardableResult
-    static func forEachLine(
+    public static func forEachLine(
         in file: URL,
         fromOffset startOffset: UInt64 = 0,
         chunkSize: Int = 64 * 1024,
@@ -85,7 +85,7 @@ enum JSONLStream {
     /// Streams lines from EOF backwards in fixed chunks (never materializing
     /// the whole file in memory). Stops immediately when `handle` returns `true`.
     /// Throws on file open, seek, or read failures instead of silently returning.
-    static func forEachLineReversed(
+    public static func forEachLineReversed(
         in file: URL,
         chunkSize: Int = 64 * 1024,
         handle: (Data) -> Bool
@@ -155,19 +155,19 @@ enum JSONLStream {
 
 /// Lightweight per-reader JSON index cache stored in `~/Library/Caches/ZMeter/`
 /// so cold starts skip re-parsing untouched historical JSONL transcripts.
-enum ReaderDiskCache {
-    static var cacheDir: URL {
+public enum ReaderDiskCache {
+    public static var cacheDir: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Library/Caches/ZMeter", directoryHint: .isDirectory)
     }
 
-    static func load<T: Decodable>(_ type: T.Type, name: String) -> T? {
+    public static func load<T: Decodable>(_ type: T.Type, name: String) -> T? {
         let url = cacheDir.appending(component: name)
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    static func save<T: Encodable>(_ value: T, name: String) {
+    public static func save<T: Encodable>(_ value: T, name: String) {
         let dir = cacheDir
         let fm = FileManager.default
         if !fm.fileExists(atPath: dir.path(percentEncoded: false)) {

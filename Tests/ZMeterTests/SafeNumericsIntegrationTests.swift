@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZMeter
+@testable import ZMeterCore
 
 final class SafeNumericsIntegrationTests: XCTestCase {
     private func localDayString(for date: Date) -> String {

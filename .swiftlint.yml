@@ -1,5 +1,7 @@
 included:
   - Sources/ZMeter
+  - Sources/ZMeterCore
+  - Sources/ZMeterCLI
   - Tests/ZMeterTests
 
 excluded:

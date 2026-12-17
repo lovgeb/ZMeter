@@ -3,7 +3,7 @@ import Foundation
 /// Shared overflow-safe integer and bounded float-to-Int conversion helpers.
 /// Used across local transcript/SQLite readers, JSON quota/graph parsers,
 /// report builders, and UI percentage formatters to prevent fatal Swift runtime traps.
-enum SafeNumerics {
+public enum SafeNumerics {
     /// Strict upper bound `2^63` for 64-bit signed `Int` represented as `Double`.
     /// `Double(Int.max)` rounds up to `2^63` (`9223372036854775808.0`), which is
     /// outside the representable `Int` range and would trap if passed to `Int(...)`.
@@ -11,13 +11,13 @@ enum SafeNumerics {
     private static let doubleIntInclusiveLowerBound: Double = -9_223_372_036_854_775_808.0
 
     /// Clamps a signed integer to the non-negative range `0...Int.max`.
-    static func clampNonNegative(_ value: Int) -> Int {
+    public static func clampNonNegative(_ value: Int) -> Int {
         value > 0 ? value : 0
     }
 
     /// Saturating non-negative addition clamped to `0...Int.max`.
     /// Negative operands are clamped to `0`, and overflow saturates at `Int.max`.
-    static func addingSaturating(_ lhs: Int, _ rhs: Int) -> Int {
+    public static func addingSaturating(_ lhs: Int, _ rhs: Int) -> Int {
         let left = clampNonNegative(lhs)
         let right = clampNonNegative(rhs)
         let (sum, overflow) = left.addingReportingOverflow(right)
@@ -25,19 +25,19 @@ enum SafeNumerics {
     }
 
     /// Saturating non-negative sum of a sequence of integers, clamped to `0...Int.max`.
-    static func sumSaturating<S: Sequence>(_ values: S) -> Int where S.Element == Int {
+    public static func sumSaturating<S: Sequence>(_ values: S) -> Int where S.Element == Int {
         values.reduce(0) { addingSaturating($0, $1) }
     }
 
     /// Saturating non-negative sum of variadic integers, clamped to `0...Int.max`.
-    static func sumSaturating(_ values: Int...) -> Int {
+    public static func sumSaturating(_ values: Int...) -> Int {
         sumSaturating(values)
     }
 
     /// Saturating non-negative subtraction (`lhs - rhs`), clamped to `0...Int.max`.
     /// Uses `subtractingReportingOverflow` so extreme signed values (such as
     /// `Int.max - (-1)` or `Int.min - 1`) never trap.
-    static func subtractingClampedToZero(_ lhs: Int, _ rhs: Int) -> Int {
+    public static func subtractingClampedToZero(_ lhs: Int, _ rhs: Int) -> Int {
         let (diff, overflow) = lhs.subtractingReportingOverflow(rhs)
         if overflow {
             return lhs >= rhs ? Int.max : 0
@@ -47,7 +47,7 @@ enum SafeNumerics {
 
     /// Safely converts a `Double` to a rounded `Int`, returning `nil` if non-finite
     /// or outside the representable `Int` range.
-    static func safeRoundedInt(_ value: Double) -> Int? {
+    public static func safeRoundedInt(_ value: Double) -> Int? {
         guard value.isFinite else { return nil }
         let rounded = value.rounded()
         guard rounded.isFinite,
@@ -60,7 +60,7 @@ enum SafeNumerics {
 
     /// Safely converts a `Double` to a rounded `Int` clamped to `0...Int.max`,
     /// returning `nil` if non-finite.
-    static func safeSaturatingRoundedInt(_ value: Double) -> Int? {
+    public static func safeSaturatingRoundedInt(_ value: Double) -> Int? {
         guard value.isFinite else { return nil }
         let rounded = value.rounded()
         guard rounded.isFinite else { return nil }
@@ -70,19 +70,19 @@ enum SafeNumerics {
     }
 
     /// Validates finiteness and clamps a percentage value to `0...100`.
-    static func clampedPercent(_ value: Double) -> Double? {
+    public static func clampedPercent(_ value: Double) -> Double? {
         guard value.isFinite else { return nil }
         return min(max(value, 0), 100)
     }
 
     /// Validates finiteness, clamps a percentage to `0...100`, and returns the rounded `Int`.
-    static func clampedRoundedPercent(_ value: Double) -> Int? {
+    public static func clampedRoundedPercent(_ value: Double) -> Int? {
         guard let clamped = clampedPercent(value) else { return nil }
         return safeRoundedInt(clamped)
     }
 }
 
-extension Int {
+public extension Int {
     func addingSaturating(_ other: Int) -> Int {
         SafeNumerics.addingSaturating(self, other)
     }

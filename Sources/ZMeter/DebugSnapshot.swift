@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import SwiftUI
+import ZMeterCore
 
 /// Headless visual snapshot harness activated ONLY when `ZMETER_SNAPSHOT_DIR`
 /// is set in the environment so normal launches have zero overhead.

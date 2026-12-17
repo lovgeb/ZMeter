@@ -1,12 +1,12 @@
 import Foundation
 
-enum TokscaleError: Error, Equatable {
+public enum TokscaleError: Error, Equatable {
     case binaryNotFound
     case timedOut(tool: String, seconds: Int, stderr: String = "")
     case executionFailed(exitCode: Int32, message: String)
     case invalidOutput
 
-    func localizedDescription(chinese: Bool) -> String {
+    public func localizedDescription(chinese: Bool) -> String {
         switch self {
         case .binaryNotFound:
             return L("tokscale CLI not found — install with: npm install -g tokscale", chinese: chinese)
@@ -25,14 +25,14 @@ enum TokscaleError: Error, Equatable {
 }
 
 extension TokscaleError: LocalizedError {
-    var errorDescription: String? {
+    public var errorDescription: String? {
         localizedDescription(chinese: prefersChinese)
     }
 }
 
 /// Structured user-facing error model separating localized guidance from raw CLI diagnostics.
-struct ScanError: Equatable {
-    enum Kind: Equatable {
+public struct ScanError: Equatable {
+    public enum Kind: Equatable {
         case binaryNotFound
         case timedOut(tool: String, seconds: Int)
         case executionFailed(exitCode: Int32)
@@ -40,13 +40,13 @@ struct ScanError: Equatable {
         case general
     }
 
-    let kind: Kind
-    let title: String
-    let summary: String
-    let remediationCommand: String?
-    let technicalDetails: String?
+    public let kind: Kind
+    public let title: String
+    public let summary: String
+    public let remediationCommand: String?
+    public let technicalDetails: String?
 
-    init(
+    public init(
         kind: Kind = .general,
         title: String,
         summary: String,
@@ -60,7 +60,7 @@ struct ScanError: Equatable {
         self.technicalDetails = technicalDetails
     }
 
-    static func from(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
+    public static func from(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
         if let tokscaleError = error as? TokscaleError {
             return from(tokscaleError, chinese: chinese)
         }
@@ -74,7 +74,7 @@ struct ScanError: Equatable {
         )
     }
 
-    static func from(_ error: TokscaleError, chinese: Bool = prefersChinese) -> ScanError {
+    public static func from(_ error: TokscaleError, chinese: Bool = prefersChinese) -> ScanError {
         switch error {
         case .binaryNotFound:
             return ScanError(
@@ -117,7 +117,7 @@ struct ScanError: Equatable {
         }
     }
 
-    static func launchAtLoginFailed(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
+    public static func launchAtLoginFailed(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
         let message = error.localizedDescription
         return ScanError(
             kind: .general,
@@ -129,17 +129,17 @@ struct ScanError: Equatable {
     }
 }
 
-enum QuotaSource: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+public enum QuotaSource: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case tokscale
     case omp
     case agy
 
-    var displayName: String {
+    public var displayName: String {
         rawValue
     }
 }
 
-enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
+public enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
     case binaryNotFound = "binary_not_found"
     case authExpired = "auth_expired"
     case timeout = "timeout"
@@ -147,7 +147,7 @@ enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
     case invalidOutput = "invalid_output"
     case unknown = "unknown"
 
-    func shortLabel(chinese: Bool = prefersChinese) -> String {
+    public func shortLabel(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .binaryNotFound:
             return L("CLI not found", chinese: chinese)
@@ -164,7 +164,7 @@ enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
         }
     }
 
-    static func categorize(_ error: Error) -> (category: QuotaErrorCategory, exitCode: Int32?, message: String) {
+    public static func categorize(_ error: Error) -> (category: QuotaErrorCategory, exitCode: Int32?, message: String) {
         if let tokError = error as? TokscaleError {
             switch tokError {
             case .binaryNotFound:
@@ -202,22 +202,22 @@ enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
     }
 }
 
-struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
-    enum Status: String, Codable, Equatable, Sendable {
+public struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
+    public enum Status: String, Codable, Equatable, Sendable {
         case healthy
         case failed
         case notInstalled = "not_installed"
     }
 
-    var id: String { source.rawValue }
-    let source: QuotaSource
-    let status: Status
-    let timestamp: Date
-    let errorCategory: QuotaErrorCategory?
-    let exitCode: Int32?
-    let message: String?
+    public var id: String { source.rawValue }
+    public let source: QuotaSource
+    public let status: Status
+    public let timestamp: Date
+    public let errorCategory: QuotaErrorCategory?
+    public let exitCode: Int32?
+    public let message: String?
 
-    static func healthy(source: QuotaSource, at date: Date = Date()) -> SourceHealth {
+    public static func healthy(source: QuotaSource, at date: Date = Date()) -> SourceHealth {
         SourceHealth(
             source: source,
             status: .healthy,
@@ -228,7 +228,7 @@ struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
         )
     }
 
-    static func notInstalled(source: QuotaSource, at date: Date = Date()) -> SourceHealth {
+    public static func notInstalled(source: QuotaSource, at date: Date = Date()) -> SourceHealth {
         SourceHealth(
             source: source,
             status: .notInstalled,
@@ -239,7 +239,7 @@ struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
         )
     }
 
-    static func failed(source: QuotaSource, error: Error, at date: Date = Date()) -> SourceHealth {
+    public static func failed(source: QuotaSource, error: Error, at date: Date = Date()) -> SourceHealth {
         let info = QuotaErrorCategory.categorize(error)
         let trimmed = info.message.isEmpty ? nil : String(info.message.prefix(200))
         return SourceHealth(
@@ -252,7 +252,7 @@ struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
         )
     }
 
-    func summaryText(chinese: Bool = prefersChinese) -> String {
+    public func summaryText(chinese: Bool = prefersChinese) -> String {
         guard status == .failed else {
             return "\(source.displayName): \(status.rawValue)"
         }
@@ -270,28 +270,38 @@ struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-struct QuotaHealthState: Equatable, Sendable {
-    var sources: [SourceHealth] = []
-    var isStale: Bool = false
-    var isDismissed: Bool = false
+public struct QuotaHealthState: Equatable, Sendable {
+    public var sources: [SourceHealth] = []
+    public var isStale: Bool = false
+    public var isDismissed: Bool = false
 
-    var failedSources: [SourceHealth] {
+    public init(
+        sources: [SourceHealth] = [],
+        isStale: Bool = false,
+        isDismissed: Bool = false
+    ) {
+        self.sources = sources
+        self.isStale = isStale
+        self.isDismissed = isDismissed
+    }
+
+    public var failedSources: [SourceHealth] {
         sources.filter { $0.status == .failed }
     }
 
-    var hasFailure: Bool {
+    public var hasFailure: Bool {
         !failedSources.isEmpty
     }
 
-    var isDegraded: Bool {
+    public var isDegraded: Bool {
         isStale || hasFailure
     }
 
-    var primaryFailure: SourceHealth? {
+    public var primaryFailure: SourceHealth? {
         failedSources.first
     }
 
-    func failureSummary(chinese: Bool = prefersChinese) -> String {
+    public func failureSummary(chinese: Bool = prefersChinese) -> String {
         let parts = failedSources.map { $0.summaryText(chinese: chinese) }
         if !parts.isEmpty {
             return parts.joined(separator: " · ")
@@ -299,7 +309,7 @@ struct QuotaHealthState: Equatable, Sendable {
         return L("Quota data may be outdated", chinese: chinese)
     }
 
-    static func staleAgeLabel(since date: Date?, now: Date = Date(), chinese: Bool = prefersChinese) -> String? {
+    public static func staleAgeLabel(since date: Date?, now: Date = Date(), chinese: Bool = prefersChinese) -> String? {
         guard let date else { return nil }
         let elapsed = max(0, Int(now.timeIntervalSince(date)))
         let minutes = elapsed / 60
@@ -318,23 +328,23 @@ struct QuotaHealthState: Equatable, Sendable {
     }
 }
 
-struct QuotaFetchFailure: Error, LocalizedError {
-    let underlying: Error
-    let sourceHealth: [SourceHealth]
+public struct QuotaFetchFailure: Error, LocalizedError {
+    public let underlying: Error
+    public let sourceHealth: [SourceHealth]
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         underlying.localizedDescription
     }
 }
 
-struct QuotaFetchResult: Equatable {
-    let quotas: [ProviderQuota]
+public struct QuotaFetchResult: Equatable {
+    public let quotas: [ProviderQuota]
     /// Display names for OAuth accounts detected by `omp` with no live quota data (no PII).
-    let unavailableProviders: [String]
+    public let unavailableProviders: [String]
     /// Per-source health entries (`tokscale`, `omp`, `agy`) recorded on this refresh cycle.
-    let sourceHealth: [SourceHealth]
+    public let sourceHealth: [SourceHealth]
 
-    init(
+    public init(
         quotas: [ProviderQuota],
         unavailableProviders: [String],
         sourceHealth: [SourceHealth] = []
@@ -346,13 +356,13 @@ struct QuotaFetchResult: Equatable {
 }
 
 /// Where the active Z.ai / Zhipu GLM API key was resolved from.
-enum APIKeySource: String, Equatable {
+public enum APIKeySource: String, Equatable {
     case keychain
     case environment
     case localConfig
     case none
 
-    func displayLabel(chinese: Bool = prefersChinese) -> String {
+    public func displayLabel(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .keychain:
             return L("Keychain", chinese: chinese)
@@ -367,31 +377,43 @@ enum APIKeySource: String, Equatable {
 }
 
 /// Snapshot of local CLI and credential prerequisites needed by ZMeter.
-struct PrerequisiteStatus: Equatable {
-    let tokscalePath: String?
-    let hasNpx: Bool
-    let ompPath: String?
-    let apiKeySource: APIKeySource
+public struct PrerequisiteStatus: Equatable {
+    public let tokscalePath: String?
+    public let hasNpx: Bool
+    public let ompPath: String?
+    public let apiKeySource: APIKeySource
 
-    var hasTokscale: Bool { tokscalePath != nil }
-    var hasTokscaleOrNpx: Bool { hasTokscale || hasNpx }
-    var hasOmp: Bool { ompPath != nil }
-    var hasAPIKey: Bool { apiKeySource != .none }
-    var needsTokscaleSetup: Bool { !hasTokscaleOrNpx }
+    public init(
+        tokscalePath: String?,
+        hasNpx: Bool,
+        ompPath: String?,
+        apiKeySource: APIKeySource
+    ) {
+        self.tokscalePath = tokscalePath
+        self.hasNpx = hasNpx
+        self.ompPath = ompPath
+        self.apiKeySource = apiKeySource
+    }
+
+    public var hasTokscale: Bool { tokscalePath != nil }
+    public var hasTokscaleOrNpx: Bool { hasTokscale || hasNpx }
+    public var hasOmp: Bool { ompPath != nil }
+    public var hasAPIKey: Bool { apiKeySource != .none }
+    public var needsTokscaleSetup: Bool { !hasTokscaleOrNpx }
 }
 
 /// Runs the tokscale CLI (and optionally `omp usage` / `agy usage`) and converts JSON into app models.
 /// GUI apps get a minimal PATH, so binaries are resolved via common install
 /// locations first and otherwise through a login shell, then cached in UserDefaults.
-final class TokscaleService {
-    static let defaultsKey = CLITool.tokscale.defaultsKey
+public final class TokscaleService {
+    public static let defaultsKey = CLITool.tokscale.defaultsKey
 
-    enum CLITool: Hashable {
+    public enum CLITool: Hashable {
         case tokscale
         case omp
         case agy
 
-        var command: String {
+        public var command: String {
             switch self {
             case .tokscale: return "tokscale"
             case .omp: return "omp"
@@ -399,7 +421,7 @@ final class TokscaleService {
             }
         }
 
-        var defaultsKey: String {
+        public var defaultsKey: String {
             switch self {
             case .tokscale: return "tokscalePath"
             case .omp: return "ompPath"
@@ -428,7 +450,7 @@ final class TokscaleService {
     private var cachedBinaries: [CLITool: String] = [:]
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
 
-    init(
+    public init(
         keychain: APIKeyStoring = KeychainStore.shared,
         localConfigURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
@@ -481,7 +503,7 @@ final class TokscaleService {
         return formatter
     }()
 
-    func fetchGraph(completion: @escaping (Result<GraphJSON, Error>) -> Void) {
+    public func fetchGraph(completion: @escaping (Result<GraphJSON, Error>) -> Void) {
         graphQueue.async { [self] in
             do {
                 let output = try run(["graph", "--no-spinner"])
@@ -496,7 +518,7 @@ final class TokscaleService {
         }
     }
 
-    func fetchQuota(completion: @escaping (Result<QuotaFetchResult, Error>) -> Void) {
+    public func fetchQuota(completion: @escaping (Result<QuotaFetchResult, Error>) -> Void) {
         quotaQueue.async { [self] in
             var extraEnv: [String: String] = [:]
             if let apiKey = resolveAPIKey() {
@@ -555,7 +577,7 @@ final class TokscaleService {
         }
     }
 
-    static func assembleQuotaResult(
+    public static func assembleQuotaResult(
         tokscaleResult: Result<[ProviderQuota], Error>,
         ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?,
         agyResult: Result<ProviderQuota?, TokscaleError>?,
@@ -726,7 +748,7 @@ final class TokscaleService {
     /// bounded concurrency (`hourly -c <id>`) so the working-now card can show
     /// each agent's own numbers; when `false`, only the single unfiltered
     /// query runs. Returns empty when the hour has no tokens yet.
-    func fetchCurrentHour(
+    public func fetchCurrentHour(
         includePerClientBreakdown: Bool = true,
         completion: @escaping ([HourlyJSON.Entry]) -> Void
     ) {
@@ -750,7 +772,7 @@ final class TokscaleService {
 
     /// Fetches per-client current-hour entries (`hourly -c <id>`) for a known
     /// list of active clients using bounded concurrency (max 3 subprocesses).
-    func fetchCurrentHourBreakdown(
+    public func fetchCurrentHourBreakdown(
         for clients: [String],
         completion: @escaping ([HourlyJSON.Entry]) -> Void
     ) {
@@ -830,7 +852,7 @@ final class TokscaleService {
     /// 1. macOS Keychain (`KeychainStore.glmAccount`)
     /// 2. `GLM_API_KEY` / `ZAI_API_KEY` process environment variables
     /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`)
-    func resolveAPIKeyWithSource() -> (key: String?, source: APIKeySource) {
+    public func resolveAPIKeyWithSource() -> (key: String?, source: APIKeySource) {
         if let keychainKey = keychain.readKey(account: KeychainStore.glmAccount),
            !keychainKey.isEmpty {
             return (keychainKey, .keychain)
@@ -857,21 +879,21 @@ final class TokscaleService {
         return (nil, .none)
     }
 
-    func currentAPIKeySource() -> APIKeySource {
+    public func currentAPIKeySource() -> APIKeySource {
         resolveAPIKeyWithSource().source
     }
 
-    func hasKeychainAPIKey() -> Bool {
+    public func hasKeychainAPIKey() -> Bool {
         keychain.readKey(account: KeychainStore.glmAccount) != nil
     }
 
     @discardableResult
-    func saveAPIKeyToKeychain(_ value: String) -> Bool {
+    public func saveAPIKeyToKeychain(_ value: String) -> Bool {
         keychain.saveKey(value, account: KeychainStore.glmAccount)
     }
 
     @discardableResult
-    func deleteAPIKeyFromKeychain() -> Bool {
+    public func deleteAPIKeyFromKeychain() -> Bool {
         keychain.deleteKey(account: KeychainStore.glmAccount)
     }
 
@@ -880,7 +902,7 @@ final class TokscaleService {
     }
 
     /// Checks whether `tokscale`, `omp`, and an API key source are available.
-    func checkPrerequisites(forceRefresh: Bool = false) -> PrerequisiteStatus {
+    public func checkPrerequisites(forceRefresh: Bool = false) -> PrerequisiteStatus {
         if forceRefresh {
             invalidateBinaryCaches()
         }
@@ -895,7 +917,7 @@ final class TokscaleService {
         )
     }
 
-    func checkPrerequisites(
+    public func checkPrerequisites(
         forceRefresh: Bool = false,
         completion: @escaping (PrerequisiteStatus) -> Void
     ) {
@@ -907,7 +929,7 @@ final class TokscaleService {
 
     /// Persists a user-selected `tokscale` executable path after validating it.
     @discardableResult
-    func setCustomTokscalePath(_ path: String) -> Bool {
+    public func setCustomTokscalePath(_ path: String) -> Bool {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, isExecutableFile(trimmed) else {
             return false
@@ -920,7 +942,7 @@ final class TokscaleService {
         return true
     }
 
-    func invalidateBinaryCaches() {
+    public func invalidateBinaryCaches() {
         pathLock.lock()
         for tool in [CLITool.tokscale, .omp, .agy] {
             if let cached = cachedBinaries[tool], !isExecutableFile(cached) {
@@ -934,7 +956,7 @@ final class TokscaleService {
 
     // MARK: - Process plumbing
 
-    func configureProcess(
+    public func configureProcess(
         _ process: Process,
         argv: [String],
         extraEnvironment: [String: String]
@@ -1068,7 +1090,7 @@ final class TokscaleService {
         return out
     }
 
-    func launchArguments(for arguments: [String]) throws -> [String] {
+    public func launchArguments(for arguments: [String]) throws -> [String] {
         if let binary = resolveBinary(for: .tokscale) { return [binary] + arguments }
         throw TokscaleError.binaryNotFound
     }
@@ -1081,7 +1103,7 @@ final class TokscaleService {
         }
     }
 
-    func resolveBinary(for tool: CLITool) -> String? {
+    public func resolveBinary(for tool: CLITool) -> String? {
         pathLock.lock()
         let cached = cachedBinaries[tool]
         pathLock.unlock()

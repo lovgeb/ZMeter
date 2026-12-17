@@ -1,0 +1,621 @@
+import Foundation
+
+public enum CLIOutputFormat: String, Equatable, Sendable {
+    case text
+    case json
+}
+
+public enum ZMeterCLICommand: Equatable, Sendable {
+    case statusline
+    case usage
+    case quota
+    case help
+    case version
+}
+
+public enum ZMeterCLIParseError: Error, LocalizedError, Equatable, Sendable {
+    case unknownCommand(String)
+    case unknownFlag(String)
+    case missingValue(String)
+    case invalidFormat(String)
+    case invalidMaxAge(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unknownCommand(let cmd):
+            return "Unknown command '\(cmd)'. Run 'zmeter --help' for usage."
+        case .unknownFlag(let flag):
+            return "Unknown option '\(flag)'. Run 'zmeter --help' for usage."
+        case .missingValue(let flag):
+            return "Option '\(flag)' requires a value."
+        case .invalidFormat(let value):
+            return "Invalid format '\(value)'. Expected 'text' or 'json'."
+        case .invalidMaxAge(let value):
+            return "Invalid --max-age value '\(value)'. Expected non-negative number of seconds."
+        }
+    }
+}
+
+public struct ZMeterCLIOptions: Equatable, Sendable {
+    public static let defaultStatuslineMaxAge: TimeInterval = 600
+    public static let defaultQueryMaxAge: TimeInterval = 300
+
+    public let command: ZMeterCLICommand
+    public let format: CLIOutputFormat
+    public let fresh: Bool
+    public let maxAge: TimeInterval
+    public let cacheURL: URL?
+
+    public init(
+        command: ZMeterCLICommand,
+        format: CLIOutputFormat = .text,
+        fresh: Bool = false,
+        maxAge: TimeInterval? = nil,
+        cacheURL: URL? = nil
+    ) {
+        self.command = command
+        self.format = format
+        self.fresh = fresh
+        self.maxAge = maxAge ?? (
+            command == .statusline ? Self.defaultStatuslineMaxAge : Self.defaultQueryMaxAge
+        )
+        self.cacheURL = cacheURL
+    }
+
+    public static func parse(_ arguments: [String]) throws -> ZMeterCLIOptions {
+        guard let first = arguments.first else {
+            return ZMeterCLIOptions(command: .help)
+        }
+        if first == "-h" || first == "--help" || first == "help" {
+            return ZMeterCLIOptions(command: .help)
+        }
+        if first == "-v" || first == "--version" || first == "version" {
+            return ZMeterCLIOptions(command: .version)
+        }
+
+        let command: ZMeterCLICommand
+        switch first {
+        case "statusline":
+            command = .statusline
+        case "usage":
+            command = .usage
+        case "quota":
+            command = .quota
+        default:
+            throw ZMeterCLIParseError.unknownCommand(first)
+        }
+
+        var format: CLIOutputFormat = .text
+        var fresh = false
+        var maxAge: TimeInterval?
+        var cacheURL: URL?
+
+        var index = 1
+        while index < arguments.count {
+            let arg = arguments[index]
+            switch arg {
+            case "-h", "--help":
+                return ZMeterCLIOptions(command: .help)
+            case "--fresh":
+                fresh = true
+            case "--format", "-f":
+                index += 1
+                guard index < arguments.count else {
+                    throw ZMeterCLIParseError.missingValue(arg)
+                }
+                let raw = arguments[index].lowercased()
+                guard let parsed = CLIOutputFormat(rawValue: raw) else {
+                    throw ZMeterCLIParseError.invalidFormat(arguments[index])
+                }
+                format = parsed
+            case let flag where flag.hasPrefix("--format="):
+                let raw = String(flag.dropFirst("--format=".count)).lowercased()
+                guard let parsed = CLIOutputFormat(rawValue: raw) else {
+                    throw ZMeterCLIParseError.invalidFormat(raw)
+                }
+                format = parsed
+            case "--max-age":
+                index += 1
+                guard index < arguments.count else {
+                    throw ZMeterCLIParseError.missingValue(arg)
+                }
+                guard let seconds = Double(arguments[index]), seconds.isFinite, seconds >= 0 else {
+                    throw ZMeterCLIParseError.invalidMaxAge(arguments[index])
+                }
+                maxAge = seconds
+            case let flag where flag.hasPrefix("--max-age="):
+                let raw = String(flag.dropFirst("--max-age=".count))
+                guard let seconds = Double(raw), seconds.isFinite, seconds >= 0 else {
+                    throw ZMeterCLIParseError.invalidMaxAge(raw)
+                }
+                maxAge = seconds
+            case "--cache":
+                index += 1
+                guard index < arguments.count else {
+                    throw ZMeterCLIParseError.missingValue(arg)
+                }
+                cacheURL = URL(fileURLWithPath: arguments[index])
+            case let flag where flag.hasPrefix("--cache="):
+                let raw = String(flag.dropFirst("--cache=".count))
+                guard !raw.isEmpty else {
+                    throw ZMeterCLIParseError.missingValue("--cache")
+                }
+                cacheURL = URL(fileURLWithPath: raw)
+            default:
+                throw ZMeterCLIParseError.unknownFlag(arg)
+            }
+            index += 1
+        }
+
+        return ZMeterCLIOptions(
+            command: command,
+            format: format,
+            fresh: fresh,
+            maxAge: maxAge,
+            cacheURL: cacheURL
+        )
+    }
+}
+
+public struct CLIUsagePayload: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let generatedAt: Date
+    public let quotaUpdatedAt: Date?
+    public let stale: Bool
+    public let isQuotaStale: Bool
+    public let ageSeconds: Int
+    public let activeDays: Int
+    public let today: Bucket
+    public let week: Bucket
+    public let month: Bucket
+    public let all: Bucket
+    public let agents: [AgentUsage]
+    public let liveAgents: [LiveAgent]
+    public let quotas: [ProviderQuota]
+    public let statusBarProviderKeys: [String]
+}
+
+public struct CLIQuotaPayload: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let generatedAt: Date
+    public let quotaUpdatedAt: Date?
+    public let stale: Bool
+    public let isQuotaStale: Bool
+    public let ageSeconds: Int
+    public let statusBarProviderKeys: [String]
+    public let quotas: [ProviderQuota]
+}
+
+public enum CLIFormatter {
+    public static let helpText = """
+    Usage: zmeter <command> [options]
+
+    Commands:
+      statusline   Print a compact one-line summary for shell prompts, tmux, or Claude Code
+      usage        Print merged token usage across tokscale and ZMeter local readers
+      quota        Print active provider quotas
+
+    Options:
+      --format text|json   Output format for 'usage' and 'quota' (default: text)
+      --fresh              Force a live fetch instead of reading the snapshot cache
+      --max-age <seconds>  Maximum cache age before marking stale or refreshing
+      --cache <path>       Override snapshot cache file path
+      -h, --help           Show this help message
+      -v, --version        Show CLI version
+    """
+
+    public static func orderedActiveQuotas(
+        from snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings
+    ) -> [ProviderQuota] {
+        let resolved = settings.resolvedStatusBarQuotas(from: snapshot.quotas)
+        if settings.hasCustomized || snapshot.statusBarProviderKeys.isEmpty {
+            return resolved
+        }
+        let byKey = Dictionary(
+            snapshot.quotas.filter(\.hasWindowQuota).map { ($0.canonicalKey, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let cachedOrder = snapshot.statusBarProviderKeys.compactMap { byKey[$0] }
+        return cachedOrder.isEmpty ? resolved : cachedOrder
+    }
+
+    public static func formatStatusline(
+        _ snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings = .default,
+        maxAge: TimeInterval = ZMeterCLIOptions.defaultStatuslineMaxAge,
+        now: Date = Date()
+    ) -> String {
+        let activeQuotas = orderedActiveQuotas(from: snapshot, settings: settings)
+        var parts: [String] = []
+
+        for quota in activeQuotas {
+            var metricParts: [String] = []
+            if let session = quota.sessionRemainingPercent {
+                metricParts.append("5h \(Int(session.rounded()))%")
+            }
+            if let weekly = quota.weeklyRemainingPercent {
+                metricParts.append("7d \(Int(weekly.rounded()))%")
+            }
+            if !metricParts.isEmpty {
+                parts.append("\(quota.provider) \(metricParts.joined(separator: " · "))")
+            }
+        }
+
+        parts.append("Today \(Fmt.tokens(snapshot.today.tokens)) tok")
+
+        var line = parts.joined(separator: " | ")
+        if snapshot.isStale(maxAge: maxAge, now: now) || snapshot.isQuotaStale {
+            let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
+            if age >= 60 {
+                line += " (stale \(formatCompactAge(age)))"
+            } else {
+                line += " (stale)"
+            }
+        }
+        return line
+    }
+
+    public static func formatUsageText(
+        _ snapshot: CachedSnapshot,
+        stale: Bool,
+        ageSeconds: Int
+    ) -> String {
+        var lines: [String] = []
+        let freshness = stale ? "stale (\(formatCompactAge(ageSeconds)))" : "fresh (\(formatCompactAge(ageSeconds)))"
+        lines.append("ZMeter Usage [\(freshness)]")
+        lines.append(
+            "Today: \(Fmt.tokens(snapshot.today.tokens)) tok"
+                + " (in \(Fmt.tokens(snapshot.today.input))"
+                + " · out \(Fmt.tokens(snapshot.today.output))"
+                + " · cache \(Fmt.tokens(snapshot.today.cacheRead)))"
+        )
+        lines.append("Week:  \(Fmt.tokens(snapshot.week.tokens)) tok")
+        lines.append("Month: \(Fmt.tokens(snapshot.month.tokens)) tok")
+        lines.append("All:   \(Fmt.tokens(snapshot.all.tokens)) tok (\(snapshot.activeDays) active days)")
+
+        if !snapshot.agents.isEmpty {
+            lines.append("")
+            lines.append("Agents:")
+            for agent in snapshot.agents.prefix(10) {
+                let name = AgentNaming.displayName(for: agent.id)
+                lines.append(
+                    "  \(name): today \(Fmt.tokens(agent.today.tokens))"
+                        + " · month \(Fmt.tokens(agent.month.tokens))"
+                        + " · all \(Fmt.tokens(agent.all.tokens))"
+                )
+            }
+        }
+
+        if !snapshot.liveAgents.isEmpty {
+            lines.append("")
+            let activeList = snapshot.liveAgents
+                .map { AgentNaming.displayName(for: $0.id) }
+                .joined(separator: ", ")
+            lines.append("Working now: \(activeList)")
+        }
+
+        if !snapshot.quotas.isEmpty {
+            lines.append("")
+            lines.append("Quotas:")
+            for quota in snapshot.quotas {
+                lines.append("  \(formatQuotaLine(quota))")
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    public static func formatUsageJSON(
+        _ snapshot: CachedSnapshot,
+        stale: Bool,
+        ageSeconds: Int
+    ) throws -> String {
+        let payload = CLIUsagePayload(
+            schemaVersion: snapshot.schemaVersion,
+            generatedAt: snapshot.generatedAt,
+            quotaUpdatedAt: snapshot.quotaUpdatedAt,
+            stale: stale,
+            isQuotaStale: snapshot.isQuotaStale,
+            ageSeconds: max(0, ageSeconds),
+            activeDays: snapshot.activeDays,
+            today: snapshot.today,
+            week: snapshot.week,
+            month: snapshot.month,
+            all: snapshot.all,
+            agents: snapshot.agents,
+            liveAgents: snapshot.liveAgents,
+            quotas: snapshot.quotas,
+            statusBarProviderKeys: snapshot.statusBarProviderKeys
+        )
+        let encoder = SnapshotCache.makeEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(payload)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    public static func formatQuotaText(
+        _ snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings = .default,
+        stale: Bool,
+        ageSeconds: Int
+    ) -> String {
+        let freshness = stale || snapshot.isQuotaStale
+            ? "stale (\(formatCompactAge(ageSeconds)))"
+            : "fresh (\(formatCompactAge(ageSeconds)))"
+        var lines = ["ZMeter Quotas [\(freshness)]"]
+
+        let ordered = prioritizedQuotas(from: snapshot, settings: settings)
+        if ordered.isEmpty {
+            lines.append("No provider quotas detected.")
+            return lines.joined(separator: "\n")
+        }
+
+        for quota in ordered {
+            lines.append("  \(formatQuotaLine(quota))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public static func formatQuotaJSON(
+        _ snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings = .default,
+        stale: Bool,
+        ageSeconds: Int
+    ) throws -> String {
+        let ordered = prioritizedQuotas(from: snapshot, settings: settings)
+        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings).map(\.canonicalKey)
+        let payload = CLIQuotaPayload(
+            schemaVersion: snapshot.schemaVersion,
+            generatedAt: snapshot.generatedAt,
+            quotaUpdatedAt: snapshot.quotaUpdatedAt,
+            stale: stale,
+            isQuotaStale: snapshot.isQuotaStale,
+            ageSeconds: max(0, ageSeconds),
+            statusBarProviderKeys: activeKeys,
+            quotas: ordered
+        )
+        let encoder = SnapshotCache.makeEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(payload)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func prioritizedQuotas(
+        from snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings
+    ) -> [ProviderQuota] {
+        let active = orderedActiveQuotas(from: snapshot, settings: settings)
+        let activeKeys = Set(active.map(\.canonicalKey))
+        let remaining = snapshot.quotas.filter { !activeKeys.contains($0.canonicalKey) }
+        return active + remaining
+    }
+
+    private static func formatQuotaLine(_ quota: ProviderQuota) -> String {
+        var segments: [String] = []
+        if let session = quota.sessionRemainingPercent {
+            segments.append("5h \(Int(session.rounded()))% left")
+        }
+        if let weekly = quota.weeklyRemainingPercent {
+            segments.append("7d \(Int(weekly.rounded()))% left")
+        }
+        if segments.isEmpty {
+            segments = quota.metrics.compactMap { metric in
+                if let pct = metric.remainingPercent {
+                    return "\(metric.label) \(Int(pct.rounded()))%"
+                }
+                if let label = metric.remainingLabel {
+                    return "\(metric.label) \(label)"
+                }
+                return nil
+            }
+        }
+        let planSuffix = quota.plan.isEmpty ? "" : " (\(quota.plan))"
+        let summary = segments.isEmpty ? "no metrics" : segments.joined(separator: " · ")
+        return "\(quota.provider)\(planSuffix): \(summary)"
+    }
+
+    private static func formatCompactAge(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        if clamped < 60 {
+            return "\(clamped)s"
+        }
+        let minutes = clamped / 60
+        if minutes < 60 {
+            return "\(minutes)m"
+        }
+        let hours = minutes / 60
+        if hours < 24 {
+            return "\(hours)h"
+        }
+        return "\(hours / 24)d"
+    }
+}
+
+public struct ZMeterCLIOutput: Equatable, Sendable {
+    public let exitCode: Int32
+    public let stdout: String
+    public let stderr: String
+
+    public init(exitCode: Int32, stdout: String = "", stderr: String = "") {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+    }
+}
+
+public struct ZMeterCLIRunner {
+    public static let cliVersion = "0.1.0"
+
+    private let cache: SnapshotCache
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private let fetchUsageLive: (Date) throws -> CachedSnapshot
+    private let fetchQuotaLive: (Date) throws -> CachedSnapshot
+
+    public init(
+        cache: SnapshotCache = .shared,
+        defaults: UserDefaults = ZMeterDefaults.shared,
+        now: @escaping () -> Date = Date.init,
+        fetchUsageLive: ((Date) throws -> CachedSnapshot)? = nil,
+        fetchQuotaLive: ((Date) throws -> CachedSnapshot)? = nil
+    ) {
+        self.cache = cache
+        self.defaults = defaults
+        self.now = now
+        let loader = LiveDataLoader(cache: cache, defaults: defaults)
+        self.fetchUsageLive = fetchUsageLive ?? { try loader.loadUsageAndQuota(now: $0) }
+        self.fetchQuotaLive = fetchQuotaLive ?? { try loader.loadQuotaOnly(now: $0) }
+    }
+
+    public static func run(arguments: [String]) -> ZMeterCLIOutput {
+        do {
+            let options = try ZMeterCLIOptions.parse(arguments)
+            let cache = options.cacheURL.map { SnapshotCache(cacheURL: $0) } ?? .shared
+            let runner = ZMeterCLIRunner(cache: cache, defaults: ZMeterDefaults.shared)
+            return runner.execute(options)
+        } catch {
+            return ZMeterCLIOutput(exitCode: 2, stderr: "Error: \(error.localizedDescription)")
+        }
+    }
+
+    public func execute(_ options: ZMeterCLIOptions) -> ZMeterCLIOutput {
+        let currentDate = now()
+        let settings = QuotaDisplayPersistence.load(from: defaults)
+
+        switch options.command {
+        case .help:
+            return ZMeterCLIOutput(exitCode: 0, stdout: CLIFormatter.helpText)
+        case .version:
+            return ZMeterCLIOutput(exitCode: 0, stdout: "zmeter \(Self.cliVersion)")
+        case .statusline:
+            return runStatusline(options: options, settings: settings, now: currentDate)
+        case .usage:
+            return runUsage(options: options, now: currentDate)
+        case .quota:
+            return runQuota(options: options, settings: settings, now: currentDate)
+        }
+    }
+
+    private func runStatusline(
+        options: ZMeterCLIOptions,
+        settings: QuotaDisplaySettings,
+        now: Date
+    ) -> ZMeterCLIOutput {
+        if options.fresh {
+            do {
+                let snapshot = try fetchUsageLive(now)
+                let line = CLIFormatter.formatStatusline(
+                    snapshot,
+                    settings: settings,
+                    maxAge: options.maxAge,
+                    now: now
+                )
+                return ZMeterCLIOutput(exitCode: 0, stdout: line)
+            } catch {
+                return errorOutput(error)
+            }
+        }
+
+        guard let snapshot = cache.read() else {
+            return ZMeterCLIOutput(exitCode: 0, stdout: "ZMeter: no cache")
+        }
+        let line = CLIFormatter.formatStatusline(
+            snapshot,
+            settings: settings,
+            maxAge: options.maxAge,
+            now: now
+        )
+        return ZMeterCLIOutput(exitCode: 0, stdout: line)
+    }
+
+    private func runUsage(options: ZMeterCLIOptions, now: Date) -> ZMeterCLIOutput {
+        let snapshot: CachedSnapshot
+        if !options.fresh, let cached = cache.read(), !cached.isStale(maxAge: options.maxAge, now: now) {
+            snapshot = cached
+        } else {
+            do {
+                snapshot = try fetchUsageLive(now)
+            } catch {
+                return errorOutput(error)
+            }
+        }
+
+        let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
+        let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
+        do {
+            let output: String
+            switch options.format {
+            case .text:
+                output = CLIFormatter.formatUsageText(snapshot, stale: stale, ageSeconds: age)
+            case .json:
+                output = try CLIFormatter.formatUsageJSON(snapshot, stale: stale, ageSeconds: age)
+            }
+            return ZMeterCLIOutput(exitCode: 0, stdout: output)
+        } catch {
+            return errorOutput(error)
+        }
+    }
+
+    private func runQuota(
+        options: ZMeterCLIOptions,
+        settings: QuotaDisplaySettings,
+        now: Date
+    ) -> ZMeterCLIOutput {
+        let snapshot: CachedSnapshot
+        if !options.fresh, let cached = cache.read(), !cached.isStale(maxAge: options.maxAge, now: now) {
+            snapshot = cached
+        } else {
+            do {
+                snapshot = try fetchQuotaLive(now)
+            } catch {
+                return errorOutput(error)
+            }
+        }
+
+        let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
+        let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
+        do {
+            let output: String
+            switch options.format {
+            case .text:
+                output = CLIFormatter.formatQuotaText(
+                    snapshot,
+                    settings: settings,
+                    stale: stale,
+                    ageSeconds: age
+                )
+            case .json:
+                output = try CLIFormatter.formatQuotaJSON(
+                    snapshot,
+                    settings: settings,
+                    stale: stale,
+                    ageSeconds: age
+                )
+            }
+            return ZMeterCLIOutput(exitCode: 0, stdout: output)
+        } catch {
+            return errorOutput(error)
+        }
+    }
+
+    private func errorOutput(_ error: Error) -> ZMeterCLIOutput {
+        if let tokError = error as? TokscaleError {
+            return ZMeterCLIOutput(
+                exitCode: 1,
+                stderr: "Error: \(tokError.localizedDescription(chinese: false))"
+            )
+        }
+        if let quotaFailure = error as? QuotaFetchFailure,
+           let tokError = quotaFailure.underlying as? TokscaleError {
+            return ZMeterCLIOutput(
+                exitCode: 1,
+                stderr: "Error: \(tokError.localizedDescription(chinese: false))"
+            )
+        }
+        return ZMeterCLIOutput(
+            exitCode: 1,
+            stderr: "Error: \(ZMeterLogger.redact(error.localizedDescription))"
+        )
+    }
+}

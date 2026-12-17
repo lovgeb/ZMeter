@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import ZMeterCore
 
 // MARK: - Shared Export Pipeline
 

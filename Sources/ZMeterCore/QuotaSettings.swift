@@ -1,7 +1,7 @@
 import Foundation
 
 /// User-configured background refresh cadence.
-enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equatable {
+public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equatable {
     case auto
     case oneMinute
     case fiveMinutes
@@ -9,9 +9,9 @@ enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equatable {
     case thirtyMinutes
     case manual
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    func displayTitle(chinese: Bool = prefersChinese) -> String {
+    public func displayTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .auto: L("Auto", chinese: chinese)
         case .oneMinute: L("1 min", chinese: chinese)
@@ -24,47 +24,47 @@ enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equatable {
 }
 
 /// Visual presentation style for the 5h/weekly quota gauges in the macOS menu bar.
-enum StatusBarQuotaStyle: String, Codable, CaseIterable, Identifiable, Equatable {
+public enum StatusBarQuotaStyle: String, Codable, CaseIterable, Identifiable, Equatable {
     case rings
     case bars
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 }
 
 /// Visual style for the inner (weekly) ring in the dual-ring status bar gauge.
-enum StatusBarRingStyle: String, Codable, CaseIterable, Identifiable, Equatable {
+public enum StatusBarRingStyle: String, Codable, CaseIterable, Identifiable, Equatable {
     case rainbowSegments
     case progressiveRainbow
     case monochrome
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 }
 
 /// Single-line readout rendered beside the menu bar quota gauge.
-enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+public enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
     case tokens
     case percent
     case resetCountdown
     case percentAndReset
     case iconOnly
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var showsResetCountdown: Bool {
+    public var showsResetCountdown: Bool {
         self == .resetCountdown || self == .percentAndReset
     }
 }
 
 /// Whether quota gauges and percentage labels display remaining or used quota.
-enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+public enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
     case remaining
     case used
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
     /// Converts a remaining percentage (0...100) into the displayed percentage
     /// for this orientation, clamped to 0...100.
-    func displayedPercent(fromRemaining remainingPercent: Double?) -> Double? {
+    public func displayedPercent(fromRemaining remainingPercent: Double?) -> Double? {
         guard let remainingPercent, remainingPercent.isFinite else { return nil }
         let clamped = min(max(remainingPercent, 0), 100)
         switch self {
@@ -77,22 +77,22 @@ enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiable, Equ
 }
 
 /// Complete visual presentation style for a single tracked provider in the menu bar.
-enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
+public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equatable, Hashable {
     case rainbowRings
     case progressiveRings
     case monochromeRings
     case bars
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var quotaStyle: StatusBarQuotaStyle {
+    public var quotaStyle: StatusBarQuotaStyle {
         switch self {
         case .rainbowRings, .progressiveRings, .monochromeRings: return .rings
         case .bars: return .bars
         }
     }
 
-    var ringStyle: StatusBarRingStyle? {
+    public var ringStyle: StatusBarRingStyle? {
         switch self {
         case .rainbowRings: return .rainbowSegments
         case .progressiveRings: return .progressiveRainbow
@@ -101,7 +101,7 @@ enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equata
         }
     }
 
-    init(quotaStyle: StatusBarQuotaStyle, ringStyle: StatusBarRingStyle) {
+    public init(quotaStyle: StatusBarQuotaStyle, ringStyle: StatusBarRingStyle) {
         switch quotaStyle {
         case .bars:
             self = .bars
@@ -117,15 +117,15 @@ enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable, Equata
 
 /// Context used to rank default menu bar quota providers when the user
 /// has not customized their selection (`hasCustomized == false`).
-struct QuotaDefaultContext: Equatable {
+public struct QuotaDefaultContext: Equatable {
     /// Canonical provider keys that have a configured subscription.
-    let subscribedProviderKeys: Set<String>
+    public let subscribedProviderKeys: Set<String>
     /// Recent period attributed token usage keyed by canonical provider key.
-    let providerTokenUsage: [String: Int]
+    public let providerTokenUsage: [String: Int]
 
-    static let empty = QuotaDefaultContext(subscribedProviderKeys: [], providerTokenUsage: [:])
+    public static let empty = QuotaDefaultContext(subscribedProviderKeys: [], providerTokenUsage: [:])
 
-    init(
+    public init(
         subscribedProviderKeys: Set<String> = [],
         providerTokenUsage: [String: Int] = [:]
     ) {
@@ -146,29 +146,29 @@ struct QuotaDefaultContext: Equatable {
 
 /// User-configured quota display preferences for both the macOS menu bar and
 /// the Today card's supplementary quota section.
-struct QuotaDisplaySettings: Codable, Equatable {
-    static let maxStatusBarProviders = 3
-    static let minStatusBarProviders = 1
-    static let defaultActiveQuotaCount = 2
-    static let thresholdPresets = [25, 15, 10]
-    static let defaultLowThresholdPercent = 15
+public struct QuotaDisplaySettings: Codable, Equatable {
+    public static let maxStatusBarProviders = 3
+    public static let minStatusBarProviders = 1
+    public static let defaultActiveQuotaCount = 2
+    public static let thresholdPresets = [25, 15, 10]
+    public static let defaultLowThresholdPercent = 15
 
-    var statusBarStyle: StatusBarQuotaStyle = .rings
-    var ringStyle: StatusBarRingStyle = .rainbowSegments
-    var readoutMode: StatusBarReadoutMode = .tokens
-    var quotaOrientation: StatusBarQuotaOrientation = .remaining
-    var providerStyles: [String: StatusBarProviderStyle] = [:]
-    var statusBarProviderKeys: [String] = []
-    var todayCardProviderKeys: [String] = []
-    var hasCustomized: Bool = false
-    var alertsEnabled: Bool = false
-    var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
-    var notifyOnReset: Bool = true
-    var refreshInterval: RefreshInterval = .auto
+    public var statusBarStyle: StatusBarQuotaStyle = .rings
+    public var ringStyle: StatusBarRingStyle = .rainbowSegments
+    public var readoutMode: StatusBarReadoutMode = .tokens
+    public var quotaOrientation: StatusBarQuotaOrientation = .remaining
+    public var providerStyles: [String: StatusBarProviderStyle] = [:]
+    public var statusBarProviderKeys: [String] = []
+    public var todayCardProviderKeys: [String] = []
+    public var hasCustomized: Bool = false
+    public var alertsEnabled: Bool = false
+    public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
+    public var notifyOnReset: Bool = true
+    public var refreshInterval: RefreshInterval = .auto
 
-    static let `default` = QuotaDisplaySettings()
+    public static let `default` = QuotaDisplaySettings()
 
-    init(
+    public init(
         statusBarStyle: StatusBarQuotaStyle = .rings,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         readoutMode: StatusBarReadoutMode = .tokens,
@@ -214,7 +214,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         case refreshInterval
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         statusBarStyle = try container.decodeIfPresent(StatusBarQuotaStyle.self, forKey: .statusBarStyle) ?? .rings
         ringStyle = try container.decodeIfPresent(StatusBarRingStyle.self, forKey: .ringStyle) ?? .rainbowSegments
@@ -243,7 +243,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         ) ?? .auto
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(statusBarStyle, forKey: .statusBarStyle)
         try container.encode(ringStyle, forKey: .ringStyle)
@@ -259,28 +259,28 @@ struct QuotaDisplaySettings: Codable, Equatable {
         try container.encode(refreshInterval, forKey: .refreshInterval)
     }
 
-    var defaultProviderStyle: StatusBarProviderStyle {
+    public var defaultProviderStyle: StatusBarProviderStyle {
         StatusBarProviderStyle(quotaStyle: statusBarStyle, ringStyle: ringStyle)
     }
 
-    func customStyle(forProvider rawKey: String) -> StatusBarProviderStyle? {
+    public func customStyle(forProvider rawKey: String) -> StatusBarProviderStyle? {
         let key = QuotaParser.canonicalKey(for: rawKey)
         guard !key.isEmpty else { return nil }
         return providerStyles[key]
     }
 
-    func resolvedStyle(forProvider rawKey: String) -> StatusBarProviderStyle {
+    public func resolvedStyle(forProvider rawKey: String) -> StatusBarProviderStyle {
         customStyle(forProvider: rawKey) ?? defaultProviderStyle
     }
 
-    func hasCustomStyles(for keys: [String]) -> Bool {
+    public func hasCustomStyles(for keys: [String]) -> Bool {
         keys.contains { customStyle(forProvider: $0) != nil }
     }
 
     /// Resolves the ordered list (up to 3) of window-quota providers shown in the menu bar.
     /// When `hasCustomized == false`, prioritizes detected window-quota providers matching
     /// configured subscriptions, then highest recent period token usage, then alphabetical order.
-    func resolvedStatusBarQuotas(
+    public func resolvedStatusBarQuotas(
         from detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) -> [ProviderQuota] {
@@ -327,7 +327,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
 
     /// Resolves supplementary quotas for the Today card: opt-in only, and strictly
     /// excludes any provider currently shown in the menu bar.
-    func resolvedTodayCardQuotas(
+    public func resolvedTodayCardQuotas(
         from detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) -> [ProviderQuota] {
@@ -344,7 +344,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
     }
 
     /// Combined active tracked quotas (menu bar + Today card) for tooltips.
-    func activeTrackedQuotas(
+    public func activeTrackedQuotas(
         from detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) -> [ProviderQuota] {
@@ -352,7 +352,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
             + resolvedTodayCardQuotas(from: detected, context: context)
     }
 
-    mutating func materializeDefaultsIfNeeded(
+    public mutating func materializeDefaultsIfNeeded(
         from detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) {
@@ -362,23 +362,23 @@ struct QuotaDisplaySettings: Codable, Equatable {
         hasCustomized = true
     }
 
-    mutating func setStyle(_ style: StatusBarQuotaStyle) {
+    public mutating func setStyle(_ style: StatusBarQuotaStyle) {
         statusBarStyle = style
     }
 
-    mutating func setRingStyle(_ style: StatusBarRingStyle) {
+    public mutating func setRingStyle(_ style: StatusBarRingStyle) {
         ringStyle = style
     }
 
-    mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
+    public mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
         readoutMode = mode
     }
 
-    mutating func setQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
+    public mutating func setQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
         quotaOrientation = orientation
     }
 
-    mutating func setProviderStyle(_ style: StatusBarProviderStyle?, forProvider rawKey: String) {
+    public mutating func setProviderStyle(_ style: StatusBarProviderStyle?, forProvider rawKey: String) {
         let key = QuotaParser.canonicalKey(for: rawKey)
         guard !key.isEmpty else { return }
         if let style {
@@ -388,11 +388,11 @@ struct QuotaDisplaySettings: Codable, Equatable {
         }
     }
 
-    mutating func clearProviderStyles() {
+    public mutating func clearProviderStyles() {
         providerStyles.removeAll()
     }
 
-    mutating func toggleStatusBarProvider(
+    public mutating func toggleStatusBarProvider(
         _ rawKey: String,
         detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
@@ -422,7 +422,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         }
     }
 
-    mutating func moveStatusBarProvider(
+    public mutating func moveStatusBarProvider(
         _ rawKey: String,
         offset: Int,
         detected: [ProviderQuota],
@@ -436,7 +436,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         statusBarProviderKeys.swapAt(index, target)
     }
 
-    mutating func toggleTodayCardProvider(
+    public mutating func toggleTodayCardProvider(
         _ rawKey: String,
         detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
@@ -454,23 +454,23 @@ struct QuotaDisplaySettings: Codable, Equatable {
         }
     }
 
-    mutating func setAlertsEnabled(_ enabled: Bool) {
+    public mutating func setAlertsEnabled(_ enabled: Bool) {
         alertsEnabled = enabled
     }
 
-    mutating func setLowThresholdPercent(_ percent: Int) {
+    public mutating func setLowThresholdPercent(_ percent: Int) {
         lowThresholdPercent = Self.sanitizeThreshold(percent)
     }
 
-    mutating func setNotifyOnReset(_ enabled: Bool) {
+    public mutating func setNotifyOnReset(_ enabled: Bool) {
         notifyOnReset = enabled
     }
 
-    mutating func setRefreshInterval(_ interval: RefreshInterval) {
+    public mutating func setRefreshInterval(_ interval: RefreshInterval) {
         refreshInterval = interval
     }
 
-    var sanitized: QuotaDisplaySettings {
+    public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
@@ -507,7 +507,7 @@ struct QuotaDisplaySettings: Codable, Equatable {
         return result
     }
 
-    static func sanitizeThreshold(_ value: Int) -> Int {
+    public static func sanitizeThreshold(_ value: Int) -> Int {
         thresholdPresets.contains(value) ? value : defaultLowThresholdPercent
     }
 
@@ -524,10 +524,10 @@ struct QuotaDisplaySettings: Codable, Equatable {
     }
 }
 
-enum QuotaDisplayPersistence {
-    static let defaultsKey = "quotaDisplaySettings.v1"
+public enum QuotaDisplayPersistence {
+    public static let defaultsKey = "quotaDisplaySettings.v1"
 
-    static func load(from defaults: UserDefaults = .standard) -> QuotaDisplaySettings {
+    public static func load(from defaults: UserDefaults = .standard) -> QuotaDisplaySettings {
         guard let data = defaults.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: data) else {
             return .default
@@ -535,7 +535,7 @@ enum QuotaDisplayPersistence {
         return decoded.sanitized
     }
 
-    static func save(_ settings: QuotaDisplaySettings, to defaults: UserDefaults = .standard) {
+    public static func save(_ settings: QuotaDisplaySettings, to defaults: UserDefaults = .standard) {
         guard let data = try? JSONEncoder().encode(settings.sanitized) else { return }
         defaults.set(data, forKey: defaultsKey)
     }

@@ -13,12 +13,12 @@ import Foundation
 /// snapshot pins (`-0731`, `-1017`), and the `antigravity/` route prefix
 /// (same model, routed through Antigravity's plan). The `openrouter/`
 /// router placeholder stays intact.
-enum ModelName {
+public enum ModelName {
     /// route prefixes that are themselves the category, not a vendor
     private static let keptPrefixes = ["openrouter/"]
     private static let hermesDefaultRegex = try? NSRegularExpression(pattern: #""default"\s*:\s*"([^"]+)""#)
 
-    static func canonical(_ raw: String) -> String {
+    public static func canonical(_ raw: String) -> String {
         var id = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return raw }
 

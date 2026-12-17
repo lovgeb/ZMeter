@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ZMeterCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -272,6 +273,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         tui.target = self
         tui.isEnabled = true
         menu.addItem(tui)
+
+        let installCLIItem = NSMenuItem(title: L("Install CLI…"), action: #selector(installCLI), keyEquivalent: "")
+        installCLIItem.target = self
+        installCLIItem.isEnabled = true
+        menu.addItem(installCLIItem)
 
         menu.addItem(.separator())
 
@@ -588,6 +594,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openTUI() {
         store.openTUI()
+    }
+
+    @objc private func installCLI() {
+        let result = store.installCLI()
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        switch result {
+        case .success(let installed):
+            alert.alertStyle = .informational
+            alert.messageText = L("CLI Installation")
+            alert.informativeText = String(format: L("CLI installed at %@"), installed.destinationPath)
+        case .failure(let error):
+            alert.alertStyle = .warning
+            alert.messageText = L("CLI Installation Failed")
+            alert.informativeText = error.localizedDescription
+        }
+        alert.addButton(withTitle: L("Done"))
+        alert.runModal()
     }
 
     @objc private func openLogs() {

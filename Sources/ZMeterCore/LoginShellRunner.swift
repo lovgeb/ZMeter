@@ -2,8 +2,8 @@ import Foundation
 
 /// Runs a command in a login zsh shell (`/bin/zsh -l -c`) with stdout capture,
 /// discarded stderr, and timeout termination with `SIGKILL` escalation.
-enum LoginShellRunner {
-    static func run(
+public enum LoginShellRunner {
+    public static func run(
         _ command: String,
         timeout: TimeInterval,
         killGracePeriod: TimeInterval = 1

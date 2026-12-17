@@ -11,10 +11,10 @@ import SQLite3
 /// idle cycles skip SQLite entirely. Active cycles check global row count and
 /// `MAX(time_updated)`, query only sessions changed at or after the global
 /// watermark, and incrementally fold rows keyed by SQLite `rowid`.
-struct DevecoSummary {
+public struct DevecoSummary {
     /// day key ("yyyy-MM-dd", local) → model id (lowercased) → usage
-    var daily: DailyUsageTable = [:]
-    var lastActivity: Date?
+    public var daily: DailyUsageTable = [:]
+    public var lastActivity: Date?
 }
 
 private struct DevecoFileSignature: Codable, Equatable {
@@ -47,11 +47,11 @@ private struct DevecoCacheState: Codable {
     var sessions: [String: DevecoCachedSession] = [:]
 }
 
-final class DevecoReader {
-    static let shared = DevecoReader()
-    static let clientID = "deveco"
+public final class DevecoReader {
+    public static let shared = DevecoReader()
+    public static let clientID = "deveco"
     /// Activity within this window counts the agent as "working now".
-    static let activeWindow: TimeInterval = 15 * 60
+    public static let activeWindow: TimeInterval = 15 * 60
 
     private let queue = DispatchQueue(label: "zmeter.deveco", qos: .utility)
     private let customDBURL: URL?
@@ -66,7 +66,7 @@ final class DevecoReader {
     private(set) var fullRescanCount = 0
     private(set) var scannedRowCount = 0
 
-    init(dbURL: URL? = nil, cacheName: String? = "deveco-v2.json") {
+    public init(dbURL: URL? = nil, cacheName: String? = "deveco-v2.json") {
         customDBURL = dbURL
         self.cacheName = cacheName
     }
@@ -76,13 +76,13 @@ final class DevecoReader {
             .appending(path: ".local/share/deveco/deveco.db")
     }
 
-    func summary(completion: @escaping (DevecoSummary) -> Void) {
+    public func summary(completion: @escaping (DevecoSummary) -> Void) {
         queue.async {
             completion(self.summarySync())
         }
     }
 
-    func summarySync() -> DevecoSummary {
+    public func summarySync() -> DevecoSummary {
         loadCacheIfNeeded()
 
         let path = dbURL.path(percentEncoded: false)
