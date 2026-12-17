@@ -113,7 +113,7 @@ swift test    # 运行单元测试
 ```bash
 ZMETER_DEBUG=1 .build/release/ZMeter                  # stdout 打印每次刷新汇总
 ZMETER_WINDOW=1 ZMETER_DEBUG=1 .build/release/ZMeter  # 仪表盘显示为普通窗口（截图用）
-ZMETER_EXPORT_TEST=1                                  # 首个快照就绪后把最新月/年 PNG + 全部 CSV 写到 /tmp/zmeter-export-test
+ZMETER_EXPORT_TEST=1 swift run                        # 仅 Debug 构建（或 .build/debug/ZMeter）：首个快照就绪后把最新月/年 PNG + 全部 CSV 写到当前用户私密临时目录（stdout 打印路径）
 ZMETER_AGENT=1                                        # 仪表盘默认打开 Agent 维度
 ZMETER_SUBS=1                                         # 仪表盘默认展开订阅费用编辑模式
 ```
