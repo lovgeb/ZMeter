@@ -110,20 +110,7 @@ struct QuotaSettingsView: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Launch at Login"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 6)
-                Toggle("", isOn: Binding(
-                    get: { store.launchAtLogin },
-                    set: { _ in store.toggleLaunchAtLogin() }
-                ))
-                .labelsHidden()
-                .toggleStyle(ZSwitchStyle())
-                .fixedSize()
-            }
-            .hoverRowHighlight()
+            launchAtLoginSection()
 
             CardHairline()
 
@@ -322,8 +309,161 @@ struct QuotaSettingsView: View {
         }
         .cardSurface(.elevated)
         .onAppear {
+            store.refreshLaunchAtLoginStatus()
             store.refreshNotificationAuthorizationStatus()
         }
+    }
+
+    private func launchAtLoginSection() -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Launch at Login"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(
+                    get: { store.launchAtLogin },
+                    set: { _ in
+                        let toggle = { store.toggleLaunchAtLogin() }
+                        if let anim = ZMotion.state(reduceMotion: reduceMotion) {
+                            withAnimation(anim, toggle)
+                        } else {
+                            toggle()
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(ZSwitchStyle())
+                .fixedSize()
+            }
+            .hoverRowHighlight()
+
+            switch store.launchAtLoginState {
+            case .enabled, .disabled:
+                EmptyView()
+            case .requiresApproval:
+                launchAtLoginApprovalStrip()
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            case let .failed(message):
+                launchAtLoginFailureStrip(message: message)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+        }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.launchAtLoginState)
+    }
+
+    private func launchAtLoginApprovalStrip() -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(warningColor)
+                    .padding(.top, 1)
+                Text(L("Approval required in System Settings › Login Items"))
+                    .font(ZType.micro)
+                    .foregroundStyle(warningColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(alignment: .center, spacing: 6) {
+                Button {
+                    store.openLoginItemsSettings()
+                } label: {
+                    Text(L("Open Login Items"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(
+                    HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 3,
+                        cornerRadius: 999,
+                        baseOpacity: 0.10
+                    )
+                )
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+        .overlay(shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+    }
+
+    private func launchAtLoginFailureStrip(message: String) -> some View {
+        let criticalColor = ZColor.critical(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(criticalColor)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Launch at Login failed"))
+                        .font(ZType.microSemibold)
+                        .foregroundStyle(criticalColor)
+                    if !trimmed.isEmpty {
+                        Text(trimmed)
+                            .font(ZType.micro)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack(alignment: .center, spacing: 6) {
+                launchAtLoginActionButton(title: L("Retry")) {
+                    performMicroAction { store.toggleLaunchAtLogin() }
+                }
+                launchAtLoginActionButton(title: L("Open Login Items")) {
+                    store.openLoginItemsSettings()
+                }
+                Spacer(minLength: 4)
+                launchAtLoginActionButton(
+                    title: L("Dismiss"),
+                    foreground: .secondary,
+                    baseOpacity: 0.06
+                ) {
+                    performMicroAction { store.dismissLaunchAtLoginError() }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(criticalColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+        .overlay(shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+    }
+
+    private func performMicroAction(_ action: () -> Void) {
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(anim, action)
+        } else {
+            action()
+        }
+    }
+
+    private func launchAtLoginActionButton(
+        title: String,
+        foreground: Color = .primary,
+        baseOpacity: Double = 0.10,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(ZType.microMedium)
+                .foregroundStyle(foreground)
+        }
+        .buttonStyle(
+            HoverPillButtonStyle(
+                horizontalPadding: 7,
+                verticalPadding: 3,
+                cornerRadius: 999,
+                baseOpacity: baseOpacity
+            )
+        )
     }
 
     private func alertsSection(settings: QuotaDisplaySettings) -> some View {
