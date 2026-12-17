@@ -408,7 +408,14 @@ private let zhMap: [String: String] = [
     "Bundled zmeter binary not found inside ZMeter.app.": "在 ZMeter.app 中未找到内置的 zmeter 可执行文件。",
     "Cannot replace non-symlink file at %@.": "无法覆盖非符号链接文件：%@。",
     "Failed to install CLI symlink at %@: %@": "无法在 %@ 创建 CLI 符号链接：%@",
-    "Symlink zmeter onto PATH for terminal statuslines and scripts.": "将 zmeter 链接到 PATH，用于终端状态栏与脚本查询。"
+    "Symlink zmeter onto PATH for terminal statuslines and scripts.": "将 zmeter 链接到 PATH，用于终端状态栏与脚本查询。",
+    "On": "开",
+    "Off": "关",
+    "Previous year": "上一年",
+    "Next year": "下一年",
+    "Opens popup menu": "打开弹出菜单",
+    "Select to record entry": "选择以记一笔",
+    "Select to view or record entries": "选择以查看或记录明细"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

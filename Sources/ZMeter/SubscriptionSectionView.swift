@@ -1077,7 +1077,11 @@ struct SubscriptionEntryComposerView: View {
 
                     Spacer(minLength: 4)
 
-                    NativeMenuPill(items: agentMenuItems) { hovering in
+                    NativeMenuPill(
+                        items: agentMenuItems,
+                        accessibilityLabel: L("Agent"),
+                        accessibilityValue: AgentStyle.displayName(for: draftAgentID)
+                    ) { hovering in
                         HStack(spacing: 5) {
                             AgentIconView(
                                 clientID: draftAgentID,
@@ -1141,7 +1145,7 @@ struct SubscriptionEntryComposerView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(L("Pick date"))
+                        .accessibleIconButton(L("Pick date"))
 
                         TextField("YYYY-MM-DD", text: draftDateBinding)
                             .textFieldStyle(.plain)
@@ -1178,7 +1182,7 @@ struct SubscriptionEntryComposerView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(L("Switch currency"))
+                        .accessibleIconButton(L("Switch currency"))
 
                         TextField("0", text: draftAmountBinding)
                             .textFieldStyle(.plain)
@@ -1196,7 +1200,11 @@ struct SubscriptionEntryComposerView: View {
                                 if canSave { saveComposer() }
                             }
 
-                        NativeMenuPill(items: cycleMenuItems) { hovering in
+                        NativeMenuPill(
+                            items: cycleMenuItems,
+                            accessibilityLabel: L("Cycle"),
+                            accessibilityValue: "\(draftCycle.label) (\(draftCycle.shortUnit))"
+                        ) { hovering in
                             HStack(spacing: 3) {
                                 Text(draftCycle.shortUnit)
                                     .font(ZType.microMedium)
@@ -1506,6 +1514,9 @@ private struct NativeMenuAnchorOverlay: NSViewRepresentable {
 /// while opening a native NSMenu on click.
 struct NativeMenuPill<Label: View>: View {
     let items: [NativeMenuItem]
+    let accessibilityLabel: String
+    let accessibilityValue: String
+    var accessibilityHint: String = L("Opens popup menu")
     @ViewBuilder let label: (_ isHovering: Bool) -> Label
 
     @State private var hovering = false
@@ -1523,5 +1534,8 @@ struct NativeMenuPill<Label: View>: View {
         .onHover { inside in
             hovering = inside
         }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(accessibilityValue)
+        .accessibilityHint(accessibilityHint)
     }
 }

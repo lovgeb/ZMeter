@@ -508,13 +508,50 @@ struct SubscriptionHeatmapGridView: View, Equatable {
         }
     }
 
-    @ViewBuilder
-    private func dayCell(_ day: SubscriptionHeatmapDay) -> some View {
-        let isSelected = selectedDateKey == day.dateKey
+    struct DayCellAccessibilityInfo: Equatable {
+        let label: String
+        let value: String
+        let hint: String
+        let isSelected: Bool
+    }
+
+    static func accessibilityInfo(
+        for day: SubscriptionHeatmapDay,
+        isSelected: Bool,
+        interactive: Bool = true,
+        chinese: Bool = prefersChinese
+    ) -> DayCellAccessibilityInfo {
+        var valueParts: [String] = []
+        if let exp = day.expenseTotal {
+            valueParts.append("\(L("Subscription", chinese: chinese)) \(exp)")
+        }
+        if let rent = day.rentalTotal {
+            valueParts.append("\(L("Rental income", chinese: chinese)) \(rent)")
+        }
+        if valueParts.isEmpty {
+            valueParts.append(L("No entries", chinese: chinese))
+        }
+        let separator = chinese ? "，" : ", "
+        let hint: String = if !interactive {
+            ""
+        } else if day.entries.isEmpty {
+            L("Select to record entry", chinese: chinese)
+        } else {
+            L("Select to view or record entries", chinese: chinese)
+        }
+        return DayCellAccessibilityInfo(
+            label: day.dateKey,
+            value: valueParts.joined(separator: separator),
+            hint: hint,
+            isSelected: isSelected
+        )
+    }
+
+    private func dayCellVisual(_ day: SubscriptionHeatmapDay, isSelected: Bool) -> some View {
         let radius = max(2.0, cellSize * 0.24)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
-        let cell = ZStack {
+        return ZStack {
             switch day.kind {
             case .empty:
                 shape.fill(SubscriptionHeatmapColor.emptyFill(for: colorScheme))
@@ -536,8 +573,15 @@ struct SubscriptionHeatmapGridView: View, Equatable {
                 shape.strokeBorder(Color.accentColor, lineWidth: 1.5)
             }
         }
+    }
+
+    @ViewBuilder
+    private func dayCell(_ day: SubscriptionHeatmapDay) -> some View {
+        let isSelected = selectedDateKey == day.dateKey
+        let cell = dayCellVisual(day, isSelected: isSelected)
 
         if let onSelectDay {
+            let a11y = Self.accessibilityInfo(for: day, isSelected: isSelected)
             Button {
                 onSelectDay(day)
             } label: {
@@ -553,8 +597,16 @@ struct SubscriptionHeatmapGridView: View, Equatable {
                 }
             }
             .help(tooltip(for: day))
+            .accessibilityLabel(a11y.label)
+            .accessibilityValue(a11y.value)
+            .accessibilityHint(a11y.hint)
+            .accessibilityAddTraits(a11y.isSelected ? .isSelected : [])
         } else {
+            let a11y = Self.accessibilityInfo(for: day, isSelected: isSelected, interactive: false)
             cell
+                .accessibilityElement()
+                .accessibilityLabel(a11y.label)
+                .accessibilityValue(a11y.value)
         }
     }
 
