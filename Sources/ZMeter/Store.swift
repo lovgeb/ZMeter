@@ -166,6 +166,7 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
+    private let installedAgentDetector: InstalledAgentDetector
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
     private var alertEvaluator = QuotaAlertEvaluator()
@@ -208,9 +209,11 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
+        installedAgentDetector: InstalledAgentDetector = .shared,
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot
     ) {
         self.service = service
+        self.installedAgentDetector = installedAgentDetector
         self.snapshotBuilder = snapshotBuilder
         self.apiKeySource = service.currentAPIKeySource()
         self.hasKeychainAPIKey = service.hasKeychainAPIKey()
@@ -359,18 +362,18 @@ final class Store: ObservableObject {
                   Date().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else {
                 return true
             }
-            if InstalledAgentDetector.shared.applicationsDirectoryChanged(since: inventory) {
+            if installedAgentDetector.applicationsDirectoryChanged(since: inventory) {
                 return true
             }
             return inventory.needsCheck(for: additionalIDs)
         }()
         guard shouldScan, !installedScanInflight else { return }
         installedScanInflight = true
-        InstalledAgentDetector.shared.scan(additionalClientIDs: additionalIDs) { [weak self] inventory in
+        installedAgentDetector.scan(additionalClientIDs: additionalIDs) { [weak self] inventory in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.installedScanInflight = false
-                self.applyInstalledAgentInventory(inventory, force: force)
+                self.applyInstalledAgentInventory(inventory)
             }
         }
     }
@@ -891,10 +894,10 @@ final class Store: ObservableObject {
         scheduleFlush(needsSnapshotRebuild: true)
     }
 
-    func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory, force: Bool = false) {
+    func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory) {
         installedScanArrived = true
         lastInstalledScan = Date()
-        if force || installedAgentInventory != inventory {
+        if installedAgentInventory != inventory {
             AgentIcon.invalidateInstalledAppsCache()
             installedAgentInventory = inventory
             let prewarmIDs = Array(

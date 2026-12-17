@@ -29,6 +29,13 @@ struct InstalledAgentInventory: Equatable {
     let applicationsDirectoryMtimes: [String: Date]
     let scannedAt: Date
 
+    static func == (lhs: InstalledAgentInventory, rhs: InstalledAgentInventory) -> Bool {
+        lhs.installedKnownIDs == rhs.installedKnownIDs
+            && lhs.checkedDynamicIDs == rhs.checkedDynamicIDs
+            && lhs.installedAppNames == rhs.installedAppNames
+            && lhs.applicationsDirectoryMtimes == rhs.applicationsDirectoryMtimes
+    }
+
     func isInstalled(_ rawClientID: String) -> Bool {
         let id = rawClientID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !id.isEmpty else { return false }
@@ -250,6 +257,12 @@ final class InstalledAgentDetector {
         ),
     ]
 
+    private struct CachedAppScan {
+        let mtimes: [String: Date]
+        let bundleIDs: Set<String>
+        let appNames: Set<String>
+    }
+
     private let queue = DispatchQueue(label: "zmeter.installedAgents", qos: .utility)
     private let customAppDirs: [URL]?
     private let extraPathDirs: [String]?
@@ -257,9 +270,13 @@ final class InstalledAgentDetector {
     private let useLoginShellPATH: Bool
     private let useLaunchServices: Bool
     private let launchServicesResolver: ((String) -> URL?)?
+    private let onPlistRead: ((URL) -> Void)?
 
     private let pathLock = NSLock()
     private var cachedLoginPATHDirs: [String]?
+
+    private let appCacheLock = NSLock()
+    private var cachedAppScan: CachedAppScan?
 
     init(
         appDirs: [URL]? = nil,
@@ -267,7 +284,8 @@ final class InstalledAgentDetector {
         extensionDirs: [URL]? = nil,
         useLoginShellPATH: Bool = true,
         useLaunchServices: Bool = true,
-        launchServicesResolver: ((String) -> URL?)? = nil
+        launchServicesResolver: ((String) -> URL?)? = nil,
+        onPlistRead: ((URL) -> Void)? = nil
     ) {
         self.customAppDirs = appDirs
         self.extraPathDirs = extraPathDirs
@@ -275,6 +293,7 @@ final class InstalledAgentDetector {
         self.useLoginShellPATH = useLoginShellPATH
         self.useLaunchServices = useLaunchServices
         self.launchServicesResolver = launchServicesResolver
+        self.onPlistRead = onPlistRead
     }
 
     private var appDirs: [URL] {
@@ -318,10 +337,21 @@ final class InstalledAgentDetector {
         additionalClientIDs: Set<String> = [],
         now: Date = Date()
     ) -> InstalledAgentInventory {
-        let mtimes = currentDirectoryMtimes()
-        let (bundleIDs, appNames) = scanApplications()
+        let resolvedAppDirs = appDirs
+        let mtimes = currentDirectoryMtimes(for: resolvedAppDirs)
+        let (bundleIDs, appNames) = scanApplications(in: resolvedAppDirs, mtimes: mtimes)
         let searchPathDirs = resolvedSearchPathDirs()
         let extensionNames = scanExtensionNames()
+
+        var dynamicIDs = Set<String>()
+        for raw in additionalClientIDs {
+            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !id.isEmpty, Self.knownSpecs[id] == nil else { continue }
+            dynamicIDs.insert(id)
+        }
+
+        let targetBinaries = collectTargetBinaries(dynamicIDs: dynamicIDs)
+        let installedBinaries = indexExecutables(named: targetBinaries, in: searchPathDirs)
 
         var installedKnownIDs = Set<String>()
         for (id, spec) in Self.knownSpecs {
@@ -329,7 +359,7 @@ final class InstalledAgentDetector {
                 spec,
                 bundleIDs: bundleIDs,
                 appNames: appNames,
-                searchPathDirs: searchPathDirs,
+                installedBinaries: installedBinaries,
                 extensionNames: extensionNames
             ) {
                 installedKnownIDs.insert(id)
@@ -337,9 +367,7 @@ final class InstalledAgentDetector {
         }
 
         var checkedDynamicIDs: [String: Bool] = [:]
-        for raw in additionalClientIDs {
-            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !id.isEmpty, Self.knownSpecs[id] == nil else { continue }
+        for id in dynamicIDs {
             let spec = AgentInstallSpec(
                 appNames: [id],
                 cliBinaries: [id],
@@ -349,7 +377,7 @@ final class InstalledAgentDetector {
                 spec,
                 bundleIDs: bundleIDs,
                 appNames: appNames,
-                searchPathDirs: searchPathDirs,
+                installedBinaries: installedBinaries,
                 extensionNames: extensionNames
             )
         }
@@ -364,7 +392,7 @@ final class InstalledAgentDetector {
     }
 
     func applicationsDirectoryChanged(since inventory: InstalledAgentInventory) -> Bool {
-        currentDirectoryMtimes() != inventory.applicationsDirectoryMtimes
+        currentDirectoryMtimes(for: appDirs) != inventory.applicationsDirectoryMtimes
     }
 
     static func matchesAppName(_ candidate: String, in appNames: Set<String>) -> Bool {
@@ -396,7 +424,7 @@ final class InstalledAgentDetector {
         _ spec: AgentInstallSpec,
         bundleIDs: Set<String>,
         appNames: Set<String>,
-        searchPathDirs: [String],
+        installedBinaries: Set<String>,
         extensionNames: [String]
     ) -> Bool {
         for rawBundleID in spec.bundleIDs {
@@ -416,10 +444,8 @@ final class InstalledAgentDetector {
             }
         }
 
-        for binary in spec.cliBinaries {
-            if hasExecutable(named: binary, in: searchPathDirs) {
-                return true
-            }
+        for binary in spec.cliBinaries where installedBinaries.contains(binary) {
+            return true
         }
 
         for extPrefix in spec.extensionPrefixes {
@@ -449,9 +475,9 @@ final class InstalledAgentDetector {
         return !excludedFragments.contains { path.contains($0) }
     }
 
-    private func currentDirectoryMtimes() -> [String: Date] {
+    private func currentDirectoryMtimes(for dirs: [URL]) -> [String: Date] {
         var result: [String: Date] = [:]
-        for dir in appDirs {
+        for dir in dirs {
             let rawPath = dir.path(percentEncoded: false)
             let path = rawPath.count > 1 && rawPath.hasSuffix("/") ? String(rawPath.dropLast()) : rawPath
             guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
@@ -461,12 +487,35 @@ final class InstalledAgentDetector {
         return result
     }
 
-    private func scanApplications() -> (bundleIDs: Set<String>, appNames: Set<String>) {
+    private func scanApplications(
+        in dirs: [URL],
+        mtimes: [String: Date]
+    ) -> (bundleIDs: Set<String>, appNames: Set<String>) {
+        appCacheLock.lock()
+        if let cached = cachedAppScan, cached.mtimes == mtimes {
+            appCacheLock.unlock()
+            return (cached.bundleIDs, cached.appNames)
+        }
+        appCacheLock.unlock()
+
+        let scanned = performApplicationScan(in: dirs)
+
+        appCacheLock.lock()
+        cachedAppScan = CachedAppScan(
+            mtimes: mtimes,
+            bundleIDs: scanned.bundleIDs,
+            appNames: scanned.appNames
+        )
+        appCacheLock.unlock()
+        return scanned
+    }
+
+    private func performApplicationScan(in dirs: [URL]) -> (bundleIDs: Set<String>, appNames: Set<String>) {
         var bundleIDs = Set<String>()
         var appNames = Set<String>()
         let fm = FileManager.default
 
-        for dir in appDirs {
+        for dir in dirs {
             guard let items = try? fm.contentsOfDirectory(
                 at: dir,
                 includingPropertiesForKeys: nil,
@@ -491,6 +540,7 @@ final class InstalledAgentDetector {
     /// and reinstalled bundles never suffer from Foundation `Bundle` caching.
     private func readBundleIdentifier(at appURL: URL) -> String? {
         let plistURL = appURL.appending(path: "Contents/Info.plist")
+        onPlistRead?(plistURL)
         guard let data = try? Data(contentsOf: plistURL),
               let plist = try? PropertyListSerialization.propertyList(
                   from: data,
@@ -525,19 +575,70 @@ final class InstalledAgentDetector {
         return names
     }
 
-    private func hasExecutable(named binary: String, in dirs: [String]) -> Bool {
+    private func collectTargetBinaries(dynamicIDs: Set<String>) -> Set<String> {
+        var targets = dynamicIDs
+        for spec in Self.knownSpecs.values {
+            for binary in spec.cliBinaries {
+                targets.insert(binary)
+            }
+        }
+        return targets
+    }
+
+    private func indexExecutables(named targetBinaries: Set<String>, in dirs: [String]) -> Set<String> {
+        guard !targetBinaries.isEmpty else { return [] }
         let fm = FileManager.default
+        var remaining = targetBinaries
+        var found = Set<String>()
+
         for dir in dirs {
-            let path = URL(filePath: dir).appending(component: binary).path(percentEncoded: false)
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: path, isDirectory: &isDir),
-                  !isDir.boolValue,
-                  fm.isExecutableFile(atPath: path) else {
+            guard !remaining.isEmpty else { break }
+            var dirIsDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: dir, isDirectory: &dirIsDirectory),
+                  dirIsDirectory.boolValue else {
                 continue
             }
-            return true
+
+            if let entries = try? fm.contentsOfDirectory(atPath: dir) {
+                for entry in entries where remaining.contains(entry) {
+                    let fullPath = joinPath(dir, entry)
+                    if isExecutableBinary(atPath: fullPath, fileManager: fm) {
+                        found.insert(entry)
+                        remaining.remove(entry)
+                    }
+                }
+            } else {
+                // Execute-only directories cannot be listed; fall back to direct path probing.
+                for binary in Array(remaining) {
+                    let fullPath = joinPath(dir, binary)
+                    if isExecutableBinary(atPath: fullPath, fileManager: fm) {
+                        found.insert(binary)
+                        remaining.remove(binary)
+                    }
+                }
+            }
         }
-        return false
+        return found
+    }
+
+    private func isExecutableBinary(atPath path: String, fileManager: FileManager) -> Bool {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: path, isDirectory: &isDir),
+              !isDir.boolValue,
+              fileManager.isExecutableFile(atPath: path) else {
+            return false
+        }
+        return true
+    }
+
+    private func joinPath(_ dir: String, _ name: String) -> String {
+        if dir == "/" {
+            return "/\(name)"
+        }
+        if dir.hasSuffix("/") {
+            return dir + name
+        }
+        return "\(dir)/\(name)"
     }
 
     private func resolvedSearchPathDirs() -> [String] {

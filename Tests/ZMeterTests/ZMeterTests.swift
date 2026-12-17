@@ -1,7 +1,8 @@
 import AppKit
+import Combine
+import SQLite3
 import SwiftUI
 import XCTest
-import SQLite3
 @testable import ZMeter
 
 final class ZMeterTests: XCTestCase {
@@ -10847,5 +10848,314 @@ final class ZMeterTests: XCTestCase {
         let fallback = reader.summarySync()
         XCTAssertTrue(fallback.hosted.isEmpty)
         XCTAssertEqual(fallback.daily[dayKey]?["gemini-4-neon-high"]?.tokens, 600)
+    }
+
+    private func makeFakeAppBundle(in dir: URL, name: String, bundleID: String) throws -> URL {
+        let appURL = dir.appendingPathComponent("\(name).app", isDirectory: true)
+        let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleIdentifier": bundleID],
+            format: .xml,
+            options: 0
+        )
+        try data.write(to: contents.appendingPathComponent("Info.plist"))
+        return appURL
+    }
+
+    private func writeExecutableBinary(at url: URL) throws {
+        try Data("#!/bin/sh\n".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+
+    func testInstalledAgentInventorySemanticEqualityExcludesScannedAt() {
+        let mtimes = ["/Applications": Date(timeIntervalSince1970: 1_700_000_000)]
+        let first = InstalledAgentInventory(
+            installedKnownIDs: ["claude", "codex"],
+            checkedDynamicIDs: ["customtool": true],
+            installedAppNames: ["claude", "codex"],
+            applicationsDirectoryMtimes: mtimes,
+            scannedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        )
+        let laterScan = InstalledAgentInventory(
+            installedKnownIDs: ["claude", "codex"],
+            checkedDynamicIDs: ["customtool": true],
+            installedAppNames: ["claude", "codex"],
+            applicationsDirectoryMtimes: mtimes,
+            scannedAt: Date(timeIntervalSince1970: 1_700_000_400)
+        )
+        XCTAssertEqual(first, laterScan)
+
+        let differentKnown = InstalledAgentInventory(
+            installedKnownIDs: ["claude"],
+            checkedDynamicIDs: ["customtool": true],
+            installedAppNames: ["claude", "codex"],
+            applicationsDirectoryMtimes: mtimes,
+            scannedAt: first.scannedAt
+        )
+        let differentDynamic = InstalledAgentInventory(
+            installedKnownIDs: ["claude", "codex"],
+            checkedDynamicIDs: ["customtool": false],
+            installedAppNames: ["claude", "codex"],
+            applicationsDirectoryMtimes: mtimes,
+            scannedAt: first.scannedAt
+        )
+        let differentAppNames = InstalledAgentInventory(
+            installedKnownIDs: ["claude", "codex"],
+            checkedDynamicIDs: ["customtool": true],
+            installedAppNames: ["claude"],
+            applicationsDirectoryMtimes: mtimes,
+            scannedAt: first.scannedAt
+        )
+        let differentMtimes = InstalledAgentInventory(
+            installedKnownIDs: ["claude", "codex"],
+            checkedDynamicIDs: ["customtool": true],
+            installedAppNames: ["claude", "codex"],
+            applicationsDirectoryMtimes: ["/Applications": Date(timeIntervalSince1970: 1_700_000_050)],
+            scannedAt: first.scannedAt
+        )
+
+        XCTAssertNotEqual(first, differentKnown)
+        XCTAssertNotEqual(first, differentDynamic)
+        XCTAssertNotEqual(first, differentAppNames)
+        XCTAssertNotEqual(first, differentMtimes)
+    }
+
+    @MainActor
+    func testStoreRefreshInstalledAgentsSkipsInvalidationWhenUnchanged() throws {
+        let root = try makeTempDir()
+        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: appsDir, withIntermediateDirectories: true)
+        _ = try makeFakeAppBundle(in: appsDir, name: "Zed", bundleID: "dev.zed.Zed")
+
+        let detector = InstalledAgentDetector(
+            appDirs: [appsDir],
+            extraPathDirs: [],
+            extensionDirs: [],
+            useLoginShellPATH: false,
+            useLaunchServices: false
+        )
+        let store = Store(installedAgentDetector: detector)
+
+        var publishedCount = 0
+        var cancellables = Set<AnyCancellable>()
+        store.$installedAgentInventory.dropFirst().sink { _ in publishedCount += 1 }.store(in: &cancellables)
+
+        var flushCount = 0
+        let firstFlush = expectation(description: "first inventory flush")
+        let changedFlush = expectation(description: "changed inventory flush")
+        store.onUpdate = {
+            flushCount += 1
+            if flushCount == 1 { firstFlush.fulfill() } else if flushCount == 2 { changedFlush.fulfill() }
+        }
+
+        let baseGen = AgentIconStore.shared.invalidationGeneration
+        let firstInventory = detector.scanSync(now: Date(timeIntervalSince1970: 1_700_000_000))
+        store.applyInstalledAgentInventory(firstInventory)
+        wait(for: [firstFlush], timeout: 2.0)
+
+        XCTAssertEqual(AgentIconStore.shared.invalidationGeneration, baseGen + 1)
+        XCTAssertEqual(publishedCount, 1)
+        XCTAssertEqual(flushCount, 1)
+
+        // Unchanged scan with a newer scannedAt and force: true must skip invalidation, mutation, and flush.
+        let unchanged = detector.scanSync(now: Date(timeIntervalSince1970: 1_700_000_300))
+        XCTAssertEqual(firstInventory, unchanged)
+        store.applyInstalledAgentInventory(unchanged)
+        store.refreshInstalledAgentsIfNeeded(force: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+
+        XCTAssertEqual(AgentIconStore.shared.invalidationGeneration, baseGen + 1)
+        XCTAssertEqual(publishedCount, 1)
+        XCTAssertEqual(flushCount, 1)
+        XCTAssertEqual(store.installedAgentInventory?.scannedAt, firstInventory.scannedAt)
+
+        // Adding an app and updating directory mtime must invalidate, republish, and flush once.
+        _ = try makeFakeAppBundle(in: appsDir, name: "Hermes", bundleID: "com.nousresearch.hermes")
+        try fileManager.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: appsDir.path)
+
+        store.refreshInstalledAgentsIfNeeded(force: false)
+        wait(for: [changedFlush], timeout: 2.0)
+
+        XCTAssertEqual(AgentIconStore.shared.invalidationGeneration, baseGen + 2)
+        XCTAssertEqual(publishedCount, 2)
+        XCTAssertEqual(flushCount, 2)
+        XCTAssertTrue(store.isAgentInstalled("hermes"))
+    }
+
+    func testInstalledAgentDetectorAppCacheGatedByDirectoryMtimes() throws {
+        let root = try makeTempDir()
+        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: appsDir, withIntermediateDirectories: true)
+
+        _ = try makeFakeAppBundle(in: appsDir, name: "Zed", bundleID: "dev.zed.Zed")
+        _ = try makeFakeAppBundle(in: appsDir, name: "Cursor", bundleID: "com.todesktop.230313mzl4w4u92")
+        let warpApp = try makeFakeAppBundle(in: appsDir, name: "Warp", bundleID: "dev.warp.Warp-Stable")
+
+        let countLock = NSLock()
+        var plistReadCount = 0
+        let detector = InstalledAgentDetector(
+            appDirs: [appsDir],
+            extraPathDirs: [],
+            extensionDirs: [],
+            useLoginShellPATH: false,
+            useLaunchServices: false,
+            onPlistRead: { _ in
+                countLock.lock()
+                plistReadCount += 1
+                countLock.unlock()
+            }
+        )
+
+        let first = detector.scanSync(now: Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertEqual(plistReadCount, 3)
+        XCTAssertTrue(first.isInstalled("zed"))
+        XCTAssertTrue(first.isInstalled("cursor"))
+        XCTAssertTrue(first.isInstalled("warp"))
+
+        // Steady-state and concurrent rescans with unchanged mtime perform zero Info.plist reads.
+        let second = detector.scanSync(now: Date(timeIntervalSince1970: 1_700_000_300))
+        XCTAssertEqual(first, second)
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            XCTAssertEqual(detector.scanSync(), first)
+        }
+        XCTAssertEqual(plistReadCount, 3)
+
+        // Adding an app + mtime update invalidates cache and re-reads all 4 plists.
+        _ = try makeFakeAppBundle(in: appsDir, name: "Hermes", bundleID: "com.nousresearch.hermes")
+        let addMtime = Date().addingTimeInterval(2)
+        try fileManager.setAttributes([.modificationDate: addMtime], ofItemAtPath: appsDir.path)
+        let afterAdd = detector.scanSync()
+        XCTAssertEqual(plistReadCount, 7)
+        XCTAssertTrue(afterAdd.isInstalled("hermes"))
+        XCTAssertNotEqual(first, afterAdd)
+
+        // Removing an app + mtime update invalidates cache and re-reads remaining 3 plists.
+        try fileManager.removeItem(at: warpApp)
+        try fileManager.setAttributes([.modificationDate: addMtime.addingTimeInterval(2)], ofItemAtPath: appsDir.path)
+        let afterRemove = detector.scanSync()
+        XCTAssertEqual(plistReadCount, 10)
+        XCTAssertFalse(afterRemove.isInstalled("warp"))
+        XCTAssertTrue(afterRemove.isInstalled("hermes"))
+    }
+
+    func testInstalledAgentDetectorDirectoryIndexedCLILookupEdgeCases() throws {
+        let root = try makeTempDir()
+        let binDir1 = root.appendingPathComponent("bin1", isDirectory: true)
+        let binDir2 = root.appendingPathComponent("bin2", isDirectory: true)
+        let targetDir = root.appendingPathComponent("targets", isDirectory: true)
+        let execOnlyDir = root.appendingPathComponent("exec-only", isDirectory: true)
+        let missingDir = root.appendingPathComponent("does-not-exist", isDirectory: true)
+        let fileManager = FileManager.default
+
+        for dir in [binDir1, binDir2, targetDir, execOnlyDir] {
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        // Regular executable, symlink to executable, and broken symlink.
+        try writeExecutableBinary(at: binDir1.appendingPathComponent("agy"))
+        let realGemini = targetDir.appendingPathComponent("gemini-real")
+        try writeExecutableBinary(at: realGemini)
+        try fileManager.createSymbolicLink(at: binDir1.appendingPathComponent("gemini"), withDestinationURL: realGemini)
+        try fileManager.createSymbolicLink(
+            at: binDir1.appendingPathComponent("crush"),
+            withDestinationURL: targetDir.appendingPathComponent("missing-target")
+        )
+
+        // Non-executable file, directory shadowing a later PATH binary, and symlink to directory.
+        let nonExecCodex = binDir1.appendingPathComponent("codex")
+        try Data("not executable".utf8).write(to: nonExecCodex)
+        try fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecCodex.path)
+        let piDirInBin1 = binDir1.appendingPathComponent("pi", isDirectory: true)
+        try fileManager.createDirectory(at: piDirInBin1, withIntermediateDirectories: true)
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: piDirInBin1.path)
+        try writeExecutableBinary(at: binDir2.appendingPathComponent("pi"))
+        let realDir = targetDir.appendingPathComponent("dir-target", isDirectory: true)
+        try fileManager.createDirectory(at: realDir, withIntermediateDirectories: true)
+        try fileManager.createSymbolicLink(at: binDir1.appendingPathComponent("qwen"), withDestinationURL: realDir)
+
+        // Dynamic client ID binary and execute-only (0o111) directory fallback.
+        try writeExecutableBinary(at: binDir2.appendingPathComponent("mycustomcli"))
+        try writeExecutableBinary(at: execOnlyDir.appendingPathComponent("grok"))
+        try fileManager.setAttributes([.posixPermissions: 0o111], ofItemAtPath: execOnlyDir.path)
+        defer { try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execOnlyDir.path) }
+
+        let detector = InstalledAgentDetector(
+            appDirs: [],
+            extraPathDirs: [missingDir.path, binDir1.path, binDir2.path, execOnlyDir.path],
+            extensionDirs: [],
+            useLoginShellPATH: false,
+            useLaunchServices: false
+        )
+        let inventory = detector.scanSync(additionalClientIDs: ["mycustomcli", "absentcli"])
+        XCTAssertTrue(inventory.isInstalled("antigravity-cli"))
+        XCTAssertTrue(inventory.isInstalled("gemini"))
+        XCTAssertTrue(inventory.isInstalled("pi"))
+        XCTAssertTrue(inventory.isInstalled("mycustomcli"))
+        XCTAssertTrue(inventory.isInstalled("grok"))
+        XCTAssertFalse(inventory.isInstalled("crush"))
+        XCTAssertFalse(inventory.isInstalled("codex"))
+        XCTAssertFalse(inventory.isInstalled("qwen"))
+        XCTAssertFalse(inventory.isInstalled("absentcli"))
+    }
+
+    func testInstalledAgentDetectorSteadyStateScanBenchmark() throws {
+        let root = try makeTempDir()
+        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: appsDir, withIntermediateDirectories: true)
+
+        for index in 0 ..< 40 {
+            _ = try makeFakeAppBundle(in: appsDir, name: "SampleApp\(index)", bundleID: "com.example.sample\(index)")
+        }
+        var pathDirs: [String] = []
+        for index in 0 ..< 20 {
+            let dir = root.appendingPathComponent("path-\(index)", isDirectory: true)
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            pathDirs.append(dir.path)
+        }
+        try writeExecutableBinary(at: URL(filePath: pathDirs[19]).appendingPathComponent("claude"))
+
+        var plistReads = 0
+        let cachedDetector = InstalledAgentDetector(
+            appDirs: [appsDir],
+            extraPathDirs: pathDirs,
+            extensionDirs: [],
+            useLoginShellPATH: false,
+            useLaunchServices: false,
+            onPlistRead: { _ in plistReads += 1 }
+        )
+
+        let iterations = 10
+        let coldStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0 ..< iterations {
+            let fresh = InstalledAgentDetector(
+                appDirs: [appsDir],
+                extraPathDirs: pathDirs,
+                extensionDirs: [],
+                useLoginShellPATH: false,
+                useLaunchServices: false
+            )
+            XCTAssertTrue(fresh.scanSync().isInstalled("claude"))
+        }
+        let uncachedElapsed = CFAbsoluteTimeGetCurrent() - coldStart
+
+        let primed = cachedDetector.scanSync()
+        XCTAssertEqual(plistReads, 40)
+
+        let cachedStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0 ..< iterations {
+            XCTAssertEqual(cachedDetector.scanSync(), primed)
+        }
+        let cachedElapsed = CFAbsoluteTimeGetCurrent() - cachedStart
+
+        XCTAssertEqual(plistReads, 40, "Steady-state rescans must perform zero additional Info.plist reads")
+        XCTAssertLessThan(
+            cachedElapsed,
+            uncachedElapsed,
+            "Cached steady-state scans (\(cachedElapsed)s) should be faster than uncached scans (\(uncachedElapsed)s)"
+        )
     }
 }
