@@ -221,12 +221,11 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         ) -> some View {
             let session = quota?.sessionRemainingPercent
             let weekly = quota?.weeklyRemainingPercent
-            switch style {
-            case .rainbowRings:
+            if let ringStyle = style.ringStyle {
                 QuotaRings(
                     session: session,
                     weekly: weekly,
-                    ringStyle: .rainbowSegments,
+                    ringStyle: ringStyle,
                     compact: compact,
                     quotaOrientation: quotaOrientation,
                     sessionResetsAt: quota?.sessionResetsAt,
@@ -236,35 +235,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     now: now
                 )
                 .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
-            case .progressiveRings:
-                QuotaRings(
-                    session: session,
-                    weekly: weekly,
-                    ringStyle: .progressiveRainbow,
-                    compact: compact,
-                    quotaOrientation: quotaOrientation,
-                    sessionResetsAt: quota?.sessionResetsAt,
-                    sessionWindowDuration: quota?.sessionWindowDuration,
-                    weeklyResetsAt: quota?.weeklyResetsAt,
-                    weeklyWindowDuration: quota?.weeklyWindowDuration,
-                    now: now
-                )
-                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
-            case .monochromeRings:
-                QuotaRings(
-                    session: session,
-                    weekly: weekly,
-                    ringStyle: .monochrome,
-                    compact: compact,
-                    quotaOrientation: quotaOrientation,
-                    sessionResetsAt: quota?.sessionResetsAt,
-                    sessionWindowDuration: quota?.sessionWindowDuration,
-                    weeklyResetsAt: quota?.weeklyResetsAt,
-                    weeklyWindowDuration: quota?.weeklyWindowDuration,
-                    now: now
-                )
-                .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
-            case .bars:
+            } else {
                 QuotaBarPair(
                     session: session,
                     sessionPace: quota.flatMap { QuotaPaceCalculator.evaluateSession(for: $0, now: now) },

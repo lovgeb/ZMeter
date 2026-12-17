@@ -106,19 +106,43 @@ public final class ZMeterLogger: @unchecked Sendable {
         writeJSONL(entry)
     }
 
-    public func debug(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func debug(
+        _ message: String,
+        category: String,
+        stage: String? = nil,
+        code: Int32? = nil,
+        metadata: [String: String]? = nil
+    ) {
         log(level: .debug, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
-    public func info(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func info(
+        _ message: String,
+        category: String,
+        stage: String? = nil,
+        code: Int32? = nil,
+        metadata: [String: String]? = nil
+    ) {
         log(level: .info, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
-    public func warning(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func warning(
+        _ message: String,
+        category: String,
+        stage: String? = nil,
+        code: Int32? = nil,
+        metadata: [String: String]? = nil
+    ) {
         log(level: .warning, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
-    public func error(_ message: String, category: String, stage: String? = nil, code: Int32? = nil, metadata: [String: String]? = nil) {
+    public func error(
+        _ message: String,
+        category: String,
+        stage: String? = nil,
+        code: Int32? = nil,
+        metadata: [String: String]? = nil
+    ) {
         log(level: .error, category: category, stage: stage, code: code, message: message, metadata: metadata)
     }
 
