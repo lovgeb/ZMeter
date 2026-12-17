@@ -7852,7 +7852,7 @@ final class ZMeterTests: XCTestCase {
         let firstBuildStarted = DispatchSemaphore(value: 0)
         let allowFirstBuildToFinish = DispatchSemaphore(value: 0)
 
-        let store = Store { baseJSON, autoclaw, deveco, t3, antigravity in
+        let store = Store(snapshotBuilder: { baseJSON, autoclaw, deveco, t3, antigravity in
             let isMain = Thread.isMainThread
             lock.lock()
             buildCount += 1
@@ -7871,7 +7871,7 @@ final class ZMeterTests: XCTestCase {
                 t3: t3,
                 antigravity: antigravity
             )
-        }
+        })
 
         let settled = expectation(description: "Coalesced background snapshot settled")
         var didFulfill = false
@@ -7973,7 +7973,7 @@ final class ZMeterTests: XCTestCase {
         var buildCount = 0
         var ranOnMainThread = false
 
-        let store = Store { baseJSON, autoclaw, deveco, t3, antigravity in
+        let store = Store(snapshotBuilder: { baseJSON, autoclaw, deveco, t3, antigravity in
             let isMain = Thread.isMainThread
             lock.lock()
             buildCount += 1
@@ -7986,7 +7986,7 @@ final class ZMeterTests: XCTestCase {
                 t3: t3,
                 antigravity: antigravity
             )
-        }
+        })
 
         func makeBaseGraph(tokens: Int) -> GraphJSON {
             GraphJSON(
@@ -8156,7 +8156,7 @@ final class ZMeterTests: XCTestCase {
 
         let lock = NSLock()
         var ranOnMainThread = false
-        let store = Store { baseJSON, autoclaw, deveco, t3, antigravity in
+        let store = Store(snapshotBuilder: { baseJSON, autoclaw, deveco, t3, antigravity in
             if Thread.isMainThread {
                 lock.lock()
                 ranOnMainThread = true
@@ -8169,7 +8169,7 @@ final class ZMeterTests: XCTestCase {
                 t3: t3,
                 antigravity: antigravity
             )
-        }
+        })
 
         // Warm up with initial snapshot so steady-state flush path is measured.
         let warmup = expectation(description: "Warm-up multi-month snapshot built")
@@ -11288,14 +11288,14 @@ final class ZMeterTests: XCTestCase {
         description: String,
         matching predicate: @escaping (Store) -> Bool
     ) {
-        let settled = expectation(description: description)
-        var fulfilled = false
-        store.onUpdate = { [weak store] in
-            guard let store, !fulfilled, predicate(store) else { return }
-            fulfilled = true
-            settled.fulfill()
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            if !store.hourlyInflight, !store.hasPendingFlush, predicate(store) {
+                return
+            }
         }
-        wait(for: [settled], timeout: 5.0)
+        XCTFail("Timed out waiting for \(description)")
     }
 
     @MainActor

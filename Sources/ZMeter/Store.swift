@@ -213,7 +213,7 @@ final class Store: ObservableObject {
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
-    private var hourlyInflight = false
+    private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
     private var snapshotRebuildInflight = false
@@ -243,6 +243,7 @@ final class Store: ObservableObject {
     private var exportNoticeWorkItem: DispatchWorkItem?
     private var pendingSnapshotRebuild = false
     private var pendingInventoryUpdate = false
+    var hasPendingFlush: Bool { flushWorkItem != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
     private var currentHourByClient: [String: HourlyJSON.Entry] = [:]
