@@ -70,6 +70,9 @@ final class Store: ObservableObject {
         didSet { syncStatusBarState() }
     }
 
+    @Published var statusBarNow = Date() {
+        didSet { syncStatusBarState() }
+    }
     @Published var showQuotaSettings: Bool = ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1"
     @Published var liveAgents: [LiveAgent] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
@@ -142,7 +145,8 @@ final class Store: ObservableObject {
             quotaSettings: quotaSettings,
             context: quotaDefaultContext,
             quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            statusBarNow: statusBarNow
         )
     }
 
@@ -292,6 +296,7 @@ final class Store: ObservableObject {
 
     deinit {
         refreshTimer?.invalidate()
+        readoutCountdownTimer?.invalidate()
         flushWorkItem?.cancel()
         exportNoticeWorkItem?.cancel()
         if let wakeObserver {
@@ -305,6 +310,7 @@ final class Store: ObservableObject {
     // MARK: - Energy-aware scheduling
 
     private var refreshTimer: Timer?
+    private var readoutCountdownTimer: Timer?
     /// While agents were active recently, refresh at the fast cadence;
     /// once the panel has been idle a while, back off 3×.
     private(set) var lastActiveSeen: Date
@@ -316,7 +322,24 @@ final class Store: ObservableObject {
         lastActiveSeen = now()
         installLifecycleObservers()
         scheduleNextRefresh()
+        updateReadoutCountdownTimer()
         refresh(force: true)
+    }
+
+    private func updateReadoutCountdownTimer() {
+        readoutCountdownTimer?.invalidate()
+        readoutCountdownTimer = nil
+        guard quotaSettings.readoutMode.showsResetCountdown else { return }
+        statusBarNow = Date()
+        let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.statusBarNow = Date()
+                self.onUpdate?()
+            }
+        }
+        timer.tolerance = 5
+        readoutCountdownTimer = timer
     }
 
     private func installLifecycleObservers() {
@@ -721,6 +744,18 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func setStatusBarReadoutMode(_ mode: StatusBarReadoutMode) {
+        var next = quotaSettings
+        next.setReadoutMode(mode)
+        applyQuotaSettings(next)
+    }
+
+    func setStatusBarQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
+        var next = quotaSettings
+        next.setQuotaOrientation(orientation)
+        applyQuotaSettings(next)
+    }
+
     func setStatusBarProviderStyle(_ style: StatusBarProviderStyle?, forProvider canonicalKey: String) {
         var next = quotaSettings
         next.setProviderStyle(style, forProvider: canonicalKey)
@@ -793,6 +828,7 @@ final class Store: ObservableObject {
         guard sanitized != quotaSettings else { return }
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized)
+        updateReadoutCountdownTimer()
         onUpdate?()
     }
 

@@ -66,10 +66,11 @@ struct QuotaSettingsView: View {
         let activeSelectedCount = effectiveSelectedKeys.filter { windowByKey[$0] != nil }.count
         let allDetectedWithMetrics = detected.filter { !$0.metrics.isEmpty }
         let hasActiveOverrides = settings.hasCustomStyles(for: effectiveSelectedKeys)
+        let previewNow = store.statusBarNow
         let previewMode: StatusBarQuotaMode = {
             if shownStatusBar.isEmpty {
                 return StatusBarQuotaMode(
-                    items: Self.samplePreviewQuotas.map {
+                    items: Self.samplePreviewQuotas(now: previewNow).map {
                         StatusBarQuotaItem(quota: $0, style: settings.defaultProviderStyle)
                     },
                     placeholderStyle: settings.defaultProviderStyle
@@ -77,6 +78,7 @@ struct QuotaSettingsView: View {
             }
             return StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings)
         }()
+        let previewTokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "123.5K"
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 6) {
@@ -184,7 +186,11 @@ struct QuotaSettingsView: View {
                     )
                     previewWell(
                         mode: previewMode,
-                        isSample: shownStatusBar.isEmpty
+                        tokens: previewTokens,
+                        readoutMode: settings.readoutMode,
+                        quotaOrientation: settings.quotaOrientation,
+                        isSample: shownStatusBar.isEmpty,
+                        now: previewNow
                     )
                 }
 
@@ -206,8 +212,41 @@ struct QuotaSettingsView: View {
                     .opacity(settings.statusBarStyle == .rings ? 1.0 : 0.42)
                 }
 
+                HStack(alignment: .center, spacing: 8) {
+                    Text(L("Quota"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 4)
+                    CapsuleSegmentedToggle(
+                        leftTitle: L("Remaining"),
+                        rightTitle: L("Used"),
+                        isRightSelected: Binding(
+                            get: { store.quotaSettings.quotaOrientation == .used },
+                            set: { isUsed in
+                                store.setStatusBarQuotaOrientation(isUsed ? .used : .remaining)
+                            }
+                        )
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L("Readout"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                    CapsuleSegmentedPicker(
+                        options: StatusBarReadoutMode.allCases,
+                        title: { $0.shortTitle },
+                        selection: Binding(
+                            get: { store.quotaSettings.readoutMode },
+                            set: { store.setStatusBarReadoutMode($0) }
+                        ),
+                        expandEqually: true
+                    )
+                }
+
                 styleLegendStrip(
                     mode: previewMode,
+                    orientation: settings.quotaOrientation,
                     isSample: shownStatusBar.isEmpty,
                     shownCount: max(shownStatusBar.count, 1)
                 )
@@ -618,20 +657,47 @@ struct QuotaSettingsView: View {
 
     private func previewWell(
         mode: StatusBarQuotaMode,
-        isSample: Bool
+        tokens: String,
+        readoutMode: StatusBarReadoutMode,
+        quotaOrientation: StatusBarQuotaOrientation,
+        isSample: Bool,
+        now: Date
     ) -> some View {
-        MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
-            StatusBarQuotaGauge(mode: mode)
-                .frame(width: 56, height: 18, alignment: .center)
-                .opacity(isSample ? 0.5 : 1.0)
-                .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
+        let readout = StatusBarView.readoutText(
+            mode: mode,
+            tokens: tokens,
+            readoutMode: readoutMode,
+            quotaOrientation: quotaOrientation,
+            now: now
+        )
+        return MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
+            HStack(alignment: .center, spacing: 4) {
+                StatusBarQuotaGauge(
+                    mode: mode,
+                    quotaOrientation: quotaOrientation,
+                    now: now
+                )
+                if let readout {
+                    Text(readout)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            .frame(minWidth: 56, minHeight: 18, maxHeight: 18, alignment: .center)
+            .opacity(isSample ? 0.5 : 1.0)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: readoutMode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: quotaOrientation)
         }
         .fixedSize()
-        .help(styleTooltip(mode: mode, isSample: isSample))
+        .help(styleTooltip(mode: mode, orientation: quotaOrientation, isSample: isSample))
     }
 
     private func styleLegendStrip(
         mode: StatusBarQuotaMode,
+        orientation: StatusBarQuotaOrientation,
         isSample: Bool,
         shownCount: Int
     ) -> some View {
@@ -666,7 +732,7 @@ struct QuotaSettingsView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 11, alignment: .center)
                     }
-                    Text(candidate.legend() + orderSuffix)
+                    Text(candidate.legend(orientation: orientation) + orderSuffix)
                         .font(ZType.micro)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -692,13 +758,14 @@ struct QuotaSettingsView: View {
 
     private func styleTooltip(
         mode: StatusBarQuotaMode,
+        orientation: StatusBarQuotaOrientation,
         isSample: Bool
     ) -> String {
         if isSample || mode.items.isEmpty {
-            return mode.placeholderStyle.legend()
+            return mode.placeholderStyle.legend(orientation: orientation)
         }
         if let uniform = mode.uniformStyle {
-            let legend = uniform.legend()
+            let legend = uniform.legend(orientation: orientation)
             guard mode.items.count > 1 else { return legend }
             let names = mode.items.map(\.quota.provider).joined(separator: " → ")
             let orderLabel = prefersChinese ? "从左到右：\(names)" : "Left to right: \(names)"
@@ -720,7 +787,7 @@ struct QuotaSettingsView: View {
         }
         let sep = prefersChinese ? "：" : ": "
         let detailLines = groups.map { group in
-            "\(group.providers.joined(separator: " / "))\(sep)\(group.style.legend())"
+            "\(group.providers.joined(separator: " / "))\(sep)\(group.style.legend(orientation: orientation))"
         }
         return ([orderLine] + detailLines).joined(separator: "\n")
     }
@@ -757,7 +824,7 @@ struct QuotaSettingsView: View {
                             .font(item.isSelected ? ZType.rowTitleBold : ZType.rowTitle)
                             .foregroundStyle(atCapacity ? .secondary : .primary)
                             .lineLimit(1)
-                        Text(windowSubtitle(for: item.quota))
+                        Text(windowSubtitle(for: item.quota, orientation: settings.quotaOrientation))
                             .font(ZType.micro.monospacedDigit())
                             .foregroundStyle(item.quota == nil ? ZColor.warning(for: colorScheme) : Color.secondary)
                             .lineLimit(1)
@@ -860,13 +927,18 @@ struct QuotaSettingsView: View {
         .hoverRowHighlight()
     }
 
-    private func windowSubtitle(for quota: ProviderQuota?) -> String {
+    private func windowSubtitle(
+        for quota: ProviderQuota?,
+        orientation: StatusBarQuotaOrientation
+    ) -> String {
         guard let quota else { return L("Unavailable") }
         var parts: [String] = []
-        if let sessionPct = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+        if let sessionPct = orientation.displayedPercent(fromRemaining: quota.sessionRemainingPercent)
+            .flatMap(SafeNumerics.clampedRoundedPercent) {
             parts.append("5h \(sessionPct)%")
         }
-        if let weeklyPct = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+        if let weeklyPct = orientation.displayedPercent(fromRemaining: quota.weeklyRemainingPercent)
+            .flatMap(SafeNumerics.clampedRoundedPercent) {
             parts.append((prefersChinese ? "周 " : "weekly ") + "\(weeklyPct)%")
         }
         return parts.joined(separator: " · ")
@@ -884,17 +956,19 @@ struct QuotaSettingsView: View {
         }.joined(separator: " · ")
     }
 
-    private static let samplePreviewQuotas: [ProviderQuota] = [
-        ProviderQuota(
-            provider: "Sample",
-            plan: "",
-            sessionRemainingPercent: 75,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: 45,
-            weeklyResetsAt: nil,
-            metrics: []
-        ),
-    ]
+    private static func samplePreviewQuotas(now: Date) -> [ProviderQuota] {
+        [
+            ProviderQuota(
+                provider: "Sample",
+                plan: "",
+                sessionRemainingPercent: 75,
+                sessionResetsAt: now.addingTimeInterval(4 * 3600 + 20 * 60),
+                weeklyRemainingPercent: 45,
+                weeklyResetsAt: now.addingTimeInterval(2 * 86_400),
+                metrics: []
+            )
+        ]
+    }
 }
 
 private struct ProviderStyleMenuButton: View {

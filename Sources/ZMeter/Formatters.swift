@@ -12,6 +12,31 @@ enum Fmt {
         }
     }
 
+    /// Formats a compact remaining duration until a quota reset timestamp
+    /// (for example `4h20m`, `35m`, `2d`, or `0m` when already elapsed).
+    static func resetCountdown(until date: Date?, now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let remaining = date.timeIntervalSince(now)
+        guard remaining.isFinite else { return nil }
+        if remaining <= 0 {
+            return "0m"
+        }
+        let totalMinutes = Int(ceil(remaining / 60.0))
+        let minutesPerHour = 60
+        let minutesPerDay = 24 * minutesPerHour
+        if totalMinutes >= minutesPerDay {
+            let days = totalMinutes / minutesPerDay
+            let hours = (totalMinutes % minutesPerDay) / minutesPerHour
+            return hours > 0 ? "\(days)d\(hours)h" : "\(days)d"
+        }
+        if totalMinutes >= minutesPerHour {
+            let hours = totalMinutes / minutesPerHour
+            let minutes = totalMinutes % minutesPerHour
+            return minutes > 0 ? "\(hours)h\(minutes)m" : "\(hours)h"
+        }
+        return "\(max(1, totalMinutes))m"
+    }
+
     static func usd(_ value: Double) -> String {
         guard value.isFinite, abs(value) >= 0.005 else {
             return "$0.00"

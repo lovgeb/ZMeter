@@ -440,6 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusBarStyle: store.quotaSettings.statusBarStyle,
             ringStyle: store.quotaSettings.ringStyle,
             providerStyles: store.quotaSettings.providerStyles,
+            quotaOrientation: store.quotaSettings.quotaOrientation,
             lastError: store.lastError,
             errorMessage: store.errorMessage,
             quotaHealth: store.quotaHealth,
@@ -461,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusBarStyle: StatusBarQuotaStyle,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         providerStyles: [String: StatusBarProviderStyle] = [:],
+        quotaOrientation: StatusBarQuotaOrientation = .remaining,
         lastError: ScanError? = nil,
         errorMessage: String? = nil,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
@@ -519,12 +521,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
             }
             if groups.count == 1, let only = groups.first {
-                lines.append(only.style.legend(chinese: chinese))
+                lines.append(only.style.legend(orientation: quotaOrientation, chinese: chinese))
             } else {
                 let sep = chinese ? "：" : ": "
                 for group in groups {
                     let names = group.providers.joined(separator: " / ")
-                    lines.append("\(names)\(sep)\(group.style.legend(chinese: chinese))")
+                    let legend = group.style.legend(orientation: quotaOrientation, chinese: chinese)
+                    lines.append("\(names)\(sep)\(legend)")
                 }
             }
         }
@@ -532,9 +535,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             lines.append("")
             lines.append(quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)")
             for metric in quota.metrics {
-                let value = metric.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent).map { pct in
-                    chinese ? "剩 \(pct)%" : "\(pct)% left"
-                } ?? (metric.remainingLabel ?? "")
+                let value = quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
+                    .flatMap(SafeNumerics.clampedRoundedPercent)
+                    .map { pct in
+                        switch quotaOrientation {
+                        case .remaining:
+                            return chinese ? "剩 \(pct)%" : "\(pct)% left"
+                        case .used:
+                            return chinese ? "已用 \(pct)%" : "\(pct)% used"
+                        }
+                    } ?? (metric.remainingLabel ?? "")
                 guard !value.isEmpty else { continue }
                 var line = "\(metric.label) \(value)"
                 if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now),
