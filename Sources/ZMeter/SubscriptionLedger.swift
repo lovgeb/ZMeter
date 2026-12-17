@@ -439,12 +439,12 @@ struct SubscriptionHeatmapGridView: View, Equatable {
             if scrollable {
                 ScrollView(.horizontal, showsIndicators: false) {
                     gridContent
-                        .background(
+                        .background {
                             HeatmapScrollPositioner(
                                 scrollToken: "\(model.year):\(initialScrollDateKey ?? "")",
                                 targetFraction: targetColumnFraction()
                             )
-                        )
+                        }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -721,7 +721,7 @@ struct SubscriptionLedgerCardView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(Color.white.opacity(0.90), in: Capsule())
-                .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.6))
+                .overlay { Capsule().strokeBorder(cardBorder, lineWidth: 0.6) }
         }
     }
 
@@ -927,7 +927,8 @@ struct SubscriptionLedgerCardView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
                                     .background(
-                                        Capsule().fill((isIncome ? rentalGreen : expenseRed).opacity(0.11))
+                                        (isIncome ? rentalGreen : expenseRed).opacity(0.11),
+                                        in: Capsule()
                                     )
                                     .frame(width: 72, alignment: .leading)
 

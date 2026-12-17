@@ -672,7 +672,7 @@ struct ReportCardView<D: ReportData>: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(Color.white.opacity(0.90), in: Capsule())
-                .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.6))
+                .overlay { Capsule().strokeBorder(cardBorder, lineWidth: 0.6) }
         }
     }
 
@@ -1113,12 +1113,12 @@ struct ReportCardView<D: ReportData>: View {
                     Circle()
                         .fill(colors[agent.id] ?? AgentStyle.color(for: agent.id))
                         .frame(width: 7, height: 7)
-                        .overlay(
+                        .overlay {
                             Circle().strokeBorder(
                                 AgentStyle.isLight(agent.id) ? Color.black.opacity(0.25) : Color.clear,
                                 lineWidth: 0.5
                             )
-                        )
+                        }
                     Text(AgentStyle.displayName(for: agent.id))
                         .font(.system(size: 10))
                         .lineLimit(1)

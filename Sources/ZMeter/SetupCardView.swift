@@ -48,10 +48,9 @@ struct SetupCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(
-                        Capsule().fill(
-                            (hasTokscale ? positiveColor : warningColor)
-                                .opacity(colorScheme == .dark ? 0.16 : 0.12)
-                        )
+                        (hasTokscale ? positiveColor : warningColor)
+                            .opacity(colorScheme == .dark ? 0.16 : 0.12),
+                        in: Capsule()
                     )
                 }
 
@@ -96,7 +95,7 @@ struct SetupCardView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.92)))
+                            .background(Color.accentColor.opacity(0.92), in: Capsule())
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)

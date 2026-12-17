@@ -155,13 +155,13 @@ struct StatusBarQuotaGauge: View {
                     Circle()
                         .fill(ZColor.warning(for: colorScheme))
                         .frame(width: 5.5, height: 5.5)
-                        .overlay(
+                        .overlay {
                             Circle()
                                 .stroke(
                                     colorScheme == .dark ? Color.black.opacity(0.75) : Color.white.opacity(0.9),
                                     lineWidth: 1
                                 )
-                        )
+                        }
                         .offset(x: 1.5, y: 1.5)
                 }
             }

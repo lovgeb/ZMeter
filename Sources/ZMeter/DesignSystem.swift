@@ -120,12 +120,12 @@ struct CardSurface: ViewModifier {
         content
             .padding(.horizontal, ZMetrics.cardPadding)
             .padding(.vertical, padV)
-            .background(
+            .background {
                 shape
                     .fill(surfaceBackground)
                     .modifier(CardElevationShadow(prominence: prominence, colorScheme: colorScheme))
-            )
-            .overlay(surfaceBorder(shape: shape))
+            }
+            .overlay { surfaceBorder(shape: shape) }
     }
 
     private var surfaceBackground: LinearGradient {
@@ -261,12 +261,12 @@ struct MetricWell<Content: View>: View {
                 Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.04),
                 in: shape
             )
-            .overlay(
+            .overlay {
                 shape.strokeBorder(
                     Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.05),
                     lineWidth: 0.5
                 )
-            )
+            }
     }
 }
 
@@ -302,14 +302,14 @@ struct ZSwitchStyle: ToggleStyle {
                         .fill(on
                               ? Color.accentColor
                               : Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.13))
-                        .overlay(
+                        .overlay {
                             Capsule().strokeBorder(
                                 on
                                     ? Color.accentColor.opacity(0.4)
                                     : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
                                 lineWidth: 0.5
                             )
-                        )
+                        }
                     Circle()
                         .fill(Color.white)
                         .frame(width: 11.5, height: 11.5)
@@ -386,8 +386,10 @@ struct HoverPillButtonStyle: ButtonStyle {
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? pressOpacity : (hovering ? hoverOpacity : restOpacity)))
+                Color.primary.opacity(
+                    configuration.isPressed ? pressOpacity : (hovering ? hoverOpacity : restOpacity)
+                ),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius))
             .onHover { inside in
@@ -409,8 +411,8 @@ struct HoverRowHighlight: ViewModifier {
             .padding(.horizontal, 5)
             .padding(.vertical, 2.5)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(hovering ? 0.05 : 0))
+                Color.primary.opacity(hovering ? 0.05 : 0),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
             .padding(.horizontal, -5)
             .padding(.vertical, -2.5)
@@ -447,14 +449,15 @@ struct CapsuleSegmentedToggle: View {
         }
         .padding(2)
         .background(
-            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065))
+            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065),
+            in: Capsule()
         )
-        .overlay(
+        .overlay {
             Capsule().strokeBorder(
                 colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
                 lineWidth: 0.5
             )
-        )
+        }
     }
 
     private func setSelection(_ right: Bool) {
@@ -528,14 +531,15 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
         }
         .padding(2)
         .background(
-            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065))
+            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065),
+            in: Capsule()
         )
-        .overlay(
+        .overlay {
             Capsule().strokeBorder(
                 colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
                 lineWidth: 0.5
             )
-        )
+        }
     }
 
     private func select(_ option: Selection) {
@@ -569,13 +573,13 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
                     if active {
                         Capsule()
                             .fill(colorScheme == .dark ? Color.white.opacity(0.17) : Color.white)
-                            .overlay(
+                            .overlay {
                                 Capsule()
                                     .strokeBorder(
                                         colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.06),
                                         lineWidth: 0.5
                                     )
-                            )
+                            }
                             .shadow(
                                 color: colorScheme == .light ? Color.black.opacity(0.09) : Color.black.opacity(0.18),
                                 radius: 1.5, x: 0, y: 0.5
@@ -620,8 +624,8 @@ struct FilterPillButtonStyle: ButtonStyle {
             .foregroundStyle(isSelected ? Color.white : (hovering ? Color.primary : Color.secondary))
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
-            .background(Capsule().fill(fill))
-            .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
+            .background(fill, in: Capsule())
+            .overlay { Capsule().strokeBorder(border, lineWidth: 0.5) }
             .contentShape(Capsule())
             .onHover { inside in
                 if let anim = ZMotion.micro(reduceMotion: reduceMotion) {

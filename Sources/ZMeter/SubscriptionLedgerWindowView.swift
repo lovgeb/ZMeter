@@ -256,13 +256,13 @@ struct SubscriptionLedgerWindowView: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 3)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.045))
+                Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.045),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
-            .overlay(
+            .overlay {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 0.5)
-            )
+            }
 
             HStack(spacing: 6) {
                 legendPill(color: expenseColor, label: L("Subscription"))
@@ -326,8 +326,8 @@ struct SubscriptionLedgerWindowView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Capsule().fill(color.opacity(colorScheme == .dark ? 0.14 : 0.10)))
-        .overlay(Capsule().strokeBorder(color.opacity(colorScheme == .dark ? 0.28 : 0.20), lineWidth: 0.5))
+        .background(color.opacity(colorScheme == .dark ? 0.14 : 0.10), in: Capsule())
+        .overlay { Capsule().strokeBorder(color.opacity(colorScheme == .dark ? 0.28 : 0.20), lineWidth: 0.5) }
     }
 
     // MARK: - Unclipped Annual Heatmap Card
@@ -504,10 +504,9 @@ struct SubscriptionLedgerWindowView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(
-                            Capsule().fill(
-                                (activeDay.entries.isEmpty ? Color.primary : expenseColor)
-                                    .opacity(colorScheme == .dark ? 0.14 : 0.10)
-                            )
+                            (activeDay.entries.isEmpty ? Color.primary : expenseColor)
+                                .opacity(colorScheme == .dark ? 0.14 : 0.10),
+                            in: Capsule()
                         )
                     Button {
                         selectedDayKey = nil
@@ -564,7 +563,7 @@ struct SubscriptionLedgerWindowView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.92)))
+                    .background(Color.accentColor.opacity(0.92), in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -692,7 +691,7 @@ struct SubscriptionLedgerWindowView: View {
                         .foregroundStyle(badgeColor)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Capsule().fill(badgeColor.opacity(colorScheme == .dark ? 0.18 : 0.11)))
+                        .background(badgeColor.opacity(colorScheme == .dark ? 0.18 : 0.11), in: Capsule())
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 if showDate {
@@ -714,7 +713,7 @@ struct SubscriptionLedgerWindowView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Capsule().fill(criticalColor))
+                            .background(criticalColor, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .fixedSize(horizontal: true, vertical: false)
@@ -760,10 +759,10 @@ struct SubscriptionLedgerWindowView: View {
                             .foregroundStyle(isDeleteHovered ? criticalColor : Color.secondary.opacity(0.78))
                             .frame(width: 22, height: 22)
                             .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(isDeleteHovered
-                                          ? criticalColor.opacity(colorScheme == .dark ? 0.20 : 0.12)
-                                          : .clear)
+                                isDeleteHovered
+                                    ? criticalColor.opacity(colorScheme == .dark ? 0.20 : 0.12)
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                             )
                             .contentShape(Rectangle())
                     }
@@ -790,20 +789,19 @@ struct SubscriptionLedgerWindowView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            rowShape.fill(
-                isPendingDelete
-                    ? criticalColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                    : Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.035)
-            )
+            isPendingDelete
+                ? criticalColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                : Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.035),
+            in: rowShape
         )
-        .overlay(
+        .overlay {
             rowShape.strokeBorder(
                 isPendingDelete
                     ? criticalColor.opacity(colorScheme == .dark ? 0.34 : 0.26)
                     : Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.05),
                 lineWidth: isPendingDelete ? 0.75 : 0.5
             )
-        )
+        }
     }
 
     private func exportNoticeBanner(_ notice: Store.ExportNotice) -> some View {
@@ -837,13 +835,13 @@ struct SubscriptionLedgerWindowView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(ZColor.positive(for: colorScheme).opacity(colorScheme == .dark ? 0.14 : 0.10))
+            ZColor.positive(for: colorScheme).opacity(colorScheme == .dark ? 0.14 : 0.10),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(ZColor.positive(for: colorScheme).opacity(0.28), lineWidth: 0.5)
-        )
+        }
     }
 
     // MARK: - Actions

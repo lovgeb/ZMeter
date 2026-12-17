@@ -790,7 +790,8 @@ struct SubscriptionSectionView: View {
                             .padding(.horizontal, 5)
                             .padding(.vertical, 0.5)
                             .background(
-                                Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                                in: Capsule()
                             )
                             .fixedSize()
                     }
@@ -843,7 +844,8 @@ struct SubscriptionSectionView: View {
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(
-                                    Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
+                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
+                                    in: Capsule()
                                 )
                             if let dateText = sub.formattedStartDate(referenceYear: refYear, calendar: snapshot.calendar) {
                                 Text(dateText)
@@ -857,7 +859,8 @@ struct SubscriptionSectionView: View {
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
                                     .background(
-                                        Capsule().fill(Color.green.opacity(colorScheme == .dark ? 0.15 : 0.10))
+                                        Color.green.opacity(colorScheme == .dark ? 0.15 : 0.10),
+                                        in: Capsule()
                                     )
                             }
                             Spacer(minLength: 6)
@@ -1099,17 +1102,17 @@ struct SubscriptionEntryComposerView: View {
                         .frame(height: 22)
                         .frame(maxWidth: 168)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.primary.opacity(
-                                    hovering
-                                        ? (colorScheme == .dark ? 0.13 : 0.09)
-                                        : (colorScheme == .dark ? 0.08 : 0.055)
-                                ))
+                            Color.primary.opacity(
+                                hovering
+                                    ? (colorScheme == .dark ? 0.13 : 0.09)
+                                    : (colorScheme == .dark ? 0.08 : 0.055)
+                            ),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
-                        .overlay(
+                        .overlay {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09), lineWidth: 0.5)
-                        )
+                        }
                     }
                 }
 
@@ -1157,10 +1160,10 @@ struct SubscriptionEntryComposerView: View {
                     }
                     .padding(.horizontal, 4)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.075 : 0.05))
+                        Color.primary.opacity(colorScheme == .dark ? 0.075 : 0.05),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                     )
-                    .overlay(
+                    .overlay {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .strokeBorder(
                                 isDateInvalid
@@ -1168,7 +1171,7 @@ struct SubscriptionEntryComposerView: View {
                                     : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
                                 lineWidth: 0.5
                             )
-                    )
+                    }
 
                     Spacer(minLength: 4)
 
@@ -1213,12 +1216,12 @@ struct SubscriptionEntryComposerView: View {
                             .padding(.horizontal, 5)
                             .frame(minWidth: 34, minHeight: 18, maxHeight: 18)
                             .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(Color.primary.opacity(
-                                        hovering
-                                            ? (colorScheme == .dark ? 0.14 : 0.10)
-                                            : (colorScheme == .dark ? 0.09 : 0.06)
-                                    ))
+                                Color.primary.opacity(
+                                    hovering
+                                        ? (colorScheme == .dark ? 0.14 : 0.10)
+                                        : (colorScheme == .dark ? 0.09 : 0.06)
+                                ),
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                             )
                         }
                         .padding(.horizontal, 2)
@@ -1226,10 +1229,10 @@ struct SubscriptionEntryComposerView: View {
                     }
                     .padding(.leading, 2)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.075 : 0.05))
+                        Color.primary.opacity(colorScheme == .dark ? 0.075 : 0.05),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                     )
-                    .overlay(
+                    .overlay {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .strokeBorder(
                                 isAmountInvalid
@@ -1237,7 +1240,7 @@ struct SubscriptionEntryComposerView: View {
                                     : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
                                 lineWidth: 0.5
                             )
-                    )
+                    }
                 }
 
                 if showComposerDatePicker {
@@ -1279,7 +1282,8 @@ struct SubscriptionEntryComposerView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3.5)
                             .background(
-                                Capsule().fill(Color.accentColor.opacity(canSave ? 0.94 : 0.35))
+                                Color.accentColor.opacity(canSave ? 0.94 : 0.35),
+                                in: Capsule()
                             )
                     }
                     .buttonStyle(.plain)
@@ -1287,7 +1291,7 @@ struct SubscriptionEntryComposerView: View {
                 }
             }
         }
-        .background(KeyWindowActivator())
+        .background { KeyWindowActivator() }
         .onExitCommand { onCancel() }
     }
 
@@ -1523,7 +1527,7 @@ struct NativeMenuPill<Label: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(NativeMenuAnchorOverlay(anchorBox: anchorBox).allowsHitTesting(false))
+        .background { NativeMenuAnchorOverlay(anchorBox: anchorBox).allowsHitTesting(false) }
         .onHover { inside in
             hovering = inside
         }

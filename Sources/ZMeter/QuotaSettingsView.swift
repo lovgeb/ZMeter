@@ -104,7 +104,7 @@ struct QuotaSettingsView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.92)))
+                        .background(Color.accentColor.opacity(0.92), in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -168,7 +168,8 @@ struct QuotaSettingsView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(
-                            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                            in: Capsule()
                         )
                 }
                 .frame(height: 18)
@@ -543,12 +544,12 @@ struct QuotaSettingsView: View {
                 Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045),
                 in: inputShape
             )
-            .overlay(
+            .overlay {
                 inputShape.strokeBorder(
                     Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
                     lineWidth: 0.5
                 )
-            )
+            }
 
             // Action buttons: Save & Test, Clear
             HStack(alignment: .center, spacing: 6) {
@@ -568,7 +569,7 @@ struct QuotaSettingsView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4.5)
-                    .background(Capsule().fill(Color.accentColor.opacity(canSave ? 0.92 : 0.42)))
+                    .background(Color.accentColor.opacity(canSave ? 0.92 : 0.42), in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -866,7 +867,8 @@ struct QuotaSettingsView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
-                        Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                        in: Capsule()
                     )
             } else {
                 Toggle("", isOn: Binding(
@@ -995,9 +997,9 @@ private struct ProviderStyleMenuButton: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 20, alignment: .center)
-            .background(Capsule().fill(fillColor))
-            .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.5))
-            .background(MenuAnchorRepresentable(box: anchor))
+            .background(fillColor, in: Capsule())
+            .overlay { Capsule().strokeBorder(borderColor, lineWidth: 0.5) }
+            .background { MenuAnchorRepresentable(box: anchor) }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
