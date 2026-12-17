@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ServiceManagement
 import SQLite3
 import SwiftUI
 import XCTest
@@ -12347,5 +12348,205 @@ final class ZMeterTests: XCTestCase {
             uncachedElapsed,
             "Cached steady-state scans (\(cachedElapsed)s) should be faster than uncached scans (\(uncachedElapsed)s)"
         )
+    }
+
+    private final class MockLaunchAtLoginManager: LaunchAtLoginManaging {
+        var status: SMAppService.Status
+        var registerHandler: (() throws -> Void)?
+        var unregisterHandler: (() throws -> Void)?
+        var registerCallCount = 0
+        var unregisterCallCount = 0
+        var openSettingsCallCount = 0
+
+        init(status: SMAppService.Status = .notRegistered) {
+            self.status = status
+        }
+
+        func register() throws {
+            registerCallCount += 1
+            try registerHandler?()
+        }
+
+        func unregister() throws {
+            unregisterCallCount += 1
+            try unregisterHandler?()
+        }
+
+        func openSystemSettingsLoginItems() {
+            openSettingsCallCount += 1
+        }
+    }
+
+    private struct StubLaunchAtLoginError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    @MainActor
+    func testLaunchAtLoginStateMappingAndMenuTitles() {
+        XCTAssertEqual(LaunchAtLoginState(serviceStatus: .enabled), .enabled)
+        XCTAssertEqual(LaunchAtLoginState(serviceStatus: .requiresApproval), .requiresApproval)
+        XCTAssertEqual(LaunchAtLoginState(serviceStatus: .notRegistered), .disabled)
+        XCTAssertEqual(LaunchAtLoginState(serviceStatus: .notFound), .disabled)
+
+        XCTAssertFalse(LaunchAtLoginState.enabled.needsUserAttention)
+        XCTAssertFalse(LaunchAtLoginState.disabled.needsUserAttention)
+        XCTAssertTrue(LaunchAtLoginState.requiresApproval.needsUserAttention)
+        XCTAssertTrue(LaunchAtLoginState.failed("denied").needsUserAttention)
+
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .enabled, chinese: false),
+            "Disable Launch at Login"
+        )
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .disabled, chinese: false),
+            "Enable Launch at Login"
+        )
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .requiresApproval, chinese: false),
+            "Launch at Login (Approval Required)"
+        )
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .failed("err"), chinese: false),
+            "Enable Launch at Login"
+        )
+
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .enabled, chinese: true),
+            "停用登录启动"
+        )
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .disabled, chinese: true),
+            "启用登录启动"
+        )
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .requiresApproval, chinese: true),
+            "登录时启动（需要批准）"
+        )
+        XCTAssertEqual(
+            AppDelegate.launchAtLoginMenuTitle(for: .failed("err"), chinese: true),
+            "启用登录启动"
+        )
+
+        XCTAssertEqual(
+            L("Approval required in System Settings › Login Items", chinese: false),
+            "Approval required in System Settings › Login Items"
+        )
+        XCTAssertEqual(
+            L("Approval required in System Settings › Login Items", chinese: true),
+            "需要在“系统设置 › 登录项”中批准"
+        )
+        XCTAssertEqual(L("Open Login Items", chinese: false), "Open Login Items")
+        XCTAssertEqual(L("Open Login Items", chinese: true), "打开登录项")
+    }
+
+    @MainActor
+    func testLaunchAtLoginTransitionsAndErrorMessageIsolation() {
+        let manager = MockLaunchAtLoginManager(status: .notRegistered)
+        let store = Store(launchAtLoginManager: manager)
+
+        XCTAssertEqual(store.launchAtLoginState, .disabled)
+        XCTAssertFalse(store.launchAtLogin)
+
+        // Seed an existing usage scan error to verify isolation.
+        store.errorMessage = "Usage scan timed out"
+        let originalError = store.lastError
+
+        // 1. Enable -> requiresApproval leaves errorMessage/lastError untouched.
+        manager.registerHandler = {
+            manager.status = .requiresApproval
+        }
+        store.toggleLaunchAtLogin()
+        XCTAssertEqual(manager.registerCallCount, 1)
+        XCTAssertEqual(store.launchAtLoginState, .requiresApproval)
+        XCTAssertFalse(store.launchAtLogin)
+        XCTAssertEqual(store.errorMessage, "Usage scan timed out")
+        XCTAssertEqual(store.lastError, originalError)
+
+        // 2. Register throws -> .failed(message) without overwriting errorMessage/lastError.
+        manager.status = .notRegistered
+        manager.registerHandler = {
+            throw StubLaunchAtLoginError(message: "Operation not permitted")
+        }
+        store.toggleLaunchAtLogin()
+        XCTAssertEqual(store.launchAtLoginState, .failed("Operation not permitted"))
+        XCTAssertFalse(store.launchAtLogin)
+        XCTAssertEqual(store.errorMessage, "Usage scan timed out")
+        XCTAssertEqual(store.lastError, originalError)
+
+        // 3. Clearing usage scan error does not clear Launch at Login failure.
+        store.dismissError()
+        XCTAssertNil(store.errorMessage)
+        XCTAssertNil(store.lastError)
+        XCTAssertEqual(store.launchAtLoginState, .failed("Operation not permitted"))
+
+        // 4. Retry succeeds -> .enabled.
+        manager.registerHandler = {
+            manager.status = .enabled
+        }
+        store.toggleLaunchAtLogin()
+        XCTAssertEqual(store.launchAtLoginState, .enabled)
+        XCTAssertTrue(store.launchAtLogin)
+        XCTAssertNil(store.errorMessage)
+
+        // 5. Unregister throws -> .failed while preserving live launchAtLogin == true.
+        manager.unregisterHandler = {
+            throw StubLaunchAtLoginError(message: "Unable to unregister")
+        }
+        store.toggleLaunchAtLogin()
+        XCTAssertEqual(manager.unregisterCallCount, 1)
+        XCTAssertEqual(store.launchAtLoginState, .failed("Unable to unregister"))
+        XCTAssertTrue(store.launchAtLogin)
+        XCTAssertNil(store.errorMessage)
+
+        // 6. Unregister succeeds -> .disabled.
+        manager.unregisterHandler = {
+            manager.status = .notRegistered
+        }
+        store.toggleLaunchAtLogin()
+        XCTAssertEqual(store.launchAtLoginState, .disabled)
+        XCTAssertFalse(store.launchAtLogin)
+    }
+
+    @MainActor
+    func testLaunchAtLoginRefreshDismissAndOpenLoginItems() {
+        let manager = MockLaunchAtLoginManager(status: .notRegistered)
+        let store = Store(launchAtLoginManager: manager)
+
+        // Failure is preserved across popover reopens while live status is unchanged.
+        manager.registerHandler = {
+            throw StubLaunchAtLoginError(message: "Registration blocked")
+        }
+        store.toggleLaunchAtLogin()
+        XCTAssertEqual(store.launchAtLoginState, .failed("Registration blocked"))
+
+        store.refreshLaunchAtLoginStatus()
+        XCTAssertEqual(store.launchAtLoginState, .failed("Registration blocked"))
+
+        // Dismiss resets .failed back to live status.
+        store.dismissLaunchAtLoginError()
+        XCTAssertEqual(store.launchAtLoginState, .disabled)
+
+        // Failure auto-resolves if the user approves/enables externally in System Settings.
+        store.toggleLaunchAtLogin()
+        XCTAssertEqual(store.launchAtLoginState, .failed("Registration blocked"))
+        manager.status = .enabled
+        store.refreshLaunchAtLoginStatus()
+        XCTAssertEqual(store.launchAtLoginState, .enabled)
+        XCTAssertTrue(store.launchAtLogin)
+
+        // Approval state transitions to .enabled when approved in System Settings.
+        manager.status = .requiresApproval
+        store.refreshLaunchAtLoginStatus()
+        XCTAssertEqual(store.launchAtLoginState, .requiresApproval)
+        XCTAssertFalse(store.launchAtLogin)
+
+        store.openLoginItemsSettings()
+        XCTAssertEqual(manager.openSettingsCallCount, 1)
+
+        manager.status = .enabled
+        store.refreshLaunchAtLoginStatus()
+        XCTAssertEqual(store.launchAtLoginState, .enabled)
+        XCTAssertTrue(store.launchAtLogin)
     }
 }

@@ -267,8 +267,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return window
     }
 
+    static func launchAtLoginMenuTitle(
+        for state: LaunchAtLoginState,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        switch state {
+        case .enabled:
+            L("Disable Launch at Login", chinese: chinese)
+        case .requiresApproval:
+            L("Launch at Login (Approval Required)", chinese: chinese)
+        case .disabled, .failed:
+            L("Enable Launch at Login", chinese: chinese)
+        }
+    }
+
     private func showContextMenu() {
         if popover.isShown { popover.performClose(nil) }
+        store.refreshLaunchAtLoginStatus()
         let menu = NSMenu()
         menu.autoenablesItems = false
 
@@ -282,10 +297,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         quotaSettings.isEnabled = true
         menu.addItem(quotaSettings)
 
-        let loginTitle = store.launchAtLogin
-            ? (prefersChinese ? "停用登录启动" : "Disable Launch at Login")
-            : (prefersChinese ? "启用登录启动" : "Enable Launch at Login")
-        let login = NSMenuItem(title: loginTitle,
+        let loginTitle = Self.launchAtLoginMenuTitle(for: store.launchAtLoginState)
+        let login = NSMenuItem(
+            title: loginTitle,
             action: #selector(toggleLogin),
             keyEquivalent: ""
         )
@@ -364,6 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
         syncPopoverContentAppearance()
         store.isPopoverOpen = true
+        store.refreshLaunchAtLoginStatus()
         store.refreshInstalledAgentsIfNeeded(force: false)
         installOutsideClickDismiss()
     }
@@ -614,6 +629,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func toggleLogin() {
         store.toggleLaunchAtLogin()
+        if store.launchAtLoginState.needsUserAttention {
+            store.showQuotaSettings = true
+            if !popover.isShown {
+                showPopover()
+            }
+        }
     }
 
     @objc private func openTUI() {

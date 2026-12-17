@@ -4,6 +4,64 @@ import Foundation
 import ServiceManagement
 import ZMeterCore
 
+/// Models `SMAppService.mainApp` registration outcomes independently from
+/// usage scan errors (`Store.errorMessage` / `Store.lastError`).
+enum LaunchAtLoginState: Equatable, Sendable {
+    case enabled
+    case disabled
+    case requiresApproval
+    case failed(String)
+
+    init(serviceStatus: SMAppService.Status) {
+        switch serviceStatus {
+        case .enabled:
+            self = .enabled
+        case .requiresApproval:
+            self = .requiresApproval
+        case .notRegistered, .notFound:
+            self = .disabled
+        @unknown default:
+            self = .disabled
+        }
+    }
+
+    /// True when user action in Settings / System Settings is needed.
+    var needsUserAttention: Bool {
+        switch self {
+        case .requiresApproval, .failed:
+            true
+        case .enabled, .disabled:
+            false
+        }
+    }
+}
+
+/// Thin abstraction over `SMAppService.mainApp` for deterministic unit tests.
+protocol LaunchAtLoginManaging {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+    func openSystemSettingsLoginItems()
+}
+
+struct SystemLaunchAtLoginManager: LaunchAtLoginManaging {
+    var status: SMAppService.Status {
+        SMAppService.mainApp.status
+    }
+
+    func register() throws {
+        try SMAppService.mainApp.register()
+    }
+
+    func unregister() throws {
+        try SMAppService.mainApp.unregister()
+    }
+
+    func openSystemSettingsLoginItems() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+}
+
 /// Main-thread state shared between the menu bar item and the dashboard UI.
 @MainActor
 final class Store: ObservableObject {
@@ -108,10 +166,22 @@ final class Store: ObservableObject {
     @Published var cliInstallNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
-    @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+    @Published var launchAtLoginState: LaunchAtLoginState
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
 
     let statusBarState = StatusBarState()
+
+    /// Convenience boolean reflecting whether Launch at Login is currently active.
+    var launchAtLogin: Bool {
+        switch launchAtLoginState {
+        case .enabled:
+            true
+        case .disabled, .requiresApproval:
+            false
+        case .failed:
+            launchAtLoginStatusAtFailure == .enabled
+        }
+    }
     let notificationManager = QuotaNotificationManager()
 
     private var isSyncingError = false
@@ -195,6 +265,8 @@ final class Store: ObservableObject {
     private let snapshotBuilder: SnapshotBuildHandler
     private let widgetSnapshotStore: WidgetSnapshotStore
     private let widgetReloader: DebouncedWidgetReloader
+    private let launchAtLoginManager: LaunchAtLoginManaging
+    private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
@@ -246,7 +318,8 @@ final class Store: ObservableObject {
         snapshotCache: SnapshotCache = .shared,
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
-        widgetReloader: DebouncedWidgetReloader? = nil
+        widgetReloader: DebouncedWidgetReloader? = nil,
+        launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager()
     ) {
         self.service = service
         self.installedAgentDetector = installedAgentDetector
@@ -256,6 +329,8 @@ final class Store: ObservableObject {
         self.lastActiveSeen = now()
         self.widgetSnapshotStore = widgetSnapshotStore
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
+        self.launchAtLoginManager = launchAtLoginManager
+        self.launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
         self.apiKeySource = service.currentAPIKeySource()
         self.hasKeychainAPIKey = service.hasKeychainAPIKey()
         self.notificationAuthStatus = notificationManager.authStatus
@@ -1546,18 +1621,51 @@ final class Store: ObservableObject {
     }
 
     func toggleLaunchAtLogin() {
-        let service = SMAppService.mainApp
         do {
-            if service.status == .enabled {
-                try service.unregister()
+            if launchAtLoginManager.status == .enabled {
+                try launchAtLoginManager.unregister()
             } else {
-                try service.register()
+                try launchAtLoginManager.register()
             }
-            launchAtLogin = service.status == .enabled
+            launchAtLoginStatusAtFailure = nil
+            launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
         } catch {
-            lastError = ScanError.launchAtLoginFailed(error)
-            onUpdate?()
+            launchAtLoginStatusAtFailure = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+            launchAtLoginState = .failed(error.localizedDescription)
+            ZMeterLogger.shared.error(
+                "Launch at Login update failed: \(error.localizedDescription)",
+                category: "settings",
+                stage: "launchAtLogin"
+            )
         }
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        let liveState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+        if case .failed = launchAtLoginState {
+            if let prior = launchAtLoginStatusAtFailure {
+                if liveState != prior {
+                    launchAtLoginStatusAtFailure = nil
+                    launchAtLoginState = liveState
+                }
+            } else if liveState == .enabled {
+                launchAtLoginState = liveState
+            }
+            return
+        }
+        launchAtLoginStatusAtFailure = nil
+        if launchAtLoginState != liveState {
+            launchAtLoginState = liveState
+        }
+    }
+
+    func openLoginItemsSettings() {
+        launchAtLoginManager.openSystemSettingsLoginItems()
+    }
+
+    func dismissLaunchAtLoginError() {
+        launchAtLoginStatusAtFailure = nil
+        launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
     }
 
     func openTUI() {
