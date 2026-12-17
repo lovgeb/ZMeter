@@ -10959,4 +10959,144 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(failedDir)
     }
     #endif
+
+    func testCSVEncodingNeutralizesFormulaTriggersAndPreservesStrictNumbers() {
+        let triggers = CSVEncoding.row([
+            "=1+1",
+            "+1+1",
+            "-1+1",
+            "@SUM(1,1)",
+            "\t=1+1",
+            "\r=1+1",
+            "\r",
+            "  =1+1",
+            "\n+1",
+            " \tfoo",
+            "a\rb"
+        ])
+        XCTAssertEqual(
+            triggers,
+            "'=1+1,'+1+1,'-1+1,\"'@SUM(1,1)\",'\t=1+1,\"'\r=1+1\",\"'\r\",'  =1+1,\"'\n+1\",' \tfoo,\"a\rb\""
+        )
+
+        let typedRow = CSVEncoding.row([
+            .text("=1+1"),
+            .numeric("0"),
+            .numeric("140"),
+            .numeric("-60"),
+            .numeric("-249.1"),
+            .numeric("-1+1"),
+            .numeric("+10"),
+            .numeric("=1"),
+            .numeric(""),
+            .numeric("12.")
+        ])
+        XCTAssertEqual(typedRow, "'=1+1,0,140,-60,-249.1,'-1+1,'+10,'=1,,12.")
+
+        XCTAssertEqual(
+            ReportExporter.csvRow(["=1+1", "\rfoo"]),
+            "'=1+1,\"'\rfoo\""
+        )
+        XCTAssertEqual(
+            SubscriptionLedgerExporter.csvRow([.text("@SUM(1,1)"), .numeric("-60")]),
+            "\"'@SUM(1,1)\",-60"
+        )
+    }
+
+    @MainActor
+    func testReportExporterCSVNeutralizesFormulaPayloadsAndQuotesCR() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12)))
+        let tokens = GraphJSON.TokenBreakdown(input: 60, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        let pairs: [(String, String)] = [
+            ("=1+1", "vendor/=1+1"), ("+1+1", "+1+1"), ("-1+1", "-1+1"),
+            ("@SUM(1,1)", "@SUM(1,1)"), ("\t=1+1", "\t=1+1"), ("\r=1+1", "bare\rmodel")
+        ]
+        let base = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 600),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-15",
+                    totals: GraphJSON.Totals(tokens: 600, messages: 6),
+                    clients: pairs.map { GraphJSON.ClientRow(client: $0.0, modelId: $0.1, tokens: tokens) }
+                )
+            ]
+        )
+        let snapshot = SnapshotBuilder.build(from: base, now: now, calendar: calendar)
+        let subs: [String: [AgentSubscription]] = [
+            "=1+1": [AgentSubscription(amount: -150, currency: .cny, cycle: .monthly)]
+        ]
+
+        let monthData = ReportExporter.csvData(
+            for: snapshot.months, subscriptions: subs, generatedAt: now, calendar: calendar, chinese: false
+        )
+        XCTAssertTrue(monthData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let monthCSV = try XCTUnwrap(String(bytes: monthData, encoding: .utf8))
+        for expected in [
+            "2026-12,'=1+1,'=1+1,60,40,0,0,0,100",
+            "2026-12,'+1+1,'+1+1,60,40,0,0,0,100",
+            "2026-12,'-1+1,'-1+1,60,40,0,0,0,100",
+            "2026-12,\"'@SUM(1,1)\",\"'@sum(1,1)\",60,40,0,0,0,100",
+            "2026-12,'\t=1+1,'=1+1,60,40,0,0,0,100",
+            "2026-12,\"'\r=1+1\",\"bare\rmodel\",60,40,0,0,0,100",
+            ",'-¥150\(BillingCycle.monthly.shortUnit)"
+        ] {
+            XCTAssertTrue(monthCSV.contains(expected), "Missing \(expected)")
+        }
+        XCTAssertFalse(monthCSV.contains("2026-12,=1+1,"))
+        XCTAssertFalse(monthCSV.contains("2026-12,+1+1,"))
+        XCTAssertFalse(monthCSV.contains("2026-12,-1+1,"))
+
+        let yearData = ReportExporter.yearCSVData(
+            for: snapshot.years, subscriptions: subs, generatedAt: now, calendar: calendar, chinese: false
+        )
+        XCTAssertTrue(yearData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let yearCSV = try XCTUnwrap(String(bytes: yearData, encoding: .utf8))
+        XCTAssertTrue(yearCSV.contains("2026,'=1+1,'=1+1,60,40,0,0,0,100"))
+        XCTAssertTrue(yearCSV.contains("2026,\"'@SUM(1,1)\",\"'@sum(1,1)\",60,40,0,0,0,100"))
+        XCTAssertTrue(yearCSV.contains("2026,\"'\r=1+1\",\"bare\rmodel\",60,40,0,0,0,100"))
+    }
+
+    @MainActor
+    func testSubscriptionLedgerExporterCSVNeutralizesFormulasAndKeepsSignedNumbers() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        cal.firstWeekday = 2
+
+        let subs: [String: [AgentSubscription]] = [
+            "=1+1": [
+                AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01"),
+                AgentSubscription(amount: -200, currency: .cny, cycle: .monthly, startDate: "2026-12-14")
+            ],
+            "+1+1": [AgentSubscription(amount: 10, currency: .usd, cycle: .monthly, startDate: "2026-11-01")],
+            "-1+1": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly, startDate: "2026-11-02")],
+            "@SUM(1,1)": [AgentSubscription(amount: 30, currency: .usd, cycle: .monthly, startDate: "2026-11-03")],
+            "\t=1+1": [AgentSubscription(amount: 40, currency: .usd, cycle: .monthly, startDate: "2026-11-04")],
+            "\r=1+1": [AgentSubscription(amount: 50, currency: .usd, cycle: .monthly, startDate: "2026-11-05")],
+            "agent\rname": [AgentSubscription(amount: 60, currency: .usd, cycle: .monthly, startDate: "2026-11-06")]
+        ]
+
+        let csvData = SubscriptionLedgerExporter.csvData(year: 2026, subscriptions: subs, calendar: cal)
+        XCTAssertTrue(csvData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let csv = try XCTUnwrap(String(bytes: csvData, encoding: .utf8))
+        XCTAssertTrue(csv.contains("\r\n"))
+
+        // Signed numeric columns remain unprefixed valid numbers
+        XCTAssertTrue(csv.contains("2026,CNY,140,200,-60,1,1"))
+        XCTAssertTrue(csv.contains("'=1+1,CNY,140,200,-60,2"))
+        XCTAssertTrue(csv.contains(",-200,CNY,"))
+        XCTAssertTrue(csv.contains(",'-¥200\(BillingCycle.monthly.shortUnit)"))
+
+        // Formula-prefixed and bare-CR agent names are safely neutralized/quoted
+        XCTAssertTrue(csv.contains("'+1+1,USD,10,0,10,1"))
+        XCTAssertTrue(csv.contains("'-1+1,USD,20,0,20,1"))
+        XCTAssertTrue(csv.contains("\"'@SUM(1,1)\",USD,30,0,30,1"))
+        XCTAssertTrue(csv.contains("'\t=1+1,USD,40,0,40,1"))
+        XCTAssertTrue(csv.contains("\"'\r=1+1\",USD,50,0,50,1"))
+        XCTAssertTrue(csv.contains("\"Agent\rname\",USD,60,0,60,1"))
+        XCTAssertFalse(csv.contains("\r\n=1+1,"))
+        XCTAssertFalse(csv.contains("\r\n+1+1,"))
+        XCTAssertFalse(csv.contains("\r\n-1+1,"))
+    }
 }

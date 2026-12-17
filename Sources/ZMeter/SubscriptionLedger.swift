@@ -1119,7 +1119,7 @@ enum SubscriptionLedgerExporter {
 
         // Section 1: Summary by Year & Currency
         lines.append(zh ? "费用汇总" : "COST SUMMARY")
-        lines.append(CSVEncoding.row(zh
+        lines.append(csvRow(zh
             ? ["年份", "币种", "订阅支出", "出租收益", "费用总计", "订阅笔数", "出租笔数"]
             : ["Year", "Currency", "Subscription expense", "Rental income", "Net total", "Subscription entries", "Rental entries"]))
 
@@ -1165,21 +1165,21 @@ enum SubscriptionLedgerExporter {
 
         for key in summaryMap.keys.sorted() {
             guard let acc = summaryMap[key] else { continue }
-            lines.append(CSVEncoding.row([
-                key.yearLabel,
-                key.currency.rawValue.uppercased(),
-                SubscriptionFmt.plainNumber(acc.expense),
-                SubscriptionFmt.plainNumber(acc.rental),
-                SubscriptionFmt.plainNumber(acc.net),
-                "\(acc.expenseCount)",
-                "\(acc.rentalCount)",
+            lines.append(csvRow([
+                .text(key.yearLabel),
+                .text(key.currency.rawValue.uppercased()),
+                .numeric(SubscriptionFmt.plainNumber(acc.expense)),
+                .numeric(SubscriptionFmt.plainNumber(acc.rental)),
+                .numeric(SubscriptionFmt.plainNumber(acc.net)),
+                .numeric("\(acc.expenseCount)"),
+                .numeric("\(acc.rentalCount)")
             ]))
         }
 
         // Section 2: Per-Agent Summary
         lines.append("")
         lines.append(zh ? "按Agent费用汇总" : "PER-AGENT COST SUMMARY")
-        lines.append(CSVEncoding.row(zh
+        lines.append(csvRow(zh
             ? ["Agent", "币种", "订阅支出", "出租收益", "费用总计", "总笔数"]
             : ["Agent", "Currency", "Subscription expense", "Rental income", "Net total", "Entries"]))
 
@@ -1211,37 +1211,45 @@ enum SubscriptionLedgerExporter {
         }
         for key in sortedAgentKeys {
             guard let acc = agentMap[key] else { continue }
-            lines.append(CSVEncoding.row([
-                AgentStyle.displayName(for: key.agentID),
-                key.currency.rawValue.uppercased(),
-                SubscriptionFmt.plainNumber(acc.expense),
-                SubscriptionFmt.plainNumber(acc.rental),
-                SubscriptionFmt.plainNumber(acc.net),
-                "\(acc.expenseCount + acc.rentalCount)",
+            lines.append(csvRow([
+                .text(AgentStyle.displayName(for: key.agentID)),
+                .text(key.currency.rawValue.uppercased()),
+                .numeric(SubscriptionFmt.plainNumber(acc.expense)),
+                .numeric(SubscriptionFmt.plainNumber(acc.rental)),
+                .numeric(SubscriptionFmt.plainNumber(acc.net)),
+                .numeric("\(acc.expenseCount + acc.rentalCount)")
             ]))
         }
 
         // Section 3: Entry Detail
         lines.append("")
         lines.append(zh ? "费用明细" : "COST ENTRIES")
-        lines.append(CSVEncoding.row(zh
+        lines.append(csvRow(zh
             ? ["日期", "Agent", "类型", "金额", "币种", "周期", "原始显示"]
             : ["Date", "Agent", "Type", "Amount", "Currency", "Cycle", "Formatted"]))
 
         for entry in entries {
             let sub = entry.subscription
             let typeLabel = sub.isIncome ? (zh ? "出租收益" : "Rental income") : (zh ? "订阅" : "Subscription")
-            lines.append(CSVEncoding.row([
-                entry.dateKey ?? (zh ? "未设日期" : "Undated"),
-                AgentStyle.displayName(for: entry.agentID),
-                typeLabel,
-                SubscriptionFmt.plainNumber(sub.amount),
-                sub.currency.rawValue.uppercased(),
-                sub.cycle.label,
-                sub.formatted,
+            lines.append(csvRow([
+                .text(entry.dateKey ?? (zh ? "未设日期" : "Undated")),
+                .text(AgentStyle.displayName(for: entry.agentID)),
+                .text(typeLabel),
+                .numeric(SubscriptionFmt.plainNumber(sub.amount)),
+                .text(sub.currency.rawValue.uppercased()),
+                .text(sub.cycle.label),
+                .text(sub.formatted)
             ]))
         }
 
         return CSVEncoding.encode(lines: lines)
+    }
+
+    nonisolated static func csvRow(_ fields: [String]) -> String {
+        CSVEncoding.row(fields)
+    }
+
+    nonisolated static func csvRow(_ cells: [CSVCell]) -> String {
+        CSVEncoding.row(cells)
     }
 }
