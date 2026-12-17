@@ -171,11 +171,8 @@ struct SubscriptionLedgerWindowView: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button(L("View")) {
-                            let show = { showAllLedgerRows = true }
-                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                                withAnimation(anim, show)
-                            } else {
-                                show()
+                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                                showAllLedgerRows = true
                             }
                         }
                         .font(ZType.microMedium)
@@ -355,17 +352,12 @@ struct SubscriptionLedgerWindowView: View {
                     hoveredDay = day
                 },
                 onSelectDay: { day in
-                    let select = {
+                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                         if selectedDayKey == day.dateKey {
                             selectedDayKey = nil
                         } else {
                             selectedDayKey = day.dateKey
                         }
-                    }
-                    if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                        withAnimation(anim, select)
-                    } else {
-                        select()
                     }
                 }
             )
@@ -533,11 +525,8 @@ struct SubscriptionLedgerWindowView: View {
 
                 if !model.entries.isEmpty || !model.undatedEntries.isEmpty {
                     Button {
-                        let toggle = { showAllLedgerRows.toggle() }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, toggle)
-                        } else {
-                            toggle()
+                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                            showAllLedgerRows.toggle()
                         }
                     } label: {
                         HStack(spacing: 3) {
@@ -769,17 +758,12 @@ struct SubscriptionLedgerWindowView: View {
                     .buttonStyle(.plain)
                     .help(L("Remove"))
                     .onHover { inside in
-                        let update = {
+                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                             if inside {
                                 hoveredDeleteEntryID = entry.id
                             } else if hoveredDeleteEntryID == entry.id {
                                 hoveredDeleteEntryID = nil
                             }
-                        }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, update)
-                        } else {
-                            update()
                         }
                     }
                 }
@@ -849,16 +833,11 @@ struct SubscriptionLedgerWindowView: View {
     private func shiftYear(by delta: Int) {
         let next = min(2100, max(2020, state.year + delta))
         guard next != state.year else { return }
-        let update = {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             state.year = next
             selectedDayKey = nil
             hoveredDay = nil
             clearPendingDeleteState()
-        }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, update)
-        } else {
-            update()
         }
     }
 
@@ -888,11 +867,8 @@ struct SubscriptionLedgerWindowView: View {
         composerInitialCurrency = .defaultForLocale
         composerInitialCycle = .monthly
         composerInitialDateKey = dateKey
-        let show = { composerMode = .ledgerAdd }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, show)
-        } else {
-            show()
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            composerMode = .ledgerAdd
         }
     }
 
@@ -904,22 +880,14 @@ struct SubscriptionLedgerWindowView: View {
         composerInitialCurrency = entry.subscription.currency
         composerInitialCycle = entry.subscription.cycle
         composerInitialDateKey = entry.dateKey
-        let show = {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             composerMode = .ledgerEdit(originalAgentID: entry.agentID, originalID: entry.id)
-        }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, show)
-        } else {
-            show()
         }
     }
 
     private func closeComposer() {
-        let hide = { composerMode = nil }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, hide)
-        } else {
-            hide()
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            composerMode = nil
         }
     }
 
@@ -945,26 +913,16 @@ struct SubscriptionLedgerWindowView: View {
     }
 
     private func armPendingDelete(_ entryID: UUID) {
-        let update = {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             Self.armPendingDelete(entryID, pendingID: &pendingDeleteEntryID)
             hoveredDeleteEntryID = nil
-        }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, update)
-        } else {
-            update()
         }
     }
 
     private func cancelPendingDelete() {
-        let update = {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             Self.cancelPendingDelete(pendingID: &pendingDeleteEntryID)
             hoveredDeleteEntryID = nil
-        }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, update)
-        } else {
-            update()
         }
     }
 
@@ -980,11 +938,7 @@ struct SubscriptionLedgerWindowView: View {
         if hoveredDeleteEntryID == entry.id {
             hoveredDeleteEntryID = nil
         }
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim) {
-                _ = Self.confirmPendingDelete(entry, pendingID: &pendingDeleteEntryID, in: store)
-            }
-        } else {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             _ = Self.confirmPendingDelete(entry, pendingID: &pendingDeleteEntryID, in: store)
         }
     }

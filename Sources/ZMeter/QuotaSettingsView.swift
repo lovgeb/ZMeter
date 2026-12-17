@@ -86,17 +86,12 @@ struct QuotaSettingsView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
-                    let close = {
+                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                         if let onDone {
                             onDone()
                         } else {
                             store.showQuotaSettings = false
                         }
-                    }
-                    if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                        withAnimation(anim, close)
-                    } else {
-                        close()
                     }
                 } label: {
                     Text(L("Done"))
@@ -141,11 +136,8 @@ struct QuotaSettingsView: View {
                     Spacer()
                     if hasActiveOverrides {
                         Button {
-                            let reset = { store.resetStatusBarProviderStyles() }
-                            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                                withAnimation(anim, reset)
-                            } else {
-                                reset()
+                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                                store.resetStatusBarProviderStyles()
                             }
                         } label: {
                             Text(L("Reset styles"))
@@ -364,11 +356,8 @@ struct QuotaSettingsView: View {
                 ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
                     let selected = settings.lowThresholdPercent == percent
                     Button {
-                        let apply = { store.setQuotaAlertThreshold(percent) }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, apply)
-                        } else {
-                            apply()
+                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                            store.setQuotaAlertThreshold(percent)
                         }
                     } label: {
                         Text("\(percent)%")
@@ -751,11 +740,8 @@ struct QuotaSettingsView: View {
 
         return HStack(alignment: .center, spacing: 7) {
             Button {
-                let apply = { store.toggleStatusBarProvider(item.key) }
-                if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                    withAnimation(anim, apply)
-                } else {
-                    apply()
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    store.toggleStatusBarProvider(item.key)
                 }
             } label: {
                 HStack(alignment: .center, spacing: 7) {
@@ -790,11 +776,8 @@ struct QuotaSettingsView: View {
                     customStyle: settings.customStyle(forProvider: item.key),
                     defaultStyle: settings.defaultProviderStyle
                 ) { chosen in
-                    let apply = { store.setStatusBarProviderStyle(chosen, forProvider: item.key) }
-                    if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                        withAnimation(anim, apply)
-                    } else {
-                        apply()
+                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                        store.setStatusBarProviderStyle(chosen, forProvider: item.key)
                     }
                 }
             }
@@ -806,11 +789,8 @@ struct QuotaSettingsView: View {
             } else if let idx = selectedIndex, selectedCount > 1 {
                 HStack(spacing: 2) {
                     Button {
-                        let move = { store.moveStatusBarProvider(item.key, offset: -1) }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, move)
-                        } else {
-                            move()
+                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                            store.moveStatusBarProvider(item.key, offset: -1)
                         }
                     } label: {
                         Image(systemName: "chevron.up")
@@ -822,11 +802,8 @@ struct QuotaSettingsView: View {
                     .help(L("Move up"))
 
                     Button {
-                        let move = { store.moveStatusBarProvider(item.key, offset: 1) }
-                        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                            withAnimation(anim, move)
-                        } else {
-                            move()
+                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                            store.moveStatusBarProvider(item.key, offset: 1)
                         }
                     } label: {
                         Image(systemName: "chevron.down")
@@ -1005,9 +982,7 @@ private struct ProviderStyleMenuButton: View {
         .buttonStyle(.plain)
         .fixedSize()
         .onHover { inside in
-            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                withAnimation(anim) { hovering = inside }
-            } else {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 hovering = inside
             }
         }

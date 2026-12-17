@@ -166,11 +166,8 @@ struct SetupCardView: View {
                 Spacer(minLength: 4)
                 if store.apiKeySource == .none {
                     Button {
-                        let openSettings = { store.showQuotaSettings = true }
-                        if let anim = ZMotion.state(reduceMotion: reduceMotion) {
-                            withAnimation(anim, openSettings)
-                        } else {
-                            openSettings()
+                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                            store.showQuotaSettings = true
                         }
                     } label: {
                         Text(L("Optional for quota"))
@@ -202,15 +199,11 @@ struct SetupCardView: View {
     private func copyCommand() {
         store.copyTokscaleInstallCommand()
         copyResetWorkItem?.cancel()
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim) { copiedCommand = true }
-        } else {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             copiedCommand = true
         }
         let item = DispatchWorkItem {
-            if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-                withAnimation(anim) { copiedCommand = false }
-            } else {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 copiedCommand = false
             }
         }
