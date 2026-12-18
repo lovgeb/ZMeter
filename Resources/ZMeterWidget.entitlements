@@ -6,7 +6,7 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.zmeter.menubar</string>
+		<string>$(DEVELOPMENT_TEAM).com.zmeter.menubar</string>
 	</array>
 </dict>
 </plist>

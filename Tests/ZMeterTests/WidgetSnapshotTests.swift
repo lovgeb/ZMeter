@@ -212,4 +212,20 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(afterStyle.displaySettings.statusBarStyle, nextStyle)
         XCTAssertEqual(reloadCount, 2)
     }
+
+    func testResolveAppGroupIdentifierSelectsSignedTeamGroupAndSkipsUnexpandedEntries() {
+        XCTAssertEqual(
+            WidgetSnapshotStore.resolveAppGroupIdentifier(entitledGroups: [
+                "",
+                "$(DEVELOPMENT_TEAM).com.zmeter.menubar",
+                ".com.zmeter.menubar",
+                "Y3P73NK9W9.com.zmeter.menubar"
+            ]),
+            "Y3P73NK9W9.com.zmeter.menubar"
+        )
+        XCTAssertEqual(
+            WidgetSnapshotStore.resolveAppGroupIdentifier(entitledGroups: []),
+            WidgetSnapshotStore.appGroupIdentifier
+        )
+    }
 }

@@ -34,6 +34,7 @@ targets:
       - path: Sources/ZMeterShared
     dependencies:
       - target: ZMeterCore
+      - sdk: Security.framework
     settings:
       base:
         PRODUCT_NAME: ZMeterShared

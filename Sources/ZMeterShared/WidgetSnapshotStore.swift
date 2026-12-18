@@ -1,12 +1,19 @@
 import Foundation
+#if os(macOS)
+    import Security
+#endif
 
 /// Atomic JSON persistence store backed by a shared App Group container
-/// (`group.com.zmeter.menubar`) for sharing quota and token snapshots
-/// between the main ZMeter menu bar app and the WidgetKit extension.
+/// (`<TeamID>.com.zmeter.menubar`, with `group.com.zmeter.menubar` fallback)
+/// for sharing quota and token snapshots between the main ZMeter menu bar app
+/// and the WidgetKit extension.
 public final class WidgetSnapshotStore: Sendable {
-    public static let appGroupIdentifier = "group.com.zmeter.menubar"
+    public static let appGroupSuffix = "com.zmeter.menubar"
+    public static let appGroupIdentifier = "group.\(appGroupSuffix)"
     public static let defaultFileName = "widget-snapshot.json"
-    public static let shared = WidgetSnapshotStore()
+    public static let shared = WidgetSnapshotStore(
+        appGroupIdentifier: WidgetSnapshotStore.resolveAppGroupIdentifier()
+    )
 
     private let appGroupIdentifier: String?
     private let fileName: String
@@ -25,6 +32,35 @@ public final class WidgetSnapshotStore: Sendable {
         appGroupIdentifier = nil
         fileName = fileURL.lastPathComponent
         explicitFileURL = fileURL
+    }
+
+    public static func resolveAppGroupIdentifier(entitledGroups: [String]? = nil) -> String {
+        let groups = entitledGroups ?? currentProcessApplicationGroups()
+        return groups.first(where: isUsableAppGroupIdentifier) ?? appGroupIdentifier
+    }
+
+    static func isUsableAppGroupIdentifier(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("$("), !trimmed.hasPrefix(".") else {
+            return false
+        }
+        return true
+    }
+
+    private static func currentProcessApplicationGroups() -> [String] {
+        #if os(macOS)
+            guard let task = SecTaskCreateFromSelf(nil),
+                  let rawValue = SecTaskCopyValueForEntitlement(
+                      task,
+                      "com.apple.security.application-groups" as CFString,
+                      nil
+                  ) else {
+                return []
+            }
+            return rawValue as? [String] ?? []
+        #else
+            return []
+        #endif
     }
 
     public var snapshotFileURL: URL? {

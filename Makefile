@@ -51,22 +51,38 @@ xcodeproj:
 	xcodegen generate --spec project.yml
 
 bundle-widget: xcodeproj
-	@rm -rf "$(XCODE_DERIVED)" "$(APP)"
+	@set -e; \
+	IDENTITY="$(CODESIGN_IDENTITY)"; \
+	TEAM="$(DEVELOPMENT_TEAM)"; \
+	if [ -z "$$IDENTITY" ] || [ "$$IDENTITY" = "-" ]; then \
+		IDENTITY=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $$2; exit}'); \
+	fi; \
+	if [ -z "$$TEAM" ] && [ -n "$$IDENTITY" ] && [ "$$IDENTITY" != "-" ]; then \
+		TEAM=$$(security find-certificate -c "$$IDENTITY" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -nE 's/.*OU=([A-Z0-9]+).*/\1/p'); \
+	fi; \
+	if [ -z "$$IDENTITY" ] || [ "$$IDENTITY" = "-" ] || [ -z "$$TEAM" ]; then \
+		echo "Error: macOS WidgetKit App Groups require an Apple Development signing identity and DEVELOPMENT_TEAM." >&2; \
+		echo "Example: make bundle-widget CODESIGN_IDENTITY=\"Apple Development: ...\" DEVELOPMENT_TEAM=XXXXXXXXXX" >&2; \
+		exit 1; \
+	fi; \
+	rm -rf "$(XCODE_DERIVED)" "$(APP)"; \
 	xcodebuild \
 		-project "$(APP_NAME).xcodeproj" \
 		-scheme "$(APP_NAME)" \
 		-configuration "$(XCODE_CONFIG)" \
 		-derivedDataPath "$(XCODE_DERIVED)" \
-		CODE_SIGN_IDENTITY="$(CODESIGN_IDENTITY)" \
-		DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" \
-		build
-	@mkdir -p .build
-	cp -R "$(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app" "$(APP)"
-	@test -d "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" || { \
+		CODE_SIGN_STYLE=Manual \
+		CODE_SIGN_IDENTITY="$$IDENTITY" \
+		DEVELOPMENT_TEAM="$$TEAM" \
+		PROVISIONING_PROFILE_SPECIFIER="" \
+		build; \
+	mkdir -p .build; \
+	cp -R "$(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app" "$(APP)"; \
+	test -d "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" || { \
 		echo "Missing $(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" >&2; exit 1; \
-	}
-	codesign --verify --deep --strict "$(APP)"
-	@echo "Bundled with WidgetKit extension at $(APP)"
+	}; \
+	codesign --verify --deep --strict "$(APP)"; \
+	echo "Bundled with WidgetKit extension at $(APP)"
 
 dist: bundle
 	rm -f "$(ZIP)"
