@@ -6,7 +6,7 @@ import XCTest
 final class BoundedPipeReaderTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BoundedPipeReaderTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "BoundedPipeReaderTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: dir)

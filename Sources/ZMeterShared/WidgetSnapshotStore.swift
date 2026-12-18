@@ -75,7 +75,7 @@ public final class WidgetSnapshotStore: Sendable {
             ) else {
                 return nil
             }
-            return container.appendingPathComponent(fileName, isDirectory: false)
+            return container.appending(component: fileName, directoryHint: .notDirectory)
         #else
             return nil
         #endif
@@ -133,9 +133,9 @@ public final class WidgetSnapshotStore: Sendable {
         let directory = targetURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let tempURL = directory.appendingPathComponent(
-            ".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp",
-            isDirectory: false
+        let tempURL = directory.appending(
+            component: ".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp",
+            directoryHint: .notDirectory
         )
         var shouldCleanupTemp = true
         defer {
@@ -145,8 +145,8 @@ public final class WidgetSnapshotStore: Sendable {
         }
 
         try data.write(to: tempURL, options: [])
-        let result = tempURL.path.withCString { src in
-            targetURL.path.withCString { dst in
+        let result = tempURL.path(percentEncoded: false).withCString { src in
+            targetURL.path(percentEncoded: false).withCString { dst in
                 rename(src, dst)
             }
         }

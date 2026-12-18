@@ -42,11 +42,11 @@ public struct CLIInstallResult: Equatable, Sendable {
 /// `/usr/local/bin` is not writable.
 public enum CLIInstaller {
     public static let binaryName = "zmeter"
-    public static let primaryInstallDirectory = URL(fileURLWithPath: "/usr/local/bin", isDirectory: true)
+    public static let primaryInstallDirectory = URL(filePath: "/usr/local/bin", directoryHint: .isDirectory)
 
     public static var fallbackInstallDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/bin", isDirectory: true)
+            .appending(path: ".local/bin", directoryHint: .isDirectory)
     }
 
     public static func bundledBinaryURL(
@@ -54,9 +54,9 @@ public enum CLIInstaller {
         fileManager: FileManager = .default
     ) -> URL? {
         let helpersCLI = bundle.bundleURL
-            .appendingPathComponent("Contents/Helpers", isDirectory: true)
-            .appendingPathComponent(binaryName, isDirectory: false)
-        if fileManager.isExecutableFile(atPath: helpersCLI.path) {
+            .appending(path: "Contents/Helpers", directoryHint: .isDirectory)
+            .appending(component: binaryName, directoryHint: .notDirectory)
+        if fileManager.isExecutableFile(atPath: helpersCLI.path(percentEncoded: false)) {
             return helpersCLI
         }
         return nil
@@ -68,11 +68,12 @@ public enum CLIInstaller {
         fileManager: FileManager = .default
     ) -> String? {
         for dir in [primaryDir, fallbackDir] {
-            let candidate = dir.appendingPathComponent(binaryName, isDirectory: false)
-            if fileManager.fileExists(atPath: candidate.path)
-                || (try? fileManager.destinationOfSymbolicLink(atPath: candidate.path)) != nil
+            let candidate = dir.appending(component: binaryName, directoryHint: .notDirectory)
+            let candidatePath = candidate.path(percentEncoded: false)
+            if fileManager.fileExists(atPath: candidatePath)
+                || (try? fileManager.destinationOfSymbolicLink(atPath: candidatePath)) != nil
             {
-                return candidate.path
+                return candidatePath
             }
         }
         return nil
@@ -86,9 +87,9 @@ public enum CLIInstaller {
     ) throws -> CLIInstallResult {
         guard let sourceURL = bundledBinaryURL(bundle: bundle, fileManager: fileManager) else {
             let expected = bundle.bundleURL
-                .appendingPathComponent("Contents/Helpers", isDirectory: true)
-                .appendingPathComponent(binaryName, isDirectory: false)
-                .path
+                .appending(path: "Contents/Helpers", directoryHint: .isDirectory)
+                .appending(component: binaryName, directoryHint: .notDirectory)
+                .path(percentEncoded: false)
             throw CLIInstallError.bundledBinaryNotFound(expectedPath: expected)
         }
         return try install(
@@ -106,8 +107,9 @@ public enum CLIInstaller {
         fileManager: FileManager = .default
     ) throws -> CLIInstallResult {
         let resolvedSource = sourceURL.standardizedFileURL
-        guard fileManager.isExecutableFile(atPath: resolvedSource.path) else {
-            throw CLIInstallError.bundledBinaryNotFound(expectedPath: resolvedSource.path)
+        let resolvedSourcePath = resolvedSource.path(percentEncoded: false)
+        guard fileManager.isExecutableFile(atPath: resolvedSourcePath) else {
+            throw CLIInstallError.bundledBinaryNotFound(expectedPath: resolvedSourcePath)
         }
 
         let targetDir: URL
@@ -120,40 +122,42 @@ public enum CLIInstaller {
             usedFallback = true
         }
 
-        let destination = targetDir.appendingPathComponent(binaryName, isDirectory: false)
+        let destination = targetDir.appending(component: binaryName, directoryHint: .notDirectory)
+        let destinationPath = destination.path(percentEncoded: false)
         do {
-            if !fileManager.fileExists(atPath: targetDir.path) {
+            if !fileManager.fileExists(atPath: targetDir.path(percentEncoded: false)) {
                 try fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
             }
-            if isSymlink(atPath: destination.path, fileManager: fileManager) {
+            if isSymlink(atPath: destinationPath, fileManager: fileManager) {
                 try fileManager.removeItem(at: destination)
-            } else if fileManager.fileExists(atPath: destination.path) {
-                throw CLIInstallError.conflictWithNonSymlink(path: destination.path)
+            } else if fileManager.fileExists(atPath: destinationPath) {
+                throw CLIInstallError.conflictWithNonSymlink(path: destinationPath)
             }
             try fileManager.createSymbolicLink(at: destination, withDestinationURL: resolvedSource)
         } catch let error as CLIInstallError {
             throw error
         } catch {
             throw CLIInstallError.installFailed(
-                path: destination.path,
+                path: destinationPath,
                 reason: error.localizedDescription
             )
         }
 
         return CLIInstallResult(
-            sourcePath: resolvedSource.path,
-            destinationPath: destination.path,
+            sourcePath: resolvedSourcePath,
+            destinationPath: destinationPath,
             usedFallbackDirectory: usedFallback
         )
     }
 
     private static func canUseDirectory(_ dir: URL, fileManager: FileManager) -> Bool {
         var isDirectory: ObjCBool = false
-        if fileManager.fileExists(atPath: dir.path, isDirectory: &isDirectory) {
-            return isDirectory.boolValue && fileManager.isWritableFile(atPath: dir.path)
+        let dirPath = dir.path(percentEncoded: false)
+        if fileManager.fileExists(atPath: dirPath, isDirectory: &isDirectory) {
+            return isDirectory.boolValue && fileManager.isWritableFile(atPath: dirPath)
         }
         let parent = dir.deletingLastPathComponent()
-        return fileManager.isWritableFile(atPath: parent.path)
+        return fileManager.isWritableFile(atPath: parent.path(percentEncoded: false))
     }
 
     private static func isSymlink(atPath path: String, fileManager: FileManager) -> Bool {

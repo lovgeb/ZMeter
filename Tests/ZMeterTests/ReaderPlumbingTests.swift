@@ -150,9 +150,9 @@ final class ReaderPlumbingTests: XCTestCase {
 final class ReaderCacheFallbackTests: XCTestCase {
     func testAutoClawHourBoundaryInvalidationAndReadErrorFallbackLastWrite() throws {
         let root = try makeTempDir()
-        let runDir = root.appendingPathComponent("acc1/runtime/traces/run1", isDirectory: true)
+        let runDir = root.appending(path: "acc1/runtime/traces/run1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
-        let transcript = runDir.appendingPathComponent("transcript-1.jsonl")
+        let transcript = runDir.appending(component: "transcript-1.jsonl")
 
         let now = Date()
         let dayKey = localDayString(for: now)
@@ -164,10 +164,10 @@ final class ReaderCacheFallbackTests: XCTestCase {
         let size = try XCTUnwrap(values.fileSize)
 
         let cacheName = "test-autoclaw-hour-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
         try writeSeededCache(
-            [transcript.path: staleHourEntry(mtime: initialMtime, size: size)],
+            [transcript.path(percentEncoded: false): staleHourEntry(mtime: initialMtime, size: size)],
             to: cacheURL
         )
 
@@ -179,13 +179,8 @@ final class ReaderCacheFallbackTests: XCTestCase {
 
         // Advance stat mtime and make file unreadable; fallback keeps cached tokens and stat mtime.
         let newerMtime = initialMtime.addingTimeInterval(30)
-        try FileManager.default.setAttributes(
-            [.modificationDate: newerMtime, .posixPermissions: 0o000],
-            ofItemAtPath: transcript.path
-        )
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
-        }
+        try setAttributes(on: transcript, permissions: 0o000, modificationDate: newerMtime)
+        defer { try? setAttributes(on: transcript, permissions: 0o644) }
 
         let fallback = reader.summarySync()
         XCTAssertEqual(fallback.daily[dayKey]?["zai_auto"]?.tokens, 100)
@@ -194,10 +189,10 @@ final class ReaderCacheFallbackTests: XCTestCase {
 
     func testAntigravityHourBoundaryInvalidationAndLastWriteFallbackVsMergedFromCache() throws {
         let root = try makeTempDir()
-        let brain = root.appendingPathComponent("brain", isDirectory: true)
-        let sessDir = brain.appendingPathComponent("sess-a/.system_generated/logs", isDirectory: true)
+        let brain = root.appending(component: "brain", directoryHint: .isDirectory)
+        let sessDir = brain.appending(path: "sess-a/.system_generated/logs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: sessDir, withIntermediateDirectories: true)
-        let transcript = sessDir.appendingPathComponent("transcript.jsonl")
+        let transcript = sessDir.appending(component: "transcript.jsonl")
 
         let now = Date()
         let dayKey = localDayString(for: now)
@@ -209,14 +204,14 @@ final class ReaderCacheFallbackTests: XCTestCase {
         let size = try XCTUnwrap(values.fileSize)
 
         let cacheName = "test-antigravity-hour-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
         try writeSeededCache(["sess-a": staleHourEntry(mtime: initialMtime, size: size)], to: cacheURL)
 
         let reader = AntigravityReader(
             brainRoot: brain,
-            manifestURL: root.appendingPathComponent("missing-manifest.json"),
-            summariesDBURL: root.appendingPathComponent("missing.db"),
+            manifestURL: root.appending(component: "missing-manifest.json"),
+            summariesDBURL: root.appending(component: "missing.db"),
             cacheName: cacheName
         )
         let reparsed = reader.summarySync()
@@ -226,13 +221,10 @@ final class ReaderCacheFallbackTests: XCTestCase {
 
         // Read-error fallback in summarySync preserves stat mtime without mutating cached entry.mtime.
         let newerMtime = initialMtime.addingTimeInterval(30)
-        try FileManager.default.setAttributes(
-            [.modificationDate: newerMtime, .posixPermissions: 0o000],
-            ofItemAtPath: transcript.path
-        )
+        try setAttributes(on: transcript, permissions: 0o000, modificationDate: newerMtime)
         defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brain.path)
+            try? setAttributes(on: transcript, permissions: 0o644)
+            try? setAttributes(on: brain, permissions: 0o755)
         }
 
         let fallback = reader.summarySync()
@@ -240,7 +232,7 @@ final class ReaderCacheFallbackTests: XCTestCase {
         XCTAssertEqual(fallback.lastWrite?.timeIntervalSince1970 ?? 0, newerMtime.timeIntervalSince1970, accuracy: 1.0)
 
         // mergedFromCache (triggered by brainRoot listing error) uses cached entry.mtime, not newerMtime.
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: brain.path)
+        try setAttributes(on: brain, permissions: 0o000)
         let fromCache = reader.summarySync()
         XCTAssertEqual(fromCache.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 350)
         XCTAssertEqual(
@@ -278,7 +270,7 @@ final class ReaderCacheFallbackTests: XCTestCase {
 
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zmeter-plumbing-tests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "zmeter-plumbing-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         return dir
@@ -288,6 +280,14 @@ final class ReaderCacheFallbackTests: XCTestCase {
         try FileManager.default.createDirectory(at: ReaderDiskCache.cacheDir, withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: object)
         try data.write(to: url, options: .atomic)
+    }
+
+    private func setAttributes(on url: URL, permissions: Int, modificationDate: Date? = nil) throws {
+        var attrs: [FileAttributeKey: Any] = [.posixPermissions: permissions]
+        if let modificationDate {
+            attrs[.modificationDate] = modificationDate
+        }
+        try FileManager.default.setAttributes(attrs, ofItemAtPath: url.path(percentEncoded: false))
     }
 
     private func localDayString(for date: Date) -> String {

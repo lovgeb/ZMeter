@@ -203,7 +203,7 @@ public enum WidgetDeepLink: Equatable, Sendable {
     public static func parse(_ url: URL) -> WidgetDeepLink? {
         guard url.scheme?.lowercased() == scheme else { return nil }
         let host = (url.host ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        let path = url.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         let target = host.isEmpty ? path : host
         switch target {
         case "", "dashboard", "open":

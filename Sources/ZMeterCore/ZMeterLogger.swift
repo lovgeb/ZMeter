@@ -41,8 +41,8 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     public static var defaultLogURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/ZMeter", isDirectory: true)
-            .appendingPathComponent("zmeter.log", isDirectory: false)
+            .appending(path: "Library/Logs/ZMeter", directoryHint: .isDirectory)
+            .appending(component: "zmeter.log", directoryHint: .notDirectory)
     }
 
     public let logURL: URL
@@ -62,12 +62,12 @@ public final class ZMeterLogger: @unchecked Sendable {
         logURL: URL = ZMeterLogger.defaultLogURL,
         maxFileSizeBytes: UInt64 = ZMeterLogger.defaultMaxFileSizeBytes,
         maxRotatedFiles: Int = ZMeterLogger.defaultMaxRotatedFiles,
-        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path
+        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
     ) {
         self.logURL = logURL
         self.maxFileSizeBytes = max(1024, maxFileSizeBytes)
         self.maxRotatedFiles = max(1, maxRotatedFiles)
-        self.homePath = homePath
+        self.homePath = Self.normalizeHomePath(homePath)
         osLogger = Logger(
             subsystem: Bundle.main.bundleIdentifier ?? "com.zmeter.app",
             category: "ZMeter"
@@ -209,7 +209,7 @@ public final class ZMeterLogger: @unchecked Sendable {
     /// Ensures the log directory and file exist so Finder always has a file to reveal.
     public func ensureLogFileExists() {
         lock.lock()
-        let exists = FileManager.default.fileExists(atPath: logURL.path)
+        let exists = FileManager.default.fileExists(atPath: logURL.path(percentEncoded: false))
         lock.unlock()
         if !exists {
             info("ZMeter log initialized", category: "diagnostics")
@@ -284,7 +284,7 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     public static func redact(
         _ input: String,
-        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
         extraSecrets: [String] = []
     ) -> String {
         guard !input.isEmpty else { return input }
@@ -317,8 +317,8 @@ public final class ZMeterLogger: @unchecked Sendable {
         result = replaceMatches(in: result, regex: tokenPrefixRegex, template: "[REDACTED]")
 
         // 6. Strip home directory path and macOS/Linux usernames.
-        if !homePath.isEmpty, homePath != "/" {
-            result = result.replacingOccurrences(of: homePath, with: "~")
+        if !homePath.isEmpty, Self.normalizeHomePath(homePath) != "/" {
+            result = result.replacingOccurrences(of: Self.normalizeHomePath(homePath), with: "~")
         }
         result = replaceMatches(in: result, regex: macUserPathRegex, template: "/Users/<redacted>")
         result = replaceMatches(in: result, regex: linuxUserPathRegex, template: "/home/<redacted>")
@@ -371,17 +371,17 @@ public final class ZMeterLogger: @unchecked Sendable {
     }
 
     private func rotateIfNeeded(appendingBytes: UInt64, fileManager: FileManager) {
-        guard let attrs = try? fileManager.attributesOfItem(atPath: logURL.path) else { return }
+        guard let attrs = try? fileManager.attributesOfItem(atPath: logURL.path(percentEncoded: false)) else { return }
         let isRegular = (attrs[.type] as? FileAttributeType) == .typeRegular
         let currentSize = attrs[.size] as? UInt64 ?? 0
         guard isRegular, currentSize + appendingBytes > maxFileSizeBytes else { return }
 
-        let rotatedPaths = (1 ... maxRotatedFiles).map { rotatedURL(index: $0).path }
+        let rotatedPaths = (1 ... maxRotatedFiles).map { rotatedURL(index: $0).path(percentEncoded: false) }
         guard rotatedPaths.allSatisfy(ZMeterLogFileSecurity.isAbsentOrRegularFile) else { return }
 
         // Remove oldest rotated file if at limit
         let oldest = rotatedURL(index: maxRotatedFiles)
-        if ZMeterLogFileSecurity.isRegularFile(atPath: oldest.path) {
+        if ZMeterLogFileSecurity.isRegularFile(atPath: oldest.path(percentEncoded: false)) {
             try? fileManager.removeItem(at: oldest)
         }
 
@@ -397,9 +397,9 @@ public final class ZMeterLogger: @unchecked Sendable {
     }
 
     private func moveRegularLogFile(from source: URL, to destination: URL, using fileManager: FileManager) {
-        guard ZMeterLogFileSecurity.isRegularFile(atPath: source.path) else { return }
-        ZMeterLogFileSecurity.tightenRegularFilePermissions(atPath: source.path)
-        if ZMeterLogFileSecurity.isRegularFile(atPath: destination.path) {
+        guard ZMeterLogFileSecurity.isRegularFile(atPath: source.path(percentEncoded: false)) else { return }
+        ZMeterLogFileSecurity.tightenRegularFilePermissions(atPath: source.path(percentEncoded: false))
+        if ZMeterLogFileSecurity.isRegularFile(atPath: destination.path(percentEncoded: false)) {
             try? fileManager.removeItem(at: destination)
         }
         try? fileManager.moveItem(at: source, to: destination)
@@ -414,5 +414,15 @@ public final class ZMeterLogger: @unchecked Sendable {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: date)
+    }
+}
+
+private extension ZMeterLogger {
+    static func normalizeHomePath(_ path: String) -> String {
+        var normalized = path
+        while normalized.count > 1, normalized.hasSuffix("/") {
+            normalized.removeLast()
+        }
+        return normalized
     }
 }

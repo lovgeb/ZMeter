@@ -1086,9 +1086,9 @@ enum ReportExporter {
             renderYearPNG: ((YearReport) -> Data?)? = nil
         ) -> URL? {
             let fileManager = FileManager.default
-            let dir = directory ?? fileManager.temporaryDirectory.appendingPathComponent(
-                "zmeter-export-\(UUID().uuidString)",
-                isDirectory: true
+            let dir = directory ?? fileManager.temporaryDirectory.appending(
+                component: "zmeter-export-\(UUID().uuidString)",
+                directoryHint: .isDirectory
             )
             do {
                 try fileManager.createDirectory(

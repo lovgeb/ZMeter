@@ -35,7 +35,7 @@ enum ZMeterLogFileSecurity {
     /// Ensures `dirURL` exists as a regular directory (never a symlink) and tightens its mode
     /// to `0o700` when owned by the current effective user.
     static func prepareSecureDirectory(at dirURL: URL, fileManager: FileManager) -> Bool {
-        let dirPath = dirURL.path
+        let dirPath = dirURL.path(percentEncoded: false)
         var dirStat = stat()
         if lstat(dirPath, &dirStat) != 0 {
             guard errno == ENOENT else { return false }
@@ -73,7 +73,7 @@ enum ZMeterLogFileSecurity {
     @discardableResult
     static func appendSecurely(_ data: Data, to logURL: URL) -> Bool {
         let flags = O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC
-        let fileDescriptor = open(logURL.path, flags, fileMode)
+        let fileDescriptor = open(logURL.path(percentEncoded: false), flags, fileMode)
         guard fileDescriptor >= 0 else { return false }
         defer { close(fileDescriptor) }
 
@@ -106,10 +106,10 @@ enum ZMeterLogFileSecurity {
     /// Reads `logURL` using `O_RDONLY | O_NOFOLLOW | O_CLOEXEC` after verifying both
     /// the parent directory (`lstat` `S_IFDIR`) and the opened descriptor (`fstat` `S_IFREG`).
     static func readSecureRegularFile(at logURL: URL) -> Data? {
-        let parentPath = logURL.deletingLastPathComponent().path
+        let parentPath = logURL.deletingLastPathComponent().path(percentEncoded: false)
         guard isRegularDirectory(atPath: parentPath) else { return nil }
 
-        let fileDescriptor = open(logURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fileDescriptor = open(logURL.path(percentEncoded: false), O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fileDescriptor >= 0 else { return nil }
         defer { close(fileDescriptor) }
 

@@ -37,3 +37,13 @@ custom_rules:
       - string_interpolation_anchor
     message: "Use .foregroundStyle(_:) instead of deprecated .foregroundColor(_:)."
     severity: error
+  deprecated_url_path_api:
+    name: "Deprecated URL Path API"
+    regex: '\bURL\s*\(\s*fileURLWithPath:|\.appendingPathComponent\s*\(|(?<!\bringLayer)(?<!\bapp)\.path\b(?!\s*\()'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+      - string_interpolation_anchor
+    message: "Use macOS 13 URL path APIs: URL(filePath:), appending(path:/component:), and path(percentEncoded: false)."
+    severity: warning

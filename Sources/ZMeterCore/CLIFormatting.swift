@@ -134,13 +134,13 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
                 guard index < arguments.count else {
                     throw ZMeterCLIParseError.missingValue(arg)
                 }
-                cacheURL = URL(fileURLWithPath: arguments[index])
+                cacheURL = URL(filePath: arguments[index])
             case let flag where flag.hasPrefix("--cache="):
                 let raw = String(flag.dropFirst("--cache=".count))
                 guard !raw.isEmpty else {
                     throw ZMeterCLIParseError.missingValue("--cache")
                 }
-                cacheURL = URL(fileURLWithPath: raw)
+                cacheURL = URL(filePath: raw)
             default:
                 throw ZMeterCLIParseError.unknownFlag(arg)
             }
