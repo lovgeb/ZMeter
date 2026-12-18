@@ -2269,7 +2269,12 @@ struct AgentUsageCardView: View {
             }
 
             if !visibleAgentTotals.isEmpty {
-                agentFilterBar(period: period, agentTotals: visibleAgentTotals, activeAgent: activeAgent)
+                AgentFilterBar(
+                    period: period,
+                    agentTotals: visibleAgentTotals,
+                    activeAgent: activeAgent,
+                    onSelectAgent: { selectAgentFilter($0) }
+                )
             }
 
             if let agent = activeAgent {
@@ -2405,142 +2410,6 @@ struct AgentUsageCardView: View {
             calendar: snapshot.calendar,
             chinese: prefersChinese
         )
-    }
-
-    /// Overflow-safe agent filter rail: displays only whole, unclipped pills
-    /// and tucks remaining agents into a `+N` menu button so pills never chop mid-word.
-    @ViewBuilder
-    private func agentFilterBar(
-        period: PeriodSnapshot,
-        agentTotals: [ModelSegment],
-        activeAgent: String?
-    ) -> some View {
-        let ordered: [ModelSegment] = {
-            guard let active = activeAgent,
-                  let idx = agentTotals.firstIndex(where: { $0.model == active }),
-                  idx >= 3 else {
-                return agentTotals
-            }
-            var reordered = agentTotals
-            let chosen = reordered.remove(at: idx)
-            reordered.insert(chosen, at: 0)
-            return reordered
-        }()
-
-        ViewThatFits(in: .horizontal) {
-            if ordered.count <= 4 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: ordered, overflow: [], activeAgent: activeAgent)
-            }
-            if ordered.count > 4 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(4)), overflow: Array(ordered.dropFirst(4)), activeAgent: activeAgent)
-            }
-            if ordered.count > 3 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(3)), overflow: Array(ordered.dropFirst(3)), activeAgent: activeAgent)
-            }
-            if ordered.count > 2 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(2)), overflow: Array(ordered.dropFirst(2)), activeAgent: activeAgent)
-            }
-            if ordered.count > 1 {
-                agentFilterRow(period: period, allAgentTotals: agentTotals, visible: Array(ordered.prefix(1)), overflow: Array(ordered.dropFirst(1)), activeAgent: activeAgent)
-            }
-            agentFilterRow(period: period, allAgentTotals: agentTotals, visible: [], overflow: ordered, activeAgent: activeAgent)
-        }
-        .padding(.vertical, 1)
-    }
-
-    private func agentFilterRow(
-        period: PeriodSnapshot,
-        allAgentTotals: [ModelSegment],
-        visible: [ModelSegment],
-        overflow: [ModelSegment],
-        activeAgent: String?
-    ) -> some View {
-        HStack(alignment: .center, spacing: 5) {
-            Button {
-                selectAgentFilter(nil)
-            } label: {
-                Text(L("All"))
-                    .font(activeAgent == nil ? ZType.microSemibold : ZType.microMedium)
-                    .lineLimit(1)
-            }
-            .buttonStyle(FilterPillButtonStyle(isSelected: activeAgent == nil))
-            .fixedSize()
-
-            let allAgentTokens = allAgentTotals.reduce(0) { $0 + $1.tokens }
-            ForEach(visible) { agentSeg in
-                let isSelected = activeAgent == agentSeg.model
-                let modelCount = period.modelsByAgent[agentSeg.model]?.count ?? 0
-                Button {
-                    selectAgentFilter((activeAgent == agentSeg.model) ? nil : agentSeg.model)
-                } label: {
-                    HStack(alignment: .center, spacing: 4) {
-                        AgentIconView(
-                            clientID: agentSeg.model,
-                            size: 12,
-                            ringColor: Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.12)
-                        )
-                        Text(AgentStyle.displayName(for: agentSeg.model))
-                            .font(isSelected ? ZType.microSemibold : ZType.microMedium)
-                            .lineLimit(1)
-                    }
-                }
-                .buttonStyle(FilterPillButtonStyle(isSelected: isSelected))
-                .fixedSize()
-                .help("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens)) (\(DashboardView.shareText(agentSeg.tokens, of: allAgentTokens))) · \(modelCount) \(prefersChinese ? "个模型" : (modelCount == 1 ? "model" : "models"))")
-            }
-
-            if !overflow.isEmpty {
-                let overflowActive = activeAgent.map { id in overflow.contains(where: { $0.model == id }) } ?? false
-                Menu {
-                    if activeAgent != nil {
-                        Button {
-                            selectAgentFilter(nil)
-                        } label: {
-                            Text(L("All"))
-                        }
-                        Divider()
-                    }
-                    ForEach(overflow) { agentSeg in
-                        Button {
-                            selectAgentFilter(agentSeg.model)
-                        } label: {
-                            if activeAgent == agentSeg.model {
-                                Label("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens))", systemImage: "checkmark")
-                            } else {
-                                Text("\(AgentStyle.displayName(for: agentSeg.model)) · \(Fmt.tokens(agentSeg.tokens))")
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("+\(overflow.count)")
-                            .font(ZType.microMedium.monospacedDigit())
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 7.5, weight: .semibold))
-                    }
-                    .foregroundStyle(overflowActive ? Color.white : Color.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        overflowActive
-                            ? Color.accentColor.opacity(0.92)
-                            : (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045)),
-                        in: Capsule()
-                    )
-                    .overlay {
-                        Capsule().strokeBorder(
-                            Color.primary.opacity(overflowActive ? 0.25 : 0.08),
-                            lineWidth: 0.5
-                        )
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(overflow.map { AgentStyle.displayName(for: $0.model) }.joined(separator: " · "))
-            }
-        }
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder
