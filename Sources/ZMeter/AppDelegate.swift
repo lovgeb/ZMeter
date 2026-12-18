@@ -347,9 +347,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // MARK: - Popover
 
     func setupPopover() {
-        popover.contentViewController = NSHostingController(
+        let hosting = NSHostingController(
             rootView: DashboardView().environmentObject(store)
         )
+        // Drive NSPopover geometry via preferredContentSize rather than
+        // `.standardBounds` constraints so macOS 26/27 SDK popovers compute
+        // initial and reopened origins from the real SwiftUI size instead of
+        // stretching upward from the 320×320 fallback past the top of the screen.
+        hosting.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = hosting
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
