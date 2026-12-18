@@ -10,7 +10,7 @@ import XCTest
 final class ZMeterTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appending(component: "ZMeterTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "ZMeterTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: dir)
@@ -4968,7 +4968,7 @@ final class ZMeterTests: XCTestCase {
         try fm.createDirectory(at: zedDir, withIntermediateDirectories: true)
 
         func makeApp(_ dir: URL, name: String, bundleID: String?) throws -> URL {
-            let appURL = dir.appending(component: "\(name).app", isDirectory: true)
+            let appURL = dir.appending(component: "\(name).app", directoryHint: .isDirectory)
             let contents = appURL.appending(component: "Contents", directoryHint: .isDirectory)
             try fm.createDirectory(at: contents, withIntermediateDirectories: true)
             if let bundleID {
@@ -13239,7 +13239,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     private func makeFakeAppBundle(in dir: URL, name: String, bundleID: String) throws -> URL {
-        let appURL = dir.appending(component: "\(name).app", isDirectory: true)
+        let appURL = dir.appending(component: "\(name).app", directoryHint: .isDirectory)
         let contents = appURL.appending(component: "Contents", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
         let data = try PropertyListSerialization.data(
@@ -13507,7 +13507,7 @@ final class ZMeterTests: XCTestCase {
         }
         var pathDirs: [String] = []
         for index in 0 ..< 20 {
-            let dir = root.appending(component: "path-\(index)", isDirectory: true)
+            let dir = root.appending(component: "path-\(index)", directoryHint: .isDirectory)
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
             pathDirs.append(dir.path(percentEncoded: false))
         }
