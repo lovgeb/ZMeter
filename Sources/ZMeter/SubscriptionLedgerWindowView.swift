@@ -27,7 +27,7 @@ final class SubscriptionLedgerWindowController: NSObject, NSWindowDelegate {
         self.store = store
         let initialYear = store.snapshot.map { $0.calendar.component(.year, from: $0.generatedAt) }
             ?? Calendar.current.component(.year, from: Date())
-        self.state = SubscriptionLedgerWindowState(year: initialYear)
+        state = SubscriptionLedgerWindowState(year: initialYear)
         super.init()
     }
 
@@ -163,11 +163,11 @@ struct SubscriptionLedgerWindowView: View {
                         expenseColor: expenseColor,
                         rentalColor: rentalColor
                     )
-                } else if !model.undatedEntries.isEmpty && activeDay == nil {
+                } else if !model.undatedEntries.isEmpty, activeDay == nil {
                     HStack(spacing: 6) {
                         Text(prefersChinese
-                             ? "另有 \(model.undatedEntries.count) 笔未设日期常驻订阅"
-                             : "\(model.undatedEntries.count) undated evergreen entries")
+                            ? "另有 \(model.undatedEntries.count) 笔未设日期常驻订阅"
+                            : "\(model.undatedEntries.count) undated evergreen entries")
                             .font(ZType.micro)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -233,7 +233,12 @@ struct SubscriptionLedgerWindowView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .frame(width: 22, height: 22)
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 6, baseOpacity: 0.06))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 0,
+                    verticalPadding: 0,
+                    cornerRadius: 6,
+                    baseOpacity: 0.06
+                ))
                 .disabled(state.year <= 2020)
                 .accessibleIconButton(L("Previous year"))
 
@@ -249,7 +254,12 @@ struct SubscriptionLedgerWindowView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .frame(width: 22, height: 22)
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 6, baseOpacity: 0.06))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 0,
+                    verticalPadding: 0,
+                    cornerRadius: 6,
+                    baseOpacity: 0.06
+                ))
                 .disabled(state.year >= 2100)
                 .accessibleIconButton(L("Next year"))
             }
@@ -289,7 +299,12 @@ struct SubscriptionLedgerWindowView: View {
                     }
                     .foregroundStyle(Color.primary.opacity(store.subscriptions.isEmpty ? 0.4 : 0.88))
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 5, cornerRadius: 7, baseOpacity: 0.07))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 9,
+                    verticalPadding: 5,
+                    cornerRadius: 7,
+                    baseOpacity: 0.07
+                ))
                 .disabled(store.subscriptions.isEmpty)
 
                 Button {
@@ -309,7 +324,12 @@ struct SubscriptionLedgerWindowView: View {
                     }
                     .foregroundStyle(Color.primary.opacity(store.subscriptions.isEmpty ? 0.4 : 0.88))
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 5, cornerRadius: 7, baseOpacity: 0.07))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 9,
+                    verticalPadding: 5,
+                    cornerRadius: 7,
+                    baseOpacity: 0.07
+                ))
                 .disabled(store.subscriptions.isEmpty)
             }
         }
@@ -432,13 +452,15 @@ struct SubscriptionLedgerWindowView: View {
             totalMetricCard(
                 title: L("Subscription expense"),
                 value: model.expenseTotal ?? zeroText,
-                subtitle: prefersChinese ? "\(model.expenseCount) 笔" : "\(model.expenseCount) \(model.expenseCount == 1 ? "entry" : "entries")",
+                subtitle: prefersChinese ? "\(model.expenseCount) 笔" :
+                    "\(model.expenseCount) \(model.expenseCount == 1 ? "entry" : "entries")",
                 valueColor: model.expenseTotal == nil ? .secondary : expenseColor
             )
             totalMetricCard(
                 title: L("Rental income"),
                 value: model.rentalTotal ?? zeroText,
-                subtitle: prefersChinese ? "\(model.rentalCount) 笔" : "\(model.rentalCount) \(model.rentalCount == 1 ? "entry" : "entries")",
+                subtitle: prefersChinese ? "\(model.rentalCount) 笔" :
+                    "\(model.rentalCount) \(model.rentalCount == 1 ? "entry" : "entries")",
                 valueColor: model.rentalTotal == nil ? .secondary : rentalColor
             )
             totalMetricCard(
@@ -518,8 +540,8 @@ struct SubscriptionLedgerWindowView: View {
                         .font(ZType.rowTitleBold)
                         .foregroundStyle(.primary)
                     Text(prefersChinese
-                         ? "\(model.expenseCount) 笔订阅 · \(model.rentalCount) 笔出租"
-                         : "\(model.expenseCount) sub · \(model.rentalCount) rental")
+                        ? "\(model.expenseCount) 笔订阅 · \(model.rentalCount) 笔出租"
+                        : "\(model.expenseCount) sub · \(model.rentalCount) rental")
                         .font(ZType.micro.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -540,7 +562,12 @@ struct SubscriptionLedgerWindowView: View {
                         }
                         .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.06))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 4,
+                        cornerRadius: 6,
+                        baseOpacity: 0.06
+                    ))
                 }
 
                 Button {
@@ -575,7 +602,8 @@ struct SubscriptionLedgerWindowView: View {
                     onCancel: { closeComposer() },
                     onSaved: { resolvedDate in
                         if let resolvedDate,
-                           let date = SubscriptionFmt.date(from: resolvedDate, calendar: calendar) {
+                           let date = SubscriptionFmt.date(from: resolvedDate, calendar: calendar)
+                        {
                             state.year = calendar.component(.year, from: date)
                             selectedDayKey = resolvedDate
                         }
@@ -598,7 +626,7 @@ struct SubscriptionLedgerWindowView: View {
                         }
                     }
                 }
-            } else if !showAllLedgerRows && composerMode == nil {
+            } else if !showAllLedgerRows, composerMode == nil {
                 if model.entries.isEmpty {
                     Text(L("Click a cell to view or record"))
                         .font(ZType.caption)
@@ -623,7 +651,8 @@ struct SubscriptionLedgerWindowView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if !model.entries.isEmpty {
-                Text(prefersChinese ? "\(model.year) 年明细 (\(model.entries.count))" : "\(model.year) Entries (\(model.entries.count))")
+                Text(prefersChinese ? "\(model.year) 年明细 (\(model.entries.count))" :
+                    "\(model.year) Entries (\(model.entries.count))")
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
                 VStack(spacing: 6) {
@@ -935,7 +964,7 @@ struct SubscriptionLedgerWindowView: View {
     }
 
     private func deleteLedgerEntry(_ entry: SubscriptionLedgerEntry) {
-        if case .ledgerEdit(_, let editingID) = composerMode, editingID == entry.id {
+        if case let .ledgerEdit(_, editingID) = composerMode, editingID == entry.id {
             closeComposer()
         }
         if hoveredDeleteEntryID == entry.id {

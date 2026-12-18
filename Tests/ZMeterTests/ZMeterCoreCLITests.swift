@@ -25,7 +25,7 @@ final class ZMeterCoreCLITests: XCTestCase {
             sessionRemainingPercent: 82.4,
             sessionResetsAt: generatedAt.addingTimeInterval(3600),
             weeklyRemainingPercent: 64.1,
-            weeklyResetsAt: generatedAt.addingTimeInterval(86_400),
+            weeklyResetsAt: generatedAt.addingTimeInterval(86400),
             metrics: [
                 QuotaMetricItem(label: "5h", remainingPercent: 82.4, remainingLabel: nil, resetsAt: nil),
                 QuotaMetricItem(label: "7d", remainingPercent: 64.1, remainingLabel: nil, resetsAt: nil)
@@ -55,7 +55,7 @@ final class ZMeterCoreCLITests: XCTestCase {
         )
         let all = Bucket(
             tokens: 120_000_000,
-            messages: 3_400,
+            messages: 3400,
             input: 30_000_000,
             output: 15_000_000,
             cacheRead: 75_000_000

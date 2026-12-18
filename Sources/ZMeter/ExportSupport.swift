@@ -10,15 +10,16 @@ enum ExportPipeline {
     /// Renders a SwiftUI view into PNG data at the requested display scale
     /// (defaults to 2x for sharp shareable report cards), surfacing typed
     /// render or encoding failures.
-    static func renderPNGResult<Content: View>(
-        _ content: Content,
+    static func renderPNGResult(
+        _ content: some View,
         scale: CGFloat = 2
     ) -> Result<Data, ReportExportError> {
         let renderer = ImageRenderer(content: content)
         renderer.scale = scale
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else {
+              let rep = NSBitmapImageRep(data: tiff) else
+        {
             return .failure(.imageRenderFailed)
         }
         guard let png = rep.representation(using: .png, properties: [:]) else {
@@ -29,8 +30,8 @@ enum ExportPipeline {
 
     /// Renders a SwiftUI view into PNG data at the requested display scale
     /// (defaults to 2x for sharp shareable report cards).
-    static func renderPNG<Content: View>(
-        _ content: Content,
+    static func renderPNG(
+        _ content: some View,
         scale: CGFloat = 2
     ) -> Data? {
         try? renderPNGResult(content, scale: scale).get()
@@ -81,8 +82,7 @@ enum ExportPipeline {
         logPrefix: String,
         makeData: () -> Data?
     ) -> URL? {
-        guard let url = savePanel(name: name, type: type) else { return nil }
-        guard let data = makeData() else { return nil }
+        guard let url = savePanel(name: name, type: type), let data = makeData() else { return nil }
         return write(data, to: url, logPrefix: logPrefix)
     }
 
@@ -98,9 +98,9 @@ enum ExportPipeline {
         guard let url = chooseURL() else { return nil }
         let png: Data
         switch renderPNG() {
-        case .success(let encoded):
+        case let .success(encoded):
             png = encoded
-        case .failure(let error):
+        case let .failure(error):
             onError(error)
             return nil
         }

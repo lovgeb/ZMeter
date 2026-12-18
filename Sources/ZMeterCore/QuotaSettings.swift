@@ -87,17 +87,17 @@ public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable,
 
     public var quotaStyle: StatusBarQuotaStyle {
         switch self {
-        case .rainbowRings, .progressiveRings, .monochromeRings: return .rings
-        case .bars: return .bars
+        case .rainbowRings, .progressiveRings, .monochromeRings: .rings
+        case .bars: .bars
         }
     }
 
     public var ringStyle: StatusBarRingStyle? {
         switch self {
-        case .rainbowRings: return .rainbowSegments
-        case .progressiveRings: return .progressiveRainbow
-        case .monochromeRings: return .monochrome
-        case .bars: return nil
+        case .rainbowRings: .rainbowSegments
+        case .progressiveRings: .progressiveRainbow
+        case .monochromeRings: .monochrome
+        case .bars: nil
         }
     }
 
@@ -223,7 +223,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             StatusBarQuotaOrientation.self,
             forKey: .quotaOrientation
         ) ?? .remaining
-        let rawStyles = try container.decodeIfPresent([String: StatusBarProviderStyle].self, forKey: .providerStyles) ?? [:]
+        let rawStyles = try container
+            .decodeIfPresent([String: StatusBarProviderStyle].self, forKey: .providerStyles) ?? [:]
         providerStyles = Self.sanitizeProviderStyles(rawStyles)
         let rawBar = try container.decodeIfPresent([String].self, forKey: .statusBarProviderKeys) ?? []
         let rawToday = try container.decodeIfPresent([String].self, forKey: .todayCardProviderKeys) ?? []
@@ -250,7 +251,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(readoutMode, forKey: .readoutMode)
         try container.encode(quotaOrientation, forKey: .quotaOrientation)
         try container.encode(Self.sanitizeProviderStyles(providerStyles), forKey: .providerStyles)
-        try container.encode(Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders), forKey: .statusBarProviderKeys)
+        try container.encode(
+            Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders),
+            forKey: .statusBarProviderKeys
+        )
         try container.encode(Self.sanitizeKeys(todayCardProviderKeys, limit: nil), forKey: .todayCardProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
         try container.encode(alertsEnabled, forKey: .alertsEnabled)
@@ -412,7 +416,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             if statusBarProviderKeys.count <= Self.minStatusBarProviders {
                 return
             }
-            if activeBefore > 0 && activeAfter == 0 {
+            if activeBefore > 0, activeAfter == 0 {
                 return
             }
             statusBarProviderKeys = remaining
@@ -529,7 +533,8 @@ public enum QuotaDisplayPersistence {
 
     public static func load(from defaults: UserDefaults = .standard) -> QuotaDisplaySettings {
         guard let data = defaults.data(forKey: defaultsKey),
-              let decoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: data) else {
+              let decoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: data) else
+        {
             return .default
         }
         return decoded.sanitized

@@ -54,7 +54,7 @@ public final class AutoClawReader {
     private let dates = ReaderDateParsers()
 
     public init(traceRoots: [URL]? = nil, cacheName: String? = "autoclaw-v1.json") {
-        self.customTraceRoots = traceRoots
+        customTraceRoots = traceRoots
         self.cacheName = cacheName
     }
 
@@ -77,7 +77,8 @@ public final class AutoClawReader {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,
-               let loaded = ReaderDiskCache.load([String: CachedFile].self, name: cacheName) {
+               let loaded = ReaderDiskCache.load([String: CachedFile].self, name: cacheName)
+            {
                 cache = loaded
             }
         }
@@ -123,12 +124,14 @@ public final class AutoClawReader {
                            cached.size == size,
                            size >= 0,
                            cached.offset == UInt64(size),
-                           !(mtime >= hourStart && cached.hourStamp != nowHourStamp) {
+                           !(mtime >= hourStart && cached.hourStamp != nowHourStamp)
+                        {
                             entry = cached
                         } else if let cached = cache[key],
                                   size >= 0,
                                   UInt64(size) > cached.offset,
-                                  cached.offset > 0 {
+                                  cached.offset > 0
+                        {
                             if let parsed = tailParse(
                                 file,
                                 existing: cached,
@@ -205,7 +208,8 @@ public final class AutoClawReader {
         do {
             newOffset = try JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
                 guard lineData.range(of: Self.assistantNeedle) != nil,
-                      lineData.range(of: Self.usageNeedle) != nil else {
+                      lineData.range(of: Self.usageNeedle) != nil else
+                {
                     return true
                 }
                 guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
@@ -216,7 +220,8 @@ public final class AutoClawReader {
                       let body = payload["data"] as? [String: Any],
                       let usage = body["usage"] as? [String: Any],
                       let ts = entry["committedAt"] as? String,
-                      let date = dates.parseISO8601(ts) else {
+                      let date = dates.parseISO8601(ts) else
+                {
                     return true
                 }
 

@@ -34,7 +34,7 @@ struct SubscriptionSectionView: View {
 
     static let popularAgents = [
         "antigravity", "claude", "codex", "zcode", "cursor", "copilot",
-        "kimi", "autoclaw", "deveco", "opencode", "hermes", "omp", "cline",
+        "kimi", "autoclaw", "deveco", "opencode", "hermes", "omp", "cline"
     ]
 
     private var periodHeaderLabel: String {
@@ -103,7 +103,12 @@ struct SubscriptionSectionView: View {
                     .font(ZType.microMedium)
                     .foregroundStyle(Color.primary.opacity(0.86))
             }
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 8, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.065))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 8,
+                verticalPadding: 3,
+                cornerRadius: 999,
+                baseOpacity: 0.065
+            ))
             .help(L("Open annual subscription ledger window"))
             .accessibilityLabel(L("Open Ledger"))
         }
@@ -186,7 +191,12 @@ struct SubscriptionSectionView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 7, cornerRadius: 8, baseOpacity: 0.05))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 9,
+                        verticalPadding: 7,
+                        cornerRadius: 8,
+                        baseOpacity: 0.05
+                    ))
                 }
             }
         } else {
@@ -255,7 +265,9 @@ struct SubscriptionSectionView: View {
                         ? "\(activeEntries.count) 个 Agent"
                         : "\(activeEntries.count) \(activeEntries.count == 1 ? "agent" : "agents")"
                     let countLabel = totalPlanCount > activeEntries.count
-                        ? (prefersChinese ? "\(agentLabel) · \(totalPlanCount) 项" : "\(agentLabel) · \(totalPlanCount) plans")
+                        ?
+                        (prefersChinese ? "\(agentLabel) · \(totalPlanCount) 项" :
+                            "\(agentLabel) · \(totalPlanCount) plans")
                         : agentLabel
                     let usageLabel = subscribedPeriodTokens > 0
                         ? "\(Fmt.tokens(subscribedPeriodTokens)) \(L("tok"))"
@@ -271,7 +283,8 @@ struct SubscriptionSectionView: View {
                                         .lineLimit(1)
                                     Text(periodTotal)
                                         .font(ZType.cardHero)
-                                        .foregroundStyle(isNetIncome ? ZColor.positive(for: colorScheme) : Color.primary)
+                                        .foregroundStyle(isNetIncome ? ZColor.positive(for: colorScheme) : Color
+                                            .primary)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.75)
                                     if period.period != .day, let dailyAvg {
@@ -297,8 +310,8 @@ struct SubscriptionSectionView: View {
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                     Text(period.hasEstimatedCost
-                                         ? Fmt.usd(period.estimatedCostUSD)
-                                         : (period.bucket.tokens > 0 ? "—" : "$0.00"))
+                                        ? Fmt.usd(period.estimatedCostUSD)
+                                        : (period.bucket.tokens > 0 ? "—" : "$0.00"))
                                         .font(ZType.cardHero)
                                         .foregroundStyle(period.hasEstimatedCost ? Color.primary : Color.secondary)
                                         .lineLimit(1)
@@ -306,7 +319,8 @@ struct SubscriptionSectionView: View {
                                     if let subtitle = roi.headerSubtitle(chinese: prefersChinese) {
                                         Text(subtitle.text)
                                             .font(ZType.microMedium.monospacedDigit())
-                                            .foregroundStyle(subtitle.isPositive ? ZColor.positive(for: colorScheme) : Color.secondary)
+                                            .foregroundStyle(subtitle.isPositive ? ZColor
+                                                .positive(for: colorScheme) : Color.secondary)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.82)
                                     } else if period.bucket.tokens > 0 {
@@ -333,8 +347,8 @@ struct SubscriptionSectionView: View {
                             Spacer(minLength: 4)
                             if unusedPaidCount > 0 {
                                 Text(prefersChinese
-                                     ? "\(unusedPaidCount) 项\(L("unused"))"
-                                     : "\(unusedPaidCount) \(L("unused"))")
+                                    ? "\(unusedPaidCount) 项\(L("unused"))"
+                                    : "\(unusedPaidCount) \(L("unused"))")
                                     .font(ZType.microSemibold.monospacedDigit())
                                     .foregroundStyle(ZColor.warning(for: colorScheme).opacity(0.92))
                                     .lineLimit(1)
@@ -449,7 +463,12 @@ struct SubscriptionSectionView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 9, verticalPadding: 6, cornerRadius: 8, baseOpacity: 0.045))
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 9,
+            verticalPadding: 6,
+            cornerRadius: 8,
+            baseOpacity: 0.045
+        ))
     }
 
     struct ComposerValidation: Equatable {
@@ -460,9 +479,9 @@ struct SubscriptionSectionView: View {
 
             var localizationKey: String {
                 switch self {
-                case .invalidDate: return "Invalid date"
-                case .invalidAmount: return "Invalid amount"
-                case .missingCustomAgent: return "Enter agent name"
+                case .invalidDate: "Invalid date"
+                case .invalidAmount: "Invalid amount"
+                case .missingCustomAgent: "Enter agent name"
                 }
             }
         }
@@ -532,7 +551,7 @@ struct SubscriptionSectionView: View {
         let today = cal.startOfDay(for: snapshot.generatedAt)
         let pStart = cal.startOfDay(for: period.calendarStartDate)
         let pEnd = cal.startOfDay(for: period.calendarEndDate)
-        if today >= pStart && today <= pEnd {
+        if today >= pStart, today <= pEnd {
             return SubscriptionFmt.dateKey(from: today, calendar: cal)
         }
         return SubscriptionFmt.dateKey(from: pStart, calendar: cal)
@@ -593,7 +612,8 @@ struct SubscriptionSectionView: View {
             return "\(head) +\(names.count - 2)"
         }
         if let onlyAgent = usage.agents.first?.model,
-           onlyAgent.lowercased() != subscriptionID.lowercased() {
+           onlyAgent.lowercased() != subscriptionID.lowercased()
+        {
             return AgentStyle.shortName(for: onlyAgent)
         }
         return nil
@@ -842,7 +862,10 @@ struct SubscriptionSectionView: View {
                                     Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
                                     in: Capsule()
                                 )
-                            if let dateText = sub.formattedStartDate(referenceYear: refYear, calendar: snapshot.calendar) {
+                            if let dateText = sub.formattedStartDate(
+                                referenceYear: refYear,
+                                calendar: snapshot.calendar
+                            ) {
                                 Text(dateText)
                                     .font(ZType.micro.monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -888,7 +911,7 @@ struct SubscriptionSectionView: View {
         var candidates: [String] = []
         for id in InstalledAgentDetector.knownSpecs.keys.sorted() {
             guard !existing.contains(id), inventory.isInstalled(id) else { continue }
-            if id == "mcode" && (existing.contains("micode") || inventory.isInstalled("micode")) {
+            if id == "mcode", existing.contains("micode") || inventory.isInstalled("micode") {
                 continue
             }
             candidates.append(id)
@@ -930,7 +953,8 @@ struct SubscriptionSectionView: View {
             }
         }
         if items.count > 1,
-           let total = SubscriptionFmt.periodTotal(for: items) {
+           let total = SubscriptionFmt.periodTotal(for: items)
+        {
             lines.append("\(L("Period total")): \(total)")
         }
         let periodTokens = usage.bucket.tokens
@@ -1052,7 +1076,7 @@ struct SubscriptionEntryComposerView: View {
             ) {
                 customAgentInput = ""
                 showCustomAgentField = true
-            },
+            }
         ]
 
         let cycleMenuItems: [NativeMenuItem] = BillingCycle.allCases.map { cycle in
@@ -1271,7 +1295,12 @@ struct SubscriptionEntryComposerView: View {
                     }
                     .font(ZType.microMedium)
                     .foregroundStyle(.secondary)
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 5, baseOpacity: 0.06))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 3,
+                        cornerRadius: 5,
+                        baseOpacity: 0.06
+                    ))
 
                     Button {
                         saveComposer()
@@ -1330,7 +1359,8 @@ struct SubscriptionEntryComposerView: View {
             get: {
                 if let key = SubscriptionFmt.parseDateKey(draftDateText, calendar: calendar)
                     ?? lastValidDraftDate,
-                   let date = SubscriptionFmt.date(from: key, calendar: calendar) {
+                   let date = SubscriptionFmt.date(from: key, calendar: calendar)
+                {
                     return date
                 }
                 return referenceDate
@@ -1357,7 +1387,10 @@ struct SubscriptionEntryComposerView: View {
         for id in store.subscriptions.keys.sorted() { appendIfNew(id) }
         for agent in store.snapshot?.agents ?? [] where store.isAgentInstalled(agent.id) { appendIfNew(agent.id) }
         for agent in store.liveAgents where store.isAgentInstalled(agent.id) { appendIfNew(agent.id) }
-        for id in SubscriptionSectionView.extraAgentSuggestions(excluding: seen, inventory: store.installedAgentInventory) {
+        for id in SubscriptionSectionView.extraAgentSuggestions(
+            excluding: seen,
+            inventory: store.installedAgentInventory
+        ) {
             appendIfNew(id)
         }
         for id in SubscriptionSectionView.popularAgents { appendIfNew(id) }
@@ -1397,7 +1430,7 @@ struct SubscriptionEntryComposerView: View {
                 startDate: resolvedDate
             )
             store.addSubscription(item, for: agentID)
-        case .ledgerEdit(let originalAgentID, let originalID):
+        case let .ledgerEdit(originalAgentID, originalID):
             let item = AgentSubscription(
                 id: originalID,
                 amount: signedAmount,
@@ -1415,7 +1448,7 @@ struct SubscriptionEntryComposerView: View {
 /// Activates the accessory app and promotes the host window to key so
 /// TextFields inside edit mode accept keyboard input immediately.
 struct KeyWindowActivator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context _: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
@@ -1424,7 +1457,7 @@ struct KeyWindowActivator: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_: NSView, context _: Context) {}
 }
 
 struct NativeMenuItem {
@@ -1436,7 +1469,7 @@ struct NativeMenuItem {
     init(title: String, isSelected: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.isSelected = isSelected
-        self.isSeparator = false
+        isSeparator = false
         self.action = action
     }
 
@@ -1445,10 +1478,10 @@ struct NativeMenuItem {
     }
 
     private init(separator: Bool) {
-        self.title = ""
-        self.isSelected = false
-        self.isSeparator = separator
-        self.action = {}
+        title = ""
+        isSelected = false
+        isSeparator = separator
+        action = {}
     }
 }
 
@@ -1459,7 +1492,7 @@ private final class NativeMenuActionTarget: NSObject {
         self.handler = handler
     }
 
-    @objc func invoke(_ sender: Any?) {
+    @objc func invoke(_: Any?) {
         handler()
     }
 }
@@ -1499,13 +1532,13 @@ private final class NativeMenuAnchorBox {
 private struct NativeMenuAnchorOverlay: NSViewRepresentable {
     let anchorBox: NativeMenuAnchorBox
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context _: Context) -> NSView {
         let view = NSView(frame: .zero)
         anchorBox.view = view
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: NSView, context _: Context) {
         anchorBox.view = nsView
     }
 }

@@ -54,7 +54,8 @@ public final class WidgetSnapshotStore: Sendable {
                       task,
                       "com.apple.security.application-groups" as CFString,
                       nil
-                  ) else {
+                  ) else
+            {
                 return []
             }
             return rawValue as? [String] ?? []

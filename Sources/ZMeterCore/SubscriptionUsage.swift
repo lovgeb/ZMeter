@@ -80,7 +80,7 @@ public enum SubscriptionAttribution {
         }
 
         // Explicit third-party relays & web search are never attributed to first-party plans.
-        if !providerTokens.isEmpty && providerTokens.allSatisfy(isExcludedRelayProvider) {
+        if !providerTokens.isEmpty, providerTokens.allSatisfy(isExcludedRelayProvider) {
             return nil
         }
 
@@ -214,7 +214,7 @@ public enum SubscriptionAttribution {
                 break
             }
         }
-        return slice[start..<end]
+        return slice[start ..< end]
     }
 
     private static func isGoogleProvider(_ p: String) -> Bool {

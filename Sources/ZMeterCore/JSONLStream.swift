@@ -47,18 +47,18 @@ public enum JSONLStream {
                 while let nl = buffer[lineStart...].firstIndex(of: newline) {
                     let rawLen = buffer.distance(from: lineStart, to: nl) + 1
                     var lineEnd = nl
-                    if lineEnd > lineStart && buffer[buffer.index(before: lineEnd)] == carriageReturn {
+                    if lineEnd > lineStart, buffer[buffer.index(before: lineEnd)] == carriageReturn {
                         lineEnd = buffer.index(before: lineEnd)
                     }
                     if lineEnd > lineStart {
-                        let lineData = buffer[lineStart..<lineEnd]
+                        let lineData = buffer[lineStart ..< lineEnd]
                         _ = autoreleasepool { handle(lineData) }
                     }
                     consumedOffset += UInt64(rawLen)
                     lineStart = buffer.index(after: nl)
                 }
                 if lineStart > buffer.startIndex {
-                    buffer.removeSubrange(buffer.startIndex..<lineStart)
+                    buffer.removeSubrange(buffer.startIndex ..< lineStart)
                 }
             }
             if eof { break }
@@ -66,11 +66,11 @@ public enum JSONLStream {
 
         if !buffer.isEmpty {
             var lineEnd = buffer.endIndex
-            if lineEnd > buffer.startIndex && buffer[buffer.index(before: lineEnd)] == carriageReturn {
+            if lineEnd > buffer.startIndex, buffer[buffer.index(before: lineEnd)] == carriageReturn {
                 lineEnd = buffer.index(before: lineEnd)
             }
             if lineEnd > buffer.startIndex {
-                let tailData = buffer[buffer.startIndex..<lineEnd]
+                let tailData = buffer[buffer.startIndex ..< lineEnd]
                 if autoreleasepool(invoking: { handle(tailData) }) {
                     consumedOffset += UInt64(buffer.count)
                 }
@@ -100,7 +100,7 @@ public enum JSONLStream {
         var carry = Data()
         var stopped = false
 
-        while remaining > 0 && !stopped {
+        while remaining > 0, !stopped {
             let readSize = Int(min(UInt64(chunkSize), remaining))
             remaining -= UInt64(readSize)
 
@@ -116,14 +116,14 @@ public enum JSONLStream {
                 }
 
                 var end = combined.endIndex
-                while let nl = combined[combined.startIndex..<end].lastIndex(of: newline) {
+                while let nl = combined[combined.startIndex ..< end].lastIndex(of: newline) {
                     let start = combined.index(after: nl)
                     var lineEnd = end
-                    if lineEnd > start && combined[combined.index(before: lineEnd)] == carriageReturn {
+                    if lineEnd > start, combined[combined.index(before: lineEnd)] == carriageReturn {
                         lineEnd = combined.index(before: lineEnd)
                     }
                     if lineEnd > start {
-                        let lineData = combined[start..<lineEnd]
+                        let lineData = combined[start ..< lineEnd]
                         if autoreleasepool(invoking: { handle(lineData) }) {
                             stopped = true
                             return
@@ -134,11 +134,11 @@ public enum JSONLStream {
 
                 if remaining == 0 {
                     var lineEnd = end
-                    if lineEnd > combined.startIndex && combined[combined.index(before: lineEnd)] == carriageReturn {
+                    if lineEnd > combined.startIndex, combined[combined.index(before: lineEnd)] == carriageReturn {
                         lineEnd = combined.index(before: lineEnd)
                     }
                     if lineEnd > combined.startIndex {
-                        let firstLine = combined[combined.startIndex..<lineEnd]
+                        let firstLine = combined[combined.startIndex ..< lineEnd]
                         if autoreleasepool(invoking: { handle(firstLine) }) {
                             stopped = true
                             return
@@ -146,7 +146,7 @@ public enum JSONLStream {
                     }
                     carry = Data()
                 } else {
-                    carry = end > combined.startIndex ? combined.subdata(in: combined.startIndex..<end) : Data()
+                    carry = end > combined.startIndex ? combined.subdata(in: combined.startIndex ..< end) : Data()
                 }
             }
         }
@@ -167,7 +167,7 @@ public enum ReaderDiskCache {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    public static func save<T: Encodable>(_ value: T, name: String) {
+    public static func save(_ value: some Encodable, name: String) {
         let dir = cacheDir
         let fm = FileManager.default
         if !fm.fileExists(atPath: dir.path(percentEncoded: false)) {

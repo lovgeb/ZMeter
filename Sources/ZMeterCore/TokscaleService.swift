@@ -10,9 +10,9 @@ public enum TokscaleError: Error, Equatable {
         switch self {
         case .binaryNotFound:
             return L("tokscale CLI not found — install with: npm install -g tokscale", chinese: chinese)
-        case .timedOut(let tool, let seconds, _):
+        case let .timedOut(tool, seconds, _):
             return String(format: L("%@ timed out after %ds", chinese: chinese), tool, Int32(seconds))
-        case .executionFailed(let code, let message):
+        case let .executionFailed(code, message):
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 return String(format: L("tokscale exited with code %d", chinese: chinese), code)
@@ -84,18 +84,22 @@ public struct ScanError: Equatable {
                 remediationCommand: "npm install -g tokscale",
                 technicalDetails: nil
             )
-        case .timedOut(let tool, let seconds, let stderr):
+        case let .timedOut(tool, seconds, stderr):
             let header = "\(tool) timed out after \(seconds)s"
             let trimmedStderr = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             let details = trimmedStderr.isEmpty ? header : "\(header)\n\(stderr)"
             return ScanError(
                 kind: .timedOut(tool: tool, seconds: seconds),
                 title: L("Usage scan timed out", chinese: chinese),
-                summary: String(format: L("%@ did not finish within %d seconds.", chinese: chinese), tool, Int32(seconds)),
+                summary: String(
+                    format: L("%@ did not finish within %d seconds.", chinese: chinese),
+                    tool,
+                    Int32(seconds)
+                ),
                 remediationCommand: nil,
                 technicalDetails: details
             )
-        case .executionFailed(let exitCode, let message):
+        case let .executionFailed(exitCode, message):
             let header = "tokscale exited with code \(exitCode)"
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
             let details = trimmed.isEmpty ? header : "\(header)\n\(message)"
@@ -142,25 +146,25 @@ public enum QuotaSource: String, Codable, CaseIterable, Equatable, Hashable, Sen
 public enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
     case binaryNotFound = "binary_not_found"
     case authExpired = "auth_expired"
-    case timeout = "timeout"
+    case timeout
     case executionFailed = "execution_failed"
     case invalidOutput = "invalid_output"
-    case unknown = "unknown"
+    case unknown
 
     public func shortLabel(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .binaryNotFound:
-            return L("CLI not found", chinese: chinese)
+            L("CLI not found", chinese: chinese)
         case .authExpired:
-            return L("expired credentials", chinese: chinese)
+            L("expired credentials", chinese: chinese)
         case .timeout:
-            return L("timed out", chinese: chinese)
+            L("timed out", chinese: chinese)
         case .executionFailed:
-            return L("command failed", chinese: chinese)
+            L("command failed", chinese: chinese)
         case .invalidOutput:
-            return L("invalid output", chinese: chinese)
+            L("invalid output", chinese: chinese)
         case .unknown:
-            return L("fetch error", chinese: chinese)
+            L("fetch error", chinese: chinese)
         }
     }
 
@@ -171,11 +175,11 @@ public enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
                 return (.binaryNotFound, nil, tokError.localizedDescription)
             case .invalidOutput:
                 return (.invalidOutput, nil, tokError.localizedDescription)
-            case .timedOut(_, _, let stderr):
+            case let .timedOut(_, _, stderr):
                 let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleaned = ZMeterLogger.redact(detail.isEmpty ? tokError.localizedDescription : detail)
                 return (.timeout, nil, cleaned)
-            case .executionFailed(let code, let rawMessage):
+            case let .executionFailed(code, rawMessage):
                 let cleaned = ZMeterLogger.redact(rawMessage.trimmingCharacters(in: .whitespacesAndNewlines))
                 let lower = cleaned.lowercased()
                 if code == -1 || lower.contains("timed out") || lower.contains("timeout") {
@@ -365,13 +369,13 @@ public enum APIKeySource: String, Equatable {
     public func displayLabel(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .keychain:
-            return L("Keychain", chinese: chinese)
+            L("Keychain", chinese: chinese)
         case .environment:
-            return L("Environment", chinese: chinese)
+            L("Environment", chinese: chinese)
         case .localConfig:
-            return L("Local Config", chinese: chinese)
+            L("Local Config", chinese: chinese)
         case .none:
-            return L("Not configured", chinese: chinese)
+            L("Not configured", chinese: chinese)
         }
     }
 }
@@ -415,17 +419,17 @@ public final class TokscaleService {
 
         public var command: String {
             switch self {
-            case .tokscale: return "tokscale"
-            case .omp: return "omp"
-            case .agy: return "agy"
+            case .tokscale: "tokscale"
+            case .omp: "omp"
+            case .agy: "agy"
             }
         }
 
         public var defaultsKey: String {
             switch self {
-            case .tokscale: return "tokscalePath"
-            case .omp: return "ompPath"
-            case .agy: return "agyPath"
+            case .tokscale: "tokscalePath"
+            case .omp: "ompPath"
+            case .agy: "agyPath"
             }
         }
     }
@@ -476,20 +480,20 @@ public final class TokscaleService {
             "/opt/homebrew/bin/tokscale",
             "/usr/local/bin/tokscale",
             home + "/.npm-global/bin/tokscale",
-            home + "/.volta/bin/tokscale",
+            home + "/.volta/bin/tokscale"
         ]
         self.ompCandidatePaths = ompCandidatePaths ?? [
             "/opt/homebrew/bin/omp",
             "/usr/local/bin/omp",
             home + "/bin/omp",
             home + "/.local/bin/omp",
-            home + "/.bun/bin/omp",
+            home + "/.bun/bin/omp"
         ]
         self.agyCandidatePaths = agyCandidatePaths ?? [
             "/opt/homebrew/bin/agy",
             "/usr/local/bin/agy",
             home + "/.local/bin/agy",
-            home + "/bin/agy",
+            home + "/bin/agy"
         ]
         self.environmentProvider = environmentProvider
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
@@ -589,11 +593,11 @@ public final class TokscaleService {
         let tokQuotas: [ProviderQuota]
         let tokError: Error?
         switch tokscaleResult {
-        case .success(let quotas):
+        case let .success(quotas):
             tokQuotas = quotas
             tokError = nil
             sourceHealth.append(.healthy(source: .tokscale, at: now))
-        case .failure(let error):
+        case let .failure(error):
             tokQuotas = []
             tokError = error
             let health = SourceHealth.failed(source: .tokscale, error: error, at: now)
@@ -606,7 +610,7 @@ public final class TokscaleService {
                 metadata: [
                     "source": QuotaSource.tokscale.rawValue,
                     "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                    "detail": health.message ?? "",
+                    "detail": health.message ?? ""
                 ]
             )
         }
@@ -614,11 +618,11 @@ public final class TokscaleService {
         let ompQuotas: [ProviderQuota]
         let ompUnavailable: [String]
         switch ompResult {
-        case .some(.success(let parsed)):
+        case let .some(.success(parsed)):
             ompQuotas = parsed.quotas
             ompUnavailable = parsed.unavailableProviders
             sourceHealth.append(.healthy(source: .omp, at: now))
-        case .some(.failure(let error)):
+        case let .some(.failure(error)):
             ompQuotas = []
             ompUnavailable = []
             let health = SourceHealth.failed(source: .omp, error: error, at: now)
@@ -631,7 +635,7 @@ public final class TokscaleService {
                 metadata: [
                     "source": QuotaSource.omp.rawValue,
                     "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                    "detail": health.message ?? "",
+                    "detail": health.message ?? ""
                 ]
             )
         case .none:
@@ -642,10 +646,10 @@ public final class TokscaleService {
 
         let agyQuotas: [ProviderQuota]
         switch agyResult {
-        case .some(.success(let quota)):
+        case let .some(.success(quota)):
             agyQuotas = quota.map { [$0] } ?? []
             sourceHealth.append(.healthy(source: .agy, at: now))
-        case .some(.failure(let error)):
+        case let .some(.failure(error)):
             agyQuotas = []
             let health = SourceHealth.failed(source: .agy, error: error, at: now)
             sourceHealth.append(health)
@@ -657,7 +661,7 @@ public final class TokscaleService {
                 metadata: [
                     "source": QuotaSource.agy.rawValue,
                     "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                    "detail": health.message ?? "",
+                    "detail": health.message ?? ""
                 ]
             )
         case .none:
@@ -677,7 +681,8 @@ public final class TokscaleService {
                 ))
             }
             if (tokError as? TokscaleError) == .binaryNotFound,
-               !sourceHealth.contains(where: { $0.source != .tokscale && $0.status == .failed }) {
+               !sourceHealth.contains(where: { $0.source != .tokscale && $0.status == .failed })
+            {
                 return .failure(tokError)
             }
             return .failure(QuotaFetchFailure(underlying: tokError, sourceHealth: sourceHealth))
@@ -717,7 +722,7 @@ public final class TokscaleService {
                     )
                     let trimmed = trimmingLeadingNoise(retryOutput)
                     do {
-                        return .success(try parse(trimmed))
+                        return try .success(parse(trimmed))
                     } catch {
                         return .failure(.invalidOutput)
                     }
@@ -729,7 +734,7 @@ public final class TokscaleService {
         }
         let trimmed = trimmingLeadingNoise(output)
         do {
-            return .success(try parse(trimmed))
+            return try .success(parse(trimmed))
         } catch {
             return .failure(.invalidOutput)
         }
@@ -854,7 +859,8 @@ public final class TokscaleService {
     /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`)
     public func resolveAPIKeyWithSource() -> (key: String?, source: APIKeySource) {
         if let keychainKey = keychain.readKey(account: KeychainStore.glmAccount),
-           !keychainKey.isEmpty {
+           !keychainKey.isEmpty
+        {
             return (keychainKey, .keychain)
         }
         let env = environmentProvider()
@@ -870,7 +876,8 @@ public final class TokscaleService {
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let model = json["model"] as? [String: Any],
            let main = model["main"] as? [String: Any],
-           let rawKey = main["apiKey"] as? String {
+           let rawKey = main["apiKey"] as? String
+        {
             let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if !key.isEmpty {
                 return (key, .localConfig)
@@ -1097,9 +1104,9 @@ public final class TokscaleService {
 
     private func candidatePaths(for tool: CLITool) -> [String] {
         switch tool {
-        case .tokscale: return tokscaleCandidatePaths
-        case .omp: return ompCandidatePaths
-        case .agy: return agyCandidatePaths
+        case .tokscale: tokscaleCandidatePaths
+        case .omp: ompCandidatePaths
+        case .agy: agyCandidatePaths
         }
     }
 
@@ -1111,7 +1118,8 @@ public final class TokscaleService {
             return cached
         }
         if let saved = userDefaults.string(forKey: tool.defaultsKey),
-           isExecutableFile(saved) {
+           isExecutableFile(saved)
+        {
             pathLock.lock()
             cachedBinaries[tool] = saved
             negativeLookupTimestamps.removeValue(forKey: tool)
@@ -1147,7 +1155,7 @@ public final class TokscaleService {
         defer { pathLock.unlock() }
         guard let failedAt = negativeLookupTimestamps[tool] else { return false }
         let elapsed = currentTime.timeIntervalSince(failedAt)
-        if elapsed >= 0 && elapsed < negativeCacheTTL {
+        if elapsed >= 0, elapsed < negativeCacheTTL {
             return true
         }
         negativeLookupTimestamps.removeValue(forKey: tool)
@@ -1189,7 +1197,7 @@ public final class TokscaleService {
     private func trimmingLeadingNoise(_ data: Data) -> Data {
         let candidates = [
             data.firstIndex(of: UInt8(ascii: "{")),
-            data.firstIndex(of: UInt8(ascii: "[")),
+            data.firstIndex(of: UInt8(ascii: "["))
         ].compactMap { $0 }
         guard let start = candidates.min() else { return data }
         return Data(data[start...])

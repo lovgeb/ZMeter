@@ -33,6 +33,7 @@ public final class AntigravityReader {
             let sessionId: String
             let lastModifiedMs: Int64?
         }
+
         let sessions: [Session]?
     }
 
@@ -72,9 +73,9 @@ public final class AntigravityReader {
         summariesDBURL: URL? = nil,
         cacheName: String? = "antigravity-v1.json"
     ) {
-        self.customBrainRoot = brainRoot
-        self.customManifestURL = manifestURL
-        self.customSummariesDBURL = summariesDBURL
+        customBrainRoot = brainRoot
+        customManifestURL = manifestURL
+        customSummariesDBURL = summariesDBURL
         self.cacheName = cacheName
     }
 
@@ -103,7 +104,8 @@ public final class AntigravityReader {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,
-               let loaded = ReaderDiskCache.load([String: CachedSession].self, name: cacheName) {
+               let loaded = ReaderDiskCache.load([String: CachedSession].self, name: cacheName)
+            {
                 cache = loaded
             }
         }
@@ -178,13 +180,15 @@ public final class AntigravityReader {
                size >= 0,
                cached.offset == UInt64(size),
                cached.minTimestamp == minTimestamp,
-               !(mtime >= hourStart && cached.hourStamp != nowHourStamp) {
+               !(mtime >= hourStart && cached.hourStamp != nowHourStamp)
+            {
                 entry = cached
             } else if let cached = cache[sessionID],
                       cached.minTimestamp == minTimestamp,
                       size >= 0,
                       UInt64(size) > cached.offset,
-                      cached.offset > 0 {
+                      cached.offset > 0
+            {
                 if let parsed = tailParse(
                     transcriptURL,
                     existing: cached,
@@ -304,7 +308,8 @@ public final class AntigravityReader {
             return cached.watermarks
         }
         guard let data = try? Data(contentsOf: url),
-              let manifest = try? JSONDecoder().decode(ManifestFile.self, from: data) else {
+              let manifest = try? JSONDecoder().decode(ManifestFile.self, from: data) else
+        {
             return manifestCache?.watermarks
         }
         var map: [String: Date] = [:]
@@ -342,7 +347,8 @@ public final class AntigravityReader {
         do {
             newOffset = try JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
                 guard lineData.range(of: Self.inputNeedle) != nil
-                        || lineData.range(of: Self.outputNeedle) != nil else {
+                    || lineData.range(of: Self.outputNeedle) != nil else
+                {
                     return true
                 }
                 guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
@@ -359,7 +365,8 @@ public final class AntigravityReader {
                 let step = SafeNumerics.sumSaturating(input, output, cacheRead)
                 guard step > 0,
                       let ts = entry["created_at"] as? String,
-                      let date = dates.parseISO8601(ts) else {
+                      let date = dates.parseISO8601(ts) else
+                {
                     return true
                 }
 
@@ -421,11 +428,11 @@ public final class AntigravityReader {
     /// executions or thinking phases keep Antigravity lit on the working card.
     private func hasActiveRunningSession() -> Bool {
         let sql = """
-            SELECT 1 FROM conversation_summaries
-            WHERE (status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle = 1)
-              AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
-            LIMIT 1
-            """
+        SELECT 1 FROM conversation_summaries
+        WHERE (status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle = 1)
+          AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
+        LIMIT 1
+        """
         let dbPath = summariesDBURL.path(percentEncoded: false)
         return (try? ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "agy-sum") { db in
             try db.exists(sql)

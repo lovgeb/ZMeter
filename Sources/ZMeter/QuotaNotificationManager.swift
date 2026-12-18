@@ -18,7 +18,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     }
 
     override init() {
-        self.authStatus = Self.isRunningInAppBundle ? .notDetermined : .unavailable
+        authStatus = Self.isRunningInAppBundle ? .notDetermined : .unavailable
         super.init()
     }
 
@@ -42,7 +42,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
             let mapped = Self.mapStatus(settings.authorizationStatus)
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.updateStatus(mapped)
+                updateStatus(mapped)
                 completion?(mapped)
             }
         }
@@ -64,7 +64,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
             if current != .notDetermined {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.updateStatus(current)
+                    updateStatus(current)
                     completion?(current)
                 }
                 return
@@ -75,7 +75,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
                 let resolved: QuotaNotificationAuthStatus = granted ? .authorized : .denied
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.updateStatus(resolved)
+                    updateStatus(resolved)
                     completion?(resolved)
                 }
             }
@@ -85,10 +85,9 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     func deliver(_ event: QuotaAlertEvent) {
         guard Self.isRunningInAppBundle else { return }
         let copy = QuotaNotificationContentBuilder.content(for: event)
-        let kindTag: String
-        switch event.kind {
-        case .low: kindTag = "low"
-        case .reset: kindTag = "reset"
+        let kindTag = switch event.kind {
+        case .low: "low"
+        case .reset: "reset"
         }
         let identifier = "zmeter.quota.\(event.providerKey).\(event.window.rawValue).\(kindTag)"
         postNotification(identifier: identifier, title: copy.title, body: copy.body)
@@ -98,7 +97,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         requestAuthorizationIfNeeded { [weak self] status in
             guard let self, status == .authorized else { return }
             let copy = QuotaNotificationContentBuilder.testContent(thresholdPercent: thresholdPercent)
-            self.postNotification(
+            postNotification(
                 identifier: "zmeter.quota.test.\(UUID().uuidString)",
                 title: copy.title,
                 body: copy.body
@@ -140,29 +139,29 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     private nonisolated static func mapStatus(_ status: UNAuthorizationStatus) -> QuotaNotificationAuthStatus {
         switch status {
         case .authorized, .provisional:
-            return .authorized
+            .authorized
         case .denied:
-            return .denied
+            .denied
         case .notDetermined:
-            return .notDetermined
+            .notDetermined
         @unknown default:
-            return .notDetermined
+            .notDetermined
         }
     }
 
     // MARK: - UNUserNotificationCenterDelegate
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
+        _: UNUserNotificationCenter,
+        willPresent _: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         completionHandler([.banner, .sound])
     }
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
+        _: UNUserNotificationCenter,
+        didReceive _: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         Task { @MainActor [weak self] in

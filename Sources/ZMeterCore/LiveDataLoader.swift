@@ -148,9 +148,9 @@ public final class LiveDataLoader: @unchecked Sendable {
 
         let baseJSON: GraphJSON
         switch graphResult {
-        case .success(let json):
+        case let .success(json):
             baseJSON = json
-        case .failure(let error):
+        case let .failure(error):
             throw error
         }
 
@@ -173,7 +173,7 @@ public final class LiveDataLoader: @unchecked Sendable {
         let quotaUpdatedAt: Date?
         let isQuotaStale: Bool
         switch quotaResult {
-        case .some(.success(let payload)):
+        case let .some(.success(payload)):
             let hasFailures = payload.sourceHealth.contains { $0.status == .failed }
             if hasFailures, !payload.quotas.isEmpty, let existing {
                 let liveKeys = Set(payload.quotas.map(\.canonicalKey))
@@ -239,9 +239,9 @@ public final class LiveDataLoader: @unchecked Sendable {
 
         let payload: QuotaFetchResult
         switch quotaResult {
-        case .success(let value):
+        case let .success(value):
             payload = value
-        case .failure(let error):
+        case let .failure(error):
             throw error
         }
 
@@ -341,7 +341,8 @@ public final class LiveDataLoader: @unchecked Sendable {
             }
         }
         for (id, last) in [(T3Reader.clientID, t3?.lastActivity),
-                           (OpenChamberReader.clientID, openchamber?.lastActivity)] {
+                           (OpenChamberReader.clientID, openchamber?.lastActivity)]
+        {
             if let last, now.timeIntervalSince(last) < T3Reader.activeWindow {
                 working.insert(id)
             }
@@ -365,20 +366,19 @@ public final class LiveDataLoader: @unchecked Sendable {
                 hour = LiveAgent.HourStat(tokens: current.tokens, messages: current.messages)
             }
 
-            let last: Date?
-            switch id {
+            let last: Date? = switch id {
             case AutoClawReader.clientID:
-                last = [autoclaw?.lastActivity, autoclaw?.lastWrite].compactMap { $0 }.max()
+                [autoclaw?.lastActivity, autoclaw?.lastWrite].compactMap { $0 }.max()
             case DevecoReader.clientID:
-                last = deveco?.lastActivity
+                deveco?.lastActivity
             case AntigravityReader.clientID:
-                last = [antigravity?.lastActivity, antigravity?.lastWrite].compactMap { $0 }.max()
+                [antigravity?.lastActivity, antigravity?.lastWrite].compactMap { $0 }.max()
             case T3Reader.clientID:
-                last = t3?.lastActivity
+                t3?.lastActivity
             case OpenChamberReader.clientID:
-                last = openchamber?.lastActivity
+                openchamber?.lastActivity
             default:
-                last = nil
+                nil
             }
 
             let models = runningModels(

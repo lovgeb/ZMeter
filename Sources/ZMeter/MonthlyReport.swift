@@ -24,11 +24,13 @@ struct ReportProjection: Equatable {
     static func periodLength(for key: String, calendar: Calendar = .current) -> Int? {
         let parts = key.split(separator: "-").compactMap { Int($0) }
         if parts.count == 2,
-           let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1)) {
+           let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1))
+        {
             return calendar.range(of: .day, in: .month, for: start)?.count
         }
         if parts.count == 1,
-           let start = calendar.date(from: DateComponents(year: parts[0], month: 1, day: 1)) {
+           let start = calendar.date(from: DateComponents(year: parts[0], month: 1, day: 1))
+        {
             return calendar.range(of: .day, in: .year, for: start)?.count
         }
         return nil
@@ -78,7 +80,8 @@ struct ReportProjection: Equatable {
             ? Double(span.elapsed)
             : Double(span.elapsed) / (Double(span.total) / 12.0)
         guard divisor > 0,
-              let paceTokens = SafeNumerics.safeSaturatingRoundedInt(Double(tokens) / divisor) else {
+              let paceTokens = SafeNumerics.safeSaturatingRoundedInt(Double(tokens) / divisor) else
+        {
             return nil
         }
         let projectedTotal: Int? = span.isRunning
@@ -93,22 +96,21 @@ struct ReportProjection: Equatable {
     }
 
     func formattedLine(chinese: Bool = prefersChinese) -> String {
-        var text: String
-        if isMonth {
-            text = chinese
+        var text: String = if isMonth {
+            chinese
                 ? "日均 \(Fmt.tokens(paceTokens))"
                 : "\(Fmt.tokens(paceTokens))/day"
         } else {
-            text = chinese
+            chinese
                 ? "月均 \(Fmt.tokens(paceTokens))"
                 : "\(Fmt.tokens(paceTokens))/mo"
         }
         if let projection = projectedTotal {
             text += chinese
                 ? (isMonth ? " · 按当前节奏月底约 \(Fmt.tokens(projection))"
-                           : " · 按当前节奏全年约 \(Fmt.tokens(projection))")
+                    : " · 按当前节奏全年约 \(Fmt.tokens(projection))")
                 : (isMonth ? " · ≈\(Fmt.tokens(projection)) by month end"
-                           : " · ≈\(Fmt.tokens(projection)) for the year")
+                    : " · ≈\(Fmt.tokens(projection)) for the year")
         }
         return text
     }
@@ -142,7 +144,7 @@ enum ReportSubscriptionScope {
         for (id, items) in subscriptions {
             let active = items.filter { sub in
                 guard sub.isValid else { return false }
-                if sub.startDate == nil && !includeAllConfigured && !activeIDs.contains(id) {
+                if sub.startDate == nil, !includeAllConfigured, !activeIDs.contains(id) {
                     return false
                 }
                 if let window {
@@ -299,118 +301,118 @@ struct ReportCardView<D: ReportData>: View {
         let totalDouble = Double(max(data.tokens, 1))
 
         return VStack(alignment: .leading, spacing: 11) {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L("total tokens"))
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("total tokens"))
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(sub)
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(Fmt.tokens(data.tokens))
+                            .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(ink)
+                            .lineLimit(1)
+                        if let delta = deltaInfo(data.tokens, data.prev?.tokens) {
+                            deltaBadge(delta)
+                        }
+                    }
+                }
+                .layoutPriority(2)
+
+                if let subTotal {
+                    kpiDivider
+                    stat(
+                        subTotal,
+                        L("subscriptions (kpi)"),
+                        delta: isSubIncome
+                            ? DeltaInfo(text: L("Net income"), isPositive: true, isNeutral: false)
+                            : nil,
+                        valueColor: isSubIncome ? positiveColor : nil
+                    )
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+
+                kpiDivider
+                stat(
+                    DashboardView.countString(data.messages),
+                    L("msgs (partial)"),
+                    delta: deltaInfo(data.messages, data.prev?.messages)
+                )
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                kpiDivider
+                stat(
+                    activeDaysText,
+                    L("active days"),
+                    delta: activeDaysDelta.map { DeltaInfo(text: $0, isPositive: false, isNeutral: true) }
+                )
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 7) {
+                TokenCompositionBar(
+                    input: data.input,
+                    output: data.output,
+                    cacheRead: data.cacheRead,
+                    reasoning: data.reasoning,
+                    other: effectiveOther,
+                    height: 5.5
+                )
+
+                HStack(alignment: .center, spacing: 12) {
+                    tokenKindLegendItem(
+                        color: ModelColor.cacheRead,
+                        label: L("cache"),
+                        tokens: data.cacheRead,
+                        total: totalDouble
+                    )
+                    tokenKindLegendItem(
+                        color: ModelColor.input,
+                        label: L("in"),
+                        tokens: data.input,
+                        total: totalDouble
+                    )
+                    if data.reasoning > 0 {
+                        tokenKindLegendItem(
+                            color: ModelColor.reasoning,
+                            label: L("reason (legend)"),
+                            tokens: data.reasoning,
+                            total: totalDouble
+                        )
+                    }
+                    tokenKindLegendItem(
+                        color: ModelColor.output,
+                        label: L("out"),
+                        tokens: data.output,
+                        total: totalDouble
+                    )
+                    if effectiveOther > 0 {
+                        tokenKindLegendItem(
+                            color: Color.secondary.opacity(0.45),
+                            label: L("other (legend)"),
+                            tokens: effectiveOther,
+                            total: totalDouble
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if let derived = derivedLine {
+                VStack(alignment: .leading, spacing: 6) {
+                    Rectangle().fill(hairline).frame(height: 0.7)
+                    HStack(spacing: 5) {
+                        Image(systemName: "speedometer")
                             .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(accent.opacity(0.85))
+                        Text(derived)
+                            .font(.system(size: 9, weight: .medium).monospacedDigit())
                             .foregroundStyle(sub)
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Text(Fmt.tokens(data.tokens))
-                                .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(ink)
-                                .lineLimit(1)
-                            if let delta = deltaInfo(data.tokens, data.prev?.tokens) {
-                                deltaBadge(delta)
-                            }
-                        }
-                    }
-                    .layoutPriority(2)
-
-                    if let subTotal {
-                        kpiDivider
-                        stat(
-                            subTotal,
-                            L("subscriptions (kpi)"),
-                            delta: isSubIncome
-                                ? DeltaInfo(text: L("Net income"), isPositive: true, isNeutral: false)
-                                : nil,
-                            valueColor: isSubIncome ? positiveColor : nil
-                        )
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    kpiDivider
-                    stat(
-                        DashboardView.countString(data.messages),
-                        L("msgs (partial)"),
-                        delta: deltaInfo(data.messages, data.prev?.messages)
-                    )
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
-                    kpiDivider
-                    stat(
-                        activeDaysText,
-                        L("active days"),
-                        delta: activeDaysDelta.map { DeltaInfo(text: $0, isPositive: false, isNeutral: true) }
-                    )
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-
-                VStack(alignment: .leading, spacing: 7) {
-                    TokenCompositionBar(
-                        input: data.input,
-                        output: data.output,
-                        cacheRead: data.cacheRead,
-                        reasoning: data.reasoning,
-                        other: effectiveOther,
-                        height: 5.5
-                    )
-
-                    HStack(alignment: .center, spacing: 12) {
-                        tokenKindLegendItem(
-                            color: ModelColor.cacheRead,
-                            label: L("cache"),
-                            tokens: data.cacheRead,
-                            total: totalDouble
-                        )
-                        tokenKindLegendItem(
-                            color: ModelColor.input,
-                            label: L("in"),
-                            tokens: data.input,
-                            total: totalDouble
-                        )
-                        if data.reasoning > 0 {
-                            tokenKindLegendItem(
-                                color: ModelColor.reasoning,
-                                label: L("reason (legend)"),
-                                tokens: data.reasoning,
-                                total: totalDouble
-                            )
-                        }
-                        tokenKindLegendItem(
-                            color: ModelColor.output,
-                            label: L("out"),
-                            tokens: data.output,
-                            total: totalDouble
-                        )
-                        if effectiveOther > 0 {
-                            tokenKindLegendItem(
-                                color: Color.secondary.opacity(0.45),
-                                label: L("other (legend)"),
-                                tokens: effectiveOther,
-                                total: totalDouble
-                            )
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-
-                if let derived = derivedLine {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Rectangle().fill(hairline).frame(height: 0.7)
-                        HStack(spacing: 5) {
-                            Image(systemName: "speedometer")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(accent.opacity(0.85))
-                            Text(derived)
-                                .font(.system(size: 9, weight: .medium).monospacedDigit())
-                                .foregroundStyle(sub)
-                        }
                     }
                 }
             }
-            .exportCardSurface(elevated: true)
+        }
+        .exportCardSurface(elevated: true)
     }
 
     private var kpiDivider: some View {
@@ -459,7 +461,8 @@ struct ReportCardView<D: ReportData>: View {
     }
 
     private func stat(_ value: String, _ label: String,
-                      delta: DeltaInfo? = nil, valueColor: Color? = nil) -> some View {
+                      delta: DeltaInfo? = nil, valueColor: Color? = nil) -> some View
+    {
         VStack(alignment: .leading, spacing: 3.5) {
             Text(label)
                 .font(.system(size: 8.5, weight: .semibold))
@@ -491,7 +494,8 @@ struct ReportCardView<D: ReportData>: View {
         var base = previous
         var paced = false
         if let span = periodSpan, span.elapsed < span.total,
-           let prevDays = ReportProjection.periodLength(for: prev.key) {
+           let prevDays = ReportProjection.periodLength(for: prev.key)
+        {
             now = current / Double(span.elapsed)
             base = previous / Double(prevDays)
             paced = true
@@ -553,57 +557,57 @@ struct ReportCardView<D: ReportData>: View {
         let days = paddedChart
         let peakTokens = days.map(\.totalTokens).max() ?? 0
         return VStack(alignment: .leading, spacing: 9) {
-                HStack(alignment: .center) {
-                    sectionLabel(data.chartTitle)
-                    Spacer()
-                    if let peak = peakLabel {
-                        Text(peak)
-                            .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(sub)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(shareTrack, in: Capsule())
-                    }
+            HStack(alignment: .center) {
+                sectionLabel(data.chartTitle)
+                Spacer()
+                if let peak = peakLabel {
+                    Text(peak)
+                        .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(sub)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(shareTrack, in: Capsule())
                 }
-                VStack(spacing: 4) {
-                    ZStack(alignment: .topTrailing) {
-                        VStack(spacing: 0) {
-                            Rectangle().fill(hairline).frame(height: 0.6)
-                            Spacer()
-                            Path { path in
-                                path.move(to: CGPoint(x: 0, y: 0))
-                                path.addLine(to: CGPoint(x: 600, y: 0))
-                            }
-                            .stroke(hairline, style: StrokeStyle(lineWidth: 0.6, dash: [2, 3]))
-                            .frame(height: 1)
-                            Spacer()
+            }
+            VStack(spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    VStack(spacing: 0) {
+                        Rectangle().fill(hairline).frame(height: 0.6)
+                        Spacer()
+                        Path { path in
+                            path.move(to: CGPoint(x: 0, y: 0))
+                            path.addLine(to: CGPoint(x: 600, y: 0))
                         }
+                        .stroke(hairline, style: StrokeStyle(lineWidth: 0.6, dash: [2, 3]))
+                        .frame(height: 1)
+                        Spacer()
+                    }
+                    .frame(height: 96)
+
+                    StackedBars(days: days, displayName: { AgentStyle.displayName(for: $0) },
+                                usesThemeColors: true, modelColors: colors)
                         .frame(height: 96)
 
-                        StackedBars(days: days, displayName: { AgentStyle.displayName(for: $0) },
-                                    usesThemeColors: true, modelColors: colors)
-                            .frame(height: 96)
-
-                        if peakTokens > 0 {
-                            Text(Fmt.tokens(peakTokens))
-                                .font(.system(size: 7.5, weight: .medium).monospacedDigit())
-                                .foregroundStyle(sub.opacity(0.75))
-                                .padding(.top, 2)
-                                .padding(.trailing, 2)
-                        }
+                    if peakTokens > 0 {
+                        Text(Fmt.tokens(peakTokens))
+                            .font(.system(size: 7.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(sub.opacity(0.75))
+                            .padding(.top, 2)
+                            .padding(.trailing, 2)
                     }
-                    Rectangle()
-                        .fill(headerRule)
-                        .frame(height: 0.7)
-                    chartAxis(days)
                 }
                 Rectangle()
-                    .fill(hairline)
-                    .frame(height: 0.6)
-                    .padding(.top, 1)
-                agentLegend(colors: colors)
+                    .fill(headerRule)
+                    .frame(height: 0.7)
+                chartAxis(days)
             }
-            .exportCardSurface()
+            Rectangle()
+                .fill(hairline)
+                .frame(height: 0.6)
+                .padding(.top, 1)
+            agentLegend(colors: colors)
+        }
+        .exportCardSurface()
     }
 
     /// calendar-complete bars: inactive days keep their slot as honest gaps
@@ -617,13 +621,13 @@ struct ReportCardView<D: ReportData>: View {
         var keys: [String] = []
         if parts.count == 2, let total = ReportProjection.periodLength(for: data.key) {
             let span = max(periodSpan?.elapsed ?? total, maxExistingDay(Set(existing.keys)))
-            for day in 1...span {
+            for day in 1 ... span {
                 keys.append(String(format: "%04d-%02d-%02d", parts[0], parts[1], day))
             }
         } else if parts.count == 1, let year = parts.first {
             let now = calendar.dateComponents([.year, .month], from: generatedAt)
             let span = max(year == now.year ? (now.month ?? 12) : 12, existing.keys.count)
-            for month in 1...span {
+            for month in 1 ... span {
                 keys.append(String(format: "%04d-%02d", year, month))
             }
         } else {
@@ -693,7 +697,7 @@ struct ReportCardView<D: ReportData>: View {
             // value from reading as the label of the right column's dot
             columns: [
                 GridItem(.flexible(), spacing: 28, alignment: .leading),
-                GridItem(.flexible(), alignment: .leading),
+                GridItem(.flexible(), alignment: .leading)
             ],
             alignment: .leading,
             spacing: 4
@@ -744,68 +748,77 @@ struct ReportCardView<D: ReportData>: View {
         }()
 
         return VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    sectionLabel(L("Agent detail"))
-                    Spacer()
-                    Text(countText)
-                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(sub)
-                }
-                HStack(spacing: 10) {
-                    Text(L("Agent"))
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .tracking(prefersChinese ? 0 : 0.4)
-                        .foregroundStyle(sub)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    tableHead(L("Tokens"), tokenWidth)
-                    tableHead(L("msgs"), msgsWidth)
-                    tableHead(L("active days"), daysWidth)
-                    if hasSubs {
-                        tableHead(L("Subscription"), subWidth)
-                    }
-                }
-                .padding(.bottom, 4)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(headerRule).frame(height: 0.8)
-                }
-                VStack(spacing: 0) {
-                    ForEach(Array(allRows.enumerated()), id: \.element.id) { index, agent in
-                        let isZeroSubOnly = agent.tokens == 0
-                        HStack(alignment: .center, spacing: 10) {
-                            HStack(spacing: 7) {
-                                AgentIconView(clientID: agent.id, size: 18, ringColor: Color.black.opacity(0.14))
-                                Text(AgentStyle.displayName(for: agent.id))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(isZeroSubOnly ? sub : ink)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            cell(isZeroSubOnly ? "—" : Fmt.tokens(agent.tokens), tokenWidth, color: isZeroSubOnly ? sub : nil)
-                            cell(agent.messages.map(DashboardView.countString) ?? "—", msgsWidth, color: sub, weight: .regular)
-                            cell(isZeroSubOnly ? "—" : "\(agent.activeDays)", daysWidth, color: sub, weight: .regular)
-                            if hasSubs {
-                                agentSubscriptionCell(subs[agent.id] ?? [], isMonth: isMonth, width: subWidth)
-                            }
-                        }
-                        .padding(.vertical, 6)
-                        .overlay(alignment: .bottom) {
-                            if index < allRows.count - 1 {
-                                Rectangle().fill(hairline).frame(height: 0.6)
-                            }
-                        }
-                    }
-                }
-                if let unattributed = unattributedMessages {
-                    Text(prefersChinese
-                         ? "另有 \(DashboardView.countString(unattributed)) 条消息来自不区分 Agent 的来源"
-                         : "+\(DashboardView.countString(unattributed)) msgs from sources that don't split by agent")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(sub)
-                        .padding(.top, 2)
+            HStack(alignment: .firstTextBaseline) {
+                sectionLabel(L("Agent detail"))
+                Spacer()
+                Text(countText)
+                    .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(sub)
+            }
+            HStack(spacing: 10) {
+                Text(L("Agent"))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .tracking(prefersChinese ? 0 : 0.4)
+                    .foregroundStyle(sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                tableHead(L("Tokens"), tokenWidth)
+                tableHead(L("msgs"), msgsWidth)
+                tableHead(L("active days"), daysWidth)
+                if hasSubs {
+                    tableHead(L("Subscription"), subWidth)
                 }
             }
-            .exportCardSurface()
+            .padding(.bottom, 4)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(headerRule).frame(height: 0.8)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(allRows.enumerated()), id: \.element.id) { index, agent in
+                    let isZeroSubOnly = agent.tokens == 0
+                    HStack(alignment: .center, spacing: 10) {
+                        HStack(spacing: 7) {
+                            AgentIconView(clientID: agent.id, size: 18, ringColor: Color.black.opacity(0.14))
+                            Text(AgentStyle.displayName(for: agent.id))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(isZeroSubOnly ? sub : ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        cell(
+                            isZeroSubOnly ? "—" : Fmt.tokens(agent.tokens),
+                            tokenWidth,
+                            color: isZeroSubOnly ? sub : nil
+                        )
+                        cell(
+                            agent.messages.map(DashboardView.countString) ?? "—",
+                            msgsWidth,
+                            color: sub,
+                            weight: .regular
+                        )
+                        cell(isZeroSubOnly ? "—" : "\(agent.activeDays)", daysWidth, color: sub, weight: .regular)
+                        if hasSubs {
+                            agentSubscriptionCell(subs[agent.id] ?? [], isMonth: isMonth, width: subWidth)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .bottom) {
+                        if index < allRows.count - 1 {
+                            Rectangle().fill(hairline).frame(height: 0.6)
+                        }
+                    }
+                }
+            }
+            if let unattributed = unattributedMessages {
+                Text(prefersChinese
+                    ? "另有 \(DashboardView.countString(unattributed)) 条消息来自不区分 Agent 的来源"
+                    : "+\(DashboardView.countString(unattributed)) msgs from sources that don't split by agent")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(sub)
+                    .padding(.top, 2)
+            }
+        }
+        .exportCardSurface()
     }
 
     @ViewBuilder
@@ -899,77 +912,77 @@ struct ReportCardView<D: ReportData>: View {
         let total = Double(max(data.tokens, 1))
         let ownerIDs = mainAgentIDByModel
         return VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    sectionLabel(L("Model detail"))
-                    Spacer()
-                    Text("\(ranked.count) \(prefersChinese ? "个模型" : (ranked.count == 1 ? "model" : "models"))")
-                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(sub)
-                }
-                HStack(spacing: 10) {
-                    Text(L("Model"))
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .tracking(prefersChinese ? 0 : 0.4)
-                        .foregroundStyle(sub)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    tableHead(L("token share"), 146)
-                    tableHead(L("top agent"), 114, alignment: .leading)
-                    tableHead(L("Tokens"), 74)
-                }
-                .padding(.bottom, 4)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(headerRule).frame(height: 0.8)
-                }
-                VStack(spacing: 0) {
-                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, segment in
-                        HStack(alignment: .center, spacing: 10) {
-                            Text(segment.model)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            HStack(alignment: .center, spacing: 6) {
-                                shareBar(segment, total: total)
-                                    .frame(height: 6)
-                                Text(shareText(segment.tokens, of: total))
-                                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(sub)
-                                    .frame(width: 30, alignment: .trailing)
-                            }
-                            .frame(width: 146, alignment: .trailing)
-                            HStack(alignment: .center, spacing: 5) {
-                                if let ownerID = ownerIDs[segment.model] {
-                                    AgentIconView(clientID: ownerID, size: 12, ringColor: Color.black.opacity(0.14))
-                                    Text(AgentStyle.displayName(for: ownerID))
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(sub)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                }
-                            }
-                            .frame(width: 114, alignment: .leading)
-                            cell(Fmt.tokens(segment.tokens), 74)
+            HStack(alignment: .firstTextBaseline) {
+                sectionLabel(L("Model detail"))
+                Spacer()
+                Text("\(ranked.count) \(prefersChinese ? "个模型" : (ranked.count == 1 ? "model" : "models"))")
+                    .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(sub)
+            }
+            HStack(spacing: 10) {
+                Text(L("Model"))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .tracking(prefersChinese ? 0 : 0.4)
+                    .foregroundStyle(sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                tableHead(L("token share"), 146)
+                tableHead(L("top agent"), 114, alignment: .leading)
+                tableHead(L("Tokens"), 74)
+            }
+            .padding(.bottom, 4)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(headerRule).frame(height: 0.8)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(visible.enumerated()), id: \.element.id) { index, segment in
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(segment.model)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(alignment: .center, spacing: 6) {
+                            shareBar(segment, total: total)
+                                .frame(height: 6)
+                            Text(shareText(segment.tokens, of: total))
+                                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(sub)
+                                .frame(width: 30, alignment: .trailing)
                         }
-                        .padding(.vertical, 5)
-                        .overlay(alignment: .bottom) {
-                            if index < visible.count - 1 {
-                                Rectangle().fill(hairline).frame(height: 0.6)
+                        .frame(width: 146, alignment: .trailing)
+                        HStack(alignment: .center, spacing: 5) {
+                            if let ownerID = ownerIDs[segment.model] {
+                                AgentIconView(clientID: ownerID, size: 12, ringColor: Color.black.opacity(0.14))
+                                Text(AgentStyle.displayName(for: ownerID))
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(sub)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
+                        }
+                        .frame(width: 114, alignment: .leading)
+                        cell(Fmt.tokens(segment.tokens), 74)
+                    }
+                    .padding(.vertical, 5)
+                    .overlay(alignment: .bottom) {
+                        if index < visible.count - 1 {
+                            Rectangle().fill(hairline).frame(height: 0.6)
                         }
                     }
                 }
-                if !rest.isEmpty {
-                    let restTokens = Fmt.tokens(SafeNumerics.sumSaturating(rest.map(\.tokens)))
-                    let restLabel = prefersChinese
-                        ? "其余 \(rest.count) 个模型合计 \(restTokens)"
-                        : "\(rest.count) more \(rest.count == 1 ? "model" : "models") · \(restTokens)"
-                    Text(restLabel)
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(sub)
-                        .padding(.top, 2)
-                }
             }
-            .exportCardSurface()
+            if !rest.isEmpty {
+                let restTokens = Fmt.tokens(SafeNumerics.sumSaturating(rest.map(\.tokens)))
+                let restLabel = prefersChinese
+                    ? "其余 \(rest.count) 个模型合计 \(restTokens)"
+                    : "\(rest.count) more \(rest.count == 1 ? "model" : "models") · \(restTokens)"
+                Text(restLabel)
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(sub)
+                    .padding(.top, 2)
+            }
+        }
+        .exportCardSurface()
     }
 
     /// single neutral tint — model rows must not borrow the agent palette,
@@ -1008,7 +1021,8 @@ struct ReportCardView<D: ReportData>: View {
     }
 
     private func cell(_ text: String, _ width: CGFloat, color: Color? = nil,
-                      weight: Font.Weight = .semibold) -> some View {
+                      weight: Font.Weight = .semibold) -> some View
+    {
         Text(text)
             .font(.system(size: 11, weight: weight).monospacedDigit())
             .foregroundStyle(color ?? ink)
@@ -1048,65 +1062,66 @@ struct ReportCardView<D: ReportData>: View {
 @MainActor
 enum ReportExporter {
     #if DEBUG
-    private static var debugExported = false
+        private static var debugExported = false
 
-    /// ZMETER_EXPORT_TEST=1: on the first built snapshot, write the newest
-    /// month's and year's PNG plus both CSVs to a private per-user temporary
-    /// directory with no save panels — verification hook.
-    static func debugExportIfRequested(snapshot: UsageSnapshot?,
-                                       subscriptions: [String: [AgentSubscription]] = [:]) {
-        guard ProcessInfo.processInfo.environment["ZMETER_EXPORT_TEST"] == "1",
-              !debugExported,
-              let snapshot, !snapshot.months.isEmpty else { return }
-        debugExported = true
-        _ = writeDebugExport(snapshot: snapshot, subscriptions: subscriptions)
-    }
+        /// ZMETER_EXPORT_TEST=1: on the first built snapshot, write the newest
+        /// month's and year's PNG plus both CSVs to a private per-user temporary
+        /// directory with no save panels — verification hook.
+        static func debugExportIfRequested(snapshot: UsageSnapshot?,
+                                           subscriptions: [String: [AgentSubscription]] = [:])
+        {
+            guard ProcessInfo.processInfo.environment["ZMETER_EXPORT_TEST"] == "1",
+                  !debugExported,
+                  let snapshot, !snapshot.months.isEmpty else { return }
+            debugExported = true
+            _ = writeDebugExport(snapshot: snapshot, subscriptions: subscriptions)
+        }
 
-    @discardableResult
-    static func writeDebugExport(
-        snapshot: UsageSnapshot,
-        subscriptions: [String: [AgentSubscription]] = [:],
-        directory: URL? = nil,
-        renderMonthPNG: ((MonthReport) -> Data?)? = nil,
-        renderYearPNG: ((YearReport) -> Data?)? = nil
-    ) -> URL? {
-        let fileManager = FileManager.default
-        let dir = directory ?? fileManager.temporaryDirectory.appendingPathComponent(
-            "zmeter-export-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        do {
-            try fileManager.createDirectory(
-                at: dir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
+        @discardableResult
+        static func writeDebugExport(
+            snapshot: UsageSnapshot,
+            subscriptions: [String: [AgentSubscription]] = [:],
+            directory: URL? = nil,
+            renderMonthPNG: ((MonthReport) -> Data?)? = nil,
+            renderYearPNG: ((YearReport) -> Data?)? = nil
+        ) -> URL? {
+            let fileManager = FileManager.default
+            let dir = directory ?? fileManager.temporaryDirectory.appendingPathComponent(
+                "zmeter-export-\(UUID().uuidString)",
+                isDirectory: true
             )
-        } catch {
-            print("[ZMeter] debug export directory creation failed: \(error.localizedDescription)")
-            return nil
-        }
-
-        let monthRenderer = renderMonthPNG ?? { imageData(for: $0, subscriptions: subscriptions) }
-        let yearRenderer = renderYearPNG ?? { imageData(for: $0, subscriptions: subscriptions) }
-
-        do {
-            if let month = snapshot.months.first, let png = monthRenderer(month) {
-                try png.write(to: dir.appending(component: "ZMeter-\(month.key).png"), options: .atomic)
+            do {
+                try fileManager.createDirectory(
+                    at: dir,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+            } catch {
+                print("[ZMeter] debug export directory creation failed: \(error.localizedDescription)")
+                return nil
             }
-            if let year = snapshot.years.first, let png = yearRenderer(year) {
-                try png.write(to: dir.appending(component: "ZMeter-\(year.key).png"), options: .atomic)
+
+            let monthRenderer = renderMonthPNG ?? { imageData(for: $0, subscriptions: subscriptions) }
+            let yearRenderer = renderYearPNG ?? { imageData(for: $0, subscriptions: subscriptions) }
+
+            do {
+                if let month = snapshot.months.first, let png = monthRenderer(month) {
+                    try png.write(to: dir.appending(component: "ZMeter-\(month.key).png"), options: .atomic)
+                }
+                if let year = snapshot.years.first, let png = yearRenderer(year) {
+                    try png.write(to: dir.appending(component: "ZMeter-\(year.key).png"), options: .atomic)
+                }
+                try csvData(for: snapshot.months, subscriptions: subscriptions)
+                    .write(to: dir.appending(component: "ZMeter-monthly.csv"), options: .atomic)
+                try yearCSVData(for: snapshot.years, subscriptions: subscriptions)
+                    .write(to: dir.appending(component: "ZMeter-yearly.csv"), options: .atomic)
+                print("[ZMeter] debug export written to \(dir.path(percentEncoded: false))")
+                return dir
+            } catch {
+                print("[ZMeter] debug export write failed: \(error.localizedDescription)")
+                return nil
             }
-            try csvData(for: snapshot.months, subscriptions: subscriptions)
-                .write(to: dir.appending(component: "ZMeter-monthly.csv"), options: .atomic)
-            try yearCSVData(for: snapshot.years, subscriptions: subscriptions)
-                .write(to: dir.appending(component: "ZMeter-yearly.csv"), options: .atomic)
-            print("[ZMeter] debug export written to \(dir.path(percentEncoded: false))")
-            return dir
-        } catch {
-            print("[ZMeter] debug export write failed: \(error.localizedDescription)")
-            return nil
         }
-    }
     #endif
 
     private static let errorLogPrefix = "[ZMeter] export failed:"
@@ -1125,8 +1140,8 @@ enum ReportExporter {
 
     @discardableResult
     static func saveImage(
-        _ data: some ReportData,
-        subscriptions: [String: [AgentSubscription]] = [:],
+        _: some ReportData,
+        subscriptions _: [String: [AgentSubscription]] = [:],
         chooseURL: () -> URL?,
         renderPNG: () -> Result<Data, ReportExportError>,
         writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
@@ -1174,10 +1189,11 @@ enum ReportExporter {
     }
 
     #if DEBUG
-    private static func imageData(for data: some ReportData,
-                                  subscriptions: [String: [AgentSubscription]] = [:]) -> Data? {
-        try? renderPNGData(for: data, subscriptions: subscriptions).get()
-    }
+        private static func imageData(for data: some ReportData,
+                                      subscriptions: [String: [AgentSubscription]] = [:]) -> Data?
+        {
+            try? renderPNGData(for: data, subscriptions: subscriptions).get()
+        }
     #endif
 
     // MARK: CSV
@@ -1187,7 +1203,8 @@ enum ReportExporter {
                         subscriptions: [String: [AgentSubscription]] = [:],
                         generatedAt: Date = Date(),
                         calendar: Calendar = .current,
-                        chinese: Bool = prefersChinese) -> Data {
+                        chinese: Bool = prefersChinese) -> Data
+    {
         let lines = reportCSVLines(
             months,
             periodHeader: (en: "Month", zh: "月份"),
@@ -1204,7 +1221,8 @@ enum ReportExporter {
                             subscriptions: [String: [AgentSubscription]] = [:],
                             generatedAt: Date = Date(),
                             calendar: Calendar = .current,
-                            chinese: Bool = prefersChinese) -> Data {
+                            chinese: Bool = prefersChinese) -> Data
+    {
         let lines = reportCSVLines(
             years,
             periodHeader: (en: "Year", zh: "年份"),
@@ -1233,7 +1251,8 @@ enum ReportExporter {
                   let month = Int(parts[1]),
                   let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
                   let count = calendar.range(of: .day, in: .month, for: start)?.count,
-                  let end = calendar.date(byAdding: .day, value: count - 1, to: start) else {
+                  let end = calendar.date(byAdding: .day, value: count - 1, to: start) else
+            {
                 return nil
             }
             return PeriodSnapshot(
@@ -1263,7 +1282,8 @@ enum ReportExporter {
         guard let year = Int(key),
               let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
               let count = calendar.range(of: .day, in: .year, for: start)?.count,
-              let end = calendar.date(byAdding: .day, value: count - 1, to: start) else {
+              let end = calendar.date(byAdding: .day, value: count - 1, to: start) else
+        {
             return nil
         }
         return PeriodSnapshot(
@@ -1292,8 +1312,8 @@ enum ReportExporter {
     }
 
     /// Three sections — period totals, period × agent, period × agent × model.
-    private static func reportCSVLines<D: ReportData>(
-        _ reports: [D],
+    private static func reportCSVLines(
+        _ reports: [some ReportData],
         periodHeader: (en: String, zh: String),
         summarySection: (en: String, zh: String),
         subscriptions: [String: [AgentSubscription]],
@@ -1316,11 +1336,11 @@ enum ReportExporter {
 
         lines.append(zh ? summarySection.zh : summarySection.en)
         lines.append(csvRow(zh
-            ? [periodCol, "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
-            : [
-                periodCol, "Total tokens", "Input", "Output",
-                "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
-            ]))
+                ? [periodCol, "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
+                : [
+                    periodCol, "Total tokens", "Input", "Output",
+                    "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
+                ]))
         for report in reports {
             lines.append(csvRow([
                 .text(report.key), .numeric("\(report.tokens)"), .numeric("\(report.input)"),
@@ -1362,8 +1382,18 @@ enum ReportExporter {
         lines.append("")
         lines.append(zh ? "Agent×模型明细" : "AGENT×MODEL DETAIL")
         lines.append(csvRow(zh
-            ? [periodCol, "Agent", "模型", "输入", "输出", "缓存读", "缓存写", "推理", "总Token"]
-            : [periodCol, "Agent", "Model", "Input", "Output", "Cache read", "Cache write", "Reasoning", "Total tokens"]))
+                ? [periodCol, "Agent", "模型", "输入", "输出", "缓存读", "缓存写", "推理", "总Token"]
+                : [
+                    periodCol,
+                    "Agent",
+                    "Model",
+                    "Input",
+                    "Output",
+                    "Cache read",
+                    "Cache write",
+                    "Reasoning",
+                    "Total tokens"
+                ]))
         for report in reports {
             for agent in report.agents {
                 for model in agent.models {

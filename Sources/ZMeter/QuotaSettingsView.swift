@@ -14,7 +14,7 @@ struct QuotaSettingsView: View {
 
     @State private var apiKeyInput = ""
 
-    var onDone: (() -> Void)? = nil
+    var onDone: (() -> Void)?
 
     private struct MenuBarCandidate: Identifiable {
         var id: String { key }
@@ -346,7 +346,12 @@ struct QuotaSettingsView: View {
                         }
                         .foregroundStyle(Color.accentColor)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.06))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 5,
+                        verticalPadding: 2,
+                        cornerRadius: 4,
+                        baseOpacity: 0.06
+                    ))
                 }
                 if store.quotaHealth.hasFailure {
                     Text(store.quotaHealth.failureSummary())
@@ -357,8 +362,8 @@ struct QuotaSettingsView: View {
                 if !store.unavailableQuotaProviders.isEmpty {
                     let list = store.unavailableQuotaProviders.joined(separator: " · ")
                     Text(prefersChinese
-                         ? "\(list)：omp 暂无实时配额数据"
-                         : "\(list): no live quota from omp")
+                        ? "\(list)：omp 暂无实时配额数据"
+                        : "\(list): no live quota from omp")
                         .font(ZType.micro)
                         .foregroundStyle(Color.secondary.opacity(0.76))
                 }
@@ -1243,11 +1248,13 @@ struct QuotaSettingsView: View {
         guard let quota else { return L("Unavailable") }
         var parts: [String] = []
         if let sessionPct = orientation.displayedPercent(fromRemaining: quota.sessionRemainingPercent)
-            .flatMap(SafeNumerics.clampedRoundedPercent) {
+            .flatMap(SafeNumerics.clampedRoundedPercent)
+        {
             parts.append("5h \(sessionPct)%")
         }
         if let weeklyPct = orientation.displayedPercent(fromRemaining: quota.weeklyRemainingPercent)
-            .flatMap(SafeNumerics.clampedRoundedPercent) {
+            .flatMap(SafeNumerics.clampedRoundedPercent)
+        {
             parts.append((prefersChinese ? "周 " : "weekly ") + "\(weeklyPct)%")
         }
         return parts.joined(separator: " · ")
@@ -1273,7 +1280,7 @@ struct QuotaSettingsView: View {
                 sessionRemainingPercent: 75,
                 sessionResetsAt: now.addingTimeInterval(4 * 3600 + 20 * 60),
                 weeklyRemainingPercent: 45,
-                weeklyResetsAt: now.addingTimeInterval(2 * 86_400),
+                weeklyResetsAt: now.addingTimeInterval(2 * 86400),
                 metrics: []
             )
         ]
@@ -1455,7 +1462,7 @@ private final class MenuAnchorBox: ObservableObject {
 }
 
 private final class NonHitTestingAnchorView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    override func hitTest(_: NSPoint) -> NSView? {
         nil
     }
 }
@@ -1463,13 +1470,13 @@ private final class NonHitTestingAnchorView: NSView {
 private struct MenuAnchorRepresentable: NSViewRepresentable {
     let box: MenuAnchorBox
 
-    func makeNSView(context: Context) -> NonHitTestingAnchorView {
+    func makeNSView(context _: Context) -> NonHitTestingAnchorView {
         let view = NonHitTestingAnchorView()
         box.view = view
         return view
     }
 
-    func updateNSView(_ nsView: NonHitTestingAnchorView, context: Context) {
+    func updateNSView(_ nsView: NonHitTestingAnchorView, context _: Context) {
         box.view = nsView
     }
 }

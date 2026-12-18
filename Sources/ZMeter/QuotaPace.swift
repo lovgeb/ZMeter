@@ -4,9 +4,9 @@ import ZMeterCore
 extension QuotaPaceTier {
     func label(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .runningHot: return L("Running hot", chinese: chinese)
-        case .onTrack: return L("On track", chinese: chinese)
-        case .roomToSpare: return L("Room to spare", chinese: chinese)
+        case .runningHot: L("Running hot", chinese: chinese)
+        case .onTrack: L("On track", chinese: chinese)
+        case .roomToSpare: L("Room to spare", chinese: chinese)
         }
     }
 }

@@ -122,7 +122,7 @@ struct DashboardView: View {
             }
             CardHairline()
 
-            if isSnapshot && unclipped {
+            if isSnapshot, unclipped {
                 scrollableBody(period: activePeriod)
             } else {
                 ScrollViewReader { scrollProxy in
@@ -198,7 +198,8 @@ struct DashboardView: View {
         .onChange(of: store.installedAgentInventory) { inventory in
             if let agent = selectedModelAgent,
                let inventory,
-               !inventory.isInstalled(agent) {
+               !inventory.isInstalled(agent)
+            {
                 selectedModelAgent = nil
             }
         }
@@ -207,7 +208,8 @@ struct DashboardView: View {
     private func resetSelectionsAfterPeriodChange(period: TimePeriod, offset: Int) {
         if let agent = selectedModelAgent,
            let snapshot = store.snapshot,
-           snapshot.period(period, offset: offset).modelsByAgent[agent] == nil {
+           snapshot.period(period, offset: offset).modelsByAgent[agent] == nil
+        {
             selectedModelAgent = nil
         }
     }
@@ -385,7 +387,7 @@ struct DashboardView: View {
 
     private static let shortEnglishMonths = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     ]
 
     static func dockCostPeriodTag(
@@ -527,6 +529,7 @@ struct DashboardView: View {
         lines.append(L("Click to view Subscriptions", chinese: chinese))
         return lines.joined(separator: "\n")
     }
+
     private func focusAgentFromLive(_ agentID: String, target: (TimePeriod, Int)) {
         withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
             selectedPeriod = target.0
@@ -549,13 +552,16 @@ struct DashboardView: View {
     ) -> String {
         var lines = [AgentStyle.displayName(for: live.id)]
         var todayLine = "\(L("today", chinese: chinese)) \(Fmt.tokens(live.today.tokens))"
-        if todayTotal > 0 && live.today.tokens > 0 {
+        if todayTotal > 0, live.today.tokens > 0 {
             let share = Self.shareText(live.today.tokens, of: todayTotal)
             todayLine += chinese ? "（占今日 \(share)）" : " (\(share) of today)"
         }
         lines.append(todayLine)
         if let hour = live.hour {
-            lines.append("\(L("this hour", chinese: chinese)) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs", chinese: chinese))")
+            lines
+                .append(
+                    "\(L("this hour", chinese: chinese)) \(Fmt.tokens(hour.tokens)) · \(hour.messages) \(L("msgs", chinese: chinese))"
+                )
         }
         if let last = live.lastActivity {
             lines.append(Self.activityAge(last, now: now, chinese: chinese))
@@ -570,6 +576,7 @@ struct DashboardView: View {
         }
         return lines.joined(separator: "\n")
     }
+
     static func activityAge(_ date: Date, now: Date = Date(), chinese: Bool = prefersChinese) -> String {
         let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
         if minutes < 1 { return chinese ? "刚刚活跃" : "active just now" }
@@ -589,6 +596,7 @@ struct DashboardView: View {
         }
         return store.todayCardQuotas
     }
+
     private func exportSuccessBanner(_ notice: Store.ExportNotice) -> some View {
         let positiveColor = ZColor.positive(for: colorScheme)
         return HStack(alignment: .center, spacing: 6) {
@@ -605,7 +613,12 @@ struct DashboardView: View {
             }
             .font(ZType.microSemibold)
             .foregroundStyle(Color.accentColor)
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.08))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 6,
+                verticalPadding: 2,
+                cornerRadius: 4,
+                baseOpacity: 0.08
+            ))
             Button {
                 store.dismissExportNotice()
             } label: {
@@ -614,7 +627,12 @@ struct DashboardView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 18, height: 18)
             }
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                cornerRadius: 4,
+                baseOpacity: 0
+            ))
             .accessibleIconButton(L("Dismiss"))
         }
         .padding(.horizontal, 10)
@@ -674,7 +692,12 @@ struct DashboardView: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 18, height: 18)
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 0,
+                    verticalPadding: 0,
+                    cornerRadius: 4,
+                    baseOpacity: 0
+                ))
                 .accessibleIconButton(L("Dismiss"))
             }
 
@@ -690,7 +713,10 @@ struct DashboardView: View {
                             in: Capsule()
                         )
                         .overlay {
-                            Capsule().strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30), lineWidth: 0.5)
+                            Capsule().strokeBorder(
+                                warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30),
+                                lineWidth: 0.5
+                            )
                         }
                 }
                 .buttonStyle(.plain)
@@ -708,7 +734,10 @@ struct DashboardView: View {
                             in: Capsule()
                         )
                         .overlay {
-                            Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 0.5)
+                            Capsule().strokeBorder(
+                                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                                lineWidth: 0.5
+                            )
                         }
                 }
                 .buttonStyle(.plain)
@@ -726,7 +755,10 @@ struct DashboardView: View {
                             in: Capsule()
                         )
                         .overlay {
-                            Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 0.5)
+                            Capsule().strokeBorder(
+                                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                                lineWidth: 0.5
+                            )
                         }
                 }
                 .buttonStyle(.plain)
@@ -738,7 +770,10 @@ struct DashboardView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warningColor.opacity(colorScheme == .dark ? 0.11 : 0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(
+            warningColor.opacity(colorScheme == .dark ? 0.11 : 0.09),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
         .overlay {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
@@ -784,7 +819,7 @@ struct DashboardView: View {
                 }
             }
             .background(
-                (colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045)),
+                colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045),
                 in: shape
             )
             .overlay {
@@ -811,7 +846,12 @@ struct DashboardView: View {
                 }
                 .foregroundStyle(copied ? ZColor.positive(for: colorScheme) : Color.primary)
             }
-            .buttonStyle(HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10))
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 7,
+                verticalPadding: 3,
+                cornerRadius: 999,
+                baseOpacity: 0.10
+            ))
             .accessibilityLabel(copied ? L("Copied") : L("Copy"))
         }
     }
@@ -835,7 +875,7 @@ struct DashboardView: View {
         ) {
             self.error = error
             self.loading = loading
-            self._detailsExpanded = State(initialValue: initialDetailsExpanded)
+            _detailsExpanded = State(initialValue: initialDetailsExpanded)
             self.onRetry = onRetry
         }
 
@@ -895,7 +935,7 @@ struct DashboardView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
                             .background(
-                                (colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045)),
+                                colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045),
                                 in: commandShape
                             )
                             .overlay {
@@ -1029,7 +1069,12 @@ struct DashboardView: View {
                                 .rotationEffect(.degrees(detailsExpanded ? 0 : -90))
                                 .frame(width: 18, height: 18)
                         }
-                        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+                        .buttonStyle(HoverPillButtonStyle(
+                            horizontalPadding: 0,
+                            verticalPadding: 0,
+                            cornerRadius: 4,
+                            baseOpacity: 0
+                        ))
                         .accessibleIconButton(detailsExpanded ? L("Hide details") : L("Show details"))
                     }
 
@@ -1046,7 +1091,12 @@ struct DashboardView: View {
                     }
                     .font(ZType.microSemibold)
                     .foregroundStyle(warningColor)
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.10))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 6,
+                        verticalPadding: 2,
+                        cornerRadius: 4,
+                        baseOpacity: 0.10
+                    ))
                     .disabled(loading)
 
                     Button(action: onDismiss) {
@@ -1055,7 +1105,12 @@ struct DashboardView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 18, height: 18)
                     }
-                    .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 0,
+                        verticalPadding: 0,
+                        cornerRadius: 4,
+                        baseOpacity: 0
+                    ))
                     .accessibleIconButton(L("Dismiss"))
                 }
 
@@ -1070,7 +1125,7 @@ struct DashboardView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
                                 .background(
-                                    (colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.045)),
+                                    colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.045),
                                     in: commandShape
                                 )
                             CopyPillButton(copied: copiedCommand) {
@@ -1144,7 +1199,12 @@ struct DashboardView: View {
                     }
                     .foregroundStyle(.primary)
                 }
-                .buttonStyle(HoverPillButtonStyle(horizontalPadding: 12, verticalPadding: 5, cornerRadius: 6, baseOpacity: 0.12))
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 12,
+                    verticalPadding: 5,
+                    cornerRadius: 6,
+                    baseOpacity: 0.12
+                ))
                 .padding(.top, 2)
             }
             .frame(maxWidth: .infinity)
@@ -1157,7 +1217,6 @@ struct DashboardView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
-
 
     private struct QuotaRowMetricItem {
         let label: String
@@ -1173,7 +1232,8 @@ struct DashboardView: View {
         let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
             let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now)
             if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent),
-               let roundedPct = SafeNumerics.safeRoundedInt(pct) {
+               let roundedPct = SafeNumerics.safeRoundedInt(pct)
+            {
                 return QuotaRowMetricItem(
                     label: metric.label,
                     value: "\(roundedPct)%",
@@ -1263,7 +1323,8 @@ struct DashboardView: View {
                     quotaPaceBar(percent: pct, pace: item.pace, healthColor: healthColor)
                     Text(remainingText)
                         .font(ZType.microSemibold.monospacedDigit())
-                        .foregroundColor(isQuotaLow(item.percent, pace: item.pace) ? healthColor : .primary.opacity(0.88))
+                        .foregroundColor(isQuotaLow(item.percent, pace: item.pace) ? healthColor : .primary
+                            .opacity(0.88))
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -1406,7 +1467,8 @@ struct DashboardView: View {
                             Spacer(minLength: 6)
                             Text(item.value)
                                 .font(ZType.microSemibold.monospacedDigit())
-                                .foregroundColor(isQuotaLow(item.percent, pace: item.pace) ? healthColor : .primary.opacity(0.85))
+                                .foregroundColor(isQuotaLow(item.percent, pace: item.pace) ? healthColor : .primary
+                                    .opacity(0.85))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -1431,7 +1493,8 @@ struct DashboardView: View {
                         .lineLimit(1)
                     Text(item.value)
                         .font(ZType.microSemibold.monospacedDigit())
-                        .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary.opacity(0.85))
+                        .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
+                            .opacity(0.85))
                         .lineLimit(1)
                 }
                 .fixedSize()
@@ -1450,11 +1513,11 @@ struct DashboardView: View {
     private func paceTierColor(_ tier: QuotaPaceTier) -> Color {
         switch tier {
         case .runningHot:
-            return ZColor.critical(for: colorScheme)
+            ZColor.critical(for: colorScheme)
         case .onTrack:
-            return ZColor.positiveSubtle(for: colorScheme)
+            ZColor.positiveSubtle(for: colorScheme)
         case .roomToSpare:
-            return ZColor.positive(for: colorScheme)
+            ZColor.positive(for: colorScheme)
         }
     }
 
@@ -1494,7 +1557,8 @@ struct DashboardView: View {
                 pieces.append("(\(label))")
             }
             if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now),
-               let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+               let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
+            {
                 pieces.append("· \(summary)")
             }
             if let resetsAt = metric.resetsAt {
@@ -1537,7 +1601,8 @@ struct DashboardView: View {
 
     static func resolvedBreakdown(for tile: TreemapTile, in period: PeriodSnapshot) -> TreemapTokenBreakdown {
         if !tile.item.isTail,
-           let liveSeg = period.modelTotals.first(where: { $0.model == tile.id }) {
+           let liveSeg = period.modelTotals.first(where: { $0.model == tile.id })
+        {
             return TreemapTokenBreakdown(segment: liveSeg)
         }
         return tile.item.breakdown ?? .zero
@@ -1590,13 +1655,16 @@ struct DashboardView: View {
             let leading: TimeFooterMetrics.Stat
             let trailing: TimeFooterMetrics.Stat?
 
-            if period.previousTokens > 0 && avg30d > 0 {
+            if period.previousTokens > 0, avg30d > 0 {
                 leading = .init(label: L("Yesterday", chinese: chinese), value: Fmt.tokens(period.previousTokens))
                 trailing = .init(label: L("30D avg", chinese: chinese), value: Fmt.tokens(avg30d))
             } else if avg30d > 0 {
                 leading = .init(label: L("30D avg", chinese: chinese), value: Fmt.tokens(avg30d))
                 trailing = peak30d.map {
-                    .init(label: L("30D peak", chinese: chinese), value: "\(Fmt.tokens($0.tokens)) (\(shortDay($0.date)))")
+                    .init(
+                        label: L("30D peak", chinese: chinese),
+                        value: "\(Fmt.tokens($0.tokens)) (\(shortDay($0.date)))"
+                    )
                 }
             } else if period.previousTokens > 0 {
                 leading = .init(label: L("Yesterday", chinese: chinese), value: Fmt.tokens(period.previousTokens))
@@ -1647,7 +1715,7 @@ struct DashboardView: View {
         if chinese {
             return "\(year)年\(month)月"
         }
-        let mName = (1...12).contains(month) ? enShortMonths[month - 1] : "\(month)"
+        let mName = (1 ... 12).contains(month) ? enShortMonths[month - 1] : "\(month)"
         return "\(mName) \(year)"
     }
 
@@ -1656,7 +1724,8 @@ struct DashboardView: View {
         if parts.count == 3,
            let year = Int(parts[0]),
            let month = Int(parts[1]),
-           let day = Int(parts[2]) {
+           let day = Int(parts[2])
+        {
             return includeYear ? "\(year)/\(month)/\(day)" : "\(month)/\(day)"
         }
         guard let parsed = isoDayInputFormatter.date(from: key) else { return key }
@@ -1718,15 +1787,21 @@ struct DashboardView: View {
         var lines = ["\(Fmt.tokens(total)) \(L("tok", chinese: chinese))"]
         var primaryParts = [
             "\(L("cache", chinese: chinese)) \(Fmt.tokens(cacheRead)) (\(shareText(cacheRead, of: total)))",
-            "\(L("in", chinese: chinese)) \(Fmt.tokens(input)) (\(shareText(input, of: total)))",
+            "\(L("in", chinese: chinese)) \(Fmt.tokens(input)) (\(shareText(input, of: total)))"
         ]
         if reasoning > 0 {
-            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(reasoning)) (\(shareText(reasoning, of: total)))")
+            primaryParts
+                .append(
+                    "\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(reasoning)) (\(shareText(reasoning, of: total)))"
+                )
         }
         primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(output)) (\(shareText(output, of: total)))")
         lines.append(primaryParts.joined(separator: " · "))
         if cacheWrite > 0 {
-            lines.append("\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(cacheWrite)) (\(shareText(cacheWrite, of: total)))")
+            lines
+                .append(
+                    "\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(cacheWrite)) (\(shareText(cacheWrite, of: total)))"
+                )
         }
         return lines.joined(separator: "\n")
     }
@@ -1784,11 +1859,12 @@ struct DashboardView: View {
         let outShare = shareText(segment.output, of: segment.tokens)
         var primaryParts = [
             "\(L("cache", chinese: chinese)) \(Fmt.tokens(segment.cacheRead)) (\(cacheShare))",
-            "\(L("in", chinese: chinese)) \(Fmt.tokens(segment.input)) (\(inShare))",
+            "\(L("in", chinese: chinese)) \(Fmt.tokens(segment.input)) (\(inShare))"
         ]
         if segment.reasoning > 0 {
             let reasonShare = shareText(segment.reasoning, of: segment.tokens)
-            primaryParts.append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(segment.reasoning)) (\(reasonShare))")
+            primaryParts
+                .append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(segment.reasoning)) (\(reasonShare))")
         }
         primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(segment.output)) (\(outShare))")
         lines.append(primaryParts.joined(separator: " · "))
@@ -1815,7 +1891,12 @@ private struct TreemapUnpinButton: View {
             }
             .foregroundStyle(.secondary)
         }
-        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 1.5, cornerRadius: 4, baseOpacity: 0.09))
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 5,
+            verticalPadding: 1.5,
+            cornerRadius: 4,
+            baseOpacity: 0.09
+        ))
         .fixedSize()
         .accessibilityLabel(L("Unpin"))
     }
@@ -1825,7 +1906,7 @@ struct ModelUsageCardView: View {
     let snapshot: UsageSnapshot
     let period: PeriodSnapshot
     let previewHoveredTimeModel: String?
-    var selectedModelAgent: String? = nil
+    var selectedModelAgent: String?
     let onJumpToCurrentPeriod: () -> Void
 
     @State private var timeTileSelection = TreemapSelectionState<TreemapTile>()
@@ -1974,7 +2055,7 @@ struct ModelUsageCardView: View {
 
     @ViewBuilder
     private func periodSubLabelView(_ period: PeriodSnapshot) -> some View {
-        if period.period == .day && !period.agentTotals.isEmpty {
+        if period.period == .day, !period.agentTotals.isEmpty {
             let msgsText = "\(DashboardView.countString(period.bucket.messages)) " + L("msgs")
             let agentCount = period.agentTotals.count
             let richText = prefersChinese
@@ -2006,9 +2087,9 @@ struct ModelUsageCardView: View {
     private func periodSubLabel(_ period: PeriodSnapshot) -> String {
         switch period.period {
         case .day:
-            return "\(DashboardView.countString(period.bucket.messages)) " + L("msgs")
+            "\(DashboardView.countString(period.bucket.messages)) " + L("msgs")
         case .week, .month, .year:
-            return "\(period.activeDays)/\(period.spanDays) " + L("active days")
+            "\(period.activeDays)/\(period.spanDays) " + L("active days")
         }
     }
 
@@ -2028,13 +2109,13 @@ struct ModelUsageCardView: View {
         let fg: Color = isFlat
             ? .secondary
             : (pct > 0
-               ? ZColor.positive(for: colorScheme)
-               : ZColor.declineForeground(for: colorScheme))
+                ? ZColor.positive(for: colorScheme)
+                : ZColor.declineForeground(for: colorScheme))
         let bg: Color = isFlat
             ? Color.primary.opacity(0.07)
             : (pct > 0
-               ? Color.green.opacity(colorScheme == .dark ? 0.16 : 0.11)
-               : ZColor.declineBackground(for: colorScheme))
+                ? Color.green.opacity(colorScheme == .dark ? 0.16 : 0.11)
+                : ZColor.declineBackground(for: colorScheme))
         return Text("\(DashboardView.periodDeltaPrefix(period)) \(deltaText)")
             .font(ZType.microSemibold.monospacedDigit())
             .foregroundStyle(fg)
@@ -2254,17 +2335,21 @@ struct AgentUsageCardView: View {
                         .lineLimit(1)
                         .fixedSize()
                 } else if activeAgent == nil {
-                    Text("\(visibleAgentTotals.count) \(prefersChinese ? "个 Agent" : (visibleAgentTotals.count == 1 ? "agent" : "agents")) · \(periodRangeLabel(period))")
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
+                    Text(
+                        "\(visibleAgentTotals.count) \(prefersChinese ? "个 Agent" : (visibleAgentTotals.count == 1 ? "agent" : "agents")) · \(periodRangeLabel(period))"
+                    )
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                 } else {
-                    Text("\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models")) · \(periodRangeLabel(period))")
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
+                    Text(
+                        "\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models")) · \(periodRangeLabel(period))"
+                    )
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                 }
             }
 
@@ -2316,7 +2401,12 @@ struct AgentUsageCardView: View {
                             }
                             .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 2, cornerRadius: 4, baseOpacity: 0.09))
+                        .buttonStyle(HoverPillButtonStyle(
+                            horizontalPadding: 6,
+                            verticalPadding: 2,
+                            cornerRadius: 4,
+                            baseOpacity: 0.09
+                        ))
                     }
 
                     if let seg, seg.tokens > 0 {
@@ -2454,7 +2544,8 @@ struct AgentUsageCardView: View {
                 : "\(L("Daily avg")) \(Fmt.tokens(period.dailyAverageTokens(forAgent: agent)))"
             let idleTrailing: String? = period.period == .day
                 ? "\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models"))"
-                : period.peakDay(forAgent: agent).map { "\(L("Peak")) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
+                : period.peakDay(forAgent: agent)
+                .map { "\(L("Peak")) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
             treemapFooterStrip(
                 hovered: activeAgentTile,
                 idleLeading: idleLeading,
@@ -2667,7 +2758,11 @@ struct BottomDockBarView: View {
                                 clientID: agent.id,
                                 isSelected: selectedModelAgent == agent.id,
                                 isClickable: target != nil,
-                                tooltip: liveTooltip(agent, todayTotal: snapshot?.today.tokens ?? 0, clickable: target != nil),
+                                tooltip: liveTooltip(
+                                    agent,
+                                    todayTotal: snapshot?.today.tokens ?? 0,
+                                    clickable: target != nil
+                                ),
                                 onTap: target.map { resolved in
                                     { onFocusAgentFromLive(agent.id, resolved) }
                                 },
@@ -2827,7 +2922,8 @@ struct BottomDockBarView: View {
             lines.append("\(L("Last refreshed")) \(DashboardView.resetTimeFormatter.string(from: lastRefresh))")
         }
         if !activeAgents.isEmpty {
-            let names = activeAgents.prefix(6).map { "\(AgentStyle.displayName(for: $0.id)) \(Fmt.tokens($0.today.tokens))" }
+            let names = activeAgents.prefix(6)
+                .map { "\(AgentStyle.displayName(for: $0.id)) \(Fmt.tokens($0.today.tokens))" }
             lines.append(names.joined(separator: " · "))
         } else if let snapshot, snapshot.today.tokens > 0 {
             lines.append("\(L("today")) \(Fmt.tokens(snapshot.today.tokens))")
@@ -2855,7 +2951,7 @@ struct BottomDockBarView: View {
         let fill: Color = colorScheme == .dark
             ? Color(nsColor: .windowBackgroundColor).opacity(0.96)
             : Color.white.opacity(0.97)
-        let border: Color = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.12)
+        let border = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.12)
 
         return HStack(alignment: .center, spacing: 4) {
             Text(AgentStyle.displayName(for: hovered.id))
@@ -2919,7 +3015,9 @@ struct BottomDockBarView: View {
                 }
                 if !store.subscriptions.isEmpty {
                     Section(L("Subscription ledger")) {
-                        Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " + L("Cost heatmap image (PNG)")) {
+                        Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " +
+                            L("Cost heatmap image (PNG)"))
+                        {
                             if let url = SubscriptionLedgerExporter.saveImage(
                                 year: activeYear,
                                 subscriptions: store.subscriptions,
@@ -2982,7 +3080,7 @@ private struct TokenBreakdownStripView: View {
         let allKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
             var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
                 ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
-                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
+                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare)
             ]
             if reasoning > 0 {
                 list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
@@ -2997,7 +3095,7 @@ private struct TokenBreakdownStripView: View {
         let coreKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {
             var list: [(id: String, color: Color, label: String, value: String, share: String?)] = [
                 ("cache", ModelColor.cacheRead, L("cache"), Fmt.tokens(cacheRead), cacheShare),
-                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare),
+                ("in", ModelColor.input, L("in"), Fmt.tokens(input), inShare)
             ]
             if reasoning > 0 {
                 list.append(("reason", ModelColor.reasoning, L("reason (legend)"), Fmt.tokens(reasoning), reasonShare))
@@ -3099,7 +3197,7 @@ private struct TreemapHoverIconView: View {
 private struct EmptyPeriodWellView: View {
     let icon: String
     let title: String
-    var subtitle: String? = nil
+    var subtitle: String?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -3263,7 +3361,7 @@ private struct DockPeriodCostButton: View {
                             .minimumScaleFactor(0.8)
                             .allowsTightening(true)
                     }
-                } else if !summary.isZero && summary.estimatedCostUSD >= 0.005 {
+                } else if !summary.isZero, summary.estimatedCostUSD >= 0.005 {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .firstTextBaseline, spacing: 3.5) {
                             Text(summary.tag)
@@ -3392,15 +3490,15 @@ struct LiveDot: View {
 }
 
 private struct CoreAnimationPulseRing: NSViewRepresentable {
-    func makeNSView(context: Context) -> PulseRingNSView {
+    func makeNSView(context _: Context) -> PulseRingNSView {
         PulseRingNSView(frame: NSRect(x: 0, y: 0, width: 13, height: 13))
     }
 
-    func updateNSView(_ nsView: PulseRingNSView, context: Context) {
+    func updateNSView(_ nsView: PulseRingNSView, context _: Context) {
         nsView.startAnimatingIfNeeded()
     }
 
-    static func dismantleNSView(_ nsView: PulseRingNSView, coordinator: ()) {
+    static func dismantleNSView(_ nsView: PulseRingNSView, coordinator _: ()) {
         nsView.stopAnimating()
     }
 }
@@ -3424,7 +3522,8 @@ private final class PulseRingNSView: NSView {
         layer?.addSublayer(ringLayer)
     }
 
-    required init?(coder: NSCoder) {
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 

@@ -4,10 +4,10 @@ public enum Fmt {
     public static func tokens(_ n: Int) -> String {
         let d = Double(n)
         switch n {
-        case ..<1_000: return "\(n)"
-        case ..<1_000_000: return String(format: "%.1fK", d / 1_000)
-        case 1_000_000..<100_000_000: return String(format: "%.1fM", d / 1_000_000)
-        case 100_000_000..<1_000_000_000: return String(format: "%.0fM", d / 1_000_000)
+        case ..<1000: return "\(n)"
+        case ..<1_000_000: return String(format: "%.1fK", d / 1000)
+        case 1_000_000 ..< 100_000_000: return String(format: "%.1fM", d / 1_000_000)
+        case 100_000_000 ..< 1_000_000_000: return String(format: "%.0fM", d / 1_000_000)
         default: return String(format: "%.2fB", d / 1_000_000_000)
         }
     }
@@ -43,7 +43,7 @@ public enum Fmt {
         }
         let sign = value < 0 ? "-" : ""
         let mag = abs(value)
-        if mag >= 1_000 {
+        if mag >= 1000 {
             return String(format: "%@$%.0f", sign, mag)
         }
         return String(format: "%@$%.2f", sign, mag)
@@ -55,7 +55,7 @@ public enum Fmt {
         }
         let sign = value > 0 ? "+" : "-"
         let mag = abs(value)
-        if mag >= 1_000 {
+        if mag >= 1000 {
             return String(format: "%@$%.0f", sign, mag)
         }
         return String(format: "%@$%.2f", sign, mag)
@@ -67,7 +67,7 @@ public enum Fmt {
         }
         let sign = value < 0 ? "-" : ""
         let mag = abs(value)
-        if mag >= 1_000 {
+        if mag >= 1000 {
             let tenths = (mag / 100).rounded() / 10
             return String(format: "%@$%.1fK", sign, tenths)
         }

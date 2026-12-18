@@ -25,7 +25,7 @@ public enum SafeNumerics {
     }
 
     /// Saturating non-negative sum of a sequence of integers, clamped to `0...Int.max`.
-    public static func sumSaturating<S: Sequence>(_ values: S) -> Int where S.Element == Int {
+    public static func sumSaturating(_ values: some Sequence<Int>) -> Int {
         values.reduce(0) { addingSaturating($0, $1) }
     }
 
@@ -52,7 +52,8 @@ public enum SafeNumerics {
         let rounded = value.rounded()
         guard rounded.isFinite,
               rounded >= doubleIntInclusiveLowerBound,
-              rounded < doubleIntExclusiveUpperBound else {
+              rounded < doubleIntExclusiveUpperBound else
+        {
             return nil
         }
         return Int(rounded)

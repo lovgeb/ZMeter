@@ -49,7 +49,7 @@ public struct MonthlyAgentRow: Identifiable, Sendable {
 /// report card can print period-over-period deltas without reaching back
 /// into the snapshot.
 public struct ReportPrev: Sendable {
-    public let key: String          // "2026-10" or "2025"
+    public let key: String // "2026-10" or "2025"
     public let tokens: Int
     public let messages: Int
     public let activeDays: Int
@@ -77,7 +77,7 @@ public extension ReportPrev {
 /// the dashboard uses. Days carry per-agent segments so the report chart
 /// can stack by agent with theme colors.
 public struct MonthReport: Identifiable, Sendable {
-    public let key: String          // "2026-10"
+    public let key: String // "2026-10"
     public var tokens = 0
     public var input = 0
     public var output = 0
@@ -86,8 +86,8 @@ public struct MonthReport: Identifiable, Sendable {
     public var reasoning = 0
     public var messages = 0
     public var agents: [MonthlyAgentRow] = []
-    public var models: [ModelSegment] = []   // across agents, largest first
-    public var days: [DayContribution] = []  // ascending
+    public var models: [ModelSegment] = [] // across agents, largest first
+    public var days: [DayContribution] = [] // ascending
     /// the newest earlier month that has data; nil for the oldest
     public var prev: ReportPrev?
     /// agent ids in the year's rank — the card's palette order, so an agent
@@ -138,7 +138,7 @@ public struct MonthReport: Identifiable, Sendable {
 /// One calendar year rolled up from finished MonthReports, so the yearly
 /// card always agrees with the sum of its monthly cards.
 public struct YearReport: Identifiable, Sendable {
-    public let key: String          // "2026"
+    public let key: String // "2026"
     public var tokens = 0
     public var input = 0
     public var output = 0

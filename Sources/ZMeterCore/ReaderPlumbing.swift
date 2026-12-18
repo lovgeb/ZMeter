@@ -60,23 +60,23 @@ public struct ReaderDateParsers {
     public init() {
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
-        self.dayFormatter = day
+        dayFormatter = day
 
         let hour = DateFormatter()
         hour.dateFormat = "yyyy-MM-dd HH"
-        self.hourFormatter = hour
+        hourFormatter = hour
 
         let utc = TimeZone(identifier: "UTC")
 
         let withFraction = ISO8601DateFormatter()
         withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         withFraction.timeZone = utc
-        self.isoWithFraction = withFraction
+        isoWithFraction = withFraction
 
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
         plain.timeZone = utc
-        self.iso = plain
+        iso = plain
     }
 
     public func syncTimeZone(_ timeZone: TimeZone) {

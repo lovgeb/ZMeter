@@ -68,7 +68,7 @@ public final class ZMeterLogger: @unchecked Sendable {
         self.maxFileSizeBytes = max(1024, maxFileSizeBytes)
         self.maxRotatedFiles = max(1, maxRotatedFiles)
         self.homePath = homePath
-        self.osLogger = Logger(
+        osLogger = Logger(
             subsystem: Bundle.main.bundleIdentifier ?? "com.zmeter.app",
             category: "ZMeter"
         )
@@ -152,7 +152,8 @@ public final class ZMeterLogger: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let data = try? Data(contentsOf: logURL),
-              let content = String(data: data, encoding: .utf8) else {
+              let content = String(data: data, encoding: .utf8) else
+        {
             return []
         }
         let lines = content
@@ -197,7 +198,8 @@ public final class ZMeterLogger: @unchecked Sendable {
 
         var lines: [String] = []
         if let data = try? encoder.encode(header),
-           let headerLine = String(data: data, encoding: .utf8) {
+           let headerLine = String(data: data, encoding: .utf8)
+        {
             lines.append(Self.redact(headerLine, homePath: homePath))
         }
         lines.append(contentsOf: recentLines(maxLines: maxLogLines))
@@ -272,7 +274,7 @@ public final class ZMeterLogger: @unchecked Sendable {
         result = replaceMatches(in: result, regex: tokenPrefixRegex, template: "[REDACTED]")
 
         // 6. Strip home directory path and macOS/Linux usernames.
-        if !homePath.isEmpty && homePath != "/" {
+        if !homePath.isEmpty, homePath != "/" {
             result = result.replacingOccurrences(of: homePath, with: "~")
         }
         result = replaceMatches(in: result, regex: macUserPathRegex, template: "/Users/<redacted>")
@@ -287,7 +289,7 @@ public final class ZMeterLogger: @unchecked Sendable {
         template: String
     ) -> String {
         guard let regex else { return string }
-        let range = NSRange(string.startIndex..<string.endIndex, in: string)
+        let range = NSRange(string.startIndex ..< string.endIndex, in: string)
         return regex.stringByReplacingMatches(in: string, options: [], range: range, withTemplate: template)
     }
 
@@ -340,10 +342,8 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     private func rotateIfNeeded(appendingBytes: UInt64, fileManager fm: FileManager) {
         guard let attrs = try? fm.attributesOfItem(atPath: logURL.path),
-              let currentSize = attrs[.size] as? UInt64 else {
-            return
-        }
-        guard currentSize + appendingBytes > maxFileSizeBytes else { return }
+              let currentSize = attrs[.size] as? UInt64,
+              currentSize + appendingBytes > maxFileSizeBytes else { return }
 
         // Remove oldest rotated file if at limit
         let oldest = rotatedURL(index: maxRotatedFiles)

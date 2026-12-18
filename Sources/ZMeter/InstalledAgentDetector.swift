@@ -53,7 +53,7 @@ struct InstalledAgentInventory: Equatable {
         for raw in clientIDs {
             let id = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !id.isEmpty else { continue }
-            if InstalledAgentDetector.knownSpecs[id] == nil && checkedDynamicIDs[id] == nil {
+            if InstalledAgentDetector.knownSpecs[id] == nil, checkedDynamicIDs[id] == nil {
                 return true
             }
         }
@@ -255,7 +255,7 @@ final class InstalledAgentDetector {
         "qoder": AgentInstallSpec(
             appNames: ["qoder"],
             cliBinaries: ["qoder", "qodercli"]
-        ),
+        )
     ]
 
     private struct CachedAppScan {
@@ -288,9 +288,9 @@ final class InstalledAgentDetector {
         launchServicesResolver: ((String) -> URL?)? = nil,
         onPlistRead: ((URL) -> Void)? = nil
     ) {
-        self.customAppDirs = appDirs
+        customAppDirs = appDirs
         self.extraPathDirs = extraPathDirs
-        self.customExtensionDirs = extensionDirs
+        customExtensionDirs = extensionDirs
         self.useLoginShellPATH = useLoginShellPATH
         self.useLaunchServices = useLaunchServices
         self.launchServicesResolver = launchServicesResolver
@@ -302,7 +302,7 @@ final class InstalledAgentDetector {
         let home = FileManager.default.homeDirectoryForCurrentUser
         var dirs = [
             URL(filePath: "/Applications"),
-            home.appending(component: "Applications"),
+            home.appending(component: "Applications")
         ]
         let setapp = URL(filePath: "/Applications/Setapp")
         if FileManager.default.fileExists(atPath: setapp.path(percentEncoded: false)) {
@@ -321,7 +321,7 @@ final class InstalledAgentDetector {
             home.appending(path: ".windsurf/extensions"),
             home.appending(path: ".antigravity/extensions"),
             home.appending(path: ".trae/extensions"),
-            home.appending(path: ".codebuddy/extensions"),
+            home.appending(path: ".codebuddy/extensions")
         ]
     }
 
@@ -403,14 +403,15 @@ final class InstalledAgentDetector {
             if app == cand
                 || app.hasPrefix(cand + " ")
                 || app.hasPrefix(cand + "-")
-                || app.hasPrefix(cand + "_") {
+                || app.hasPrefix(cand + "_")
+            {
                 return true
             }
             if cand.count >= 4, app.hasPrefix(cand) {
                 let nextIndex = app.index(app.startIndex, offsetBy: cand.count)
                 if nextIndex < app.endIndex {
                     let next = app[nextIndex]
-                    if next.isASCII && next.isNumber {
+                    if next.isASCII, next.isNumber {
                         return true
                     }
                 }
@@ -434,7 +435,8 @@ final class InstalledAgentDetector {
                 return true
             }
             if let resolvedURL = resolveViaLaunchServices(rawBundleID),
-               isValidAppLocation(resolvedURL) {
+               isValidAppLocation(resolvedURL)
+            {
                 return true
             }
         }
@@ -549,7 +551,8 @@ final class InstalledAgentDetector {
                   format: nil
               ) as? [String: Any],
               let bundleID = plist["CFBundleIdentifier"] as? String,
-              !bundleID.isEmpty else {
+              !bundleID.isEmpty else
+        {
             return nil
         }
         return bundleID
@@ -596,7 +599,8 @@ final class InstalledAgentDetector {
             guard !remaining.isEmpty else { break }
             var dirIsDirectory: ObjCBool = false
             guard fm.fileExists(atPath: dir, isDirectory: &dirIsDirectory),
-                  dirIsDirectory.boolValue else {
+                  dirIsDirectory.boolValue else
+            {
                 continue
             }
 
@@ -626,7 +630,8 @@ final class InstalledAgentDetector {
         var isDir: ObjCBool = false
         guard fileManager.fileExists(atPath: path, isDirectory: &isDir),
               !isDir.boolValue,
-              fileManager.isExecutableFile(atPath: path) else {
+              fileManager.isExecutableFile(atPath: path) else
+        {
             return false
         }
         return true
@@ -694,7 +699,7 @@ final class InstalledAgentDetector {
             home + "/.kiro/bin",
             home + "/.qoder/entry",
             home + "/.qoder-cn/entry",
-            home + "/.zcode/bin",
+            home + "/.zcode/bin"
         ]
         for dir in fallbackDirs { appendDir(dir) }
 

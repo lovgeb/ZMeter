@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return formatter
     }()
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    func applicationDidFinishLaunching(_: Notification) {
         store.onUpdate = { [weak self] in self?.updateTitle() }
         store.notificationManager.onNotificationClick = { [weak self] in
             self?.openPopoverFromNotification()
@@ -55,22 +55,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if ProcessInfo.processInfo.environment["ZMETER_POPOVER"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self, !self.popover.isShown else { return }
-                self.showPopover()
+                showPopover()
             }
         }
 
         #if DEBUG
-        if DebugSnapshot.isRequested {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
-                print("[ZMeter] DebugSnapshot timeout — terminating")
-                fflush(stdout)
-                exit(0)
+            if DebugSnapshot.isRequested {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                    print("[ZMeter] DebugSnapshot timeout — terminating")
+                    fflush(stdout)
+                    exit(0)
+                }
             }
-        }
         #endif
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    func applicationWillTerminate(_: Notification) {
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
         ledgerWindowController.close()
@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appearanceObservation = nil
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
+    func application(_: NSApplication, open urls: [URL]) {
         for url in urls where handleDeepLink(url) {
             break
         }
@@ -109,27 +109,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
         #if DEBUG
-        guard !DebugSnapshot.isRequested else {
-            return
-        }
+            guard !DebugSnapshot.isRequested else {
+                return
+            }
         #endif
         store.checkPrerequisites { [weak self] status in
             guard let self,
                   status.needsTokscaleSetup,
-                  self.store.snapshot == nil,
+                  store.snapshot == nil,
                   !self.didAutoOpenSetupPopover,
-                  !self.popover.isShown else {
+                  !self.popover.isShown else
+            {
                 return
             }
-            self.didAutoOpenSetupPopover = true
+            didAutoOpenSetupPopover = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self,
-                      self.store.isBinaryMissing,
-                      self.store.snapshot == nil,
-                      !self.popover.isShown else {
+                      store.isBinaryMissing,
+                      store.snapshot == nil,
+                      !self.popover.isShown else
+                {
                     return
                 }
-                self.showPopover()
+                showPopover()
             }
         }
     }
@@ -166,7 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let targetFrame = NSRect(x: 0, y: 0, width: contentWidth, height: button.bounds.height)
         if abs(hosting.frame.origin.x - targetFrame.origin.x) > 0.5
             || abs(hosting.frame.width - targetFrame.width) > 0.5
-            || abs(hosting.frame.height - targetFrame.height) > 0.5 {
+            || abs(hosting.frame.height - targetFrame.height) > 0.5
+        {
             hosting.frame = targetFrame
         }
         hosting.autoresizingMask = [.height]
@@ -233,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let buttonWindow = button.window {
             let rectInWindow = button.convert(button.bounds, to: nil)
             let screenRect = buttonWindow.convertToScreen(rectInWindow)
-            if screenRect.width > 0 && screenRect.height > 0 {
+            if screenRect.width > 0, screenRect.height > 0 {
                 let anchor = ensurePopoverAnchorWindow()
                 anchor.setFrame(screenRect, display: false)
                 anchor.orderFrontRegardless()
@@ -324,18 +327,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         openLogsItem.isEnabled = true
         menu.addItem(openLogsItem)
 
-        let copyDiagnosticsItem = NSMenuItem(title: L("Copy Diagnostics"), action: #selector(copyDiagnostics), keyEquivalent: "")
+        let copyDiagnosticsItem = NSMenuItem(
+            title: L("Copy Diagnostics"),
+            action: #selector(copyDiagnostics),
+            keyEquivalent: ""
+        )
         copyDiagnosticsItem.target = self
         copyDiagnosticsItem.isEnabled = true
         menu.addItem(copyDiagnosticsItem)
 
-        let troubleshootingItem = NSMenuItem(title: L("Troubleshooting Guide"), action: #selector(openTroubleshootingGuide), keyEquivalent: "")
+        let troubleshootingItem = NSMenuItem(
+            title: L("Troubleshooting Guide"),
+            action: #selector(openTroubleshootingGuide),
+            keyEquivalent: ""
+        )
         troubleshootingItem.target = self
         troubleshootingItem.isEnabled = true
         menu.addItem(troubleshootingItem)
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: L("Quit ZMeter"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(
+            title: L("Quit ZMeter"),
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
         menu.addItem(quit)
 
         statusMenu = menu
@@ -381,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    func popoverWillShow(_ notification: Notification) {
+    func popoverWillShow(_: Notification) {
         syncPopoverContentAppearance()
         store.isPopoverOpen = true
         store.refreshLaunchAtLoginStatus()
@@ -389,15 +404,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         installOutsideClickDismiss()
     }
 
-    func popoverWillClose(_ notification: Notification) {
+    func popoverWillClose(_: Notification) {
         if let event = NSApp.currentEvent,
            event.type == .leftMouseDown,
-           event.window === statusItem?.button?.window {
+           event.window === statusItem?.button?.window
+        {
             suppressedToggleEventNumber = event.eventNumber
         }
     }
 
-    func popoverDidClose(_ notification: Notification) {
+    func popoverDidClose(_: Notification) {
         store.isPopoverOpen = false
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
@@ -431,7 +447,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func openDebugWindow() {
         store.isPopoverOpen = true
-        debugLog("opening debug window (ZMETER_WINDOW=\(ProcessInfo.processInfo.environment["ZMETER_WINDOW"] ?? "nil"))")
+        debugLog(
+            "opening debug window (ZMETER_WINDOW=\(ProcessInfo.processInfo.environment["ZMETER_WINDOW"] ?? "nil"))"
+        )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 480),
             styleMask: [.titled, .closable],
@@ -450,7 +468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             .frame(maxWidth: .infinity)
             .background(Color.secondary.opacity(0.12))
         let dashboard = DashboardView().environmentObject(store)
-        let hosting = NSHostingController(rootView: AnyView(VStack(spacing: 0) { preview; dashboard }))
+        let hosting = NSHostingController(rootView: AnyView(VStack(spacing: 0) { preview
+            dashboard
+        }))
         window.contentViewController = hosting
         debugHosting = hosting
         window.center()
@@ -524,14 +544,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     ) -> String {
         var warningLines: [String] = []
         if let errorMessage, !errorMessage.isEmpty {
-            warningLines.append("⚠ \(L("Usage refresh failed", chinese: chinese)): \(ZMeterLogger.redact(errorMessage))")
+            warningLines
+                .append("⚠ \(L("Usage refresh failed", chinese: chinese)): \(ZMeterLogger.redact(errorMessage))")
         }
         if quotaHealth.isDegraded {
-            let staleTitle: String
-            if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
-                staleTitle = "⚠ \(L("Quota stale", chinese: chinese)) · \(age)"
+            let staleTitle = if let age = QuotaHealthState.staleAgeLabel(
+                since: lastSuccessfulQuotaFetch,
+                now: now,
+                chinese: chinese
+            ) {
+                "⚠ \(L("Quota stale", chinese: chinese)) · \(age)"
             } else {
-                staleTitle = "⚠ \(L("Quota stale", chinese: chinese))"
+                "⚠ \(L("Quota stale", chinese: chinese))"
             }
             warningLines.append(staleTitle)
             warningLines.append(quotaHealth.failureSummary(chinese: chinese))
@@ -556,8 +580,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         lines.append(
             "\(L("Week", chinese: chinese)) \(Fmt.tokens(snapshot.week.tokens)) · "
-            + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
-            + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
+                + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
+                + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
         )
         if !statusBarQuotas.isEmpty {
             lines.append("")
@@ -591,15 +615,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     .map { pct in
                         switch quotaOrientation {
                         case .remaining:
-                            return chinese ? "剩 \(pct)%" : "\(pct)% left"
+                            chinese ? "剩 \(pct)%" : "\(pct)% left"
                         case .used:
-                            return chinese ? "已用 \(pct)%" : "\(pct)% used"
+                            chinese ? "已用 \(pct)%" : "\(pct)% used"
                         }
                     } ?? (metric.remainingLabel ?? "")
                 guard !value.isEmpty else { continue }
                 var line = "\(metric.label) \(value)"
                 if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
+                {
                     line += " · \(summary)"
                 }
                 line += resetsSuffix(metric.resetsAt, chinese: chinese, calendar: calendar)
@@ -652,11 +677,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         switch result {
-        case .success(let installed):
+        case let .success(installed):
             alert.alertStyle = .informational
             alert.messageText = L("CLI Installation")
             alert.informativeText = String(format: L("CLI installed at %@"), installed.destinationPath)
-        case .failure(let error):
+        case let .failure(error):
             alert.alertStyle = .warning
             alert.messageText = L("CLI Installation Failed")
             alert.informativeText = error.localizedDescription

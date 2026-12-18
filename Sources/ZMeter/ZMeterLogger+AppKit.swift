@@ -2,14 +2,13 @@ import AppKit
 import Foundation
 import ZMeterCore
 
+@MainActor
 extension ZMeterLogger {
-    @MainActor
     func revealLogInFinder() {
         ensureLogFileExists()
         NSWorkspace.shared.activateFileViewerSelecting([logURL])
     }
 
-    @MainActor
     @discardableResult
     func copyDiagnosticsToPasteboard(
         quotaHealth: QuotaHealthState,
@@ -28,7 +27,6 @@ extension ZMeterLogger {
         return bundle
     }
 
-    @MainActor
     func openTroubleshootingGuide() {
         NSWorkspace.shared.open(Self.troubleshootingURL)
     }

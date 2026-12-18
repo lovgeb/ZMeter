@@ -107,6 +107,7 @@ final class Store: ObservableObject {
     @Published var statusBarNow = Date() {
         didSet { syncStatusBarState() }
     }
+
     @Published var showQuotaSettings: Bool = ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1"
     @Published var liveAgents: [LiveAgent] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
@@ -125,6 +126,7 @@ final class Store: ObservableObject {
             }
         }
     }
+
     @Published var loading = false
     @Published var lastError: ScanError? {
         didSet {
@@ -134,6 +136,7 @@ final class Store: ObservableObject {
             isSyncingError = false
         }
     }
+
     @Published var errorMessage: String? {
         didSet {
             guard !isSyncingError else { return }
@@ -154,6 +157,7 @@ final class Store: ObservableObject {
             isSyncingError = false
         }
     }
+
     @Published var isBinaryMissing: Bool = ProcessInfo.processInfo.environment["ZMETER_SETUP"] == "1"
     @Published var prerequisites: PrerequisiteStatus?
     @Published var isCheckingPrerequisites = false
@@ -182,6 +186,7 @@ final class Store: ObservableObject {
             launchAtLoginStatusAtFailure == .enabled
         }
     }
+
     let notificationManager = QuotaNotificationManager()
 
     private var isSyncingError = false
@@ -326,21 +331,21 @@ final class Store: ObservableObject {
         self.now = now
         self.snapshotCache = snapshotCache
         self.snapshotBuilder = snapshotBuilder
-        self.lastActiveSeen = now()
+        lastActiveSeen = now()
         self.widgetSnapshotStore = widgetSnapshotStore
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
-        self.launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
-        self.apiKeySource = service.currentAPIKeySource()
-        self.hasKeychainAPIKey = service.hasKeychainAPIKey()
-        self.notificationAuthStatus = notificationManager.authStatus
+        launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+        apiKeySource = service.currentAPIKeySource()
+        hasKeychainAPIKey = service.hasKeychainAPIKey()
+        notificationAuthStatus = notificationManager.authStatus
         notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
         }
         syncStatusBarState()
     }
 
-    nonisolated private static func buildDefaultSnapshot(
+    private nonisolated static func buildDefaultSnapshot(
         from baseJSON: GraphJSON,
         autoclaw: AutoClawSummary?,
         deveco: DevecoSummary?,
@@ -396,8 +401,8 @@ final class Store: ObservableObject {
         let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.statusBarNow = Date()
-                self.onUpdate?()
+                statusBarNow = Date()
+                onUpdate?()
             }
         }
         timer.tolerance = 5
@@ -412,10 +417,10 @@ final class Store: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, self.quotaSettings.refreshInterval != .manual else { return }
-                    self.lastActiveSeen = self.now()
-                    self.scheduleNextRefresh()
-                    self.refresh(force: true)
+                    guard let self, quotaSettings.refreshInterval != .manual else { return }
+                    lastActiveSeen = now()
+                    scheduleNextRefresh()
+                    refresh(force: true)
                 }
             }
         }
@@ -426,10 +431,10 @@ final class Store: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, self.quotaSettings.refreshInterval != .manual else { return }
-                    self.lastActiveSeen = self.now()
-                    self.scheduleNextRefresh()
-                    self.refresh(force: true)
+                    guard let self, quotaSettings.refreshInterval != .manual else { return }
+                    lastActiveSeen = now()
+                    scheduleNextRefresh()
+                    refresh(force: true)
                 }
             }
         }
@@ -470,8 +475,8 @@ final class Store: ObservableObject {
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.refresh()
-                self.scheduleNextRefresh()
+                refresh()
+                scheduleNextRefresh()
             }
         }
         timer.tolerance = interval * 0.25
@@ -489,9 +494,9 @@ final class Store: ObservableObject {
                 self.inflight = false
                 self.loading = false
                 switch result {
-                case .success(let json):
+                case let .success(json):
                     self.applyBaseJSON(json)
-                case .failure(let error):
+                case let .failure(error):
                     if let tokError = error as? TokscaleError, tokError == .binaryNotFound {
                         self.isBinaryMissing = true
                     }
@@ -519,9 +524,10 @@ final class Store: ObservableObject {
         let additionalIDs = Set((snapshot?.agents.map(\.id) ?? []) + liveAgents.map(\.id))
         let shouldScan: Bool = {
             if force { return true }
-            guard let inventory = installedAgentInventory else { return true }
-            guard let lastInstalledScan,
-                  Date().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else {
+            guard let inventory = installedAgentInventory,
+                  let lastInstalledScan,
+                  Date().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else
+            {
                 return true
             }
             if installedAgentDetector.applicationsDirectoryChanged(since: inventory) {
@@ -577,8 +583,8 @@ final class Store: ObservableObject {
         checkPrerequisites(forceRefresh: true) { [weak self] status in
             guard let self else { return }
             if !status.needsTokscaleSetup {
-                self.errorMessage = nil
-                self.refresh(force: true)
+                errorMessage = nil
+                refresh(force: true)
             }
         }
     }
@@ -659,7 +665,7 @@ final class Store: ObservableObject {
                 self.isTestingAPIKey = false
                 self.lastQuotaFetch = Date()
                 switch result {
-                case .success(let payload):
+                case let .success(payload):
                     self.applyQuotaFetchResult(.success(payload))
                     if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
                         self.quotaStatusNotice = QuotaStatusNotice(
@@ -672,7 +678,7 @@ final class Store: ObservableObject {
                             message: L("Key saved — no Z.ai quota returned yet")
                         )
                     }
-                case .failure(let error):
+                case let .failure(error):
                     self.applyQuotaFetchResult(.failure(error))
                     self.quotaStatusNotice = QuotaStatusNotice(
                         kind: .error,
@@ -707,7 +713,7 @@ final class Store: ObservableObject {
                 return L("Quota check returned unexpected output", chinese: chinese)
             case .timedOut:
                 return L("Quota request timed out", chinese: chinese)
-            case .executionFailed(let code, let rawMessage):
+            case let .executionFailed(code, rawMessage):
                 let lower = rawMessage.lowercased()
                 let authKeywords = [
                     "401", "403", "unauthorized", "forbidden",
@@ -756,8 +762,8 @@ final class Store: ObservableObject {
         exportNotice = notice
         exportNoticeWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.exportNotice?.id == notice.id else { return }
-            self.exportNotice = nil
+            guard let self, exportNotice?.id == notice.id else { return }
+            exportNotice = nil
         }
         exportNoticeWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
@@ -1040,17 +1046,17 @@ final class Store: ObservableObject {
         snapshotRebuildInflight = true
         snapshotRevision &+= 1
         let revision = snapshotRevision
-        let autoclaw = self.autoclaw
-        let deveco = self.deveco
-        let t3 = self.t3
-        let antigravity = self.antigravity
-        let builder = self.snapshotBuilder
+        let autoclaw = autoclaw
+        let deveco = deveco
+        let t3 = t3
+        let antigravity = antigravity
+        let builder = snapshotBuilder
 
         snapshotQueue.async { [weak self] in
             let built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.completeSnapshotRebuild(built, revision: revision)
+                completeSnapshotRebuild(built, revision: revision)
             }
         }
     }
@@ -1081,7 +1087,8 @@ final class Store: ObservableObject {
         appliedSnapshotRevision = revision
         snapshot = built
         if let inventory = installedAgentInventory,
-           inventory.needsCheck(for: built.agents.map(\.id)) {
+           inventory.needsCheck(for: built.agents.map(\.id))
+        {
             refreshInstalledAgentsIfNeeded(force: false)
         }
         recomputeWorking()
@@ -1156,20 +1163,21 @@ final class Store: ObservableObject {
     }
 
     var isDebugExportReady: Bool {
-        let readersSettled = autoclawArrived && omp != nil && devecoArrived && t3Arrived && antigravityArrived && installedScanArrived
+        let readersSettled = autoclawArrived && omp != nil && devecoArrived && t3Arrived && antigravityArrived &&
+            installedScanArrived
         return readersSettled && !snapshotRebuildInflight && !pendingSnapshotRebuild
     }
 
     private func checkDebugExport() {
         #if DEBUG
-        let ready = isDebugExportReady
-        ReportExporter.debugExportIfRequested(
-            snapshot: ready ? snapshot : nil,
-            subscriptions: subscriptions
-        )
-        if ready {
-            DebugSnapshot.captureIfRequested(store: self)
-        }
+            let ready = isDebugExportReady
+            ReportExporter.debugExportIfRequested(
+                snapshot: ready ? snapshot : nil,
+                subscriptions: subscriptions
+            )
+            if ready {
+                DebugSnapshot.captureIfRequested(store: self)
+            }
         #endif
     }
 
@@ -1179,9 +1187,14 @@ final class Store: ObservableObject {
         AutoClawReader.shared.summary { [weak self] summary in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if summary.daily.isEmpty && summary.lastWrite == nil,
-                   let prev = self.autoclaw, (!prev.daily.isEmpty || prev.lastWrite != nil) {
-                    ZMeterLogger.shared.warning("AutoClaw reader returned empty summary after previous data", category: "reader", stage: "autoclaw")
+                if summary.daily.isEmpty, summary.lastWrite == nil,
+                   let prev = self.autoclaw, !prev.daily.isEmpty || prev.lastWrite != nil
+                {
+                    ZMeterLogger.shared.warning(
+                        "AutoClaw reader returned empty summary after previous data",
+                        category: "reader",
+                        stage: "autoclaw"
+                    )
                 }
                 self.applyAutoClawSummary(summary)
             }
@@ -1203,9 +1216,14 @@ final class Store: ObservableObject {
                     print("[ZMeter] t3 hosted: \(summary.hosted.map { "\($0.agentID)/\($0.model ?? "-")" }) "
                         + "merge days: \(summary.daily.count) tokens: \(merged)")
                 }
-                if summary.daily.isEmpty && summary.hosted.isEmpty,
-                   let prev = self.t3, (!prev.daily.isEmpty || !prev.hosted.isEmpty) {
-                    ZMeterLogger.shared.warning("T3 reader returned empty summary after previous data", category: "reader", stage: "t3")
+                if summary.daily.isEmpty, summary.hosted.isEmpty,
+                   let prev = self.t3, !prev.daily.isEmpty || !prev.hosted.isEmpty
+                {
+                    ZMeterLogger.shared.warning(
+                        "T3 reader returned empty summary after previous data",
+                        category: "reader",
+                        stage: "t3"
+                    )
                 }
                 self.applyT3Summary(summary)
             }
@@ -1224,12 +1242,16 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                    let models = Set(summary.daily.values.flatMap { $0.keys }).sorted()
+                    let models = Set(summary.daily.values.flatMap(\.keys)).sorted()
                     print("[ZMeter] deveco days: \(summary.daily.count) models: \(models) "
                         + "today: \(summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } })")
                 }
-                if summary.daily.isEmpty && self.deveco != nil {
-                    ZMeterLogger.shared.warning("DevEco reader returned empty summary after previous data", category: "reader", stage: "deveco")
+                if summary.daily.isEmpty, self.deveco != nil {
+                    ZMeterLogger.shared.warning(
+                        "DevEco reader returned empty summary after previous data",
+                        category: "reader",
+                        stage: "deveco"
+                    )
                 }
                 self.applyDevecoSummary(summary)
             }
@@ -1239,10 +1261,16 @@ final class Store: ObservableObject {
                 guard let self else { return }
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                     let total = summary.daily.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
-                    print("[ZMeter] antigravity days: \(summary.daily.count) tokens: \(total) live: \(summary.liveModels)")
+                    print(
+                        "[ZMeter] antigravity days: \(summary.daily.count) tokens: \(total) live: \(summary.liveModels)"
+                    )
                 }
-                if summary.daily.isEmpty && summary.lastWrite == nil && self.antigravity != nil {
-                    ZMeterLogger.shared.warning("Antigravity reader returned empty summary after previous data", category: "reader", stage: "antigravity")
+                if summary.daily.isEmpty, summary.lastWrite == nil, self.antigravity != nil {
+                    ZMeterLogger.shared.warning(
+                        "Antigravity reader returned empty summary after previous data",
+                        category: "reader",
+                        stage: "antigravity"
+                    )
                 }
                 self.applyAntigravitySummary(summary)
             }
@@ -1347,7 +1375,8 @@ final class Store: ObservableObject {
             }
         }
         if let last = deveco?.lastActivity,
-           Date().timeIntervalSince(last) < DevecoReader.activeWindow {
+           Date().timeIntervalSince(last) < DevecoReader.activeWindow
+        {
             working.insert(DevecoReader.clientID)
         }
         if let ag = antigravity {
@@ -1357,7 +1386,8 @@ final class Store: ObservableObject {
             }
         }
         for (id, last) in [(T3Reader.clientID, t3?.lastActivity),
-                           (OpenChamberReader.clientID, openchamber?.lastActivity)] {
+                           (OpenChamberReader.clientID, openchamber?.lastActivity)]
+        {
             if let last, Date().timeIntervalSince(last) < T3Reader.activeWindow {
                 working.insert(id)
             }
@@ -1388,7 +1418,8 @@ final class Store: ObservableObject {
                     messages: entry.messageCount ?? 0
                 )
             } else if id == AutoClawReader.clientID,
-                      let current = autoclaw?.currentHour, current.tokens > 0 {
+                      let current = autoclaw?.currentHour, current.tokens > 0
+            {
                 // tokscale hourly cannot see this client; the reader counts
                 // the current local hour from transcripts itself
                 hour = LiveAgent.HourStat(
@@ -1472,11 +1503,11 @@ final class Store: ObservableObject {
                 self.refreshAPIKeyState()
                 self.applyQuotaFetchResult(result)
                 switch result {
-                case .success(let payload):
+                case let .success(payload):
                     if !payload.quotas.isEmpty, self.quotaStatusNotice?.kind == .error {
                         self.quotaStatusNotice = nil
                     }
-                case .failure(let error):
+                case let .failure(error):
                     let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
                     let isMissingBinary = (underlying as? TokscaleError) == .binaryNotFound
                     if self.apiKeySource != .none || !isMissingBinary {
@@ -1532,25 +1563,25 @@ final class Store: ObservableObject {
 
     func applyQuotaFetchResult(_ result: Result<QuotaFetchResult, Error>, at now: Date = Date()) {
         switch result {
-        case .success(let payload):
+        case let .success(payload):
             let hasFailures = payload.sourceHealth.contains { $0.status == .failed }
             if hasFailures {
                 if !payload.quotas.isEmpty {
                     let liveKeys = Set(payload.quotas.map(\.canonicalKey))
                     let retained = quotas.filter { !liveKeys.contains($0.canonicalKey) }
-                    self.quotas = payload.quotas + retained
+                    quotas = payload.quotas + retained
                 }
-                self.unavailableQuotaProviders = payload.unavailableProviders
-                self.quotaHealth = QuotaHealthState(
+                unavailableQuotaProviders = payload.unavailableProviders
+                quotaHealth = QuotaHealthState(
                     sources: payload.sourceHealth,
                     isStale: true,
                     isDismissed: false
                 )
             } else {
-                self.quotas = payload.quotas
-                self.unavailableQuotaProviders = payload.unavailableProviders
-                self.lastSuccessfulQuotaFetch = now
-                self.quotaHealth = QuotaHealthState(
+                quotas = payload.quotas
+                unavailableQuotaProviders = payload.unavailableProviders
+                lastSuccessfulQuotaFetch = now
+                quotaHealth = QuotaHealthState(
                     sources: payload.sourceHealth,
                     isStale: false,
                     isDismissed: false
@@ -1572,13 +1603,15 @@ final class Store: ObservableObject {
                     }
                 }
                 if !payload.unavailableProviders.isEmpty {
-                    print("[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))")
+                    print(
+                        "[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))"
+                    )
                 }
                 if hasFailures {
                     print("[ZMeter] quota degraded: \(quotaHealth.failureSummary(chinese: false))")
                 }
             }
-        case .failure(let error):
+        case let .failure(error):
             let health: [SourceHealth]
             if let quotaFailure = error as? QuotaFetchFailure {
                 health = quotaFailure.sourceHealth
@@ -1593,12 +1626,12 @@ final class Store: ObservableObject {
                     metadata: [
                         "source": QuotaSource.tokscale.rawValue,
                         "category": entry.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                        "detail": entry.message ?? "",
+                        "detail": entry.message ?? ""
                     ]
                 )
             }
             // Keep previously cached `quotas` visible while marking them stale.
-            self.quotaHealth = QuotaHealthState(
+            quotaHealth = QuotaHealthState(
                 sources: health,
                 isStale: true,
                 isDismissed: false

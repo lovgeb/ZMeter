@@ -430,9 +430,9 @@ public enum ReportExportError: LocalizedError, Equatable {
     public func localizedDescription(chinese: Bool) -> String {
         switch self {
         case .imageRenderFailed:
-            return L("Could not render the report image. Please try exporting again.", chinese: chinese)
+            L("Could not render the report image. Please try exporting again.", chinese: chinese)
         case .pngEncodingFailed:
-            return L("Could not encode the report image as PNG. Please try exporting again.", chinese: chinese)
+            L("Could not encode the report image as PNG. Please try exporting again.", chinese: chinese)
         }
     }
 }

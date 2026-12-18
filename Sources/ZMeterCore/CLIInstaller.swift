@@ -12,11 +12,11 @@ public enum CLIInstallError: Error, LocalizedError, Equatable, Sendable {
     public func localizedDescription(chinese: Bool) -> String {
         switch self {
         case .bundledBinaryNotFound:
-            return L("Bundled zmeter binary not found inside ZMeter.app.", chinese: chinese)
-        case .conflictWithNonSymlink(let path):
-            return String(format: L("Cannot replace non-symlink file at %@.", chinese: chinese), path)
-        case .installFailed(let path, let reason):
-            return String(
+            L("Bundled zmeter binary not found inside ZMeter.app.", chinese: chinese)
+        case let .conflictWithNonSymlink(path):
+            String(format: L("Cannot replace non-symlink file at %@.", chinese: chinese), path)
+        case let .installFailed(path, reason):
+            String(
                 format: L("Failed to install CLI symlink at %@: %@", chinese: chinese),
                 path,
                 reason
@@ -70,7 +70,8 @@ public enum CLIInstaller {
         for dir in [primaryDir, fallbackDir] {
             let candidate = dir.appendingPathComponent(binaryName, isDirectory: false)
             if fileManager.fileExists(atPath: candidate.path)
-                || (try? fileManager.destinationOfSymbolicLink(atPath: candidate.path)) != nil {
+                || (try? fileManager.destinationOfSymbolicLink(atPath: candidate.path)) != nil
+            {
                 return candidate.path
             }
         }
@@ -157,7 +158,8 @@ public enum CLIInstaller {
 
     private static func isSymlink(atPath path: String, fileManager: FileManager) -> Bool {
         guard let attrs = try? fileManager.attributesOfItem(atPath: path),
-              let fileType = attrs[.type] as? FileAttributeType else {
+              let fileType = attrs[.type] as? FileAttributeType else
+        {
             return false
         }
         return fileType == .typeSymbolicLink

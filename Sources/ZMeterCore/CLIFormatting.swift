@@ -22,16 +22,16 @@ public enum ZMeterCLIParseError: Error, LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .unknownCommand(let cmd):
-            return "Unknown command '\(cmd)'. Run 'zmeter --help' for usage."
-        case .unknownFlag(let flag):
-            return "Unknown option '\(flag)'. Run 'zmeter --help' for usage."
-        case .missingValue(let flag):
-            return "Option '\(flag)' requires a value."
-        case .invalidFormat(let value):
-            return "Invalid format '\(value)'. Expected 'text' or 'json'."
-        case .invalidMaxAge(let value):
-            return "Invalid --max-age value '\(value)'. Expected non-negative number of seconds."
+        case let .unknownCommand(cmd):
+            "Unknown command '\(cmd)'. Run 'zmeter --help' for usage."
+        case let .unknownFlag(flag):
+            "Unknown option '\(flag)'. Run 'zmeter --help' for usage."
+        case let .missingValue(flag):
+            "Option '\(flag)' requires a value."
+        case let .invalidFormat(value):
+            "Invalid format '\(value)'. Expected 'text' or 'json'."
+        case let .invalidMaxAge(value):
+            "Invalid --max-age value '\(value)'. Expected non-negative number of seconds."
         }
     }
 }
@@ -544,12 +544,11 @@ public struct ZMeterCLIRunner {
         let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         do {
-            let output: String
-            switch options.format {
+            let output: String = switch options.format {
             case .text:
-                output = CLIFormatter.formatUsageText(snapshot, stale: stale, ageSeconds: age)
+                CLIFormatter.formatUsageText(snapshot, stale: stale, ageSeconds: age)
             case .json:
-                output = try CLIFormatter.formatUsageJSON(snapshot, stale: stale, ageSeconds: age)
+                try CLIFormatter.formatUsageJSON(snapshot, stale: stale, ageSeconds: age)
             }
             return ZMeterCLIOutput(exitCode: 0, stdout: output)
         } catch {
@@ -576,17 +575,16 @@ public struct ZMeterCLIRunner {
         let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         do {
-            let output: String
-            switch options.format {
+            let output: String = switch options.format {
             case .text:
-                output = CLIFormatter.formatQuotaText(
+                CLIFormatter.formatQuotaText(
                     snapshot,
                     settings: settings,
                     stale: stale,
                     ageSeconds: age
                 )
             case .json:
-                output = try CLIFormatter.formatQuotaJSON(
+                try CLIFormatter.formatQuotaJSON(
                     snapshot,
                     settings: settings,
                     stale: stale,
@@ -607,7 +605,8 @@ public struct ZMeterCLIRunner {
             )
         }
         if let quotaFailure = error as? QuotaFetchFailure,
-           let tokError = quotaFailure.underlying as? TokscaleError {
+           let tokError = quotaFailure.underlying as? TokscaleError
+        {
             return ZMeterCLIOutput(
                 exitCode: 1,
                 stderr: "Error: \(tokError.localizedDescription(chinese: false))"

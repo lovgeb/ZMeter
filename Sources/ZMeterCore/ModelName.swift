@@ -28,7 +28,8 @@ public enum ModelName {
            let regex = hermesDefaultRegex,
            let match = regex.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)),
            match.numberOfRanges > 1,
-           let range = Range(match.range(at: 1), in: id) {
+           let range = Range(match.range(at: 1), in: id)
+        {
             return canonical(String(id[range]))
         }
 
@@ -44,16 +45,34 @@ public enum ModelName {
 
         // serving-tier, effort-tier, trial, and free-route suffixes never name another model
         while true {
-            if id.hasSuffix(":free") { id = String(id.dropLast(":free".count)); continue }
-            if id.hasSuffix("-free") { id = String(id.dropLast("-free".count)); continue }
-            if id.hasSuffix("-tiered") { id = String(id.dropLast("-tiered".count)); continue }
-            if id.hasSuffix("-trial") { id = String(id.dropLast("-trial".count)); continue }
-            if id.hasSuffix("-xhigh") { id = String(id.dropLast("-xhigh".count)); continue }
-            if id.hasSuffix("-high") { id = String(id.dropLast("-high".count)); continue }
-            if id.hasSuffix("-medium") { id = String(id.dropLast("-medium".count)); continue }
-            if id.hasSuffix("-low") { id = String(id.dropLast("-low".count)); continue }
+            if id.hasSuffix(":free") { id = String(id.dropLast(":free".count))
+                continue
+            }
+            if id.hasSuffix("-free") { id = String(id.dropLast("-free".count))
+                continue
+            }
+            if id.hasSuffix("-tiered") { id = String(id.dropLast("-tiered".count))
+                continue
+            }
+            if id.hasSuffix("-trial") { id = String(id.dropLast("-trial".count))
+                continue
+            }
+            if id.hasSuffix("-xhigh") { id = String(id.dropLast("-xhigh".count))
+                continue
+            }
+            if id.hasSuffix("-high") { id = String(id.dropLast("-high".count))
+                continue
+            }
+            if id.hasSuffix("-medium") { id = String(id.dropLast("-medium".count))
+                continue
+            }
+            if id.hasSuffix("-low") { id = String(id.dropLast("-low".count))
+                continue
+            }
             // antigravity's nano/quota tier rides on the base gemini id
-            if id.hasPrefix("gemini") && id.hasSuffix("-n") { id = String(id.dropLast(2)); continue }
+            if id.hasPrefix("gemini"), id.hasSuffix("-n") { id = String(id.dropLast(2))
+                continue
+            }
             break
         }
 
@@ -72,7 +91,7 @@ public enum ModelName {
         while cursor > utf8.startIndex {
             let prev = utf8.index(before: cursor)
             let byte = utf8[prev]
-            if byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") {
+            if byte >= UInt8(ascii: "0"), byte <= UInt8(ascii: "9") {
                 digitCount += 1
                 cursor = prev
                 if digitCount > 8 {
@@ -82,7 +101,7 @@ public enum ModelName {
                 break
             }
         }
-        guard (digitCount == 4 || digitCount == 8), cursor > utf8.startIndex else {
+        guard digitCount == 4 || digitCount == 8, cursor > utf8.startIndex else {
             return nil
         }
         let dashIndex = utf8.index(before: cursor)

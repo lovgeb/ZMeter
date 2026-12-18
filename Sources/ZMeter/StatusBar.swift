@@ -8,10 +8,10 @@ extension StatusBarProviderStyle {
 
     func shortTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .rainbowRings: return L("7-Day", chinese: chinese)
-        case .progressiveRings: return L("7-Fill", chinese: chinese)
-        case .monochromeRings: return L("Classic rings short", chinese: chinese)
-        case .bars: return L("Bars", chinese: chinese)
+        case .rainbowRings: L("7-Day", chinese: chinese)
+        case .progressiveRings: L("7-Fill", chinese: chinese)
+        case .monochromeRings: L("Classic rings short", chinese: chinese)
+        case .bars: L("Bars", chinese: chinese)
         }
     }
 
@@ -21,10 +21,10 @@ extension StatusBarProviderStyle {
 
     func menuTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .rainbowRings: return L("Rings · 7-Day", chinese: chinese)
-        case .progressiveRings: return L("Rings · 7-Fill", chinese: chinese)
-        case .monochromeRings: return L("Rings · Classic", chinese: chinese)
-        case .bars: return L("Bars", chinese: chinese)
+        case .rainbowRings: L("Rings · 7-Day", chinese: chinese)
+        case .progressiveRings: L("Rings · 7-Fill", chinese: chinese)
+        case .monochromeRings: L("Rings · Classic", chinese: chinese)
+        case .bars: L("Bars", chinese: chinese)
         }
     }
 
@@ -34,13 +34,13 @@ extension StatusBarProviderStyle {
     ) -> String {
         switch self {
         case .rainbowRings:
-            return StatusBarRingStyle.rainbowSegments.legend(orientation: orientation, chinese: chinese)
+            StatusBarRingStyle.rainbowSegments.legend(orientation: orientation, chinese: chinese)
         case .progressiveRings:
-            return StatusBarRingStyle.progressiveRainbow.legend(orientation: orientation, chinese: chinese)
+            StatusBarRingStyle.progressiveRainbow.legend(orientation: orientation, chinese: chinese)
         case .monochromeRings:
-            return StatusBarRingStyle.monochrome.legend(orientation: orientation, chinese: chinese)
+            StatusBarRingStyle.monochrome.legend(orientation: orientation, chinese: chinese)
         case .bars:
-            return orientation == .used
+            orientation == .used
                 ? L("Bars used legend", chinese: chinese)
                 : L("Bars legend", chinese: chinese)
         }
@@ -54,11 +54,11 @@ extension StatusBarReadoutMode {
 
     func shortTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .tokens: return L("Tokens", chinese: chinese)
-        case .percent: return L("Readout percent", chinese: chinese)
-        case .resetCountdown: return L("Readout reset", chinese: chinese)
-        case .percentAndReset: return L("Readout percent and reset", chinese: chinese)
-        case .iconOnly: return L("Readout icon only", chinese: chinese)
+        case .tokens: L("Tokens", chinese: chinese)
+        case .percent: L("Readout percent", chinese: chinese)
+        case .resetCountdown: L("Readout reset", chinese: chinese)
+        case .percentAndReset: L("Readout percent and reset", chinese: chinese)
+        case .iconOnly: L("Readout icon only", chinese: chinese)
         }
     }
 }
@@ -70,8 +70,8 @@ extension StatusBarQuotaOrientation {
 
     func shortTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .remaining: return L("Remaining", chinese: chinese)
-        case .used: return L("Used", chinese: chinese)
+        case .remaining: L("Remaining", chinese: chinese)
+        case .used: L("Used", chinese: chinese)
         }
     }
 }
@@ -79,9 +79,9 @@ extension StatusBarQuotaOrientation {
 extension StatusBarRingStyle {
     var shortTitle: String {
         switch self {
-        case .rainbowSegments: return L("7-Day")
-        case .progressiveRainbow: return L("7-Fill")
-        case .monochrome: return L("Classic")
+        case .rainbowSegments: L("7-Day")
+        case .progressiveRainbow: L("7-Fill")
+        case .monochrome: L("Classic")
         }
     }
 
@@ -91,17 +91,17 @@ extension StatusBarRingStyle {
     ) -> String {
         switch (self, orientation) {
         case (.rainbowSegments, .remaining):
-            return L("Rings rainbow legend", chinese: chinese)
+            L("Rings rainbow legend", chinese: chinese)
         case (.rainbowSegments, .used):
-            return L("Rings rainbow used legend", chinese: chinese)
+            L("Rings rainbow used legend", chinese: chinese)
         case (.progressiveRainbow, .remaining):
-            return L("Rings progressive legend", chinese: chinese)
+            L("Rings progressive legend", chinese: chinese)
         case (.progressiveRainbow, .used):
-            return L("Rings progressive used legend", chinese: chinese)
+            L("Rings progressive used legend", chinese: chinese)
         case (.monochrome, .remaining):
-            return L("Rings legend", chinese: chinese)
+            L("Rings legend", chinese: chinese)
         case (.monochrome, .used):
-            return L("Rings used legend", chinese: chinese)
+            L("Rings used legend", chinese: chinese)
         }
     }
 }
@@ -290,7 +290,8 @@ struct StatusBarView: View {
             let primary = mode.displayedQuotas.first
             let rawPercent = primary?.sessionRemainingPercent ?? primary?.weeklyRemainingPercent
             guard let pct = quotaOrientation.displayedPercent(fromRemaining: rawPercent)
-                .flatMap(SafeNumerics.clampedRoundedPercent) else {
+                .flatMap(SafeNumerics.clampedRoundedPercent) else
+            {
                 return "—"
             }
             return "\(pct)%"
@@ -352,31 +353,33 @@ struct StatusBarView: View {
         for quota in quotas {
             var qParts: [String] = []
             if let pct = quotaOrientation.displayedPercent(fromRemaining: quota.sessionRemainingPercent)
-                .flatMap(SafeNumerics.clampedRoundedPercent) {
-                var text: String
-                switch quotaOrientation {
+                .flatMap(SafeNumerics.clampedRoundedPercent)
+            {
+                var text: String = switch quotaOrientation {
                 case .remaining:
-                    text = chinese ? "5小时剩余 \(pct)%" : "5h \(pct)% remaining"
+                    chinese ? "5小时剩余 \(pct)%" : "5h \(pct)% remaining"
                 case .used:
-                    text = chinese ? "5小时已用 \(pct)%" : "5h \(pct)% used"
+                    chinese ? "5小时已用 \(pct)%" : "5h \(pct)% used"
                 }
                 if let pace = QuotaPaceCalculator.evaluateSession(for: quota, now: now),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
+                {
                     text += chinese ? "（\(summary)）" : " (\(summary))"
                 }
                 qParts.append(text)
             }
             if let pct = quotaOrientation.displayedPercent(fromRemaining: quota.weeklyRemainingPercent)
-                .flatMap(SafeNumerics.clampedRoundedPercent) {
-                var text: String
-                switch quotaOrientation {
+                .flatMap(SafeNumerics.clampedRoundedPercent)
+            {
+                var text: String = switch quotaOrientation {
                 case .remaining:
-                    text = chinese ? "本周剩余 \(pct)%" : "weekly \(pct)% remaining"
+                    chinese ? "本周剩余 \(pct)%" : "weekly \(pct)% remaining"
                 case .used:
-                    text = chinese ? "本周已用 \(pct)%" : "weekly \(pct)% used"
+                    chinese ? "本周已用 \(pct)%" : "weekly \(pct)% used"
                 }
                 if let pace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
+                {
                     text += chinese ? "（\(summary)）" : " (\(summary))"
                 }
                 qParts.append(text)

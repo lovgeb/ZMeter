@@ -8,9 +8,9 @@ enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable {
     func localizedLabel(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .session:
-            return L("5h", chinese: chinese)
+            L("5h", chinese: chinese)
         case .weekly:
-            return L("weekly", chinese: chinese)
+            L("weekly", chinese: chinese)
         }
     }
 }
@@ -131,7 +131,7 @@ struct QuotaAlertEvaluator {
                 lastResetsAt: sample.resetsAt,
                 isLowAlerted: sample.remaining <= ctx.threshold
             )
-            guard previous.isLowAlerted && settings.notifyOnReset else { return nil }
+            guard previous.isLowAlerted, settings.notifyOnReset else { return nil }
             return QuotaAlertEvent(
                 providerKey: quota.canonicalKey,
                 providerName: quota.provider,
@@ -177,19 +177,22 @@ struct QuotaAlertEvaluator {
 
         if let prevReset = previous.lastResetsAt,
            let nextReset = sample.resetsAt,
-           nextReset.timeIntervalSince(prevReset) > resetTimeAdvanceTolerance {
+           nextReset.timeIntervalSince(prevReset) > resetTimeAdvanceTolerance
+        {
             return true
         }
 
         if let prevReset = previous.lastResetsAt,
            ctx.now >= prevReset,
-           sample.remaining > previous.lastRemainingPercent {
+           sample.remaining > previous.lastRemainingPercent
+        {
             return true
         }
 
         if previous.isLowAlerted,
            sample.remaining >= ctx.rearmLevel,
-           sample.remaining - previous.lastRemainingPercent >= resetJumpThreshold || sample.remaining >= 80.0 {
+           sample.remaining - previous.lastRemainingPercent >= resetJumpThreshold || sample.remaining >= 80.0
+        {
             return true
         }
 
@@ -237,7 +240,7 @@ enum QuotaNotificationContentBuilder {
         let clickHint = L("Click to open ZMeter", chinese: chinese)
 
         switch event.kind {
-        case .low(let remainingPercent, _, let resetsAt):
+        case let .low(remainingPercent, _, resetsAt):
             let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
             let title = chinese
                 ? "\(event.providerName) \(windowLabel)配额偏低（剩 \(pct)%）"
@@ -251,7 +254,7 @@ enum QuotaNotificationContentBuilder {
             }
             return (title, clickHint)
 
-        case .reset(let remainingPercent, let resetsAt):
+        case let .reset(remainingPercent, resetsAt):
             let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
             let title = chinese
                 ? "\(event.providerName) \(windowLabel)配额已重置（剩 \(pct)%）"

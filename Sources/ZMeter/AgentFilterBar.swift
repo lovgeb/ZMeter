@@ -63,7 +63,8 @@ enum AgentFilterLayout {
         let finalCount: Int
         if let active = activeAgent,
            let idx = agentTotals.firstIndex(where: { $0.model == active }),
-           idx >= initialCount {
+           idx >= initialCount
+        {
             var reordered = agentTotals
             let chosen = reordered.remove(at: idx)
             reordered.insert(chosen, at: 0)

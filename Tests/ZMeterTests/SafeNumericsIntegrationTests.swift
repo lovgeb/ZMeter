@@ -217,7 +217,7 @@ final class SafeNumericsIntegrationTests: XCTestCase {
             at: normalDate,
             calendar: calendar
         )
-        XCTAssertEqual(normalProjection?.paceTokens, 30_000)
+        XCTAssertEqual(normalProjection?.paceTokens, 30000)
         XCTAssertEqual(normalProjection?.projectedTotal, 900_000)
     }
 }

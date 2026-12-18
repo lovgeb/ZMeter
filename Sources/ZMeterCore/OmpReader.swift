@@ -30,7 +30,7 @@ public final class OmpReader {
     private let dates = ReaderDateParsers()
 
     public init(sessionRoot: URL? = nil) {
-        self.customSessionRoot = sessionRoot
+        customSessionRoot = sessionRoot
     }
 
     private var sessionRoot: URL {
@@ -97,12 +97,12 @@ public final class OmpReader {
         }
         cache = cache.filter { activeKeys.contains($0.key) && $0.value.mtime >= cutoff }
 
-        if let newest = latestReplies.map({ $0.date }).max() {
+        if let newest = latestReplies.map(\.date).max() {
             var seen = Set<String>()
             merged.liveModels = latestReplies
                 .filter { newest.timeIntervalSince($0.date) <= Self.liveWindow }
                 .sorted { $0.date > $1.date }
-                .map { $0.model }
+                .map(\.model)
                 .filter { seen.insert($0).inserted }
         }
         return merged
@@ -120,7 +120,8 @@ public final class OmpReader {
                   let date = dates.parseISO8601(stamp),
                   let message = root["message"] as? [String: Any],
                   let model = message["model"] as? String,
-                  let usage = message["usage"] as? [String: Any] else {
+                  let usage = message["usage"] as? [String: Any] else
+            {
                 return false
             }
             let tokens = SafeNumerics.sumSaturating(

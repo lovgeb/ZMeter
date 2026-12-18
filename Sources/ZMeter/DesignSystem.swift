@@ -18,7 +18,7 @@ enum ZMetrics {
     /// Card 2's footer strip) above the scroll fold without slicing mid-card.
     /// Debug hook: ZMETER_UNCLIPPED=1 drops the cap for full screenshots.
     static let maxScrollHeight: CGFloat =
-        ProcessInfo.processInfo.environment["ZMETER_UNCLIPPED"] == "1" ? 10_000 : 544
+        ProcessInfo.processInfo.environment["ZMETER_UNCLIPPED"] == "1" ? 10000 : 544
 }
 
 /// Centralized motion tokens following the Animation Systems pattern:
@@ -111,7 +111,7 @@ enum CardProminence {
 
 struct CardSurface: ViewModifier {
     var prominence: CardProminence = .standard
-    var verticalPadding: CGFloat? = nil
+    var verticalPadding: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -133,19 +133,19 @@ struct CardSurface: ViewModifier {
         if colorScheme == .dark {
             switch prominence {
             case .elevated:
-                return LinearGradient(
+                LinearGradient(
                     colors: [Color.white.opacity(0.105), Color.white.opacity(0.058)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             case .standard:
-                return LinearGradient(
+                LinearGradient(
                     colors: [Color.white.opacity(0.062), Color.white.opacity(0.042)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             case .quiet:
-                return LinearGradient(
+                LinearGradient(
                     colors: [Color.white.opacity(0.036), Color.white.opacity(0.030)],
                     startPoint: .top,
                     endPoint: .bottom
@@ -154,19 +154,19 @@ struct CardSurface: ViewModifier {
         } else {
             switch prominence {
             case .elevated:
-                return LinearGradient(
+                LinearGradient(
                     colors: [Color.white, Color.white.opacity(0.95)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             case .standard:
-                return LinearGradient(
+                LinearGradient(
                     colors: [Color.white.opacity(0.84), Color.white.opacity(0.72)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             case .quiet:
-                return LinearGradient(
+                LinearGradient(
                     colors: [Color.black.opacity(0.032), Color.black.opacity(0.026)],
                     startPoint: .top,
                     endPoint: .bottom
@@ -347,8 +347,8 @@ struct ZSwitchStyle: ToggleStyle {
                 ZStack(alignment: on ? .trailing : .leading) {
                     Capsule()
                         .fill(on
-                              ? Color.accentColor
-                              : Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.13))
+                            ? Color.accentColor
+                            : Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.13))
                         .overlay {
                             Capsule().strokeBorder(
                                 on
@@ -381,7 +381,8 @@ struct ChromeIconButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(isActive ? Color.accentColor : (hovering || configuration.isPressed ? Color.primary : Color.secondary))
+            .foregroundStyle(isActive ? Color
+                .accentColor : (hovering || configuration.isPressed ? Color.primary : Color.secondary))
             .opacity(configuration.isPressed ? 0.65 : 1.0)
             .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
             .contentShape(Rectangle())
@@ -515,24 +516,25 @@ struct CapsuleSegmentedToggle: View {
                     .hidden()
                 Text(title)
                     .font(active ? ZType.microSemibold : ZType.microMedium)
-                    .foregroundStyle(active ? Color.primary : (isHovered ? Color.primary.opacity(0.82) : Color.secondary))
+                    .foregroundStyle(active ? Color
+                        .primary : (isHovered ? Color.primary.opacity(0.82) : Color.secondary))
             }
             .padding(.horizontal, 8)
-                .frame(minWidth: 42, minHeight: 18, maxHeight: 18, alignment: .center)
-                .background {
-                    if active {
-                        Capsule()
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white)
-                            .shadow(
-                                color: colorScheme == .light ? Color.black.opacity(0.10) : .clear,
-                                radius: 1.5, x: 0, y: 0.5
-                            )
-                            .matchedGeometryEffect(id: "thumb", in: thumbSpace)
-                    } else if isHovered {
-                        Capsule().fill(Color.primary.opacity(0.05))
-                    }
+            .frame(minWidth: 42, minHeight: 18, maxHeight: 18, alignment: .center)
+            .background {
+                if active {
+                    Capsule()
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white)
+                        .shadow(
+                            color: colorScheme == .light ? Color.black.opacity(0.10) : .clear,
+                            radius: 1.5, x: 0, y: 0.5
+                        )
+                        .matchedGeometryEffect(id: "thumb", in: thumbSpace)
+                } else if isHovered {
+                    Capsule().fill(Color.primary.opacity(0.05))
                 }
-                .contentShape(Capsule())
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -550,7 +552,7 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
     let title: (Selection) -> String
     @Binding var selection: Selection
     var expandEqually: Bool = true
-    var onSelect: ((Selection) -> Void)? = nil
+    var onSelect: ((Selection) -> Void)?
 
     @Namespace private var thumbSpace
     @State private var hovered: Selection?
@@ -596,32 +598,33 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
                     .hidden()
                 Text(title(option))
                     .font(active ? ZType.microSemibold : ZType.microMedium)
-                    .foregroundStyle(active ? Color.primary : (isHovered ? Color.primary.opacity(0.84) : Color.secondary))
+                    .foregroundStyle(active ? Color
+                        .primary : (isHovered ? Color.primary.opacity(0.84) : Color.secondary))
             }
             .lineLimit(1)
             .padding(.horizontal, expandEqually ? 4 : 9)
-                .frame(maxWidth: expandEqually ? .infinity : nil, minHeight: 21, maxHeight: 21, alignment: .center)
-                .background {
-                    if active {
-                        Capsule()
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.17) : Color.white)
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(
-                                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.06),
-                                        lineWidth: 0.5
-                                    )
-                            }
-                            .shadow(
-                                color: colorScheme == .light ? Color.black.opacity(0.09) : Color.black.opacity(0.18),
-                                radius: 1.5, x: 0, y: 0.5
-                            )
-                            .matchedGeometryEffect(id: "thumb", in: thumbSpace)
-                    } else if isHovered {
-                        Capsule().fill(Color.primary.opacity(0.05))
-                    }
+            .frame(maxWidth: expandEqually ? .infinity : nil, minHeight: 21, maxHeight: 21, alignment: .center)
+            .background {
+                if active {
+                    Capsule()
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.17) : Color.white)
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(
+                                    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.06),
+                                    lineWidth: 0.5
+                                )
+                        }
+                        .shadow(
+                            color: colorScheme == .light ? Color.black.opacity(0.09) : Color.black.opacity(0.18),
+                            radius: 1.5, x: 0, y: 0.5
+                        )
+                        .matchedGeometryEffect(id: "thumb", in: thumbSpace)
+                } else if isHovered {
+                    Capsule().fill(Color.primary.opacity(0.05))
                 }
-                .contentShape(Capsule())
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { inside in

@@ -31,7 +31,7 @@ public final class ReadOnlySQLite {
 
     private init(_ db: OpaquePointer, path: String, logger: ZMeterLogger) {
         self.db = db
-        self.dbPath = path
+        dbPath = path
         self.logger = logger
     }
 

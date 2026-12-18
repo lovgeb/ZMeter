@@ -83,7 +83,8 @@ enum SubscriptionLedgerBuilder {
         for items in subscriptions.values {
             for sub in items where sub.isValid {
                 if let key = sub.startDate,
-                   let date = SubscriptionFmt.date(from: key, calendar: calendar) {
+                   let date = SubscriptionFmt.date(from: key, calendar: calendar)
+                {
                     years.insert(calendar.component(.year, from: date))
                 }
             }
@@ -110,7 +111,8 @@ enum SubscriptionLedgerBuilder {
                     dateKey: sub.startDate
                 )
                 guard let key = sub.startDate,
-                      let date = SubscriptionFmt.date(from: key, calendar: calendar) else {
+                      let date = SubscriptionFmt.date(from: key, calendar: calendar) else
+                {
                     undatedEntries.append(entry)
                     continue
                 }
@@ -154,7 +156,7 @@ enum SubscriptionLedgerBuilder {
         let weekCount = max(1, (totalSlots + 6) / 7)
 
         var weeks = Array(
-            repeating: Array<SubscriptionHeatmapDay?>(repeating: nil, count: 7),
+            repeating: [SubscriptionHeatmapDay?](repeating: nil, count: 7),
             count: weekCount
         )
         var monthLabels: [SubscriptionHeatmapMonthLabel] = []
@@ -165,7 +167,7 @@ enum SubscriptionLedgerBuilder {
         columnIndexByDayKey.reserveCapacity(totalDays)
         let yearPrefix = String(format: "%04d-", year)
 
-        for offset in 0..<totalDays {
+        for offset in 0 ..< totalDays {
             guard let date = calendar.date(byAdding: .day, value: offset, to: jan1) else { continue }
             let slot = jan1Row + offset
             let col = slot / 7
@@ -210,20 +212,18 @@ enum SubscriptionLedgerBuilder {
                     $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency)
                 }
 
-                let kind: SubscriptionHeatmapDay.Kind = {
-                    if expenses.isEmpty && rentals.isEmpty {
-                        return .empty
-                    } else if !expenses.isEmpty && !rentals.isEmpty {
-                        return .mixed(
-                            expenseLevel: intensityLevel(expMag, maxValue: maxExpenseMag),
-                            rentalLevel: intensityLevel(rentMag, maxValue: maxRentalMag)
-                        )
-                    } else if !expenses.isEmpty {
-                        return .expense(level: intensityLevel(expMag, maxValue: maxExpenseMag))
-                    } else {
-                        return .rental(level: intensityLevel(rentMag, maxValue: maxRentalMag))
-                    }
-                }()
+                let kind: SubscriptionHeatmapDay.Kind = if expenses.isEmpty, rentals.isEmpty {
+                    .empty
+                } else if !expenses.isEmpty, !rentals.isEmpty {
+                    .mixed(
+                        expenseLevel: intensityLevel(expMag, maxValue: maxExpenseMag),
+                        rentalLevel: intensityLevel(rentMag, maxValue: maxRentalMag)
+                    )
+                } else if !expenses.isEmpty {
+                    .expense(level: intensityLevel(expMag, maxValue: maxExpenseMag))
+                } else {
+                    .rental(level: intensityLevel(rentMag, maxValue: maxRentalMag))
+                }
 
                 dayModel = SubscriptionHeatmapDay(
                     dateKey: key,
@@ -347,15 +347,15 @@ enum SubscriptionHeatmapColor {
     static func expenseFill(level: Int, colorScheme: ColorScheme) -> Color {
         if colorScheme == .dark {
             switch level {
-            case 1: return Color(red: 0.95, green: 0.42, blue: 0.40).opacity(0.75)
-            case 2: return Color(red: 0.94, green: 0.30, blue: 0.29)
-            default: return Color(red: 0.84, green: 0.17, blue: 0.17)
+            case 1: Color(red: 0.95, green: 0.42, blue: 0.40).opacity(0.75)
+            case 2: Color(red: 0.94, green: 0.30, blue: 0.29)
+            default: Color(red: 0.84, green: 0.17, blue: 0.17)
             }
         } else {
             switch level {
-            case 1: return Color(red: 0.96, green: 0.45, blue: 0.44)
-            case 2: return Color(red: 0.89, green: 0.25, blue: 0.24)
-            default: return Color(red: 0.72, green: 0.13, blue: 0.13)
+            case 1: Color(red: 0.96, green: 0.45, blue: 0.44)
+            case 2: Color(red: 0.89, green: 0.25, blue: 0.24)
+            default: Color(red: 0.72, green: 0.13, blue: 0.13)
             }
         }
     }
@@ -363,15 +363,15 @@ enum SubscriptionHeatmapColor {
     static func rentalFill(level: Int, colorScheme: ColorScheme) -> Color {
         if colorScheme == .dark {
             switch level {
-            case 1: return Color(red: 0.25, green: 0.74, blue: 0.42).opacity(0.75)
-            case 2: return Color(red: 0.18, green: 0.72, blue: 0.37)
-            default: return Color(red: 0.12, green: 0.58, blue: 0.28)
+            case 1: Color(red: 0.25, green: 0.74, blue: 0.42).opacity(0.75)
+            case 2: Color(red: 0.18, green: 0.72, blue: 0.37)
+            default: Color(red: 0.12, green: 0.58, blue: 0.28)
             }
         } else {
             switch level {
-            case 1: return Color(red: 0.36, green: 0.78, blue: 0.49)
-            case 2: return Color(red: 0.14, green: 0.58, blue: 0.28)
-            default: return Color(red: 0.08, green: 0.42, blue: 0.19)
+            case 1: Color(red: 0.36, green: 0.78, blue: 0.49)
+            case 2: Color(red: 0.14, green: 0.58, blue: 0.28)
+            default: Color(red: 0.08, green: 0.42, blue: 0.19)
             }
         }
     }
@@ -398,13 +398,13 @@ enum SubscriptionHeatmapColor {
 struct SubscriptionHeatmapGridView: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     let model: SubscriptionHeatmapYear
-    var selectedDateKey: String? = nil
+    var selectedDateKey: String?
     var scrollable: Bool = true
     var cellSize: CGFloat = 9.5
     var cellSpacing: CGFloat = 2.5
-    var initialScrollDateKey: String? = nil
-    var onHoverDay: ((SubscriptionHeatmapDay?) -> Void)? = nil
-    var onSelectDay: ((SubscriptionHeatmapDay) -> Void)? = nil
+    var initialScrollDateKey: String?
+    var onHoverDay: ((SubscriptionHeatmapDay?) -> Void)?
+    var onSelectDay: ((SubscriptionHeatmapDay) -> Void)?
 
     static func == (lhs: SubscriptionHeatmapGridView, rhs: SubscriptionHeatmapGridView) -> Bool {
         lhs.model == rhs.model
@@ -456,7 +456,7 @@ struct SubscriptionHeatmapGridView: View, Equatable {
 
     private var weekdayAxis: some View {
         VStack(alignment: .trailing, spacing: cellSpacing) {
-            ForEach(0..<7, id: \.self) { row in
+            ForEach(0 ..< 7, id: \.self) { row in
                 Text(weekdayLabel(for: row))
                     .font(.system(size: 8.5, weight: .medium))
                     .foregroundStyle(Color.secondary.opacity(0.85))
@@ -468,10 +468,10 @@ struct SubscriptionHeatmapGridView: View, Equatable {
 
     private func weekdayLabel(for row: Int) -> String {
         switch row {
-        case 0: return L("Mon")
-        case 2: return L("Wed")
-        case 4: return L("Fri")
-        default: return ""
+        case 0: L("Mon")
+        case 2: L("Wed")
+        case 4: L("Fri")
+        default: ""
         }
     }
 
@@ -493,7 +493,7 @@ struct SubscriptionHeatmapGridView: View, Equatable {
             HStack(alignment: .top, spacing: cellSpacing) {
                 ForEach(Array(model.weeks.enumerated()), id: \.offset) { colIndex, column in
                     VStack(spacing: cellSpacing) {
-                        ForEach(0..<7, id: \.self) { row in
+                        ForEach(0 ..< 7, id: \.self) { row in
                             if let day = column[row] {
                                 dayCell(day)
                             } else {
@@ -555,11 +555,11 @@ struct SubscriptionHeatmapGridView: View, Equatable {
             switch day.kind {
             case .empty:
                 shape.fill(SubscriptionHeatmapColor.emptyFill(for: colorScheme))
-            case .expense(let level):
+            case let .expense(level):
                 shape.fill(SubscriptionHeatmapColor.expenseFill(level: level, colorScheme: colorScheme))
-            case .rental(let level):
+            case let .rental(level):
                 shape.fill(SubscriptionHeatmapColor.rentalFill(level: level, colorScheme: colorScheme))
-            case .mixed(let expenseLevel, let rentalLevel):
+            case let .mixed(expenseLevel, rentalLevel):
                 DiagonalSplitCell(
                     topLeftColor: SubscriptionHeatmapColor.expenseFill(level: expenseLevel, colorScheme: colorScheme),
                     bottomRightColor: SubscriptionHeatmapColor.rentalFill(level: rentalLevel, colorScheme: colorScheme),
@@ -644,14 +644,14 @@ private struct HeatmapScrollPositioner: NSViewRepresentable {
     let scrollToken: String
     let targetFraction: CGFloat
 
-    func makeNSView(context: Context) -> HeatmapScrollHelperNSView {
+    func makeNSView(context _: Context) -> HeatmapScrollHelperNSView {
         let view = HeatmapScrollHelperNSView(frame: .zero)
         view.scrollToken = scrollToken
         view.targetFraction = targetFraction
         return view
     }
 
-    func updateNSView(_ nsView: HeatmapScrollHelperNSView, context: Context) {
+    func updateNSView(_ nsView: HeatmapScrollHelperNSView, context _: Context) {
         nsView.scrollToken = scrollToken
         nsView.targetFraction = targetFraction
         nsView.applyInitialScrollIfNeeded()
@@ -781,51 +781,51 @@ struct SubscriptionLedgerCardView: View {
     private var heatmapCard: some View {
         let zeroText = SubscriptionFmt.amount(0, currency: .defaultForLocale)
         return VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text(L("Annual ledger heatmap"))
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(prefersChinese ? 0 : 0.8)
-                        .foregroundStyle(sub)
-                    Spacer()
-                    legendDot(color: expenseRed, label: L("Subscription"))
-                    legendDot(color: rentalGreen, label: L("Rental"))
-                    mixedLegendChip
-                }
-
-                SubscriptionHeatmapGridView(
-                    model: model,
-                    scrollable: false,
-                    cellSize: 8.6,
-                    cellSpacing: 2.3
-                )
-
-                Rectangle().fill(hairline).frame(height: 0.8)
-
-                HStack(alignment: .top, spacing: 12) {
-                    summaryKPI(
-                        title: L("Subscription expense"),
-                        value: model.expenseTotal ?? zeroText,
-                        subtitle: prefersChinese ? "\(model.expenseCount) 笔" : "\(model.expenseCount) entries",
-                        color: model.expenseTotal == nil ? sub : expenseRed
-                    )
-                    kpiDivider
-                    summaryKPI(
-                        title: L("Rental income"),
-                        value: model.rentalTotal ?? zeroText,
-                        subtitle: prefersChinese ? "\(model.rentalCount) 笔" : "\(model.rentalCount) entries",
-                        color: model.rentalTotal == nil ? sub : rentalGreen
-                    )
-                    kpiDivider
-                    summaryKPI(
-                        title: L("Total cost"),
-                        value: model.netTotal ?? zeroText,
-                        subtitle: model.isNetIncome ? L("Net income") : L("Net total"),
-                        color: model.isNetIncome ? rentalGreen : ink
-                    )
-                }
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Annual ledger heatmap"))
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(prefersChinese ? 0 : 0.8)
+                    .foregroundStyle(sub)
+                Spacer()
+                legendDot(color: expenseRed, label: L("Subscription"))
+                legendDot(color: rentalGreen, label: L("Rental"))
+                mixedLegendChip
             }
-            .exportCardSurface(elevated: true)
+
+            SubscriptionHeatmapGridView(
+                model: model,
+                scrollable: false,
+                cellSize: 8.6,
+                cellSpacing: 2.3
+            )
+
+            Rectangle().fill(hairline).frame(height: 0.8)
+
+            HStack(alignment: .top, spacing: 12) {
+                summaryKPI(
+                    title: L("Subscription expense"),
+                    value: model.expenseTotal ?? zeroText,
+                    subtitle: prefersChinese ? "\(model.expenseCount) 笔" : "\(model.expenseCount) entries",
+                    color: model.expenseTotal == nil ? sub : expenseRed
+                )
+                kpiDivider
+                summaryKPI(
+                    title: L("Rental income"),
+                    value: model.rentalTotal ?? zeroText,
+                    subtitle: prefersChinese ? "\(model.rentalCount) 笔" : "\(model.rentalCount) entries",
+                    color: model.rentalTotal == nil ? sub : rentalGreen
+                )
+                kpiDivider
+                summaryKPI(
+                    title: L("Total cost"),
+                    value: model.netTotal ?? zeroText,
+                    subtitle: model.isNetIncome ? L("Net income") : L("Net total"),
+                    color: model.isNetIncome ? rentalGreen : ink
+                )
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .exportCardSurface(elevated: true)
     }
 
     private func legendDot(color: Color, label: String) -> some View {
@@ -875,53 +875,63 @@ struct SubscriptionLedgerCardView: View {
 
     private var agentSummaryCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-                Text(L("Per-agent cost summary"))
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(prefersChinese ? 0 : 0.8)
+            Text(L("Per-agent cost summary"))
+                .font(.system(size: 10, weight: .bold))
+                .tracking(prefersChinese ? 0 : 0.8)
+                .foregroundStyle(sub)
+
+            HStack(spacing: 8) {
+                Text(L("Agent"))
+                    .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                tableHead(L("Entries"), 52)
+                tableHead(L("Subscription expense"), 104)
+                tableHead(L("Rental income"), 104)
+                tableHead(L("Total cost"), 108)
+            }
+            .padding(.bottom, 4)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(headerRule).frame(height: 0.8)
+            }
 
-                HStack(spacing: 8) {
-                    Text(L("Agent"))
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(sub)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    tableHead(L("Entries"), 52)
-                    tableHead(L("Subscription expense"), 104)
-                    tableHead(L("Rental income"), 104)
-                    tableHead(L("Total cost"), 108)
-                }
-                .padding(.bottom, 4)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(headerRule).frame(height: 0.8)
-                }
-
-                VStack(spacing: 0) {
-                    ForEach(Array(model.agentSummaries.enumerated()), id: \.element.id) { index, row in
-                        HStack(spacing: 8) {
-                            HStack(spacing: 6) {
-                                AgentIconView(clientID: row.agentID, size: 15, ringColor: Color.black.opacity(0.14))
-                                Text(AgentStyle.displayName(for: row.agentID))
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            cell("\(row.entryCount)", 52, color: sub, weight: .medium)
-                            cell(row.expenseTotal ?? "—", 104, color: row.expenseTotal == nil ? sub.opacity(0.6) : expenseRed, weight: .medium)
-                            cell(row.rentalTotal ?? "—", 104, color: row.rentalTotal == nil ? sub.opacity(0.6) : rentalGreen, weight: .medium)
-                            cell(row.netTotal ?? "—", 108, color: row.isNetIncome ? rentalGreen : ink, weight: .semibold)
+            VStack(spacing: 0) {
+                ForEach(Array(model.agentSummaries.enumerated()), id: \.element.id) { index, row in
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            AgentIconView(clientID: row.agentID, size: 15, ringColor: Color.black.opacity(0.14))
+                            Text(AgentStyle.displayName(for: row.agentID))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(ink)
+                                .lineLimit(1)
                         }
-                        .padding(.vertical, 5.5)
-                        .overlay(alignment: .bottom) {
-                            if index < model.agentSummaries.count - 1 {
-                                Rectangle().fill(hairline).frame(height: 0.6)
-                            }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        cell("\(row.entryCount)", 52, color: sub, weight: .medium)
+                        cell(
+                            row.expenseTotal ?? "—",
+                            104,
+                            color: row.expenseTotal == nil ? sub.opacity(0.6) : expenseRed,
+                            weight: .medium
+                        )
+                        cell(
+                            row.rentalTotal ?? "—",
+                            104,
+                            color: row.rentalTotal == nil ? sub.opacity(0.6) : rentalGreen,
+                            weight: .medium
+                        )
+                        cell(row.netTotal ?? "—", 108, color: row.isNetIncome ? rentalGreen : ink, weight: .semibold)
+                    }
+                    .padding(.vertical, 5.5)
+                    .overlay(alignment: .bottom) {
+                        if index < model.agentSummaries.count - 1 {
+                            Rectangle().fill(hairline).frame(height: 0.6)
                         }
                     }
                 }
             }
-            .exportCardSurface()
+        }
+        .exportCardSurface()
     }
 
     private var detailTableCard: some View {
@@ -929,94 +939,99 @@ struct SubscriptionLedgerCardView: View {
         let overflowCount = max(0, model.entries.count - visible.count)
 
         return VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L("Ledger entries"))
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(prefersChinese ? 0 : 0.8)
+            HStack {
+                Text(L("Ledger entries"))
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(prefersChinese ? 0 : 0.8)
+                    .foregroundStyle(sub)
+                Spacer()
+                Text(prefersChinese ? "共 \(model.entries.count) 笔" : "\(model.entries.count) entries")
+                    .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(sub)
+            }
+
+            if !visible.isEmpty {
+                HStack(spacing: 8) {
+                    tableHead(L("Date"), 78, alignment: .leading)
+                    Text(L("Agent"))
+                        .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(sub)
-                    Spacer()
-                    Text(prefersChinese ? "共 \(model.entries.count) 笔" : "\(model.entries.count) entries")
-                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(sub)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    tableHead(L("Type"), 72, alignment: .leading)
+                    tableHead(L("Cycle"), 48)
+                    tableHead(L("Amount"), 92)
+                }
+                .padding(.bottom, 4)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(headerRule).frame(height: 0.8)
                 }
 
-                if !visible.isEmpty {
-                    HStack(spacing: 8) {
-                        tableHead(L("Date"), 78, alignment: .leading)
-                        Text(L("Agent"))
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(sub)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        tableHead(L("Type"), 72, alignment: .leading)
-                        tableHead(L("Cycle"), 48)
-                        tableHead(L("Amount"), 92)
-                    }
-                    .padding(.bottom, 4)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(headerRule).frame(height: 0.8)
-                    }
+                VStack(spacing: 0) {
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
+                        let isIncome = entry.subscription.isIncome
+                        HStack(spacing: 8) {
+                            Text(entry.dateKey ?? L("Undated"))
+                                .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(sub)
+                                .frame(width: 78, alignment: .leading)
 
-                    VStack(spacing: 0) {
-                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
-                            let isIncome = entry.subscription.isIncome
-                            HStack(spacing: 8) {
-                                Text(entry.dateKey ?? L("Undated"))
-                                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(sub)
-                                    .frame(width: 78, alignment: .leading)
-
-                                HStack(spacing: 5) {
-                                    AgentIconView(clientID: entry.agentID, size: 13, ringColor: Color.black.opacity(0.14))
-                                    Text(AgentStyle.displayName(for: entry.agentID))
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(ink)
-                                        .lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                Text(isIncome ? L("Rental income") : L("Subscription"))
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(isIncome ? rentalGreen : expenseRed)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(
-                                        (isIncome ? rentalGreen : expenseRed).opacity(0.11),
-                                        in: Capsule()
-                                    )
-                                    .frame(width: 72, alignment: .leading)
-
-                                cell(entry.subscription.cycle.label, 48, color: sub, weight: .regular)
-                                cell(entry.subscription.formatted, 92, color: isIncome ? rentalGreen : expenseRed, weight: .semibold)
+                            HStack(spacing: 5) {
+                                AgentIconView(clientID: entry.agentID, size: 13, ringColor: Color.black.opacity(0.14))
+                                Text(AgentStyle.displayName(for: entry.agentID))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(ink)
+                                    .lineLimit(1)
                             }
-                            .padding(.vertical, 4.5)
-                            .overlay(alignment: .bottom) {
-                                if index < visible.count - 1 {
-                                    Rectangle().fill(hairline).frame(height: 0.6)
-                                }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Text(isIncome ? L("Rental income") : L("Subscription"))
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(isIncome ? rentalGreen : expenseRed)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    (isIncome ? rentalGreen : expenseRed).opacity(0.11),
+                                    in: Capsule()
+                                )
+                                .frame(width: 72, alignment: .leading)
+
+                            cell(entry.subscription.cycle.label, 48, color: sub, weight: .regular)
+                            cell(
+                                entry.subscription.formatted,
+                                92,
+                                color: isIncome ? rentalGreen : expenseRed,
+                                weight: .semibold
+                            )
+                        }
+                        .padding(.vertical, 4.5)
+                        .overlay(alignment: .bottom) {
+                            if index < visible.count - 1 {
+                                Rectangle().fill(hairline).frame(height: 0.6)
                             }
                         }
                     }
                 }
-
-                if overflowCount > 0 {
-                    Text(prefersChinese
-                         ? "其余 \(overflowCount) 笔记录请导出 CSV 表格查看完整明细。"
-                         : "\(overflowCount) more entries — export CSV for the full table.")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(sub)
-                        .padding(.top, 2)
-                }
-
-                if !model.undatedEntries.isEmpty {
-                    Text(prefersChinese
-                         ? "另有 \(model.undatedEntries.count) 笔未设置日期的常驻订阅未计入年度热力图。"
-                         : "\(model.undatedEntries.count) undated evergreen entries are not plotted on the annual heatmap.")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(sub)
-                        .padding(.top, 2)
-                }
             }
-            .exportCardSurface()
+
+            if overflowCount > 0 {
+                Text(prefersChinese
+                    ? "其余 \(overflowCount) 笔记录请导出 CSV 表格查看完整明细。"
+                    : "\(overflowCount) more entries — export CSV for the full table.")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(sub)
+                    .padding(.top, 2)
+            }
+
+            if !model.undatedEntries.isEmpty {
+                Text(prefersChinese
+                    ? "另有 \(model.undatedEntries.count) 笔未设置日期的常驻订阅未计入年度热力图。"
+                    : "\(model.undatedEntries.count) undated evergreen entries are not plotted on the annual heatmap.")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(sub)
+                    .padding(.top, 2)
+            }
+        }
+        .exportCardSurface()
     }
 
     private func tableHead(_ label: String, _ width: CGFloat, alignment: HorizontalAlignment = .trailing) -> some View {
@@ -1037,8 +1052,9 @@ struct SubscriptionLedgerCardView: View {
 
     private var footer: some View {
         Text(prefersChinese
-             ? "红色代表订阅支出，绿色代表出租收益，对角双色代表同日既有支出又有收益。"
-             : "Red indicates subscription expenses, green indicates rental income, and split tiles indicate both on the same day.")
+            ? "红色代表订阅支出，绿色代表出租收益，对角双色代表同日既有支出又有收益。"
+            :
+            "Red indicates subscription expenses, green indicates rental income, and split tiles indicate both on the same day.")
             .font(.system(size: 8.5))
             .foregroundStyle(sub)
     }
@@ -1069,9 +1085,9 @@ enum SubscriptionLedgerExporter {
 
     @discardableResult
     static func saveImage(
-        year: Int,
-        subscriptions: [String: [AgentSubscription]],
-        calendar: Calendar = .current,
+        year _: Int,
+        subscriptions _: [String: [AgentSubscription]],
+        calendar _: Calendar = .current,
         chooseURL: () -> URL?,
         renderPNG: () -> Result<Data, ReportExportError>,
         writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
@@ -1144,7 +1160,8 @@ enum SubscriptionLedgerExporter {
                 if let year {
                     guard let key = sub.startDate,
                           let date = SubscriptionFmt.date(from: key, calendar: calendar),
-                          calendar.component(.year, from: date) == year else {
+                          calendar.component(.year, from: date) == year else
+                    {
                         continue
                     }
                 }
@@ -1174,8 +1191,16 @@ enum SubscriptionLedgerExporter {
         // Section 1: Summary by Year & Currency
         lines.append(zh ? "费用汇总" : "COST SUMMARY")
         lines.append(csvRow(zh
-            ? ["年份", "币种", "订阅支出", "出租收益", "费用总计", "订阅笔数", "出租笔数"]
-            : ["Year", "Currency", "Subscription expense", "Rental income", "Net total", "Subscription entries", "Rental entries"]))
+                ? ["年份", "币种", "订阅支出", "出租收益", "费用总计", "订阅笔数", "出租笔数"]
+                : [
+                    "Year",
+                    "Currency",
+                    "Subscription expense",
+                    "Rental income",
+                    "Net total",
+                    "Subscription entries",
+                    "Rental entries"
+                ]))
 
         struct SummaryKey: Hashable, Comparable {
             let yearLabel: String
@@ -1196,12 +1221,12 @@ enum SubscriptionLedgerExporter {
 
         var summaryMap: [SummaryKey: SummaryAcc] = [:]
         for entry in entries {
-            let yearLabel: String
-            if let key = entry.dateKey,
-               let date = SubscriptionFmt.date(from: key, calendar: calendar) {
-                yearLabel = String(calendar.component(.year, from: date))
+            let yearLabel: String = if let key = entry.dateKey,
+                                       let date = SubscriptionFmt.date(from: key, calendar: calendar)
+            {
+                String(calendar.component(.year, from: date))
             } else {
-                yearLabel = zh ? "未设日期" : "Undated"
+                zh ? "未设日期" : "Undated"
             }
             let sk = SummaryKey(yearLabel: yearLabel, currency: entry.subscription.currency)
             var acc = summaryMap[sk] ?? SummaryAcc()
@@ -1234,8 +1259,8 @@ enum SubscriptionLedgerExporter {
         lines.append("")
         lines.append(zh ? "按Agent费用汇总" : "PER-AGENT COST SUMMARY")
         lines.append(csvRow(zh
-            ? ["Agent", "币种", "订阅支出", "出租收益", "费用总计", "总笔数"]
-            : ["Agent", "Currency", "Subscription expense", "Rental income", "Net total", "Entries"]))
+                ? ["Agent", "币种", "订阅支出", "出租收益", "费用总计", "总笔数"]
+                : ["Agent", "Currency", "Subscription expense", "Rental income", "Net total", "Entries"]))
 
         struct AgentCurrencyKey: Hashable {
             let agentID: String
@@ -1279,8 +1304,8 @@ enum SubscriptionLedgerExporter {
         lines.append("")
         lines.append(zh ? "费用明细" : "COST ENTRIES")
         lines.append(csvRow(zh
-            ? ["日期", "Agent", "类型", "金额", "币种", "周期", "原始显示"]
-            : ["Date", "Agent", "Type", "Amount", "Currency", "Cycle", "Formatted"]))
+                ? ["日期", "Agent", "类型", "金额", "币种", "周期", "原始显示"]
+                : ["Date", "Agent", "Type", "Amount", "Currency", "Cycle", "Formatted"]))
 
         for entry in entries {
             let sub = entry.subscription
