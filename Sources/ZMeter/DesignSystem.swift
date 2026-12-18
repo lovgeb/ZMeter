@@ -466,102 +466,48 @@ struct HoverRowHighlight: ViewModifier {
     }
 }
 
-/// Sleek capsule segmented control replacing the heavy macOS bordered Picker.
-struct CapsuleSegmentedToggle: View {
-    let leftTitle: String
-    let rightTitle: String
-    @Binding var isRightSelected: Bool
+private struct CapsuleSegmentedStyle {
+    let height: CGFloat
+    let minSegmentWidth: CGFloat?
+    let horizontalPadding: CGFloat
+    let expandEqually: Bool
+    let lineLimit: Int?
+    let hoverTextOpacity: Double
+    let darkThumbFillOpacity: Double
+    let showsThumbBorder: Bool
+    let lightShadowOpacity: Double
+    let darkShadowOpacity: Double
 
-    @Namespace private var thumbSpace
-    @State private var hoveredSide: Bool?
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    static let toggle = CapsuleSegmentedStyle(
+        height: 18, minSegmentWidth: 42, horizontalPadding: 8, expandEqually: false, lineLimit: nil,
+        hoverTextOpacity: 0.82, darkThumbFillOpacity: 0.16, showsThumbBorder: false,
+        lightShadowOpacity: 0.10, darkShadowOpacity: 0
+    )
 
-    var body: some View {
-        HStack(alignment: .center, spacing: 2) {
-            optionButton(title: leftTitle, side: false, active: !isRightSelected) {
-                setSelection(false)
-            }
-            optionButton(title: rightTitle, side: true, active: isRightSelected) {
-                setSelection(true)
-            }
-        }
-        .padding(2)
-        .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065),
-            in: Capsule()
+    static func picker(expandEqually: Bool) -> CapsuleSegmentedStyle {
+        CapsuleSegmentedStyle(
+            height: 21, minSegmentWidth: nil, horizontalPadding: expandEqually ? 4 : 9,
+            expandEqually: expandEqually, lineLimit: 1, hoverTextOpacity: 0.84, darkThumbFillOpacity: 0.17,
+            showsThumbBorder: true, lightShadowOpacity: 0.09, darkShadowOpacity: 0.18
         )
-        .overlay {
-            Capsule().strokeBorder(
-                colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
-                lineWidth: 0.5
-            )
-        }
-    }
-
-    private func setSelection(_ right: Bool) {
-        guard isRightSelected != right else { return }
-        withAnimation(ZMotion.spring(reduceMotion: reduceMotion)) {
-            isRightSelected = right
-        }
-    }
-
-    @ViewBuilder
-    private func optionButton(title: String, side: Bool, active: Bool, action: @escaping () -> Void) -> some View {
-        let isHovered = hoveredSide == side && !active
-        Button(action: action) {
-            ZStack {
-                Text(title)
-                    .font(ZType.microSemibold)
-                    .hidden()
-                Text(title)
-                    .font(active ? ZType.microSemibold : ZType.microMedium)
-                    .foregroundStyle(active ? Color
-                        .primary : (isHovered ? Color.primary.opacity(0.82) : Color.secondary))
-            }
-            .padding(.horizontal, 8)
-            .frame(minWidth: 42, minHeight: 18, maxHeight: 18, alignment: .center)
-            .background {
-                if active {
-                    Capsule()
-                        .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white)
-                        .shadow(
-                            color: colorScheme == .light ? Color.black.opacity(0.10) : .clear,
-                            radius: 1.5, x: 0, y: 0.5
-                        )
-                        .matchedGeometryEffect(id: "thumb", in: thumbSpace)
-                } else if isHovered {
-                    Capsule().fill(Color.primary.opacity(0.05))
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                hoveredSide = inside ? side : (hoveredSide == side ? nil : hoveredSide)
-            }
-        }
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : [.isButton])
     }
 }
 
-/// Multi-option capsule segmented picker supporting 3+ compact options.
-struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
-    let options: [Selection]
-    let title: (Selection) -> String
-    @Binding var selection: Selection
-    var expandEqually: Bool = true
-    var onSelect: ((Selection) -> Void)?
+private struct CapsuleSegmentedTrack<Option: Hashable>: View {
+    let options: [Option]
+    let title: (Option) -> String
+    @Binding var selection: Option
+    let style: CapsuleSegmentedStyle
+    var onSelect: ((Option) -> Void)?
 
     @Namespace private var thumbSpace
-    @State private var hovered: Selection?
+    @State private var hovered: Option?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
-            ForEach(options) { option in
+            ForEach(options, id: \.self) { option in
                 optionButton(option, active: selection == option)
             }
         }
@@ -578,7 +524,7 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
         }
     }
 
-    private func select(_ option: Selection) {
+    private func select(_ option: Option) {
         onSelect?(option)
         guard selection != option else { return }
         withAnimation(ZMotion.spring(reduceMotion: reduceMotion)) {
@@ -587,7 +533,7 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
     }
 
     @ViewBuilder
-    private func optionButton(_ option: Selection, active: Bool) -> some View {
+    private func optionButton(_ option: Option, active: Bool) -> some View {
         let isHovered = hovered == option && !active
         Button {
             select(option)
@@ -599,27 +545,20 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
                 Text(title(option))
                     .font(active ? ZType.microSemibold : ZType.microMedium)
                     .foregroundStyle(active ? Color
-                        .primary : (isHovered ? Color.primary.opacity(0.84) : Color.secondary))
+                        .primary : (isHovered ? Color.primary.opacity(style.hoverTextOpacity) : Color.secondary))
             }
-            .lineLimit(1)
-            .padding(.horizontal, expandEqually ? 4 : 9)
-            .frame(maxWidth: expandEqually ? .infinity : nil, minHeight: 21, maxHeight: 21, alignment: .center)
+            .lineLimit(style.lineLimit)
+            .padding(.horizontal, style.horizontalPadding)
+            .frame(
+                minWidth: style.minSegmentWidth,
+                maxWidth: style.expandEqually ? .infinity : nil,
+                minHeight: style.height,
+                maxHeight: style.height,
+                alignment: .center
+            )
             .background {
                 if active {
-                    Capsule()
-                        .fill(colorScheme == .dark ? Color.white.opacity(0.17) : Color.white)
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(
-                                    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.06),
-                                    lineWidth: 0.5
-                                )
-                        }
-                        .shadow(
-                            color: colorScheme == .light ? Color.black.opacity(0.09) : Color.black.opacity(0.18),
-                            radius: 1.5, x: 0, y: 0.5
-                        )
-                        .matchedGeometryEffect(id: "thumb", in: thumbSpace)
+                    activeThumb()
                 } else if isHovered {
                     Capsule().fill(Color.primary.opacity(0.05))
                 }
@@ -633,6 +572,61 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
             }
         }
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    private func activeThumb() -> some View {
+        let shadowOpacity = colorScheme == .light ? style.lightShadowOpacity : style.darkShadowOpacity
+        return Capsule()
+            .fill(colorScheme == .dark ? Color.white.opacity(style.darkThumbFillOpacity) : Color.white)
+            .overlay {
+                if style.showsThumbBorder {
+                    Capsule()
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.06),
+                            lineWidth: 0.5
+                        )
+                }
+            }
+            .shadow(
+                color: shadowOpacity > 0 ? Color.black.opacity(shadowOpacity) : .clear,
+                radius: 1.5, x: 0, y: 0.5
+            )
+            .matchedGeometryEffect(id: "thumb", in: thumbSpace)
+    }
+}
+
+/// Sleek capsule segmented control replacing the heavy macOS bordered Picker.
+struct CapsuleSegmentedToggle: View {
+    let leftTitle: String
+    let rightTitle: String
+    @Binding var isRightSelected: Bool
+
+    var body: some View {
+        CapsuleSegmentedTrack(
+            options: [false, true],
+            title: { $0 ? rightTitle : leftTitle },
+            selection: $isRightSelected,
+            style: .toggle
+        )
+    }
+}
+
+/// Multi-option capsule segmented picker supporting 3+ compact options.
+struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
+    let options: [Selection]
+    let title: (Selection) -> String
+    @Binding var selection: Selection
+    var expandEqually: Bool = true
+    var onSelect: ((Selection) -> Void)?
+
+    var body: some View {
+        CapsuleSegmentedTrack(
+            options: options,
+            title: title,
+            selection: $selection,
+            style: .picker(expandEqually: expandEqually),
+            onSelect: onSelect
+        )
     }
 }
 
