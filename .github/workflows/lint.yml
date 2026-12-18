@@ -2,9 +2,25 @@ name: Lint
 
 on:
   pull_request:
+    paths:
+      - 'Sources/**/*.swift'
+      - 'Tests/**/*.swift'
+      - '.swiftformat'
+      - '.swiftlint.yml'
+      - '.swiftlint-baseline.json'
+      - 'Makefile'
+      - '.github/workflows/lint.yml'
   push:
     branches:
       - main
+    paths:
+      - 'Sources/**/*.swift'
+      - 'Tests/**/*.swift'
+      - '.swiftformat'
+      - '.swiftlint.yml'
+      - '.swiftlint-baseline.json'
+      - 'Makefile'
+      - '.github/workflows/lint.yml'
 
 permissions:
   contents: read
@@ -20,34 +36,51 @@ env:
 jobs:
   lint:
     name: SwiftFormat & SwiftLint
-    runs-on: macos-15
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install pinned SwiftFormat and SwiftLint
+      - name: Cache SwiftFormat
+        id: swiftformat-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/swiftformat
+          key: ${{ runner.os }}-${{ runner.arch }}-swiftformat-${{ env.SWIFTFORMAT_VERSION }}
+
+      - name: Install pinned SwiftFormat
+        if: steps.swiftformat-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          BIN_DIR="${RUNNER_TEMP}/lint-bin"
-          mkdir -p "${BIN_DIR}"
+          INSTALL_DIR="$HOME/.local/swiftformat"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          mkdir -p "${INSTALL_DIR}"
 
-          curl -fsSL "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip" \
-            -o "${RUNNER_TEMP}/swiftformat.zip"
-          unzip -qo "${RUNNER_TEMP}/swiftformat.zip" -d "${BIN_DIR}"
-          chmod +x "${BIN_DIR}/swiftformat"
+          curl -fsSL "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat_linux.zip" \
+            -o "${TMP_DIR}/swiftformat_linux.zip"
+          unzip -qo "${TMP_DIR}/swiftformat_linux.zip" -d "${TMP_DIR}"
+          mv "${TMP_DIR}/swiftformat_linux" "${INSTALL_DIR}/swiftformat"
+          chmod +x "${INSTALL_DIR}/swiftformat"
 
-          curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip" \
-            -o "${RUNNER_TEMP}/portable_swiftlint.zip"
-          unzip -qo "${RUNNER_TEMP}/portable_swiftlint.zip" -d "${BIN_DIR}"
-          chmod +x "${BIN_DIR}/swiftlint"
-
-          echo "${BIN_DIR}" >> "${GITHUB_PATH}"
-          "${BIN_DIR}/swiftformat" --version
-          "${BIN_DIR}/swiftlint" version
+      - name: Add SwiftFormat to PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/swiftformat" >> "${GITHUB_PATH}"
+          "$HOME/.local/swiftformat/swiftformat" --version
 
       - name: Check Swift formatting
         run: make format-check
 
       - name: Run SwiftLint (strict)
-        run: make lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            "ghcr.io/realm/swiftlint:${SWIFTLINT_VERSION}" \
+            lint --strict --baseline .swiftlint-baseline.json
