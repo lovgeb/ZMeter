@@ -747,6 +747,74 @@ public final class TokscaleService {
         return .executionFailed(exitCode: -1, message: error.localizedDescription)
     }
 
+    public static let maxPerClientHourlyQueries = 16
+    private static let maxClientFilterLength = 64
+    private static let maxHourlyConcurrency = 3
+
+    /// Accepts only non-empty ASCII identifiers matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
+    /// so CLI flags (leading `-`), whitespace, control characters, and oversized strings are rejected.
+    public static func isValidClientFilter(_ value: String) -> Bool {
+        let bytes = value.utf8
+        guard !bytes.isEmpty, bytes.count <= maxClientFilterLength, let first = bytes.first,
+              isASCIIAlphanumeric(first) else { return false }
+        return bytes.dropFirst().allSatisfy { isAllowedClientFilterByte($0) }
+    }
+
+    private static func isASCIIAlphanumeric(_ byte: UInt8) -> Bool {
+        (0x30 ... 0x39).contains(byte)
+            || (0x41 ... 0x5A).contains(byte)
+            || (0x61 ... 0x7A).contains(byte)
+    }
+
+    private static func isAllowedClientFilterByte(_ byte: UInt8) -> Bool {
+        isASCIIAlphanumeric(byte) || byte == 0x2D || byte == 0x2E || byte == 0x5F
+    }
+
+    static func sanitizeClientFilters(
+        _ clients: [String],
+        maxCount: Int = maxPerClientHourlyQueries
+    ) -> [String] {
+        guard maxCount > 0 else { return [] }
+        var accepted: [String] = []
+        var seen: Set<String> = []
+        var rejectedCount = 0
+        var firstRejected: String?
+        var truncated = false
+
+        for client in clients {
+            guard isValidClientFilter(client) else {
+                rejectedCount += 1
+                if firstRejected == nil {
+                    firstRejected = String(client.prefix(maxClientFilterLength))
+                }
+                continue
+            }
+            guard seen.insert(client).inserted else { continue }
+            if accepted.count == maxCount {
+                truncated = true
+                break
+            }
+            accepted.append(client)
+        }
+
+        if rejectedCount > 0 {
+            ZMeterLogger.shared.warning(
+                "Skipped \(rejectedCount) invalid hourly client filter(s)",
+                category: "hourly",
+                stage: "validate",
+                metadata: firstRejected.map { ["sample": $0] }
+            )
+        }
+        if truncated {
+            ZMeterLogger.shared.warning(
+                "Capped hourly per-client queries at \(maxCount)",
+                category: "hourly",
+                stage: "validate"
+            )
+        }
+        return accepted
+    }
+
     /// Current-hour activity entries ("working now" signal for
     /// tokscale-scanned agents). When `includePerClientBreakdown` is `true`
     /// and multiple clients share the hour, each client is re-queried with
@@ -765,12 +833,13 @@ public final class TokscaleService {
                 completion([])
                 return
             }
-            guard includePerClientBreakdown, combined.clients.count > 1 else {
+            let validClients = Self.sanitizeClientFilters(combined.clients)
+            guard includePerClientBreakdown, validClients.count > 1 else {
                 completion(combined.clients.isEmpty ? [] : [combined])
                 return
             }
 
-            let split = fetchPerClientEntries(hourKey: hourKey, clients: combined.clients)
+            let split = fetchPerClientEntries(hourKey: hourKey, clients: validClients)
             completion(split.isEmpty ? [combined] : split)
         }
     }
@@ -782,39 +851,42 @@ public final class TokscaleService {
         completion: @escaping ([HourlyJSON.Entry]) -> Void
     ) {
         hourlyQueue.async { [self] in
-            guard !clients.isEmpty else {
+            let validClients = Self.sanitizeClientFilters(clients)
+            guard !validClients.isEmpty else {
                 completion([])
                 return
             }
             hourKeyFormatter.timeZone = .current
             let hourKey = hourKeyFormatter.string(from: now())
-            let split = fetchPerClientEntries(hourKey: hourKey, clients: clients)
+            let split = fetchPerClientEntries(hourKey: hourKey, clients: validClients)
             completion(split)
         }
     }
 
     private func fetchPerClientEntries(hourKey: String, clients: [String]) -> [HourlyJSON.Entry] {
+        guard !clients.isEmpty else { return [] }
         var slots = [HourlyJSON.Entry?](repeating: nil, count: clients.count)
-        let slotLock = NSLock()
-        let semaphore = DispatchSemaphore(value: 3)
-        let group = DispatchGroup()
-        let concurrent = DispatchQueue.global(qos: .utility)
+        var nextIndex = 0
+        let stateLock = NSLock()
+        let workerCount = min(Self.maxHourlyConcurrency, clients.count)
 
-        for (index, client) in clients.enumerated() {
-            group.enter()
-            concurrent.async { [self] in
-                semaphore.wait()
-                defer {
-                    semaphore.signal()
-                    group.leave()
+        DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
+            while true {
+                stateLock.lock()
+                let index = nextIndex
+                if index >= clients.count {
+                    stateLock.unlock()
+                    return
                 }
-                let entry = currentHourEntry(hourKey, clientFilter: client)
-                slotLock.lock()
+                nextIndex += 1
+                stateLock.unlock()
+
+                let entry = currentHourEntry(hourKey, clientFilter: clients[index])
+                stateLock.lock()
                 slots[index] = entry
-                slotLock.unlock()
+                stateLock.unlock()
             }
         }
-        group.wait()
 
         return slots.compactMap { $0 }
     }
@@ -822,6 +894,15 @@ public final class TokscaleService {
     private func currentHourEntry(_ hourKey: String, clientFilter: String?) -> HourlyJSON.Entry? {
         var arguments = ["hourly", "--today", "--json", "--hide-zero", "--no-spinner"]
         if let clientFilter {
+            guard Self.isValidClientFilter(clientFilter) else {
+                ZMeterLogger.shared.warning(
+                    "Rejected invalid hourly client filter",
+                    category: "hourly",
+                    stage: "validate",
+                    metadata: ["client": String(clientFilter.prefix(Self.maxClientFilterLength))]
+                )
+                return nil
+            }
             arguments += ["-c", clientFilter]
         }
         let output: Data
