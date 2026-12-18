@@ -13836,4 +13836,220 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertEqual(staticCell.hint, "")
     }
+
+    private func makeHourlyService(
+        clock: HourlyMockClock,
+        handler: @escaping ([String], String) -> Data
+    ) throws -> TokscaleService {
+        let suiteName = "ZMeterTests.TokscaleHourly.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        return TokscaleService(
+            userDefaults: defaults,
+            now: { clock.now() },
+            tokscaleCandidatePaths: ["/mock/tokscale"],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            shellWhichProvider: { _ in nil },
+            isExecutableFile: { $0 == "/mock/tokscale" },
+            commandRunner: { argv, _, _, _ in
+                clock.record(argv)
+                let hourKey = self.localHourKey(for: clock.now())
+                return handler(argv, hourKey)
+            }
+        )
+    }
+
+    private func clientFilterArgument(in argv: [String]) -> String? {
+        guard let flagIndex = argv.firstIndex(of: "-c"), flagIndex + 1 < argv.count else {
+            return nil
+        }
+        return argv[flagIndex + 1]
+    }
+
+    func testIsValidClientFilterAllowlist() {
+        XCTAssertTrue(TokscaleService.isValidClientFilter("claude"))
+        XCTAssertTrue(TokscaleService.isValidClientFilter("codex"))
+        XCTAssertTrue(TokscaleService.isValidClientFilter("antigravity-cli"))
+        XCTAssertTrue(TokscaleService.isValidClientFilter("z.ai"))
+        XCTAssertTrue(TokscaleService.isValidClientFilter("open_code"))
+        XCTAssertTrue(TokscaleService.isValidClientFilter("a"))
+        XCTAssertTrue(TokscaleService.isValidClientFilter(String(repeating: "a", count: 64)))
+
+        XCTAssertFalse(TokscaleService.isValidClientFilter(""))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("-"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("-h"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("--version"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter(".claude"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("_claude"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("claude codex"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("claude\n"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("claude\0"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter("claudé"))
+        XCTAssertFalse(TokscaleService.isValidClientFilter(String(repeating: "a", count: 65)))
+    }
+
+    func testFetchCurrentHourRejectsInvalidClientFiltersAndDeduplicates() throws {
+        let clock = HourlyMockClock(fixedMiddayDate())
+        let service = try makeHourlyService(clock: clock) { argv, hourKey in
+            if let client = self.clientFilterArgument(in: argv) {
+                return self.makeHourlyJSON(
+                    hour: hourKey,
+                    clients: [client],
+                    models: ["model-\(client)"],
+                    tokens: 500,
+                    messages: 2
+                )
+            }
+            return self.makeHourlyJSON(
+                hour: hourKey,
+                clients: [
+                    "--version",
+                    "-h",
+                    "claude",
+                    "claude",
+                    "bad client",
+                    "codex",
+                    "antigravity-cli",
+                    "codex",
+                    ".hidden"
+                ],
+                models: ["claude-opus-4-6"],
+                tokens: 1500,
+                messages: 6
+            )
+        }
+
+        let done = expectation(description: "fetchCurrentHour sanitizes and deduplicates")
+        var entries: [HourlyJSON.Entry] = []
+        service.fetchCurrentHour(includePerClientBreakdown: true) { result in
+            entries = result
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        let filteredArgs = clock.calls().compactMap { clientFilterArgument(in: $0) }
+        XCTAssertEqual(Set(filteredArgs), ["claude", "codex", "antigravity-cli"])
+        XCTAssertEqual(filteredArgs.count, 3, "Duplicate and invalid clients must not invoke extra subprocesses")
+        XCTAssertTrue(filteredArgs.allSatisfy { !$0.hasPrefix("-") })
+        XCTAssertEqual(entries.flatMap(\.clients), ["claude", "codex", "antigravity-cli"])
+    }
+
+    func testFetchCurrentHourFallsBackWhenFilteredToZeroOrOneClient() throws {
+        let clockAllInvalid = HourlyMockClock(fixedMiddayDate())
+        let allInvalidService = try makeHourlyService(clock: clockAllInvalid) { _, hourKey in
+            self.makeHourlyJSON(
+                hour: hourKey,
+                clients: ["--version", "-h", "bad client"],
+                models: ["claude-opus-4-6"],
+                tokens: 600,
+                messages: 2
+            )
+        }
+
+        let invalidDone = expectation(description: "all invalid clients fall back without -c")
+        var invalidEntries: [HourlyJSON.Entry] = []
+        allInvalidService.fetchCurrentHour(includePerClientBreakdown: true) { result in
+            invalidEntries = result
+            invalidDone.fulfill()
+        }
+        wait(for: [invalidDone], timeout: 5)
+
+        XCTAssertEqual(clockAllInvalid.calls().count, 1)
+        XCTAssertTrue(clockAllInvalid.calls().allSatisfy { !$0.contains("-c") })
+        XCTAssertEqual(invalidEntries.count, 1)
+
+        let clockSingleValid = HourlyMockClock(fixedMiddayDate())
+        let singleValidService = try makeHourlyService(clock: clockSingleValid) { _, hourKey in
+            self.makeHourlyJSON(
+                hour: hourKey,
+                clients: ["claude", "claude", "--version"],
+                models: ["claude-opus-4-6"],
+                tokens: 700,
+                messages: 3
+            )
+        }
+
+        let singleDone = expectation(description: "single valid unique client skips -c fan-out")
+        var singleEntries: [HourlyJSON.Entry] = []
+        singleValidService.fetchCurrentHour(includePerClientBreakdown: true) { result in
+            singleEntries = result
+            singleDone.fulfill()
+        }
+        wait(for: [singleDone], timeout: 5)
+
+        XCTAssertEqual(clockSingleValid.calls().count, 1)
+        XCTAssertTrue(clockSingleValid.calls().allSatisfy { !$0.contains("-c") })
+        XCTAssertEqual(singleEntries.count, 1)
+    }
+
+    func testFetchCurrentHourCapsOversizedClientList() throws {
+        let clock = HourlyMockClock(fixedMiddayDate())
+        let oversizedClients = (1 ... 25).map { String(format: "client-%02d", $0) }
+        let service = try makeHourlyService(clock: clock) { argv, hourKey in
+            if let client = self.clientFilterArgument(in: argv) {
+                return self.makeHourlyJSON(
+                    hour: hourKey,
+                    clients: [client],
+                    models: ["m1"],
+                    tokens: 100,
+                    messages: 1
+                )
+            }
+            return self.makeHourlyJSON(
+                hour: hourKey,
+                clients: oversizedClients,
+                models: ["m1"],
+                tokens: 2500,
+                messages: 25
+            )
+        }
+
+        let done = expectation(description: "fetchCurrentHour caps oversized client list")
+        var entries: [HourlyJSON.Entry] = []
+        service.fetchCurrentHour(includePerClientBreakdown: true) { result in
+            entries = result
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        let expectedCapped = Array(oversizedClients.prefix(TokscaleService.maxPerClientHourlyQueries))
+        let filteredArgs = clock.calls().compactMap { clientFilterArgument(in: $0) }
+        XCTAssertEqual(filteredArgs.count, TokscaleService.maxPerClientHourlyQueries)
+        XCTAssertEqual(Set(filteredArgs), Set(expectedCapped))
+        XCTAssertEqual(entries.flatMap(\.clients), expectedCapped)
+    }
+
+    func testFetchCurrentHourBreakdownSanitizesDeduplicatesAndCapsClients() throws {
+        let clock = HourlyMockClock(fixedMiddayDate())
+        let service = try makeHourlyService(clock: clock) { argv, hourKey in
+            let client = self.clientFilterArgument(in: argv) ?? "unknown"
+            return self.makeHourlyJSON(
+                hour: hourKey,
+                clients: [client],
+                models: ["m1"],
+                tokens: 100,
+                messages: 1
+            )
+        }
+
+        let rawClients = ["--version", "-h", "client-01", "client-01", "bad\0id"]
+            + (1 ... 20).map { String(format: "client-%02d", $0) }
+
+        let done = expectation(description: "fetchCurrentHourBreakdown sanitizes and caps")
+        var entries: [HourlyJSON.Entry] = []
+        service.fetchCurrentHourBreakdown(for: rawClients) { result in
+            entries = result
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        let expectedCapped = (1 ... TokscaleService.maxPerClientHourlyQueries)
+            .map { String(format: "client-%02d", $0) }
+        let filteredArgs = clock.calls().compactMap { clientFilterArgument(in: $0) }
+        XCTAssertEqual(filteredArgs.count, TokscaleService.maxPerClientHourlyQueries)
+        XCTAssertEqual(Set(filteredArgs), Set(expectedCapped))
+        XCTAssertEqual(entries.flatMap(\.clients), expectedCapped)
+    }
 }
