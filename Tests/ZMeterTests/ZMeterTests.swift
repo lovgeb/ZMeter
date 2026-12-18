@@ -378,7 +378,7 @@ final class ZMeterTests: XCTestCase {
         """
         let fh = try FileHandle(forUpdating: sessAFile)
         try fh.seekToEnd()
-        fh.write(Data((line3 + "\n").utf8))
+        try fh.write(contentsOf: Data((line3 + "\n").utf8))
         try fh.close()
 
         let second = reader.summarySync()
@@ -495,7 +495,7 @@ final class ZMeterTests: XCTestCase {
         """
         let fh = try FileHandle(forUpdating: transcript)
         try fh.seekToEnd()
-        fh.write(Data((line2 + "\n").utf8))
+        try fh.write(contentsOf: Data((line2 + "\n").utf8))
         try fh.close()
 
         let second = reader.summarySync()
@@ -1470,7 +1470,7 @@ final class ZMeterTests: XCTestCase {
         // Finish writing the second line without newline; retry from offset1
         let fh = try FileHandle(forUpdating: file)
         try fh.seekToEnd()
-        fh.write(Data("-complete\"}\n{\"n\":3}".utf8))
+        try fh.write(contentsOf: Data("-complete\"}\n{\"n\":3}".utf8))
         try fh.close()
 
         var resumed: [String] = []
@@ -12085,7 +12085,7 @@ final class ZMeterTests: XCTestCase {
         """
         let fh = try FileHandle(forUpdating: sessionFile)
         try fh.seekToEnd()
-        fh.write(Data((line2 + "\n").utf8))
+        try fh.write(contentsOf: Data((line2 + "\n").utf8))
         try fh.close()
 
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sessionFile.path)

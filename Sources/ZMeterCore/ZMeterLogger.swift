@@ -334,7 +334,7 @@ public final class ZMeterLogger: @unchecked Sendable {
         if let handle = try? FileHandle(forWritingTo: logURL) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
-            handle.write(lineData)
+            try? handle.write(contentsOf: lineData)
         } else {
             try? lineData.write(to: logURL, options: .atomic)
         }
