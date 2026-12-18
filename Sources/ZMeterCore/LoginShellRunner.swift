@@ -54,10 +54,8 @@ public enum LoginShellRunner {
         terminator.cancelPendingKill()
         try? pipe.fileHandleForReading.close()
 
-        guard let readResult, !readResult.truncated else { return nil }
-        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-            return nil
-        }
+        let exitedCleanly = process.terminationReason == .exit && process.terminationStatus == 0
+        guard let readResult, !readResult.truncated, exitedCleanly else { return nil }
         return readResult.data
     }
 }

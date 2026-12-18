@@ -143,19 +143,27 @@ public struct ScanError: Equatable {
                 technicalDetails: L("tokscale returned unexpected output", chinese: chinese)
             )
         case let .outputLimitExceeded(tool, limitBytes):
-            let limitText = TokscaleError.formatByteLimit(limitBytes)
-            return ScanError(
-                kind: .invalidOutput,
-                title: L("Unexpected scan output", chinese: chinese),
-                summary: String(
-                    format: L("%@ output exceeded the %@ safety limit.", chinese: chinese),
-                    tool,
-                    limitText
-                ),
-                remediationCommand: nil,
-                technicalDetails: "\(tool) output exceeded \(limitText) limit"
-            )
+            return outputLimitExceededError(tool: tool, limitBytes: limitBytes, chinese: chinese)
         }
+    }
+
+    private static func outputLimitExceededError(
+        tool: String,
+        limitBytes: Int,
+        chinese: Bool
+    ) -> ScanError {
+        let limitText = TokscaleError.formatByteLimit(limitBytes)
+        return ScanError(
+            kind: .invalidOutput,
+            title: L("Unexpected scan output", chinese: chinese),
+            summary: String(
+                format: L("%@ output exceeded the %@ safety limit.", chinese: chinese),
+                tool,
+                limitText
+            ),
+            remediationCommand: nil,
+            technicalDetails: "\(tool) output exceeded \(limitText) limit"
+        )
     }
 
     public static func launchAtLoginFailed(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
@@ -1099,17 +1107,7 @@ public final class TokscaleService {
         }
 
         let stderrCapture = StderrCapture(handle: stderr.fileHandleForReading, limit: maxStderrBytes)
-        var outResult = BoundedPipeReader.ReadResult(data: Data(), truncated: false)
-        var stdoutError: Error?
-        do {
-            outResult = try BoundedPipeReader.readUpToLimit(
-                from: stdout.fileHandleForReading,
-                maxBytes: maxStdoutBytes,
-                drainOnLimit: false
-            )
-        } catch {
-            stdoutError = error
-        }
+        let (outResult, stdoutError) = readBoundedStdout(from: stdout.fileHandleForReading)
 
         if outResult.truncated || stdoutError != nil {
             timer.cancel()
@@ -1218,13 +1216,45 @@ public final class TokscaleService {
         return outcome.outResult.data
     }
 
+    private func readBoundedStdout(from handle: FileHandle) -> (BoundedPipeReader.ReadResult, Error?) {
+        do {
+            let result = try BoundedPipeReader.readUpToLimit(
+                from: handle,
+                maxBytes: maxStdoutBytes,
+                drainOnLimit: false
+            )
+            return (result, nil)
+        } catch {
+            return (BoundedPipeReader.ReadResult(data: Data(), truncated: false), error)
+        }
+    }
+
     static func formatCapturedStderr(_ result: BoundedPipeReader.ReadResult) -> String {
-        let text = String(decoding: result.data, as: UTF8.self)
+        let text = decodeUTF8Lossy(result.data)
         guard result.truncated else { return text }
         if text.isEmpty {
             return "[stderr truncated]"
         }
         return text + stderrTruncationMarker
+    }
+
+    private static func decodeUTF8Lossy(_ data: Data) -> String {
+        if let decoded = String(bytes: data, encoding: .utf8) {
+            return decoded
+        }
+        var scalars = String.UnicodeScalarView()
+        var decoder = UTF8()
+        var iterator = data.makeIterator()
+        while true {
+            switch decoder.decode(&iterator) {
+            case let .scalarValue(scalar):
+                scalars.append(scalar)
+            case .emptyInput:
+                return String(scalars)
+            case .error:
+                scalars.append("\u{FFFD}")
+            }
+        }
     }
 
     public func launchArguments(for arguments: [String]) throws -> [String] {
