@@ -1293,10 +1293,7 @@ private struct ProviderStyleMenuButton: View {
     let defaultStyle: StatusBarProviderStyle
     let onSelect: (StatusBarProviderStyle?) -> Void
 
-    @State private var hovering = false
-    @StateObject private var anchor = MenuAnchorBox()
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isCustom = customStyle != nil
@@ -1316,138 +1313,93 @@ private struct ProviderStyleMenuButton: View {
                 : "\(providerName): following default (\(defaultStyle.menuTitle))"
         }()
 
-        let fillColor: Color = {
-            if isCustom {
-                return Color.accentColor.opacity(
-                    colorScheme == .dark
-                        ? (hovering ? 0.24 : 0.18)
-                        : (hovering ? 0.17 : 0.12)
-                )
+        NativeMenuPill(
+            items: {
+                menuItems(defaultOptionTitle: defaultOptionTitle)
+            },
+            yOffset: 4,
+            animateHover: true,
+            capsuleHitShape: true,
+            accessibilityLabel: tooltipText,
+            label: { hovering in
+                HStack(alignment: .center, spacing: 4) {
+                    StatusBarStyleGlyph(style: effectiveStyle)
+                        .foregroundStyle(.primary)
+                    Text(pillTitle)
+                        .font(isCustom ? ZType.microSemibold : ZType.microMedium)
+                        .foregroundStyle(isCustom ? Color.accentColor : (hovering ? Color.primary : Color.secondary))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 6.5, weight: .semibold))
+                        .foregroundStyle(isCustom ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.75))
+                }
+                .padding(.horizontal, 7)
+                .frame(height: 20, alignment: .center)
+                .background(pillFillColor(isCustom: isCustom, hovering: hovering), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(pillBorderColor(isCustom: isCustom, hovering: hovering), lineWidth: 0.5)
+                }
             }
-            return Color.primary.opacity(
-                colorScheme == .dark
-                    ? (hovering ? 0.13 : 0.08)
-                    : (hovering ? 0.09 : 0.055)
-            )
-        }()
-
-        let borderColor: Color = {
-            if isCustom {
-                return Color.accentColor.opacity(colorScheme == .dark ? 0.42 : 0.32)
-            }
-            return Color.primary.opacity(
-                colorScheme == .dark
-                    ? (hovering ? 0.16 : 0.09)
-                    : (hovering ? 0.12 : 0.07)
-            )
-        }()
-
-        Button {
-            anchor.popUp(
-                defaultTitle: defaultOptionTitle,
-                defaultStyle: defaultStyle,
-                customStyle: customStyle,
-                colorScheme: colorScheme,
-                onSelect: onSelect
-            )
-        } label: {
-            HStack(alignment: .center, spacing: 4) {
-                StatusBarStyleGlyph(style: effectiveStyle)
-                    .foregroundStyle(.primary)
-                Text(pillTitle)
-                    .font(isCustom ? ZType.microSemibold : ZType.microMedium)
-                    .foregroundStyle(isCustom ? Color.accentColor : (hovering ? Color.primary : Color.secondary))
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 6.5, weight: .semibold))
-                    .foregroundStyle(isCustom ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.75))
-            }
-            .padding(.horizontal, 7)
-            .frame(height: 20, alignment: .center)
-            .background(fillColor, in: Capsule())
-            .overlay { Capsule().strokeBorder(borderColor, lineWidth: 0.5) }
-            .background { MenuAnchorRepresentable(box: anchor) }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .onHover { inside in
-            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                hovering = inside
-            }
-        }
-        .help(tooltipText)
-        .accessibilityLabel(tooltipText)
-        .accessibilityHint(L("Opens popup menu"))
-    }
-}
-
-@MainActor
-private final class MenuActionTarget: NSObject {
-    private let handler: (NSMenuItem) -> Void
-
-    init(handler: @escaping (NSMenuItem) -> Void) {
-        self.handler = handler
-    }
-
-    @objc func select(_ sender: NSMenuItem) {
-        handler(sender)
-    }
-}
-
-@MainActor
-private final class MenuAnchorBox: ObservableObject {
-    weak var view: NSView?
-    private var target: MenuActionTarget?
-
-    func popUp(
-        defaultTitle: String,
-        defaultStyle: StatusBarProviderStyle,
-        customStyle: StatusBarProviderStyle?,
-        colorScheme: ColorScheme,
-        onSelect: @escaping (StatusBarProviderStyle?) -> Void
-    ) {
-        guard let anchor = view else { return }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-
-        let target = MenuActionTarget { item in
-            onSelect(item.representedObject as? StatusBarProviderStyle)
-        }
-        self.target = target
-
-        let defaultItem = NSMenuItem(
-            title: defaultTitle,
-            action: #selector(MenuActionTarget.select(_:)),
-            keyEquivalent: ""
         )
-        defaultItem.target = target
-        defaultItem.representedObject = nil
-        defaultItem.state = customStyle == nil ? .on : .off
-        defaultItem.image = glyphImage(for: defaultStyle, colorScheme: colorScheme)
-        defaultItem.isEnabled = true
-        menu.addItem(defaultItem)
+        .fixedSize()
+        .help(tooltipText)
+    }
 
-        menu.addItem(.separator())
+    private func pillFillColor(isCustom: Bool, hovering: Bool) -> Color {
+        if isCustom {
+            return Color.accentColor.opacity(
+                colorScheme == .dark
+                    ? (hovering ? 0.24 : 0.18)
+                    : (hovering ? 0.17 : 0.12)
+            )
+        }
+        return Color.primary.opacity(
+            colorScheme == .dark
+                ? (hovering ? 0.13 : 0.08)
+                : (hovering ? 0.09 : 0.055)
+        )
+    }
+
+    private func pillBorderColor(isCustom: Bool, hovering: Bool) -> Color {
+        if isCustom {
+            return Color.accentColor.opacity(colorScheme == .dark ? 0.42 : 0.32)
+        }
+        return Color.primary.opacity(
+            colorScheme == .dark
+                ? (hovering ? 0.16 : 0.09)
+                : (hovering ? 0.12 : 0.07)
+        )
+    }
+
+    @MainActor
+    private func menuItems(defaultOptionTitle: String) -> [NativeMenuItem] {
+        var items: [NativeMenuItem] = [
+            NativeMenuItem(
+                title: defaultOptionTitle,
+                isSelected: customStyle == nil,
+                image: glyphImage(for: defaultStyle, colorScheme: colorScheme)
+            ) {
+                onSelect(nil)
+            },
+            .separator
+        ]
 
         for option in StatusBarProviderStyle.allCases {
-            let item = NSMenuItem(
-                title: option.menuTitle,
-                action: #selector(MenuActionTarget.select(_:)),
-                keyEquivalent: ""
+            items.append(
+                NativeMenuItem(
+                    title: option.menuTitle,
+                    isSelected: customStyle == option,
+                    image: glyphImage(for: option, colorScheme: colorScheme)
+                ) {
+                    onSelect(option)
+                }
             )
-            item.target = target
-            item.representedObject = option
-            item.state = customStyle == option ? .on : .off
-            item.image = glyphImage(for: option, colorScheme: colorScheme)
-            item.isEnabled = true
-            menu.addItem(item)
         }
 
-        let point = NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 4 : -4)
-        menu.popUp(positioning: nil, at: point, in: anchor)
+        return items
     }
 
+    @MainActor
     private func glyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
         let renderer = ImageRenderer(
             content: StatusBarStyleGlyph(style: style)
@@ -1458,25 +1410,5 @@ private final class MenuAnchorBox: ObservableObject {
         guard let image = renderer.nsImage else { return nil }
         image.size = NSSize(width: 12, height: 12)
         return image
-    }
-}
-
-private final class NonHitTestingAnchorView: NSView {
-    override func hitTest(_: NSPoint) -> NSView? {
-        nil
-    }
-}
-
-private struct MenuAnchorRepresentable: NSViewRepresentable {
-    let box: MenuAnchorBox
-
-    func makeNSView(context _: Context) -> NonHitTestingAnchorView {
-        let view = NonHitTestingAnchorView()
-        box.view = view
-        return view
-    }
-
-    func updateNSView(_ nsView: NonHitTestingAnchorView, context _: Context) {
-        box.view = nsView
     }
 }
