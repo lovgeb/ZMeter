@@ -54,7 +54,7 @@ public final class ZMeterLogger: @unchecked Sendable {
     private let homePath: String
     private let encoder: JSONEncoder = {
         let enc = JSONEncoder()
-        enc.outputFormatting = [.sortedKeys]
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return enc
     }()
 
