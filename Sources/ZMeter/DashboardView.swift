@@ -1215,7 +1215,7 @@ struct DashboardView: View {
 
     private static func copyToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString(ZMeterLogger.redact(text), forType: .string)
     }
 
     private struct QuotaRowMetricItem {

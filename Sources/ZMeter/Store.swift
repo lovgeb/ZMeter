@@ -509,7 +509,7 @@ final class Store: ObservableObject {
                         code: info.exitCode
                     )
                     if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                        print("[ZMeter] error: \(error)")
+                        print("[ZMeter] error: \(ZMeterLogger.redact(String(describing: error)))")
                     }
                     self.onUpdate?()
                 }
@@ -1637,7 +1637,7 @@ final class Store: ObservableObject {
                 isDismissed: false
             )
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                print("[ZMeter] quota fetch failed: \(error)")
+                print("[ZMeter] quota fetch failed: \(ZMeterLogger.redact(String(describing: error)))")
             }
         }
     }
