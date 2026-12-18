@@ -151,7 +151,7 @@ public final class ZMeterLogger: @unchecked Sendable {
         guard maxLines > 0 else { return [] }
         lock.lock()
         defer { lock.unlock() }
-        guard let data = try? Data(contentsOf: logURL),
+        guard let data = ZMeterLogFileSecurity.readSecureRegularFile(at: logURL),
               let content = String(data: data, encoding: .utf8) else
         {
             return []
@@ -361,59 +361,48 @@ public final class ZMeterLogger: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        let fm = FileManager.default
+        let fileManager = FileManager.default
         let dir = logURL.deletingLastPathComponent()
-        if !fm.fileExists(atPath: dir.path) {
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
+        guard ZMeterLogFileSecurity.prepareSecureDirectory(at: dir, fileManager: fileManager) else { return }
 
-        rotateIfNeeded(appendingBytes: UInt64(lineData.count), fileManager: fm)
+        rotateIfNeeded(appendingBytes: UInt64(lineData.count), fileManager: fileManager)
 
-        if !fm.fileExists(atPath: logURL.path) {
-            fm.createFile(atPath: logURL.path, contents: lineData)
-            return
-        }
-
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            handle.write(lineData)
-        } else {
-            try? lineData.write(to: logURL, options: .atomic)
-        }
+        ZMeterLogFileSecurity.appendSecurely(lineData, to: logURL)
     }
 
-    private func rotateIfNeeded(appendingBytes: UInt64, fileManager fm: FileManager) {
-        guard let attrs = try? fm.attributesOfItem(atPath: logURL.path),
-              let currentSize = attrs[.size] as? UInt64,
-              currentSize + appendingBytes > maxFileSizeBytes else { return }
+    private func rotateIfNeeded(appendingBytes: UInt64, fileManager: FileManager) {
+        guard let attrs = try? fileManager.attributesOfItem(atPath: logURL.path) else { return }
+        let isRegular = (attrs[.type] as? FileAttributeType) == .typeRegular
+        let currentSize = attrs[.size] as? UInt64 ?? 0
+        guard isRegular, currentSize + appendingBytes > maxFileSizeBytes else { return }
+
+        let rotatedPaths = (1 ... maxRotatedFiles).map { rotatedURL(index: $0).path }
+        guard rotatedPaths.allSatisfy(ZMeterLogFileSecurity.isAbsentOrRegularFile) else { return }
 
         // Remove oldest rotated file if at limit
         let oldest = rotatedURL(index: maxRotatedFiles)
-        if fm.fileExists(atPath: oldest.path) {
-            try? fm.removeItem(at: oldest)
+        if ZMeterLogFileSecurity.isRegularFile(atPath: oldest.path) {
+            try? fileManager.removeItem(at: oldest)
         }
 
         // Shift .2 -> .3, .1 -> .2
         if maxRotatedFiles > 1 {
-            for idx in stride(from: maxRotatedFiles - 1, through: 1, by: -1) {
-                let src = rotatedURL(index: idx)
-                let dst = rotatedURL(index: idx + 1)
-                if fm.fileExists(atPath: src.path) {
-                    if fm.fileExists(atPath: dst.path) {
-                        try? fm.removeItem(at: dst)
-                    }
-                    try? fm.moveItem(at: src, to: dst)
-                }
+            for index in stride(from: maxRotatedFiles - 1, through: 1, by: -1) {
+                moveRegularLogFile(from: rotatedURL(index: index), to: rotatedURL(index: index + 1), using: fileManager)
             }
         }
 
         // Move active zmeter.log -> zmeter.log.1
-        let firstRotated = rotatedURL(index: 1)
-        if fm.fileExists(atPath: firstRotated.path) {
-            try? fm.removeItem(at: firstRotated)
+        moveRegularLogFile(from: logURL, to: rotatedURL(index: 1), using: fileManager)
+    }
+
+    private func moveRegularLogFile(from source: URL, to destination: URL, using fileManager: FileManager) {
+        guard ZMeterLogFileSecurity.isRegularFile(atPath: source.path) else { return }
+        ZMeterLogFileSecurity.tightenRegularFilePermissions(atPath: source.path)
+        if ZMeterLogFileSecurity.isRegularFile(atPath: destination.path) {
+            try? fileManager.removeItem(at: destination)
         }
-        try? fm.moveItem(at: logURL, to: firstRotated)
+        try? fileManager.moveItem(at: source, to: destination)
     }
 
     public func rotatedURL(index: Int) -> URL {
