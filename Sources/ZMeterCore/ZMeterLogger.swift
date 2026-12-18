@@ -218,6 +218,48 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     // MARK: - Redaction
 
+    private static let secretsLock = NSLock()
+    private static var registeredSensitiveValuesByKey: [String: String] = [:]
+    private static var registeredSensitiveValues: Set<String> = []
+
+    /// Registers or clears an in-memory sensitive value under a logical key (for example,
+    /// `KeychainStore.glmAccount`). Passing `nil` or a value shorter than 4 characters clears the slot.
+    public static func registerSensitiveValue(_ value: String?, forKey key: String) {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        secretsLock.lock()
+        defer { secretsLock.unlock() }
+        if let trimmed, trimmed.count >= 4 {
+            registeredSensitiveValuesByKey[key] = trimmed
+        } else {
+            registeredSensitiveValuesByKey.removeValue(forKey: key)
+        }
+    }
+
+    /// Registers an additional in-memory sensitive value for automatic redaction.
+    public static func registerSensitiveValue(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 4 else { return }
+        secretsLock.lock()
+        registeredSensitiveValues.insert(trimmed)
+        secretsLock.unlock()
+    }
+
+    /// Removes a previously registered in-memory sensitive value.
+    public static func unregisterSensitiveValue(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        secretsLock.lock()
+        registeredSensitiveValues.remove(trimmed)
+        secretsLock.unlock()
+    }
+
+    private static func activeSensitiveValues() -> [String] {
+        secretsLock.lock()
+        defer { secretsLock.unlock() }
+        var values = registeredSensitiveValues
+        values.formUnion(registeredSensitiveValuesByKey.values)
+        return Array(values)
+    }
+
     private static let envKeyRegex = try? NSRegularExpression(
         pattern: #"(?i)\b(GLM_API_KEY|ZAI_API_KEY)(\s*[:=]\s*["']?)([^\s"',;\}]+)(["']?)"#
     )
@@ -248,15 +290,16 @@ public final class ZMeterLogger: @unchecked Sendable {
         guard !input.isEmpty else { return input }
         var result = input
 
-        // 1. Strip live environment API keys if present in output.
+        // 1. Strip registered active secrets, live environment API keys, and caller-supplied secrets.
         let env = ProcessInfo.processInfo.environment
-        var secrets = extraSecrets
+        var secretSet = Set(extraSecrets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        secretSet.formUnion(activeSensitiveValues())
         for key in ["GLM_API_KEY", "ZAI_API_KEY"] {
-            if let value = env[key], value.count >= 4 {
-                secrets.append(value)
+            if let value = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), value.count >= 4 {
+                secretSet.insert(value)
             }
         }
-        for secret in secrets where secret.count >= 4 {
+        for secret in secretSet.sorted(by: { $0.count > $1.count }) where secret.count >= 4 {
             result = result.replacingOccurrences(of: secret, with: "[REDACTED]")
         }
 
@@ -301,13 +344,13 @@ public final class ZMeterLogger: @unchecked Sendable {
         let formatted = "[\(entry.category)]\(stagePart)\(codePart) \(entry.message)"
         switch entry.level {
         case .debug:
-            osLogger.debug("\(formatted, privacy: .public)")
+            osLogger.debug("\(formatted)")
         case .info:
-            osLogger.info("\(formatted, privacy: .public)")
+            osLogger.info("\(formatted)")
         case .warning:
-            osLogger.warning("\(formatted, privacy: .public)")
+            osLogger.warning("\(formatted)")
         case .error:
-            osLogger.error("\(formatted, privacy: .public)")
+            osLogger.error("\(formatted)")
         }
     }
 

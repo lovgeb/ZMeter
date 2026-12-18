@@ -88,7 +88,7 @@ public struct ScanError: Equatable {
         if let tokscaleError = error as? TokscaleError {
             return from(tokscaleError, chinese: chinese)
         }
-        let message = error.localizedDescription
+        let message = ZMeterLogger.redact(error.localizedDescription)
         return ScanError(
             kind: .general,
             title: L("Usage scan failed", chinese: chinese),
@@ -109,24 +109,27 @@ public struct ScanError: Equatable {
                 technicalDetails: nil
             )
         case let .timedOut(tool, seconds, stderr):
-            let header = "\(tool) timed out after \(seconds)s"
-            let trimmedStderr = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            let details = trimmedStderr.isEmpty ? header : "\(header)\n\(stderr)"
+            let redactedTool = ZMeterLogger.redact(tool)
+            let header = "\(redactedTool) timed out after \(seconds)s"
+            let redactedStderr = ZMeterLogger.redact(stderr)
+            let trimmedStderr = redactedStderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let details = trimmedStderr.isEmpty ? header : "\(header)\n\(redactedStderr)"
             return ScanError(
                 kind: .timedOut(tool: tool, seconds: seconds),
                 title: L("Usage scan timed out", chinese: chinese),
-                summary: String(
+                summary: ZMeterLogger.redact(String(
                     format: L("%@ did not finish within %d seconds.", chinese: chinese),
-                    tool,
+                    redactedTool,
                     Int32(seconds)
-                ),
+                )),
                 remediationCommand: nil,
                 technicalDetails: details
             )
         case let .executionFailed(exitCode, message):
             let header = "tokscale exited with code \(exitCode)"
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            let details = trimmed.isEmpty ? header : "\(header)\n\(message)"
+            let redactedMessage = ZMeterLogger.redact(message)
+            let trimmed = redactedMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            let details = trimmed.isEmpty ? header : "\(header)\n\(redactedMessage)"
             return ScanError(
                 kind: .executionFailed(exitCode: exitCode),
                 title: L("Usage scan failed", chinese: chinese),
@@ -167,7 +170,7 @@ public struct ScanError: Equatable {
     }
 
     public static func launchAtLoginFailed(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
-        let message = error.localizedDescription
+        let message = ZMeterLogger.redact(error.localizedDescription)
         return ScanError(
             kind: .general,
             title: L("Launch at Login failed", chinese: chinese),
@@ -1005,6 +1008,7 @@ public final class TokscaleService {
         if let keychainKey = keychain.readKey(account: KeychainStore.glmAccount),
            !keychainKey.isEmpty
         {
+            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: KeychainStore.glmAccount)
             return (keychainKey, .keychain)
         }
         let env = environmentProvider()
@@ -1012,6 +1016,7 @@ public final class TokscaleService {
             if let raw = env[key] {
                 let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !value.isEmpty {
+                    ZMeterLogger.registerSensitiveValue(value, forKey: KeychainStore.glmAccount)
                     return (value, .environment)
                 }
             }
@@ -1024,9 +1029,11 @@ public final class TokscaleService {
         {
             let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if !key.isEmpty {
+                ZMeterLogger.registerSensitiveValue(key, forKey: KeychainStore.glmAccount)
                 return (key, .localConfig)
             }
         }
+        ZMeterLogger.registerSensitiveValue(nil, forKey: KeychainStore.glmAccount)
         return (nil, .none)
     }
 
@@ -1040,12 +1047,20 @@ public final class TokscaleService {
 
     @discardableResult
     public func saveAPIKeyToKeychain(_ value: String) -> Bool {
-        keychain.saveKey(value, account: KeychainStore.glmAccount)
+        let saved = keychain.saveKey(value, account: KeychainStore.glmAccount)
+        if saved {
+            ZMeterLogger.registerSensitiveValue(value, forKey: KeychainStore.glmAccount)
+        }
+        return saved
     }
 
     @discardableResult
     public func deleteAPIKeyFromKeychain() -> Bool {
-        keychain.deleteKey(account: KeychainStore.glmAccount)
+        let deleted = keychain.deleteKey(account: KeychainStore.glmAccount)
+        if deleted {
+            _ = resolveAPIKeyWithSource()
+        }
+        return deleted
     }
 
     private func resolveAPIKey() -> String? {

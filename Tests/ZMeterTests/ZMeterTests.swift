@@ -14052,4 +14052,89 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(Set(filteredArgs), Set(expectedCapped))
         XCTAssertEqual(entries.flatMap(\.clients), expectedCapped)
     }
+
+    func testRegisteredKeychainAndLocalConfigAPIKeysAreRedactedAutomatically() throws {
+        defer { ZMeterLogger.registerSensitiveValue(nil, forKey: KeychainStore.glmAccount) }
+
+        let dir = try makeTempDir()
+        let configURL = dir.appendingPathComponent("config.json")
+        let localKey = "fedcba0987654321.LocalSecret4321"
+        try #"{"model":{"main":{"apiKey":"\#(localKey)"}}}"#.write(to: configURL, atomically: true, encoding: .utf8)
+
+        let keychain = InMemoryAPIKeyStore()
+        let suiteName = "ZMeterTests.RedactKey.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = TokscaleService(
+            keychain: keychain,
+            localConfigURL: configURL,
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            environmentProvider: { [:] },
+            shellWhichProvider: { _ in nil }
+        )
+
+        let keychainKey = "1234567890abcdef.InertSecret9876"
+        XCTAssertTrue(service.saveAPIKeyToKeychain(keychainKey))
+
+        let redactedBare = ZMeterLogger.redact("tokscale failed for \(keychainKey) on retry")
+        XCTAssertFalse(redactedBare.contains(keychainKey))
+        XCTAssertTrue(redactedBare.contains("[REDACTED]"))
+
+        let logger = ZMeterLogger(logURL: dir.appendingPathComponent("redact.log"), homePath: "/Users/alice")
+        logger.error("raw failure \(keychainKey)", category: "quota", stage: "tokscale")
+        let recent = logger.recentLines(maxLines: 5).joined(separator: "\n")
+        XCTAssertFalse(recent.contains(keychainKey))
+        XCTAssertTrue(recent.contains("[REDACTED]"))
+
+        let bundle = logger.exportDiagnosticBundle(
+            quotaHealth: QuotaHealthState(sources: [], isStale: false, isDismissed: false),
+            lastSuccessfulQuotaFetch: nil,
+            errorMessage: "failed with \(keychainKey)"
+        )
+        XCTAssertFalse(bundle.contains(keychainKey))
+
+        XCTAssertTrue(service.deleteAPIKeyFromKeychain())
+        let redactedLocal = ZMeterLogger.redact("config token \(localKey) leaked")
+        XCTAssertFalse(redactedLocal.contains(localKey))
+        XCTAssertTrue(redactedLocal.contains("[REDACTED]"))
+    }
+
+    func testScanErrorRedactsSecretsAndUsernames() {
+        let execError = ScanError.from(
+            .executionFailed(exitCode: 1, message: "GLM_API_KEY=InertMarker1234 /Users/alice/.config"),
+            chinese: false
+        )
+        XCTAssertFalse(execError.technicalDetails?.contains("InertMarker1234") == true)
+        XCTAssertFalse(execError.technicalDetails?.contains("/Users/alice") == true)
+        XCTAssertTrue(execError.technicalDetails?.contains("[REDACTED]") == true)
+
+        let timeoutError = ScanError.from(
+            .timedOut(tool: "tokscale", seconds: 15, stderr: "Bearer InertToken99 /Users/alice"),
+            chinese: false
+        )
+        XCTAssertFalse(timeoutError.technicalDetails?.contains("InertToken99") == true)
+        XCTAssertFalse(timeoutError.technicalDetails?.contains("/Users/alice") == true)
+        XCTAssertTrue(timeoutError.technicalDetails?.contains("[REDACTED]") == true)
+
+        let genericNSError = NSError(
+            domain: "ZMeterTests",
+            code: 42,
+            userInfo: [NSLocalizedDescriptionKey: "Failed reading /Users/alice with Bearer GenericSecret88"]
+        )
+        let genericScan = ScanError.from(genericNSError, chinese: false)
+        XCTAssertFalse(genericScan.summary.contains("GenericSecret88"))
+        XCTAssertFalse(genericScan.summary.contains("/Users/alice"))
+        XCTAssertFalse(genericScan.technicalDetails?.contains("GenericSecret88") == true)
+        XCTAssertFalse(genericScan.technicalDetails?.contains("/Users/alice") == true)
+
+        let loginScan = ScanError.launchAtLoginFailed(genericNSError, chinese: false)
+        XCTAssertFalse(loginScan.summary.contains("GenericSecret88"))
+        XCTAssertFalse(loginScan.summary.contains("/Users/alice"))
+        XCTAssertFalse(loginScan.technicalDetails?.contains("GenericSecret88") == true)
+        XCTAssertFalse(loginScan.technicalDetails?.contains("/Users/alice") == true)
+    }
 }
