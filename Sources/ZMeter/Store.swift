@@ -711,6 +711,8 @@ final class Store: ObservableObject {
                 return L("tokscale CLI not found — install it first", chinese: chinese)
             case .invalidOutput:
                 return L("Quota check returned unexpected output", chinese: chinese)
+            case .outputLimitExceeded:
+                return L("Quota check output exceeded safety limit", chinese: chinese)
             case .timedOut:
                 return L("Quota request timed out", chinese: chinese)
             case let .executionFailed(code, rawMessage):

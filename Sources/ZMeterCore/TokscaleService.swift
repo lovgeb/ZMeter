@@ -5,6 +5,24 @@ public enum TokscaleError: Error, Equatable {
     case timedOut(tool: String, seconds: Int, stderr: String = "")
     case executionFailed(exitCode: Int32, message: String)
     case invalidOutput
+    case outputLimitExceeded(tool: String, limitBytes: Int)
+
+    var isOutputLimitExceeded: Bool {
+        if case .outputLimitExceeded = self { return true }
+        return false
+    }
+
+    public static func formatByteLimit(_ bytes: Int) -> String {
+        let clamped = max(0, bytes)
+        let mebibyte = 1024 * 1024
+        if clamped >= mebibyte, clamped.isMultiple(of: mebibyte) {
+            return "\(clamped / mebibyte) MiB"
+        }
+        if clamped >= 1024, clamped.isMultiple(of: 1024) {
+            return "\(clamped / 1024) KiB"
+        }
+        return "\(clamped) B"
+    }
 
     public func localizedDescription(chinese: Bool) -> String {
         switch self {
@@ -20,6 +38,12 @@ public enum TokscaleError: Error, Equatable {
             return String(format: L("tokscale exited with code %d: %@", chinese: chinese), code, message)
         case .invalidOutput:
             return L("tokscale returned unexpected output", chinese: chinese)
+        case let .outputLimitExceeded(tool, limitBytes):
+            return String(
+                format: L("%@ output exceeded %@ limit", chinese: chinese),
+                tool,
+                Self.formatByteLimit(limitBytes)
+            )
         }
     }
 }
@@ -118,6 +142,19 @@ public struct ScanError: Equatable {
                 remediationCommand: nil,
                 technicalDetails: L("tokscale returned unexpected output", chinese: chinese)
             )
+        case let .outputLimitExceeded(tool, limitBytes):
+            let limitText = TokscaleError.formatByteLimit(limitBytes)
+            return ScanError(
+                kind: .invalidOutput,
+                title: L("Unexpected scan output", chinese: chinese),
+                summary: String(
+                    format: L("%@ output exceeded the %@ safety limit.", chinese: chinese),
+                    tool,
+                    limitText
+                ),
+                remediationCommand: nil,
+                technicalDetails: "\(tool) output exceeded \(limitText) limit"
+            )
         }
     }
 
@@ -174,6 +211,8 @@ public enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
             case .binaryNotFound:
                 return (.binaryNotFound, nil, tokError.localizedDescription)
             case .invalidOutput:
+                return (.invalidOutput, nil, tokError.localizedDescription)
+            case .outputLimitExceeded:
                 return (.invalidOutput, nil, tokError.localizedDescription)
             case let .timedOut(_, _, stderr):
                 let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -411,6 +450,10 @@ public struct PrerequisiteStatus: Equatable {
 /// locations first and otherwise through a login shell, then cached in UserDefaults.
 public final class TokscaleService {
     public static let defaultsKey = CLITool.tokscale.defaultsKey
+    public static let defaultMaxStdoutBytes = 16 * 1024 * 1024
+    public static let defaultMaxStderrBytes = 64 * 1024
+    public static let defaultKillGracePeriod: TimeInterval = 1
+    static let stderrTruncationMarker = "\n...[stderr truncated]"
 
     public enum CLITool: Hashable {
         case tokscale
@@ -451,6 +494,9 @@ public final class TokscaleService {
     private let shellWhichProvider: (String) -> String?
     private let isExecutableFile: (String) -> Bool
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
+    private let maxStdoutBytes: Int
+    private let maxStderrBytes: Int
+    private let killGracePeriod: TimeInterval
     private var cachedBinaries: [CLITool: String] = [:]
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
 
@@ -466,7 +512,10 @@ public final class TokscaleService {
         environmentProvider: @escaping () -> [String: String] = { ProcessInfo.processInfo.environment },
         shellWhichProvider: ((String) -> String?)? = nil,
         isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
-        commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil
+        commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil,
+        maxStdoutBytes: Int = TokscaleService.defaultMaxStdoutBytes,
+        maxStderrBytes: Int = TokscaleService.defaultMaxStderrBytes,
+        killGracePeriod: TimeInterval = TokscaleService.defaultKillGracePeriod
     ) {
         let rawHome = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
         let home = rawHome.count > 1 && rawHome.hasSuffix("/") ? String(rawHome.dropLast()) : rawHome
@@ -499,6 +548,9 @@ public final class TokscaleService {
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
         self.isExecutableFile = isExecutableFile
         self.commandRunner = commandRunner
+        self.maxStdoutBytes = maxStdoutBytes
+        self.maxStderrBytes = maxStderrBytes
+        self.killGracePeriod = killGracePeriod
     }
 
     private let hourKeyFormatter: DateFormatter = {
@@ -712,6 +764,9 @@ public final class TokscaleService {
                 toolLabel: tool.command
             )
         } catch let initialError {
+            if let tokError = initialError as? TokscaleError, tokError.isOutputLimitExceeded {
+                return .failure(tokError)
+            }
             if let retryBinary = refreshBinaryAfterFailure(for: tool) {
                 do {
                     let retryOutput = try runCommand(
@@ -1015,7 +1070,7 @@ public final class TokscaleService {
         }
     }
 
-    private func runCommand(
+    func runCommand(
         argv: [String],
         extraEnvironment: [String: String],
         timeout: TimeInterval,
@@ -1033,68 +1088,143 @@ public final class TokscaleService {
         process.standardError = stderr
         try process.run()
 
-        let timeoutLock = NSLock()
+        let stateLock = NSLock()
         var timedOut = false
-        let pid = process.processIdentifier
-        let killItem = DispatchWorkItem {
-            if process.isRunning {
-                kill(pid, SIGKILL)
-            }
-        }
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(deadline: .now() + timeout)
-        timer.setEventHandler {
-            timeoutLock.lock()
+        let terminator = SubprocessTerminator(process: process, killGracePeriod: killGracePeriod)
+        let timer = Self.startTimeoutTimer(timeout: timeout) {
+            stateLock.lock()
             timedOut = true
-            timeoutLock.unlock()
-            if process.isRunning {
-                process.terminate()
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: killItem)
-            }
-        }
-        timer.resume()
-
-        var errData = Data()
-        let errGroup = DispatchGroup()
-        errGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errData = (try? stderr.fileHandleForReading.readToEnd()) ?? Data()
-            errGroup.leave()
+            stateLock.unlock()
+            terminator.terminate()
         }
 
-        var out = Data()
+        let stderrCapture = StderrCapture(handle: stderr.fileHandleForReading, limit: maxStderrBytes)
+        var outResult = BoundedPipeReader.ReadResult(data: Data(), truncated: false)
         var stdoutError: Error?
         do {
-            out = try stdout.fileHandleForReading.readToEnd() ?? Data()
+            outResult = try BoundedPipeReader.readUpToLimit(
+                from: stdout.fileHandleForReading,
+                maxBytes: maxStdoutBytes,
+                drainOnLimit: false
+            )
         } catch {
             stdoutError = error
         }
-        errGroup.wait()
+
+        if outResult.truncated || stdoutError != nil {
+            timer.cancel()
+            terminator.terminate()
+            try? stdout.fileHandleForReading.close()
+        }
+
         process.waitUntilExit()
         timer.cancel()
-        killItem.cancel()
+        terminator.cancelPendingKill()
+        try? stdout.fileHandleForReading.close()
+        let capturedStderr = stderrCapture.finish()
 
-        timeoutLock.lock()
+        stateLock.lock()
         let didTimeOut = timedOut
-        timeoutLock.unlock()
+        stateLock.unlock()
 
-        if didTimeOut {
+        return try resolveCommandOutcome(CommandOutcome(
+            outResult: outResult,
+            stderrResult: capturedStderr,
+            stdoutError: stdoutError,
+            didTimeOut: didTimeOut,
+            terminationStatus: process.terminationStatus,
+            timeout: timeout,
+            toolLabel: toolLabel
+        ))
+    }
+
+    private static func startTimeoutTimer(
+        timeout: TimeInterval,
+        handler: @escaping () -> Void
+    ) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + timeout)
+        timer.setEventHandler(handler: handler)
+        timer.resume()
+        return timer
+    }
+
+    private struct CommandOutcome {
+        let outResult: BoundedPipeReader.ReadResult
+        let stderrResult: BoundedPipeReader.ReadResult
+        let stdoutError: Error?
+        let didTimeOut: Bool
+        let terminationStatus: Int32
+        let timeout: TimeInterval
+        let toolLabel: String
+    }
+
+    private final class StderrCapture {
+        private let group = DispatchGroup()
+        private let lock = NSLock()
+        private let handle: FileHandle
+        private var result = BoundedPipeReader.ReadResult(data: Data(), truncated: false)
+
+        init(handle: FileHandle, limit: Int) {
+            self.handle = handle
+            group.enter()
+            DispatchQueue.global(qos: .utility).async { [self] in
+                let captured = (try? BoundedPipeReader.readUpToLimit(
+                    from: handle,
+                    maxBytes: limit,
+                    drainOnLimit: true
+                )) ?? BoundedPipeReader.ReadResult(data: Data(), truncated: false)
+                lock.lock()
+                result = captured
+                lock.unlock()
+                group.leave()
+            }
+        }
+
+        func finish() -> BoundedPipeReader.ReadResult {
+            if group.wait(timeout: .now() + 0.5) == .timedOut {
+                try? handle.close()
+                _ = group.wait(timeout: .now() + 0.5)
+            } else {
+                try? handle.close()
+            }
+            lock.lock()
+            let snapshot = result
+            lock.unlock()
+            return snapshot
+        }
+    }
+
+    private func resolveCommandOutcome(_ outcome: CommandOutcome) throws -> Data {
+        if outcome.outResult.truncated {
+            throw TokscaleError.outputLimitExceeded(tool: outcome.toolLabel, limitBytes: maxStdoutBytes)
+        }
+        if outcome.didTimeOut {
             throw TokscaleError.timedOut(
-                tool: toolLabel,
-                seconds: Int(timeout),
-                stderr: String(decoding: errData, as: UTF8.self)
+                tool: outcome.toolLabel,
+                seconds: Int(outcome.timeout),
+                stderr: Self.formatCapturedStderr(outcome.stderrResult)
             )
         }
-        if let stdoutError {
+        if let stdoutError = outcome.stdoutError {
             throw stdoutError
         }
-        guard process.terminationStatus == 0 else {
+        guard outcome.terminationStatus == 0 else {
             throw TokscaleError.executionFailed(
-                exitCode: process.terminationStatus,
-                message: String(decoding: errData, as: UTF8.self)
+                exitCode: outcome.terminationStatus,
+                message: Self.formatCapturedStderr(outcome.stderrResult)
             )
         }
-        return out
+        return outcome.outResult.data
+    }
+
+    static func formatCapturedStderr(_ result: BoundedPipeReader.ReadResult) -> String {
+        let text = String(decoding: result.data, as: UTF8.self)
+        guard result.truncated else { return text }
+        if text.isEmpty {
+            return "[stderr truncated]"
+        }
+        return text + stderrTruncationMarker
     }
 
     public func launchArguments(for arguments: [String]) throws -> [String] {
