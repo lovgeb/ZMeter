@@ -5,7 +5,7 @@ import XCTest
 final class ZMeterCoreCLITests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ZMeterCoreCLITests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "ZMeterCoreCLITests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: dir)
@@ -103,7 +103,7 @@ final class ZMeterCoreCLITests: XCTestCase {
 
     func testSnapshotCacheAtomicRoundTripAndZeroPII() throws {
         let dir = try makeTempDir()
-        let cacheURL = dir.appendingPathComponent("nested/snapshot.json")
+        let cacheURL = dir.appending(path: "nested/snapshot.json")
         let cache = SnapshotCache(cacheURL: cacheURL)
         XCTAssertNil(cache.read())
 
@@ -121,7 +121,7 @@ final class ZMeterCoreCLITests: XCTestCase {
 
     func testSnapshotCacheReturnsNilOnCorruptJSON() throws {
         let dir = try makeTempDir()
-        let cacheURL = dir.appendingPathComponent("snapshot.json")
+        let cacheURL = dir.appending(component: "snapshot.json")
         try Data("{not-valid-json".utf8).write(to: cacheURL)
 
         let cache = SnapshotCache(cacheURL: cacheURL)
@@ -208,7 +208,7 @@ final class ZMeterCoreCLITests: XCTestCase {
 
     func testCLIRunnerStatuslineReadsCacheWithoutLiveFetch() throws {
         let dir = try makeTempDir()
-        let cache = SnapshotCache(cacheURL: dir.appendingPathComponent("snapshot.json"))
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "snapshot.json"))
         let now = Date(timeIntervalSince1970: 1_760_000_100)
         try cache.write(makeSampleSnapshot(generatedAt: now.addingTimeInterval(-20)))
 
@@ -240,7 +240,7 @@ final class ZMeterCoreCLITests: XCTestCase {
 
     func testCLIRunnerUsageMissingTokscaleExitsNonZeroWithActionableStderr() throws {
         let dir = try makeTempDir()
-        let cache = SnapshotCache(cacheURL: dir.appendingPathComponent("missing.json"))
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "missing.json"))
         let suiteName = "com.zmeter.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
@@ -262,7 +262,7 @@ final class ZMeterCoreCLITests: XCTestCase {
 
     func testCLIRunnerUsageFreshReturnsValidJSON() throws {
         let dir = try makeTempDir()
-        let cache = SnapshotCache(cacheURL: dir.appendingPathComponent("snapshot.json"))
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "snapshot.json"))
         let now = Date(timeIntervalSince1970: 1_760_000_000)
         let suiteName = "com.zmeter.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -289,16 +289,19 @@ final class ZMeterCoreCLITests: XCTestCase {
 
     func testCLIInstallerCreatesReplacesAndFallsBackWhenPrimaryUnwritable() throws {
         let dir = try makeTempDir()
-        let source = dir.appendingPathComponent("ZMeter.app/Contents/MacOS/zmeter")
+        let source = dir.appending(path: "ZMeter.app/Contents/MacOS/zmeter")
         try FileManager.default.createDirectory(
             at: source.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
         try Data("#!/bin/sh\necho ok\n".utf8).write(to: source)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: source.path(percentEncoded: false)
+        )
 
-        let primaryDir = dir.appendingPathComponent("primary")
-        let fallbackDir = dir.appendingPathComponent("fallback")
+        let primaryDir = dir.appending(component: "primary")
+        let fallbackDir = dir.appending(component: "fallback")
         try FileManager.default.createDirectory(at: primaryDir, withIntermediateDirectories: true)
 
         // First install into writable primary directory
@@ -308,10 +311,13 @@ final class ZMeterCoreCLITests: XCTestCase {
             fallbackDir: fallbackDir
         )
         XCTAssertFalse(first.usedFallbackDirectory)
-        XCTAssertEqual(first.destinationPath, primaryDir.appendingPathComponent("zmeter").path)
+        XCTAssertEqual(
+            first.destinationPath,
+            primaryDir.appending(component: "zmeter").path(percentEncoded: false)
+        )
         XCTAssertEqual(
             try FileManager.default.destinationOfSymbolicLink(atPath: first.destinationPath),
-            source.standardizedFileURL.path
+            source.standardizedFileURL.path(percentEncoded: false)
         )
 
         // Reinstall replaces existing symlink cleanly
@@ -323,11 +329,12 @@ final class ZMeterCoreCLITests: XCTestCase {
         XCTAssertEqual(second.destinationPath, first.destinationPath)
 
         // Unwritable primary directory falls back to fallback directory
-        let readOnlyDir = dir.appendingPathComponent("readonly")
+        let readOnlyDir = dir.appending(component: "readonly")
         try FileManager.default.createDirectory(at: readOnlyDir, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyDir.path)
+        let readOnlyPath = readOnlyDir.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyPath)
         addTeardownBlock {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyDir.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyPath)
         }
 
         let fallbackResult = try CLIInstaller.install(
@@ -336,12 +343,15 @@ final class ZMeterCoreCLITests: XCTestCase {
             fallbackDir: fallbackDir
         )
         XCTAssertTrue(fallbackResult.usedFallbackDirectory)
-        XCTAssertEqual(fallbackResult.destinationPath, fallbackDir.appendingPathComponent("zmeter").path)
+        XCTAssertEqual(
+            fallbackResult.destinationPath,
+            fallbackDir.appending(component: "zmeter").path(percentEncoded: false)
+        )
 
         // Non-symlink regular file conflict throws conflictWithNonSymlink
-        let conflictDir = dir.appendingPathComponent("conflict")
+        let conflictDir = dir.appending(component: "conflict")
         try FileManager.default.createDirectory(at: conflictDir, withIntermediateDirectories: true)
-        let existingFile = conflictDir.appendingPathComponent("zmeter")
+        let existingFile = conflictDir.appending(component: "zmeter")
         try Data("binary".utf8).write(to: existingFile)
         XCTAssertThrowsError(
             try CLIInstaller.install(
@@ -350,7 +360,10 @@ final class ZMeterCoreCLITests: XCTestCase {
                 fallbackDir: fallbackDir
             )
         ) { error in
-            XCTAssertEqual(error as? CLIInstallError, .conflictWithNonSymlink(path: existingFile.path))
+            XCTAssertEqual(
+                error as? CLIInstallError,
+                .conflictWithNonSymlink(path: existingFile.path(percentEncoded: false))
+            )
         }
     }
 }

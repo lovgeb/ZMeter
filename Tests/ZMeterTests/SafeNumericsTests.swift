@@ -7,7 +7,7 @@ import XCTest
 final class SafeNumericsTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ZMeterSafeNumericsTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "ZMeterSafeNumericsTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: dir)
@@ -121,7 +121,7 @@ final class SafeNumericsTests: XCTestCase {
 
     private func seedT3OverflowDatabase(at dbURL: URL, stamp: String) throws {
         var database: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &database), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &database), SQLITE_OK)
         defer { sqlite3_close(database) }
 
         let schema = """
@@ -176,9 +176,9 @@ final class SafeNumericsTests: XCTestCase {
 
     func testT3ReaderHandlesSubtractionOverflowAndNegativeColumns() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-overflow-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
 
         let now = Date()
@@ -204,7 +204,7 @@ final class SafeNumericsTests: XCTestCase {
 
         // OmpReader with Int.max + 1 and negative values
         let ompDir = try makeTempDir()
-        let ompFile = ompDir.appendingPathComponent("session.jsonl")
+        let ompFile = ompDir.appending(component: "session.jsonl")
         let ompLine = """
         {"timestamp":"\(stamp)","message":{"model":"claude-opus-4","usage":\
         {"input":9223372036854775807,"output":1,"cacheRead":-10,"cacheWrite":5}}}
@@ -216,9 +216,9 @@ final class SafeNumericsTests: XCTestCase {
         // AutoClawReader with Int.max + 1 in the current hour
         let acDir = try makeTempDir()
         let traceDir = acDir
-            .appendingPathComponent("acct1/runtime/traces/run1", isDirectory: true)
+            .appending(path: "acct1/runtime/traces/run1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: traceDir, withIntermediateDirectories: true)
-        let acFile = traceDir.appendingPathComponent("transcript-run1.jsonl")
+        let acFile = traceDir.appending(component: "transcript-run1.jsonl")
         let acLine = """
         {"entryType":"assistant","committedAt":"\(stamp)","payload":{"data":\
         {"model":{"model":"glm-5"},"usage":{"input":9223372036854775807,"output":1,\

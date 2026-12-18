@@ -41,8 +41,8 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     public static var defaultLogURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/ZMeter", isDirectory: true)
-            .appendingPathComponent("zmeter.log", isDirectory: false)
+            .appending(path: "Library/Logs/ZMeter", directoryHint: .isDirectory)
+            .appending(component: "zmeter.log", directoryHint: .notDirectory)
     }
 
     public let logURL: URL
@@ -62,12 +62,12 @@ public final class ZMeterLogger: @unchecked Sendable {
         logURL: URL = ZMeterLogger.defaultLogURL,
         maxFileSizeBytes: UInt64 = ZMeterLogger.defaultMaxFileSizeBytes,
         maxRotatedFiles: Int = ZMeterLogger.defaultMaxRotatedFiles,
-        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path
+        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
     ) {
         self.logURL = logURL
         self.maxFileSizeBytes = max(1024, maxFileSizeBytes)
         self.maxRotatedFiles = max(1, maxRotatedFiles)
-        self.homePath = homePath
+        self.homePath = Self.normalizeHomePath(homePath)
         osLogger = Logger(
             subsystem: Bundle.main.bundleIdentifier ?? "com.zmeter.app",
             category: "ZMeter"
@@ -209,7 +209,7 @@ public final class ZMeterLogger: @unchecked Sendable {
     /// Ensures the log directory and file exist so Finder always has a file to reveal.
     public func ensureLogFileExists() {
         lock.lock()
-        let exists = FileManager.default.fileExists(atPath: logURL.path)
+        let exists = FileManager.default.fileExists(atPath: logURL.path(percentEncoded: false))
         lock.unlock()
         if !exists {
             info("ZMeter log initialized", category: "diagnostics")
@@ -242,7 +242,7 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     public static func redact(
         _ input: String,
-        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
         extraSecrets: [String] = []
     ) -> String {
         guard !input.isEmpty else { return input }
@@ -274,8 +274,8 @@ public final class ZMeterLogger: @unchecked Sendable {
         result = replaceMatches(in: result, regex: tokenPrefixRegex, template: "[REDACTED]")
 
         // 6. Strip home directory path and macOS/Linux usernames.
-        if !homePath.isEmpty, homePath != "/" {
-            result = result.replacingOccurrences(of: homePath, with: "~")
+        if !homePath.isEmpty, Self.normalizeHomePath(homePath) != "/" {
+            result = result.replacingOccurrences(of: Self.normalizeHomePath(homePath), with: "~")
         }
         result = replaceMatches(in: result, regex: macUserPathRegex, template: "/Users/<redacted>")
         result = replaceMatches(in: result, regex: linuxUserPathRegex, template: "/home/<redacted>")
@@ -320,14 +320,14 @@ public final class ZMeterLogger: @unchecked Sendable {
 
         let fm = FileManager.default
         let dir = logURL.deletingLastPathComponent()
-        if !fm.fileExists(atPath: dir.path) {
+        if !fm.fileExists(atPath: dir.path(percentEncoded: false)) {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
 
         rotateIfNeeded(appendingBytes: UInt64(lineData.count), fileManager: fm)
 
-        if !fm.fileExists(atPath: logURL.path) {
-            fm.createFile(atPath: logURL.path, contents: lineData)
+        if !fm.fileExists(atPath: logURL.path(percentEncoded: false)) {
+            fm.createFile(atPath: logURL.path(percentEncoded: false), contents: lineData)
             return
         }
 
@@ -341,13 +341,13 @@ public final class ZMeterLogger: @unchecked Sendable {
     }
 
     private func rotateIfNeeded(appendingBytes: UInt64, fileManager fm: FileManager) {
-        guard let attrs = try? fm.attributesOfItem(atPath: logURL.path),
+        guard let attrs = try? fm.attributesOfItem(atPath: logURL.path(percentEncoded: false)),
               let currentSize = attrs[.size] as? UInt64,
               currentSize + appendingBytes > maxFileSizeBytes else { return }
 
         // Remove oldest rotated file if at limit
         let oldest = rotatedURL(index: maxRotatedFiles)
-        if fm.fileExists(atPath: oldest.path) {
+        if fm.fileExists(atPath: oldest.path(percentEncoded: false)) {
             try? fm.removeItem(at: oldest)
         }
 
@@ -356,8 +356,8 @@ public final class ZMeterLogger: @unchecked Sendable {
             for idx in stride(from: maxRotatedFiles - 1, through: 1, by: -1) {
                 let src = rotatedURL(index: idx)
                 let dst = rotatedURL(index: idx + 1)
-                if fm.fileExists(atPath: src.path) {
-                    if fm.fileExists(atPath: dst.path) {
+                if fm.fileExists(atPath: src.path(percentEncoded: false)) {
+                    if fm.fileExists(atPath: dst.path(percentEncoded: false)) {
                         try? fm.removeItem(at: dst)
                     }
                     try? fm.moveItem(at: src, to: dst)
@@ -367,7 +367,7 @@ public final class ZMeterLogger: @unchecked Sendable {
 
         // Move active zmeter.log -> zmeter.log.1
         let firstRotated = rotatedURL(index: 1)
-        if fm.fileExists(atPath: firstRotated.path) {
+        if fm.fileExists(atPath: firstRotated.path(percentEncoded: false)) {
             try? fm.removeItem(at: firstRotated)
         }
         try? fm.moveItem(at: logURL, to: firstRotated)
@@ -382,5 +382,15 @@ public final class ZMeterLogger: @unchecked Sendable {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: date)
+    }
+}
+
+private extension ZMeterLogger {
+    static func normalizeHomePath(_ path: String) -> String {
+        var normalized = path
+        while normalized.count > 1, normalized.hasSuffix("/") {
+            normalized.removeLast()
+        }
+        return normalized
     }
 }

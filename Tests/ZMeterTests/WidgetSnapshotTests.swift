@@ -6,7 +6,7 @@ import ZMeterShared
 final class WidgetSnapshotTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ZMeterWidgetTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "ZMeterWidgetTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: dir)
@@ -97,7 +97,7 @@ final class WidgetSnapshotTests: XCTestCase {
 
     func testWidgetSnapshotStoreAtomicWriteAndOverwriteLeavesNoTempFiles() throws {
         let dir = try makeTempDir()
-        let fileURL = dir.appendingPathComponent("widget-snapshot.json", isDirectory: false)
+        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
         let store = WidgetSnapshotStore(fileURL: fileURL)
 
         let first = WidgetSnapshot(
@@ -118,13 +118,13 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertTrue(store.save(second))
         XCTAssertEqual(store.load(), second)
 
-        let entries = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        let entries = try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))
         XCTAssertEqual(entries, ["widget-snapshot.json"])
     }
 
     func testWidgetSnapshotStoreGracefulFallbackOnMissingEmptyCorruptAndUnsupportedVersion() throws {
         let dir = try makeTempDir()
-        let fileURL = dir.appendingPathComponent("widget-snapshot.json", isDirectory: false)
+        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
         let store = WidgetSnapshotStore(fileURL: fileURL)
 
         // Missing file
@@ -193,7 +193,7 @@ final class WidgetSnapshotTests: XCTestCase {
     @MainActor
     func testStoreSyncsWidgetSnapshotOnFlushAndSettingsChange() throws {
         let dir = try makeTempDir()
-        let fileURL = dir.appendingPathComponent("widget-snapshot.json", isDirectory: false)
+        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
         let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
         var reloadCount = 0
         let reloader = DebouncedWidgetReloader(debounceInterval: 0) {

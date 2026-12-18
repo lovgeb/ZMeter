@@ -10,7 +10,7 @@ import XCTest
 final class ZMeterTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ZMeterTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "ZMeterTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: dir)
@@ -318,8 +318,8 @@ final class ZMeterTests: XCTestCase {
 
     func testAntigravityReaderTailingDedupAndResumedWatermark() throws {
         let root = try makeTempDir()
-        let brain = root.appendingPathComponent("brain", isDirectory: true)
-        let manifestURL = root.appendingPathComponent("manifest.json")
+        let brain = root.appending(component: "brain", directoryHint: .isDirectory)
+        let manifestURL = root.appending(component: "manifest.json")
 
         let now = Date()
         let t1 = now.addingTimeInterval(-120)
@@ -328,9 +328,9 @@ final class ZMeterTests: XCTestCase {
         let dayKey = localDayString(for: t1)
 
         // Session A: uncached, has PLANNER_RESPONSE + CHECKPOINT (no model)
-        let sessADir = brain.appendingPathComponent("sess-a/.system_generated/logs", isDirectory: true)
+        let sessADir = brain.appending(path: "sess-a/.system_generated/logs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: sessADir, withIntermediateDirectories: true)
-        let sessAFile = sessADir.appendingPathComponent("transcript.jsonl")
+        let sessAFile = sessADir.appending(component: "transcript.jsonl")
 
         let line1 = """
         {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1))","model":"gemini-4-hydrogen-xhigh","input_tokens":100,"cache_read_tokens":200,"output_tokens":50}
@@ -341,9 +341,9 @@ final class ZMeterTests: XCTestCase {
         try (line1 + "\n" + line2 + "\n").write(to: sessAFile, atomically: true, encoding: .utf8)
 
         // Session B: cached in manifest up to t1; only steps after t1+1s should count when mtime > t1+1s
-        let sessBDir = brain.appendingPathComponent("sess-b/.system_generated/logs", isDirectory: true)
+        let sessBDir = brain.appending(path: "sess-b/.system_generated/logs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: sessBDir, withIntermediateDirectories: true)
-        let sessBFile = sessBDir.appendingPathComponent("transcript.jsonl")
+        let sessBFile = sessBDir.appending(component: "transcript.jsonl")
         let oldLine = """
         {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1.addingTimeInterval(-10)))","model":"gemini-4-neon-high","input_tokens":999,"cache_read_tokens":0,"output_tokens":1}
         """
@@ -361,7 +361,7 @@ final class ZMeterTests: XCTestCase {
         let reader = AntigravityReader(
             brainRoot: brain,
             manifestURL: manifestURL,
-            summariesDBURL: root.appendingPathComponent("missing.db"),
+            summariesDBURL: root.appending(component: "missing.db"),
             cacheName: nil
         )
 
@@ -394,13 +394,13 @@ final class ZMeterTests: XCTestCase {
 
     func testAntigravityReaderIdleSummariesDBSkipsCopyFallback() throws {
         let root = try makeTempDir()
-        let brain = root.appendingPathComponent("brain", isDirectory: true)
+        let brain = root.appending(component: "brain", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: brain, withIntermediateDirectories: true)
-        let manifestURL = root.appendingPathComponent("manifest.json")
-        let dbURL = root.appendingPathComponent("conversation_summaries.db")
+        let manifestURL = root.appending(component: "manifest.json")
+        let dbURL = root.appending(component: "conversation_summaries.db")
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
         let schema = """
         CREATE TABLE conversation_summaries (
@@ -447,9 +447,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
         // Missing table (SQLite query error): still falls back to scratch copy once
-        let brokenDBURL = root.appendingPathComponent("broken_summaries.db")
+        let brokenDBURL = root.appending(component: "broken_summaries.db")
         var brokenDB: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(brokenDBURL.path, &brokenDB), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(brokenDBURL.path(percentEncoded: false), &brokenDB), SQLITE_OK)
         defer { sqlite3_close(brokenDB) }
         XCTAssertEqual(sqlite3_exec(brokenDB, "CREATE TABLE other (id INTEGER);", nil, nil, nil), SQLITE_OK)
 
@@ -472,9 +472,9 @@ final class ZMeterTests: XCTestCase {
 
     func testAutoClawReaderTailingAndCacheWrite() throws {
         let root = try makeTempDir()
-        let runDir = root.appendingPathComponent("acc1/runtime/traces/run1", isDirectory: true)
+        let runDir = root.appending(path: "acc1/runtime/traces/run1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
-        let transcript = runDir.appendingPathComponent("transcript-1.jsonl")
+        let transcript = runDir.appending(component: "transcript-1.jsonl")
 
         let now = Date()
         let dayKey = localDayString(for: now)
@@ -599,7 +599,7 @@ final class ZMeterTests: XCTestCase {
 
     func testJSONLStreamReverseChunkBoundaries() throws {
         let dir = try makeTempDir()
-        let file = dir.appendingPathComponent("reverse.jsonl")
+        let file = dir.appending(component: "reverse.jsonl")
         let content = "{\"n\":1,\"text\":\"first-line\"}\r\n{\"n\":2,\"text\":\"second-line\"}\n\n{\"n\":3,\"text\":\"third-no-newline\"}"
         try content.write(to: file, atomically: true, encoding: .utf8)
 
@@ -632,14 +632,14 @@ final class ZMeterTests: XCTestCase {
 
     func testDevecoReaderSkipsLargeUserRowsAndCachesWatermarks() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("deveco.db")
+        let dbURL = dir.appending(component: "deveco.db")
         let cacheName = "test-deveco-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
         }
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
         let createSQL = "CREATE TABLE message (session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);"
@@ -682,10 +682,10 @@ final class ZMeterTests: XCTestCase {
 
     func testReadOnlySQLiteDirectAndWALCopyFallback() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("waltest.db")
+        let dbURL = dir.appending(component: "waltest.db")
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
         XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE items (id INTEGER, name TEXT);", nil, nil, nil), SQLITE_OK)
@@ -696,7 +696,10 @@ final class ZMeterTests: XCTestCase {
         defer { ReadOnlySQLite.onCopyAttempt = nil }
 
         var directName: String?
-        let directOK = try ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-direct") { ro -> Bool in
+        let directOK = try ReadOnlySQLite.withDatabase(
+            at: dbURL.path(percentEncoded: false),
+            tempPrefix: "test-direct"
+        ) { ro -> Bool in
             try ro.query("SELECT name FROM items WHERE id = 1") { stmt in
                 directName = ReadOnlySQLite.text(stmt, 0)
             }
@@ -709,7 +712,10 @@ final class ZMeterTests: XCTestCase {
         // Force first (direct) pass to throw a SQLiteError so copy fallback executes and reads WAL sidecar
         var attempts = 0
         var fallbackName: String?
-        let fallbackOK = try ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-fallback") { ro -> Bool in
+        let fallbackOK = try ReadOnlySQLite.withDatabase(
+            at: dbURL.path(percentEncoded: false),
+            tempPrefix: "test-fallback"
+        ) { ro -> Bool in
             attempts += 1
             if attempts == 1 {
                 throw ReadOnlySQLite.SQLiteError.stepFailed(code: SQLITE_BUSY)
@@ -733,10 +739,10 @@ final class ZMeterTests: XCTestCase {
 
     func testReadOnlySQLiteExistsTriStateAndNoCopyOnEmpty() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("exists-test.db")
+        let dbURL = dir.appending(component: "exists-test.db")
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
         XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE items (id INTEGER);", nil, nil, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(db, "INSERT INTO items VALUES (1);", nil, nil, nil), SQLITE_OK)
@@ -747,7 +753,10 @@ final class ZMeterTests: XCTestCase {
 
         // Matching row -> true, single pass, no copy
         var foundAttempts = 0
-        let foundResult = try ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-exists-found") { ro in
+        let foundResult = try ReadOnlySQLite.withDatabase(
+            at: dbURL.path(percentEncoded: false),
+            tempPrefix: "test-exists-found"
+        ) { ro in
             foundAttempts += 1
             return try ro.exists("SELECT 1 FROM items WHERE id = 1 LIMIT 1")
         }
@@ -757,7 +766,10 @@ final class ZMeterTests: XCTestCase {
 
         // Zero matching rows -> false (non-nil), single pass, no copy
         var emptyAttempts = 0
-        let emptyResult = try ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-exists-empty") { ro in
+        let emptyResult = try ReadOnlySQLite.withDatabase(
+            at: dbURL.path(percentEncoded: false),
+            tempPrefix: "test-exists-empty"
+        ) { ro in
             emptyAttempts += 1
             return try ro.exists("SELECT 1 FROM items WHERE id = 999 LIMIT 1")
         }
@@ -768,10 +780,11 @@ final class ZMeterTests: XCTestCase {
         // SQLite error (missing table) -> throws, falls back to copy and retries once
         var errorAttempts = 0
         XCTAssertThrowsError(
-            try ReadOnlySQLite.withDatabase(at: dbURL.path, tempPrefix: "test-exists-error") { ro in
-                errorAttempts += 1
-                return try ro.exists("SELECT 1 FROM missing_table LIMIT 1")
-            }
+            try ReadOnlySQLite
+                .withDatabase(at: dbURL.path(percentEncoded: false), tempPrefix: "test-exists-error") { ro in
+                    errorAttempts += 1
+                    return try ro.exists("SELECT 1 FROM missing_table LIMIT 1")
+                }
         )
         XCTAssertEqual(errorAttempts, 2)
         XCTAssertEqual(copiedPrefixes, ["test-exists-error"])
@@ -785,14 +798,14 @@ final class ZMeterTests: XCTestCase {
 
     func testT3ReaderHostedMergeAndDiskCache() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
         }
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
         let schema = """
@@ -889,10 +902,10 @@ final class ZMeterTests: XCTestCase {
 
     func testT3ReaderStaleSessionPromotedByFreshTurn() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let dbURL = dir.appending(component: "statev2.sqlite")
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
         let schema = """
@@ -975,14 +988,14 @@ final class ZMeterTests: XCTestCase {
 
     func testT3ReaderIncrementalAppendAndPendingCompletion() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-inc-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
         }
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
         let schema = """
@@ -1076,15 +1089,15 @@ final class ZMeterTests: XCTestCase {
 
     func testT3ReaderExcludedProviderDoesNotInvalidateCache() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-excl-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: cacheURL)
         }
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
         let schema = """
@@ -1136,7 +1149,10 @@ final class ZMeterTests: XCTestCase {
 
         // Backdate the cache file mtime to verify excluded turns do not rewrite it
         let sentinelDate = Date(timeIntervalSinceNow: -120)
-        try FileManager.default.setAttributes([.modificationDate: sentinelDate], ofItemAtPath: cacheURL.path)
+        try FileManager.default.setAttributes(
+            [.modificationDate: sentinelDate],
+            ofItemAtPath: cacheURL.path(percentEncoded: false)
+        )
 
         // Insert excluded provider turns (claudeAgent, opencode, codebuddy-code)
         for (idx, provider) in ["claudeAgent", "opencode", "codebuddy-code", "ClaudeAgent_work"].enumerated() {
@@ -1157,7 +1173,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(after.daily[dayKey]?.count, 1)
         XCTAssertEqual(after.daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
 
-        let attrs = try FileManager.default.attributesOfItem(atPath: cacheURL.path)
+        let attrs = try FileManager.default.attributesOfItem(atPath: cacheURL.path(percentEncoded: false))
         let mtime = attrs[.modificationDate] as? Date
         XCTAssertNotNil(mtime)
         if let mtime {
@@ -1184,9 +1200,9 @@ final class ZMeterTests: XCTestCase {
         }
 
         // Part A: Database shrink rebuilds full daily totals
-        let shrinkURL = dir.appendingPathComponent("shrink.sqlite")
+        let shrinkURL = dir.appending(component: "shrink.sqlite")
         var shrinkDB: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(shrinkURL.path, &shrinkDB), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(shrinkURL.path(percentEncoded: false), &shrinkDB), SQLITE_OK)
         defer { sqlite3_close(shrinkDB) }
 
         XCTAssertEqual(sqlite3_exec(shrinkDB, """
@@ -1219,9 +1235,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(afterShrink?.tokens, 100)
 
         // Part B: WITHOUT ROWID table falls back to full provider-filtered scan
-        let noRowIDURL = dir.appendingPathComponent("without_rowid.sqlite")
+        let noRowIDURL = dir.appending(component: "without_rowid.sqlite")
         var noRowIDDB: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(noRowIDURL.path, &noRowIDDB), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(noRowIDURL.path(percentEncoded: false), &noRowIDDB), SQLITE_OK)
         defer { sqlite3_close(noRowIDDB) }
 
         XCTAssertEqual(sqlite3_exec(noRowIDDB, """
@@ -1257,14 +1273,14 @@ final class ZMeterTests: XCTestCase {
 
     func testT3ReaderMultiThousandRowRefreshPerformance() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("perf.sqlite")
+        let dbURL = dir.appending(component: "perf.sqlite")
         let cacheName = "test-t3-perf-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
         }
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
         XCTAssertEqual(sqlite3_exec(db, """
@@ -1377,10 +1393,10 @@ final class ZMeterTests: XCTestCase {
 
     func testOpenChamberReaderLiveSessions() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("opencode.db")
+        let dbURL = dir.appending(component: "opencode.db")
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
 
         XCTAssertEqual(
@@ -1411,10 +1427,10 @@ final class ZMeterTests: XCTestCase {
 
     func testOpenChamberReaderEmptyTableSkipsCopyFallback() throws {
         let dir = try makeTempDir()
-        let emptyDBURL = dir.appendingPathComponent("empty-opencode.db")
+        let emptyDBURL = dir.appending(component: "empty-opencode.db")
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(emptyDBURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(emptyDBURL.path(percentEncoded: false), &db), SQLITE_OK)
         defer { sqlite3_close(db) }
         XCTAssertEqual(
             sqlite3_exec(db, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);", nil, nil, nil),
@@ -1432,9 +1448,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
         // Missing session_v2 table (SQLite query error) still falls back to scratch copy once
-        let brokenDBURL = dir.appendingPathComponent("broken-opencode.db")
+        let brokenDBURL = dir.appending(component: "broken-opencode.db")
         var brokenDB: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(brokenDBURL.path, &brokenDB), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(brokenDBURL.path(percentEncoded: false), &brokenDB), SQLITE_OK)
         defer { sqlite3_close(brokenDB) }
         XCTAssertEqual(sqlite3_exec(brokenDB, "CREATE TABLE other (id INTEGER);", nil, nil, nil), SQLITE_OK)
 
@@ -1452,7 +1468,7 @@ final class ZMeterTests: XCTestCase {
 
     func testJSONLStreamForEachLineChunkBoundariesAndIncompleteTail() throws {
         let dir = try makeTempDir()
-        let file = dir.appendingPathComponent("forward.jsonl")
+        let file = dir.appending(component: "forward.jsonl")
         let initial = "{\"n\":1,\"text\":\"first-line\"}\r\n{\"n\":2,\"text\":\"partial"
         try initial.write(to: file, atomically: true, encoding: .utf8)
 
@@ -1521,9 +1537,9 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testBundledIconsRegisteredInAgentBrand() throws {
-        let testFile = URL(fileURLWithPath: #filePath)
+        let testFile = URL(filePath: #filePath)
         let repoRoot = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let iconsDir = repoRoot.appendingPathComponent("Resources/icons", isDirectory: true)
+        let iconsDir = repoRoot.appending(path: "Resources/icons", directoryHint: .isDirectory)
         let files = try FileManager.default.contentsOfDirectory(at: iconsDir, includingPropertiesForKeys: nil)
         let stems = files
             .filter { ["png", "svg"].contains($0.pathExtension.lowercased()) }
@@ -3429,7 +3445,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(Int(yearRenderer.nsImage?.size.width.rounded() ?? 0), 640)
 
         if let auditDir = ProcessInfo.processInfo.environment["ZMETER_AUDIT_DIR"], !auditDir.isEmpty {
-            let dir = URL(fileURLWithPath: auditDir)
+            let dir = URL(filePath: auditDir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             for (name, cg) in [
                 ("synthetic-month-other.png", renderer.cgImage),
@@ -3438,7 +3454,7 @@ final class ZMeterTests: XCTestCase {
                 if let cg,
                    let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
                 {
-                    try? png.write(to: dir.appendingPathComponent(name))
+                    try? png.write(to: dir.appending(component: name))
                 }
             }
         }
@@ -3461,7 +3477,7 @@ final class ZMeterTests: XCTestCase {
         store.liveAgents = []
         store.subscriptions = [:]
         store.errorMessage = "Refresh failed: tokscale timed out after 30s"
-        store.exportNotice = Store.ExportNotice(url: URL(fileURLWithPath: "/tmp/ZMeter-2026-12.png"))
+        store.exportNotice = Store.ExportNotice(url: URL(filePath: "/tmp/ZMeter-2026-12.png"))
         store.quotaSettings = QuotaDisplaySettings(
             statusBarStyle: .rings,
             statusBarProviderKeys: [],
@@ -3525,9 +3541,9 @@ final class ZMeterTests: XCTestCase {
             if let auditDir, !auditDir.isEmpty,
                let png = rep.representation(using: .png, properties: [:])
             {
-                let dir = URL(fileURLWithPath: auditDir)
+                let dir = URL(filePath: auditDir)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try? png.write(to: dir.appendingPathComponent("\(name).png"))
+                try? png.write(to: dir.appending(component: "\(name).png"))
             }
         }
     }
@@ -3586,20 +3602,20 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(ModelColor.iconClientID(for: "dots-3-note-preview"))
 
         // Verify every ModelVendor has a registered brand mark and non-blank icon asset
-        let testFile = URL(fileURLWithPath: #filePath)
+        let testFile = URL(filePath: #filePath)
         let iconsDir = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Resources/icons", isDirectory: true)
+            .appending(path: "Resources/icons", directoryHint: .isDirectory)
         for vendor in ModelVendor.allCases {
             let id = vendor.iconID
             XCTAssertTrue(
                 AgentBrand.mono.contains(id) || AgentBrand.full.contains(id),
                 "ModelVendor \(vendor) iconID '\(id)' missing from AgentBrand"
             )
-            let svgURL = iconsDir.appendingPathComponent("\(id).svg")
-            let pngURL = iconsDir.appendingPathComponent("\(id).png")
-            let assetURL = FileManager.default.fileExists(atPath: svgURL.path) ? svgURL : pngURL
+            let svgURL = iconsDir.appending(component: "\(id).svg")
+            let pngURL = iconsDir.appending(component: "\(id).png")
+            let assetURL = FileManager.default.fileExists(atPath: svgURL.path(percentEncoded: false)) ? svgURL : pngURL
             XCTAssertTrue(
-                FileManager.default.fileExists(atPath: assetURL.path),
+                FileManager.default.fileExists(atPath: assetURL.path(percentEncoded: false)),
                 "Missing icon asset for ModelVendor \(vendor) (\(id))"
             )
             let img = try XCTUnwrap(NSImage(contentsOf: assetURL), "Failed to load \(assetURL.lastPathComponent)")
@@ -4939,11 +4955,11 @@ final class ZMeterTests: XCTestCase {
 
     func testInstalledAgentDetectorAppsCLIsExtensionsAndWordBoundaries() throws {
         let root = try makeTempDir()
-        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
-        let binDir = root.appendingPathComponent("bin", isDirectory: true)
-        let extDir = root.appendingPathComponent("extensions", isDirectory: true)
-        let trashDir = root.appendingPathComponent(".Trash", isDirectory: true)
-        let zedDir = root.appendingPathComponent("OtherApps", isDirectory: true)
+        let appsDir = root.appending(component: "Applications", directoryHint: .isDirectory)
+        let binDir = root.appending(component: "bin", directoryHint: .isDirectory)
+        let extDir = root.appending(component: "extensions", directoryHint: .isDirectory)
+        let trashDir = root.appending(component: ".Trash", directoryHint: .isDirectory)
+        let zedDir = root.appending(component: "OtherApps", directoryHint: .isDirectory)
         let fm = FileManager.default
         try fm.createDirectory(at: appsDir, withIntermediateDirectories: true)
         try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
@@ -4952,13 +4968,13 @@ final class ZMeterTests: XCTestCase {
         try fm.createDirectory(at: zedDir, withIntermediateDirectories: true)
 
         func makeApp(_ dir: URL, name: String, bundleID: String?) throws -> URL {
-            let appURL = dir.appendingPathComponent("\(name).app", isDirectory: true)
-            let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+            let appURL = dir.appending(component: "\(name).app", isDirectory: true)
+            let contents = appURL.appending(component: "Contents", directoryHint: .isDirectory)
             try fm.createDirectory(at: contents, withIntermediateDirectories: true)
             if let bundleID {
                 let plist = ["CFBundleIdentifier": bundleID]
                 let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-                try data.write(to: contents.appendingPathComponent("Info.plist"))
+                try data.write(to: contents.appending(component: "Info.plist"))
             }
             return appURL
         }
@@ -4973,27 +4989,30 @@ final class ZMeterTests: XCTestCase {
         let trashedClaude = try makeApp(trashDir, name: "Claude", bundleID: "com.anthropic.claudefordesktop")
         let validZed = try makeApp(zedDir, name: "Zed", bundleID: "dev.zed.Zed")
 
-        let agyBin = binDir.appendingPathComponent("agy")
+        let agyBin = binDir.appending(component: "agy")
         try Data("#!/bin/sh\n".utf8).write(to: agyBin)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agyBin.path)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agyBin.path(percentEncoded: false))
 
         // Directory named "pi" must not satisfy CLI binary detection.
-        try fm.createDirectory(at: binDir.appendingPathComponent("pi"), withIntermediateDirectories: true)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binDir.appendingPathComponent("pi").path)
+        try fm.createDirectory(at: binDir.appending(component: "pi"), withIntermediateDirectories: true)
+        try fm.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: binDir.appending(component: "pi").path(percentEncoded: false)
+        )
 
         // Non-executable file named "codex" must not satisfy CLI binary detection.
-        let nonExecCodex = binDir.appendingPathComponent("codex")
+        let nonExecCodex = binDir.appending(component: "codex")
         try Data("not executable".utf8).write(to: nonExecCodex)
-        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecCodex.path)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecCodex.path(percentEncoded: false))
 
         try fm.createDirectory(
-            at: extDir.appendingPathComponent("saoudrizwan.claude-dev-3.0.0"),
+            at: extDir.appending(component: "saoudrizwan.claude-dev-3.0.0"),
             withIntermediateDirectories: true
         )
 
         let detector = InstalledAgentDetector(
             appDirs: [appsDir],
-            extraPathDirs: [binDir.path],
+            extraPathDirs: [binDir.path(percentEncoded: false)],
             extensionDirs: [extDir],
             useLoginShellPATH: false,
             useLaunchServices: false,
@@ -5023,7 +5042,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(detector.applicationsDirectoryChanged(since: inventory))
 
         _ = try makeApp(appsDir, name: "Hermes", bundleID: "com.nousresearch.hermes")
-        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: appsDir.path)
+        try fm.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(2)],
+            ofItemAtPath: appsDir.path(percentEncoded: false)
+        )
         XCTAssertTrue(detector.applicationsDirectoryChanged(since: inventory))
 
         let rescanned = detector.scanSync(additionalClientIDs: ["customtool", "missingtool"])
@@ -6795,16 +6817,16 @@ final class ZMeterTests: XCTestCase {
 
     @MainActor
     func testAgentIconFullBleedAndCutoutClassification() throws {
-        let testFile = URL(fileURLWithPath: #filePath)
+        let testFile = URL(filePath: #filePath)
         let repoRoot = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let iconsDir = repoRoot.appendingPathComponent("Resources/icons", isDirectory: true)
+        let iconsDir = repoRoot.appending(path: "Resources/icons", directoryHint: .isDirectory)
 
         let fullBleedAssets = [
             "pi.svg", "cursor.png", "droid.svg", "kiro.svg", "kilocode.svg",
             "t3.png", "openchamber.png", "dsh.png", "kimi.png", "codex.svg"
         ]
         for file in fullBleedAssets {
-            let url = iconsDir.appendingPathComponent(file)
+            let url = iconsDir.appending(component: file)
             let raw = try XCTUnwrap(NSImage(contentsOf: url), "Missing icon \(file)")
             let trimmed = try XCTUnwrap(AgentIcon.alphaTrimmed(raw), "Failed alphaTrimmed for \(file)")
             XCTAssertTrue(trimmed.isFullBleed, "Expected full-bleed classification for \(file)")
@@ -6816,7 +6838,7 @@ final class ZMeterTests: XCTestCase {
             "cline.png", "amp.svg", "openclaw.svg"
         ]
         for file in cutoutAssets {
-            let url = iconsDir.appendingPathComponent(file)
+            let url = iconsDir.appending(component: file)
             let raw = try XCTUnwrap(NSImage(contentsOf: url), "Missing icon \(file)")
             let trimmed = try XCTUnwrap(AgentIcon.alphaTrimmed(raw), "Failed alphaTrimmed for \(file)")
             XCTAssertFalse(trimmed.isFullBleed, "Expected cut-out classification for \(file)")
@@ -7504,9 +7526,9 @@ final class ZMeterTests: XCTestCase {
             if let auditDir, !auditDir.isEmpty,
                let png = rep.representation(using: .png, properties: [:])
             {
-                let dir = URL(fileURLWithPath: auditDir)
+                let dir = URL(filePath: auditDir)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try? png.write(to: dir.appendingPathComponent("\(name).png"))
+                try? png.write(to: dir.appending(component: "\(name).png"))
             }
             window.close()
         }
@@ -7842,9 +7864,12 @@ final class ZMeterTests: XCTestCase {
 
     func testTokscaleServiceUsesLocalExecutableBinaryWhenPresent() throws {
         let dir = try makeTempDir()
-        let fakeBinary = dir.appendingPathComponent("tokscale")
+        let fakeBinary = dir.appending(component: "tokscale")
         try "#!/bin/sh\nexit 0\n".write(to: fakeBinary, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBinary.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: fakeBinary.path(percentEncoded: false)
+        )
 
         let suiteName = "ZMeterTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -7854,15 +7879,15 @@ final class ZMeterTests: XCTestCase {
 
         let service = TokscaleService(
             userDefaults: defaults,
-            tokscaleCandidatePaths: [fakeBinary.path],
+            tokscaleCandidatePaths: [fakeBinary.path(percentEncoded: false)],
             ompCandidatePaths: [],
             agyCandidatePaths: [],
             shellWhichProvider: { _ in nil }
         )
 
         let argv = try service.launchArguments(for: ["usage", "--json"])
-        XCTAssertEqual(argv, [fakeBinary.path, "usage", "--json"])
-        XCTAssertEqual(defaults.string(forKey: "tokscalePath"), fakeBinary.path)
+        XCTAssertEqual(argv, [fakeBinary.path(percentEncoded: false), "usage", "--json"])
+        XCTAssertEqual(defaults.string(forKey: "tokscalePath"), fakeBinary.path(percentEncoded: false))
     }
 
     func testReadOnlySQLiteSpacePathAndWALCopyFallback() throws {
@@ -9936,7 +9961,7 @@ final class ZMeterTests: XCTestCase {
 
     func testAPIKeyResolutionPrecedence() throws {
         let dir = try makeTempDir()
-        let configURL = dir.appendingPathComponent("config.json")
+        let configURL = dir.appending(component: "config.json")
         let configJSON = """
         {
           "model": {
@@ -10006,13 +10031,19 @@ final class ZMeterTests: XCTestCase {
 
     func testPrerequisiteStatusAndCustomTokscaleBinary() throws {
         let dir = try makeTempDir()
-        let fakeBinary = dir.appendingPathComponent("tokscale")
+        let fakeBinary = dir.appending(component: "tokscale")
         try "#!/bin/sh\necho ok\n".write(to: fakeBinary, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBinary.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: fakeBinary.path(percentEncoded: false)
+        )
 
-        let nonExecFile = dir.appendingPathComponent("readme.txt")
+        let nonExecFile = dir.appending(component: "readme.txt")
         try "not executable".write(to: nonExecFile, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecFile.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644],
+            ofItemAtPath: nonExecFile.path(percentEncoded: false)
+        )
 
         let keychain = InMemoryAPIKeyStore()
         let suiteName = "ZMeterTests.Prereq.\(UUID().uuidString)"
@@ -10021,7 +10052,7 @@ final class ZMeterTests: XCTestCase {
 
         let service = TokscaleService(
             keychain: keychain,
-            localConfigURL: dir.appendingPathComponent("missing.json"),
+            localConfigURL: dir.appending(component: "missing.json"),
             userDefaults: defaults,
             tokscaleCandidatePaths: [],
             ompCandidatePaths: [],
@@ -10038,12 +10069,12 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(initial.apiKeySource, .none)
         XCTAssertTrue(initial.needsTokscaleSetup)
 
-        XCTAssertFalse(service.setCustomTokscalePath(nonExecFile.path))
-        XCTAssertTrue(service.setCustomTokscalePath(fakeBinary.path))
-        XCTAssertEqual(defaults.string(forKey: TokscaleService.defaultsKey), fakeBinary.path)
+        XCTAssertFalse(service.setCustomTokscalePath(nonExecFile.path(percentEncoded: false)))
+        XCTAssertTrue(service.setCustomTokscalePath(fakeBinary.path(percentEncoded: false)))
+        XCTAssertEqual(defaults.string(forKey: TokscaleService.defaultsKey), fakeBinary.path(percentEncoded: false))
 
         let afterCustom = service.checkPrerequisites(forceRefresh: false)
-        XCTAssertEqual(afterCustom.tokscalePath, fakeBinary.path)
+        XCTAssertEqual(afterCustom.tokscalePath, fakeBinary.path(percentEncoded: false))
         XCTAssertTrue(afterCustom.hasTokscale)
         XCTAssertFalse(afterCustom.needsTokscaleSetup)
     }
@@ -10108,7 +10139,7 @@ final class ZMeterTests: XCTestCase {
 
     func testZMeterLoggerRedactionRotationAndDiagnosticsExport() throws {
         let dir = try makeTempDir()
-        let logURL = dir.appendingPathComponent("zmeter.log")
+        let logURL = dir.appending(component: "zmeter.log")
         let fakeHome = "/Users/alice"
 
         let raw = """
@@ -10144,11 +10175,11 @@ final class ZMeterTests: XCTestCase {
             )
         }
 
-        XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 1).path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 2).path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 3).path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 4).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path(percentEncoded: false)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 1).path(percentEncoded: false)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 2).path(percentEncoded: false)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 3).path(percentEncoded: false)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 4).path(percentEncoded: false)))
 
         let activeContent = try String(contentsOf: logURL, encoding: .utf8)
         XCTAssertFalse(activeContent.contains("secretvalue"))
@@ -10183,17 +10214,17 @@ final class ZMeterTests: XCTestCase {
 
     func testReadOnlySQLiteLogsErrorCodeAndStage() throws {
         let dir = try makeTempDir()
-        let logURL = dir.appendingPathComponent("sqlite.log")
-        let logger = ZMeterLogger(logURL: logURL, homePath: dir.path)
+        let logURL = dir.appending(component: "sqlite.log")
+        let logger = ZMeterLogger(logURL: logURL, homePath: dir.path(percentEncoded: false))
 
-        let dbURL = dir.appendingPathComponent("sample.sqlite")
+        let dbURL = dir.appending(component: "sample.sqlite")
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE ok (id INTEGER);", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
 
         let result: Bool? = try? ReadOnlySQLite
-            .withDatabase(at: dbURL.path, tempPrefix: "test-err", logger: logger) { ro in
+            .withDatabase(at: dbURL.path(percentEncoded: false), tempPrefix: "test-err", logger: logger) { ro in
                 try ro.query("SELECT * FROM missing_table") { _ in }
                 return true
             }
@@ -10206,12 +10237,12 @@ final class ZMeterTests: XCTestCase {
             .first { $0.category == "sqlite" && $0.stage == ReadOnlySQLite.Stage.prepare.rawValue }
         XCTAssertNotNil(prepareEntry)
         XCTAssertEqual(prepareEntry?.code, SQLITE_ERROR)
-        XCTAssertFalse(prepareEntry?.metadata?["path"]?.contains(dir.path) == true)
+        XCTAssertFalse(prepareEntry?.metadata?["path"]?.contains(dir.path(percentEncoded: false)) == true)
     }
 
     func testQuotaFetchResultPreservesPartialSourceHealth() throws {
         let dir = try makeTempDir()
-        let logger = ZMeterLogger(logURL: dir.appendingPathComponent("quota.log"))
+        let logger = ZMeterLogger(logURL: dir.appending(component: "quota.log"))
         let now = Date()
 
         let ompQuota = ProviderQuota(
@@ -11915,7 +11946,7 @@ final class ZMeterTests: XCTestCase {
 
     func testJSONLStreamThrowsOnMissingAndUnreadableFiles() throws {
         let dir = try makeTempDir()
-        let missing = dir.appendingPathComponent("does-not-exist.jsonl")
+        let missing = dir.appending(component: "does-not-exist.jsonl")
 
         XCTAssertThrowsError(try JSONLStream.forEachLine(in: missing) { _ in true })
         XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: missing) { _ in false })
@@ -11924,11 +11955,17 @@ final class ZMeterTests: XCTestCase {
         XCTAssertThrowsError(try JSONLStream.forEachLine(in: dir) { _ in true })
         XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: dir) { _ in false })
 
-        let unreadable = dir.appendingPathComponent("unreadable.jsonl")
+        let unreadable = dir.appending(component: "unreadable.jsonl")
         try "{\"ok\":true}\n".write(to: unreadable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o000],
+            ofItemAtPath: unreadable.path(percentEncoded: false)
+        )
         defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadable.path)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644],
+                ofItemAtPath: unreadable.path(percentEncoded: false)
+            )
         }
         XCTAssertThrowsError(try JSONLStream.forEachLine(in: unreadable) { _ in true })
         XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: unreadable) { _ in false })
@@ -11936,9 +11973,10 @@ final class ZMeterTests: XCTestCase {
 
     func testAutoClawReaderSkipsCacheOnReadErrorAndSelfHealsShortOffset() throws {
         let root = try makeTempDir()
-        let runDir = root.appendingPathComponent("acc1/runtime/traces/run1", isDirectory: true)
+        let runDir = root.appending(path: "acc1/runtime/traces/run1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
-        let transcript = runDir.appendingPathComponent("transcript-1.jsonl")
+        let transcript = runDir.appending(component: "transcript-1.jsonl")
+        let transcriptPath = transcript.path(percentEncoded: false)
 
         let now = Date()
         let dayKey = localDayString(for: now)
@@ -11948,30 +11986,28 @@ final class ZMeterTests: XCTestCase {
         try (line1 + "\n").write(to: transcript, atomically: true, encoding: .utf8)
 
         // Unreadable file must not poison cache under current mtime/size
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: transcript.path)
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
-        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: transcriptPath)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcriptPath) }
         let reader = AutoClawReader(traceRoots: [root], cacheName: nil)
         let failed = reader.summarySync()
         XCTAssertTrue(failed.daily.isEmpty)
 
         // Restoring readability without changing mtime/size must retry and parse cleanly
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcriptPath)
         let recovered = reader.summarySync()
         XCTAssertEqual(recovered.daily[dayKey]?["zai_auto"]?.tokens, 100)
         XCTAssertEqual(recovered.daily[dayKey]?["zai_auto"]?.messages, 1)
 
         // Previously poisoned disk cache with matching mtime/size but offset < size must self-heal
         let cacheName = "test-autoclaw-heal-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
 
         let values = try transcript.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let mtimeSec = (values.contentModificationDate ?? .distantPast).timeIntervalSince1970
         let size = values.fileSize ?? 0
         let poisoned: [String: Any] = [
-            transcript.path: [
+            transcriptPath: [
                 "mtime": mtimeSec,
                 "size": size,
                 "offset": 0,
@@ -11993,10 +12029,10 @@ final class ZMeterTests: XCTestCase {
 
     func testAntigravityReaderSkipsCacheOnReadErrorAndSelfHealsShortOffset() throws {
         let root = try makeTempDir()
-        let brain = root.appendingPathComponent("brain", isDirectory: true)
-        let sessDir = brain.appendingPathComponent("sess-a/.system_generated/logs", isDirectory: true)
+        let brain = root.appending(component: "brain", directoryHint: .isDirectory)
+        let sessDir = brain.appending(path: "sess-a/.system_generated/logs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: sessDir, withIntermediateDirectories: true)
-        let transcript = sessDir.appendingPathComponent("transcript.jsonl")
+        let transcript = sessDir.appending(component: "transcript.jsonl")
 
         let now = Date()
         let dayKey = localDayString(for: now)
@@ -12006,27 +12042,36 @@ final class ZMeterTests: XCTestCase {
         try (line1 + "\n").write(to: transcript, atomically: true, encoding: .utf8)
 
         // Unreadable transcript must not poison cache under current mtime/size
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: transcript.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o000],
+            ofItemAtPath: transcript.path(percentEncoded: false)
+        )
         defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644],
+                ofItemAtPath: transcript.path(percentEncoded: false)
+            )
         }
         let reader = AntigravityReader(
             brainRoot: brain,
-            manifestURL: root.appendingPathComponent("missing-manifest.json"),
-            summariesDBURL: root.appendingPathComponent("missing.db"),
+            manifestURL: root.appending(component: "missing-manifest.json"),
+            summariesDBURL: root.appending(component: "missing.db"),
             cacheName: nil
         )
         let failed = reader.summarySync()
         XCTAssertNil(failed.daily[dayKey])
 
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644],
+            ofItemAtPath: transcript.path(percentEncoded: false)
+        )
         let recovered = reader.summarySync()
         XCTAssertEqual(recovered.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 350)
         XCTAssertEqual(recovered.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.messages, 1)
 
         // Previously poisoned disk cache with matching mtime/size but offset < size must self-heal
         let cacheName = "test-antigravity-heal-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
 
         let values = try transcript.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
@@ -12049,8 +12094,8 @@ final class ZMeterTests: XCTestCase {
 
         let healingReader = AntigravityReader(
             brainRoot: brain,
-            manifestURL: root.appendingPathComponent("missing-manifest.json"),
-            summariesDBURL: root.appendingPathComponent("missing.db"),
+            manifestURL: root.appending(component: "missing-manifest.json"),
+            summariesDBURL: root.appending(component: "missing.db"),
             cacheName: cacheName
         )
         let healed = healingReader.summarySync()
@@ -12060,7 +12105,7 @@ final class ZMeterTests: XCTestCase {
 
     func testOmpReaderDoesNotPoisonCacheOnReverseReadError() throws {
         let root = try makeTempDir()
-        let sessionFile = root.appendingPathComponent("session-1.jsonl")
+        let sessionFile = root.appending(component: "session-1.jsonl")
         let now = Date()
         let line1 = """
         {"timestamp":"\(utcISOString(for: now.addingTimeInterval(-60)))","message":{"model":"claude-opus-5","usage":{"input":10,"output":20}}}
@@ -12068,15 +12113,24 @@ final class ZMeterTests: XCTestCase {
         try (line1 + "\n").write(to: sessionFile, atomically: true, encoding: .utf8)
 
         // Unreadable file must not store nil under (mtime, size)
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sessionFile.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o000],
+            ofItemAtPath: sessionFile.path(percentEncoded: false)
+        )
         defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionFile.path)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644],
+                ofItemAtPath: sessionFile.path(percentEncoded: false)
+            )
         }
         let reader = OmpReader(sessionRoot: root)
         XCTAssertTrue(reader.summarySync().liveModels.isEmpty)
 
         // Restoring readability without changing mtime/size must retry and resolve the model
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionFile.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644],
+            ofItemAtPath: sessionFile.path(percentEncoded: false)
+        )
         XCTAssertEqual(reader.summarySync().liveModels, ["claude-opus-5"])
 
         // Transient read failure after file grows must preserve previous cached model
@@ -12088,10 +12142,16 @@ final class ZMeterTests: XCTestCase {
         fh.write(Data((line2 + "\n").utf8))
         try fh.close()
 
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sessionFile.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o000],
+            ofItemAtPath: sessionFile.path(percentEncoded: false)
+        )
         XCTAssertEqual(reader.summarySync().liveModels, ["claude-opus-5"])
 
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionFile.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644],
+            ofItemAtPath: sessionFile.path(percentEncoded: false)
+        )
         XCTAssertEqual(reader.summarySync().liveModels, ["gemini-4-neon"])
     }
 
@@ -12102,9 +12162,9 @@ final class ZMeterTests: XCTestCase {
         defer { ReadOnlySQLite.onCopyAttempt = nil }
 
         // 1. Idle Antigravity conversation_summaries.db (no running rows)
-        let agyDBURL = dir.appendingPathComponent("conversation_summaries.db")
+        let agyDBURL = dir.appending(component: "conversation_summaries.db")
         var agyDB: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(agyDBURL.path, &agyDB), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(agyDBURL.path(percentEncoded: false), &agyDB), SQLITE_OK)
         defer { sqlite3_close(agyDB) }
         XCTAssertEqual(
             sqlite3_exec(
@@ -12118,11 +12178,11 @@ final class ZMeterTests: XCTestCase {
             SQLITE_OK
         )
 
-        let emptyBrain = dir.appendingPathComponent("brain", isDirectory: true)
+        let emptyBrain = dir.appending(component: "brain", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: emptyBrain, withIntermediateDirectories: true)
         let agySummary = AntigravityReader(
             brainRoot: emptyBrain,
-            manifestURL: dir.appendingPathComponent("missing-manifest.json"),
+            manifestURL: dir.appending(component: "missing-manifest.json"),
             summariesDBURL: agyDBURL,
             cacheName: nil
         ).summarySync()
@@ -12130,9 +12190,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(copyPrefixes.isEmpty)
 
         // 2. Empty OpenChamber session_v2 table
-        let ocDBURL = dir.appendingPathComponent("opencode.db")
+        let ocDBURL = dir.appending(component: "opencode.db")
         var ocDB: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(ocDBURL.path, &ocDB), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(ocDBURL.path(percentEncoded: false), &ocDB), SQLITE_OK)
         defer { sqlite3_close(ocDB) }
         XCTAssertEqual(
             sqlite3_exec(ocDB, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);", nil, nil, nil),
@@ -12146,7 +12206,7 @@ final class ZMeterTests: XCTestCase {
         // 3. Direct exists() returns false on zero rows and throws on query error
         var directAttempts = 0
         let idleExists = try ReadOnlySQLite
-            .withDatabase(at: agyDBURL.path, tempPrefix: "test-idle-exists") { db -> Bool in
+            .withDatabase(at: agyDBURL.path(percentEncoded: false), tempPrefix: "test-idle-exists") { db -> Bool in
                 directAttempts += 1
                 return try db.exists("SELECT 1 FROM conversation_summaries WHERE not_fully_idle = 1 LIMIT 1")
             }
@@ -12155,19 +12215,20 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(copyPrefixes.isEmpty)
 
         XCTAssertThrowsError(
-            try ReadOnlySQLite.withDatabase(at: agyDBURL.path, tempPrefix: "test-bad-sql") { db in
-                try db.exists("SELECT 1 FROM missing_table LIMIT 1")
-            }
+            try ReadOnlySQLite
+                .withDatabase(at: agyDBURL.path(percentEncoded: false), tempPrefix: "test-bad-sql") { db in
+                    try db.exists("SELECT 1 FROM missing_table LIMIT 1")
+                }
         )
         XCTAssertEqual(copyPrefixes, ["test-bad-sql"])
     }
 
     func testAntigravityReaderPreservesCacheOnTransientBrainRootAndManifestErrors() throws {
         let root = try makeTempDir()
-        let brain = root.appendingPathComponent("brain", isDirectory: true)
-        let manifestURL = root.appendingPathComponent("manifest.json")
+        let brain = root.appending(component: "brain", directoryHint: .isDirectory)
+        let manifestURL = root.appending(component: "manifest.json")
         let cacheName = "test-antigravity-transient-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
 
         let now = Date()
@@ -12175,18 +12236,18 @@ final class ZMeterTests: XCTestCase {
         let dayKey = localDayString(for: t1)
 
         // Session A: uncached in manifest -> should be counted
-        let sessADir = brain.appendingPathComponent("sess-a/.system_generated/logs", isDirectory: true)
+        let sessADir = brain.appending(path: "sess-a/.system_generated/logs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: sessADir, withIntermediateDirectories: true)
-        let sessAFile = sessADir.appendingPathComponent("transcript.jsonl")
+        let sessAFile = sessADir.appending(component: "transcript.jsonl")
         let lineA = """
         {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1))","model":"gemini-4-hydrogen-xhigh","input_tokens":100,"cache_read_tokens":50,"output_tokens":50}
         """
         try (lineA + "\n").write(to: sessAFile, atomically: true, encoding: .utf8)
 
         // Session B: fully covered by manifest watermark -> must NOT be counted
-        let sessBDir = brain.appendingPathComponent("sess-b/.system_generated/logs", isDirectory: true)
+        let sessBDir = brain.appending(path: "sess-b/.system_generated/logs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: sessBDir, withIntermediateDirectories: true)
-        let sessBFile = sessBDir.appendingPathComponent("transcript.jsonl")
+        let sessBFile = sessBDir.appending(component: "transcript.jsonl")
         let lineB = """
         {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"\(utcISOString(for: t1))","model":"gemini-4-neon-high","input_tokens":900,"cache_read_tokens":0,"output_tokens":100}
         """
@@ -12199,7 +12260,7 @@ final class ZMeterTests: XCTestCase {
         let reader = AntigravityReader(
             brainRoot: brain,
             manifestURL: manifestURL,
-            summariesDBURL: root.appendingPathComponent("missing.db"),
+            summariesDBURL: root.appending(component: "missing.db"),
             cacheName: cacheName
         )
 
@@ -12218,7 +12279,7 @@ final class ZMeterTests: XCTestCase {
         let coldReader = AntigravityReader(
             brainRoot: brain,
             manifestURL: manifestURL,
-            summariesDBURL: root.appendingPathComponent("missing.db"),
+            summariesDBURL: root.appending(component: "missing.db"),
             cacheName: cacheName
         )
         let coldSummary = coldReader.summarySync()
@@ -12226,9 +12287,15 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(coldSummary.daily[dayKey]?["gemini-4-neon-high"])
 
         // Transient brainRoot listing error must preserve memory & disk cache
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: brain.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o000],
+            ofItemAtPath: brain.path(percentEncoded: false)
+        )
         defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brain.path)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755],
+                ofItemAtPath: brain.path(percentEncoded: false)
+            )
         }
         let duringDirError = reader.summarySync()
         XCTAssertEqual(duringDirError.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 200)
@@ -12237,7 +12304,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(String(decoding: savedDiskData, as: UTF8.self).contains("sess-a"))
 
         // Removing brainRoot completely must clear memory and disk cache
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brain.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: brain.path(percentEncoded: false)
+        )
         try FileManager.default.removeItem(at: brain)
         let afterDelete = reader.summarySync()
         XCTAssertTrue(afterDelete.daily.isEmpty)
@@ -12245,13 +12315,13 @@ final class ZMeterTests: XCTestCase {
 
     func testT3ReaderPreservesDailyCacheWhenWithDatabaseFails() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("statev2.sqlite")
+        let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-fallback-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appendingPathComponent(cacheName)
+        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
         addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
 
         var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)
         let schema = """
         CREATE TABLE orchestration_v2_projection_provider_sessions (
             provider_session_id TEXT,
@@ -12365,8 +12435,8 @@ final class ZMeterTests: XCTestCase {
             }
 
             XCTAssertNotEqual(firstDir, secondDir)
-            let tempRoot = FileManager.default.temporaryDirectory.standardizedFileURL.path
-            XCTAssertTrue(firstDir.standardizedFileURL.path.hasPrefix(tempRoot))
+            let tempRoot = FileManager.default.temporaryDirectory.standardizedFileURL.path(percentEncoded: false)
+            XCTAssertTrue(firstDir.standardizedFileURL.path(percentEncoded: false).hasPrefix(tempRoot))
             XCTAssertTrue(firstDir.lastPathComponent.hasPrefix("zmeter-export-"))
 
             let attrs = try FileManager.default.attributesOfItem(atPath: firstDir.path(percentEncoded: false))
@@ -12388,14 +12458,14 @@ final class ZMeterTests: XCTestCase {
         @MainActor
         func testDebugExportReplacesSymlinkAtomicallyWithoutModifyingTarget() throws {
             let root = try makeTempDir()
-            let exportDir = root.appendingPathComponent("export", isDirectory: true)
+            let exportDir = root.appending(component: "export", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(
                 at: exportDir,
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
             let sentinel = Data("do-not-overwrite".utf8)
-            let victimURL = root.appendingPathComponent("victim.txt")
+            let victimURL = root.appending(component: "victim.txt")
             try sentinel.write(to: victimURL)
 
             let csvLink = exportDir.appending(component: "ZMeter-monthly.csv")
@@ -13027,7 +13097,7 @@ final class ZMeterTests: XCTestCase {
         store.showQuotaSettings = false
         store.unavailableQuotaProviders = ["Codex"]
         store.lastSuccessfulQuotaFetch = Date()
-        store.notifyExported(url: URL(fileURLWithPath: "/tmp/zmeter-test-export.csv"))
+        store.notifyExported(url: URL(filePath: "/tmp/zmeter-test-export.csv"))
         store.dismissExportNotice()
         store.toggleTodayCardProvider("google-one")
         store.snapshot = makeMenuBarTestSnapshot(todayTokens: 12345, totalTokens: 99999)
@@ -13169,21 +13239,21 @@ final class ZMeterTests: XCTestCase {
     }
 
     private func makeFakeAppBundle(in dir: URL, name: String, bundleID: String) throws -> URL {
-        let appURL = dir.appendingPathComponent("\(name).app", isDirectory: true)
-        let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+        let appURL = dir.appending(component: "\(name).app", isDirectory: true)
+        let contents = appURL.appending(component: "Contents", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
         let data = try PropertyListSerialization.data(
             fromPropertyList: ["CFBundleIdentifier": bundleID],
             format: .xml,
             options: 0
         )
-        try data.write(to: contents.appendingPathComponent("Info.plist"))
+        try data.write(to: contents.appending(component: "Info.plist"))
         return appURL
     }
 
     private func writeExecutableBinary(at url: URL) throws {
         try Data("#!/bin/sh\n".utf8).write(to: url)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
     }
 
     func testInstalledAgentInventorySemanticEqualityExcludesScannedAt() {
@@ -13242,7 +13312,7 @@ final class ZMeterTests: XCTestCase {
     @MainActor
     func testStoreRefreshInstalledAgentsSkipsInvalidationWhenUnchanged() throws {
         let root = try makeTempDir()
-        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
+        let appsDir = root.appending(component: "Applications", directoryHint: .isDirectory)
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: appsDir, withIntermediateDirectories: true)
         _ = try makeFakeAppBundle(in: appsDir, name: "Zed", bundleID: "dev.zed.Zed")
@@ -13291,7 +13361,10 @@ final class ZMeterTests: XCTestCase {
 
         // Adding an app and updating directory mtime must invalidate, republish, and flush once.
         _ = try makeFakeAppBundle(in: appsDir, name: "Hermes", bundleID: "com.nousresearch.hermes")
-        try fileManager.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: appsDir.path)
+        try fileManager.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(2)],
+            ofItemAtPath: appsDir.path(percentEncoded: false)
+        )
 
         store.refreshInstalledAgentsIfNeeded(force: false)
         wait(for: [changedFlush], timeout: 2.0)
@@ -13304,7 +13377,7 @@ final class ZMeterTests: XCTestCase {
 
     func testInstalledAgentDetectorAppCacheGatedByDirectoryMtimes() throws {
         let root = try makeTempDir()
-        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
+        let appsDir = root.appending(component: "Applications", directoryHint: .isDirectory)
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: appsDir, withIntermediateDirectories: true)
 
@@ -13344,7 +13417,7 @@ final class ZMeterTests: XCTestCase {
         // Adding an app + mtime update invalidates cache and re-reads all 4 plists.
         _ = try makeFakeAppBundle(in: appsDir, name: "Hermes", bundleID: "com.nousresearch.hermes")
         let addMtime = Date().addingTimeInterval(2)
-        try fileManager.setAttributes([.modificationDate: addMtime], ofItemAtPath: appsDir.path)
+        try fileManager.setAttributes([.modificationDate: addMtime], ofItemAtPath: appsDir.path(percentEncoded: false))
         let afterAdd = detector.scanSync()
         XCTAssertEqual(plistReadCount, 7)
         XCTAssertTrue(afterAdd.isInstalled("hermes"))
@@ -13352,7 +13425,10 @@ final class ZMeterTests: XCTestCase {
 
         // Removing an app + mtime update invalidates cache and re-reads remaining 3 plists.
         try fileManager.removeItem(at: warpApp)
-        try fileManager.setAttributes([.modificationDate: addMtime.addingTimeInterval(2)], ofItemAtPath: appsDir.path)
+        try fileManager.setAttributes(
+            [.modificationDate: addMtime.addingTimeInterval(2)],
+            ofItemAtPath: appsDir.path(percentEncoded: false)
+        )
         let afterRemove = detector.scanSync()
         XCTAssertEqual(plistReadCount, 10)
         XCTAssertFalse(afterRemove.isInstalled("warp"))
@@ -13361,11 +13437,11 @@ final class ZMeterTests: XCTestCase {
 
     func testInstalledAgentDetectorDirectoryIndexedCLILookupEdgeCases() throws {
         let root = try makeTempDir()
-        let binDir1 = root.appendingPathComponent("bin1", isDirectory: true)
-        let binDir2 = root.appendingPathComponent("bin2", isDirectory: true)
-        let targetDir = root.appendingPathComponent("targets", isDirectory: true)
-        let execOnlyDir = root.appendingPathComponent("exec-only", isDirectory: true)
-        let missingDir = root.appendingPathComponent("does-not-exist", isDirectory: true)
+        let binDir1 = root.appending(component: "bin1", directoryHint: .isDirectory)
+        let binDir2 = root.appending(component: "bin2", directoryHint: .isDirectory)
+        let targetDir = root.appending(component: "targets", directoryHint: .isDirectory)
+        let execOnlyDir = root.appending(component: "exec-only", directoryHint: .isDirectory)
+        let missingDir = root.appending(component: "does-not-exist", directoryHint: .isDirectory)
         let fileManager = FileManager.default
 
         for dir in [binDir1, binDir2, targetDir, execOnlyDir] {
@@ -13373,36 +13449,37 @@ final class ZMeterTests: XCTestCase {
         }
 
         // Regular executable, symlink to executable, and broken symlink.
-        try writeExecutableBinary(at: binDir1.appendingPathComponent("agy"))
-        let realGemini = targetDir.appendingPathComponent("gemini-real")
+        try writeExecutableBinary(at: binDir1.appending(component: "agy"))
+        let realGemini = targetDir.appending(component: "gemini-real")
         try writeExecutableBinary(at: realGemini)
-        try fileManager.createSymbolicLink(at: binDir1.appendingPathComponent("gemini"), withDestinationURL: realGemini)
+        try fileManager.createSymbolicLink(at: binDir1.appending(component: "gemini"), withDestinationURL: realGemini)
         try fileManager.createSymbolicLink(
-            at: binDir1.appendingPathComponent("crush"),
-            withDestinationURL: targetDir.appendingPathComponent("missing-target")
+            at: binDir1.appending(component: "crush"),
+            withDestinationURL: targetDir.appending(component: "missing-target")
         )
 
         // Non-executable file, directory shadowing a later PATH binary, and symlink to directory.
-        let nonExecCodex = binDir1.appendingPathComponent("codex")
-        try Data("not executable".utf8).write(to: nonExecCodex)
-        try fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecCodex.path)
-        let piDirInBin1 = binDir1.appendingPathComponent("pi", isDirectory: true)
+        let nonExec = binDir1.appending(component: "codex")
+        try Data("not executable".utf8).write(to: nonExec)
+        try fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExec.path(percentEncoded: false))
+        let piDirInBin1 = binDir1.appending(component: "pi", directoryHint: .isDirectory)
         try fileManager.createDirectory(at: piDirInBin1, withIntermediateDirectories: true)
-        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: piDirInBin1.path)
-        try writeExecutableBinary(at: binDir2.appendingPathComponent("pi"))
-        let realDir = targetDir.appendingPathComponent("dir-target", isDirectory: true)
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: piDirInBin1.path(percentEncoded: false))
+        try writeExecutableBinary(at: binDir2.appending(component: "pi"))
+        let realDir = targetDir.appending(component: "dir-target", directoryHint: .isDirectory)
         try fileManager.createDirectory(at: realDir, withIntermediateDirectories: true)
-        try fileManager.createSymbolicLink(at: binDir1.appendingPathComponent("qwen"), withDestinationURL: realDir)
+        try fileManager.createSymbolicLink(at: binDir1.appending(component: "qwen"), withDestinationURL: realDir)
 
         // Dynamic client ID binary and execute-only (0o111) directory fallback.
-        try writeExecutableBinary(at: binDir2.appendingPathComponent("mycustomcli"))
-        try writeExecutableBinary(at: execOnlyDir.appendingPathComponent("grok"))
-        try fileManager.setAttributes([.posixPermissions: 0o111], ofItemAtPath: execOnlyDir.path)
-        defer { try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execOnlyDir.path) }
+        try writeExecutableBinary(at: binDir2.appending(component: "mycustomcli"))
+        try writeExecutableBinary(at: execOnlyDir.appending(component: "grok"))
+        let execOnlyPath = execOnlyDir.path(percentEncoded: false)
+        try fileManager.setAttributes([.posixPermissions: 0o111], ofItemAtPath: execOnlyPath)
+        defer { try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execOnlyPath) }
 
         let detector = InstalledAgentDetector(
             appDirs: [],
-            extraPathDirs: [missingDir.path, binDir1.path, binDir2.path, execOnlyDir.path],
+            extraPathDirs: [missingDir, binDir1, binDir2, execOnlyDir].map { $0.path(percentEncoded: false) },
             extensionDirs: [],
             useLoginShellPATH: false,
             useLaunchServices: false
@@ -13421,7 +13498,7 @@ final class ZMeterTests: XCTestCase {
 
     func testInstalledAgentDetectorSteadyStateScanBenchmark() throws {
         let root = try makeTempDir()
-        let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
+        let appsDir = root.appending(component: "Applications", directoryHint: .isDirectory)
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: appsDir, withIntermediateDirectories: true)
 
@@ -13430,11 +13507,11 @@ final class ZMeterTests: XCTestCase {
         }
         var pathDirs: [String] = []
         for index in 0 ..< 20 {
-            let dir = root.appendingPathComponent("path-\(index)", isDirectory: true)
+            let dir = root.appending(component: "path-\(index)", isDirectory: true)
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
-            pathDirs.append(dir.path)
+            pathDirs.append(dir.path(percentEncoded: false))
         }
-        try writeExecutableBinary(at: URL(filePath: pathDirs[19]).appendingPathComponent("claude"))
+        try writeExecutableBinary(at: URL(filePath: pathDirs[19]).appending(component: "claude"))
 
         var plistReads = 0
         let cachedDetector = InstalledAgentDetector(

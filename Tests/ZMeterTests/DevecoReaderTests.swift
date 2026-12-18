@@ -7,10 +7,10 @@ import XCTest
 final class DevecoReaderTests: XCTestCase {
     func testIdleStatSkipAndWALOnlyWrites() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("deveco.db")
+        let dbURL = dir.appending(component: "deveco.db")
         let cacheName = "test-deveco-wal-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appendingPathComponent(cacheName))
+            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
         }
 
         let database = try makeTestDB(at: dbURL, walMode: true)
@@ -39,7 +39,7 @@ final class DevecoReaderTests: XCTestCase {
         XCTAssertEqual(reader.databaseOpenCount, 1)
 
         // WAL-only write (autocheckpoint disabled) updates only deveco.db-wal
-        XCTAssertTrue(FileManager.default.fileExists(atPath: dbURL.path + "-wal"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dbURL.path(percentEncoded: false) + "-wal"))
         insertRow(
             database,
             sessionID: "ses-1",
@@ -63,7 +63,7 @@ final class DevecoReaderTests: XCTestCase {
 
     func testSameMillisecondUpdatesAndInPlaceRevisions() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("deveco.db")
+        let dbURL = dir.appending(component: "deveco.db")
         let database = try makeTestDB(at: dbURL, walMode: true)
         defer { sqlite3_close(database) }
 
@@ -113,7 +113,7 @@ final class DevecoReaderTests: XCTestCase {
 
     func testPrunesDeletedSessionsAndHandlesVacuumShrink() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("deveco.db")
+        let dbURL = dir.appending(component: "deveco.db")
         let database = try makeTestDB(at: dbURL, walMode: true)
         defer { sqlite3_close(database) }
 
@@ -156,10 +156,11 @@ final class DevecoReaderTests: XCTestCase {
         XCTAssertEqual(afterDelete.daily[dayKey]?["glm-5.3"]?.tokens, 150)
 
         // VACUUM + checkpoint shrinks deveco.db and triggers a full rebuild even with unchanged row count
-        let sizeBeforeVacuum = try FileManager.default.attributesOfItem(atPath: dbURL.path)[.size] as? Int64 ?? 0
+        let dbPath = dbURL.path(percentEncoded: false)
+        let sizeBeforeVacuum = try FileManager.default.attributesOfItem(atPath: dbPath)[.size] as? Int64 ?? 0
         XCTAssertEqual(sqlite3_exec(database, "VACUUM;", nil, nil, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(database, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil), SQLITE_OK)
-        let sizeAfterVacuum = try FileManager.default.attributesOfItem(atPath: dbURL.path)[.size] as? Int64 ?? 0
+        let sizeAfterVacuum = try FileManager.default.attributesOfItem(atPath: dbPath)[.size] as? Int64 ?? 0
         XCTAssertLessThan(sizeAfterVacuum, sizeBeforeVacuum)
         let afterVacuum = reader.summarySync()
         XCTAssertEqual(reader.fullRescanCount, 2)
@@ -169,7 +170,7 @@ final class DevecoReaderTests: XCTestCase {
 
     func testIncrementalSyncLatencyBenchmark() throws {
         let dir = try makeTempDir()
-        let dbURL = dir.appendingPathComponent("deveco.db")
+        let dbURL = dir.appending(component: "deveco.db")
         let database = try makeTestDB(at: dbURL, walMode: true)
         defer { sqlite3_close(database) }
 
@@ -253,7 +254,7 @@ final class DevecoReaderTests: XCTestCase {
 private extension DevecoReaderTests {
     func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DevecoReaderTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(component: "DevecoReaderTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock {
             try? FileManager.default.removeItem(at: dir)
@@ -270,7 +271,7 @@ private extension DevecoReaderTests {
 
     func makeTestDB(at url: URL, walMode: Bool = false) throws -> OpaquePointer {
         var handle: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(url.path, &handle), SQLITE_OK)
+        XCTAssertEqual(sqlite3_open(url.path(percentEncoded: false), &handle), SQLITE_OK)
         guard let opened = handle else {
             throw NSError(domain: "DevecoReaderTests", code: 1)
         }

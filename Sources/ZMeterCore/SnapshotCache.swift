@@ -106,8 +106,8 @@ public final class SnapshotCache: @unchecked Sendable {
 
     public static var defaultCacheURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Caches/ZMeter", isDirectory: true)
-            .appendingPathComponent("snapshot.json", isDirectory: false)
+            .appending(path: "Library/Caches/ZMeter", directoryHint: .isDirectory)
+            .appending(component: "snapshot.json", directoryHint: .notDirectory)
     }
 
     public let cacheURL: URL
@@ -140,7 +140,7 @@ public final class SnapshotCache: @unchecked Sendable {
     public func write(_ snapshot: CachedSnapshot) throws {
         let fileManager = FileManager.default
         let directory = cacheURL.deletingLastPathComponent()
-        if !fileManager.fileExists(atPath: directory.path) {
+        if !fileManager.fileExists(atPath: directory.path(percentEncoded: false)) {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         let data = try Self.makeEncoder().encode(snapshot)
