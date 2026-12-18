@@ -31,7 +31,9 @@ concurrency:
 
 env:
   SWIFTFORMAT_VERSION: 0.64.8
+  SWIFTFORMAT_SHA256: 948ceac1e546861725c884027d67af936ceeea0e28ef52d269893e625559ce32
   SWIFTLINT_VERSION: 0.65.1
+  SWIFTLINT_IMAGE_DIGEST: sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057
 
 jobs:
   lint:
@@ -40,14 +42,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cache SwiftFormat
         id: swiftformat-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.local/swiftformat
-          key: ${{ runner.os }}-${{ runner.arch }}-swiftformat-${{ env.SWIFTFORMAT_VERSION }}
+          key: ${{ runner.os }}-${{ runner.arch }}-swiftformat-${{ env.SWIFTFORMAT_VERSION }}-${{ env.SWIFTFORMAT_SHA256 }}
 
       - name: Install pinned SwiftFormat
         if: steps.swiftformat-cache.outputs.cache-hit != 'true'
@@ -61,6 +63,7 @@ jobs:
 
           curl -fsSL "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat_linux.zip" \
             -o "${TMP_DIR}/swiftformat_linux.zip"
+          echo "${SWIFTFORMAT_SHA256}  ${TMP_DIR}/swiftformat_linux.zip" | sha256sum -c -
           unzip -qo "${TMP_DIR}/swiftformat_linux.zip" -d "${TMP_DIR}"
           mv "${TMP_DIR}/swiftformat_linux" "${INSTALL_DIR}/swiftformat"
           chmod +x "${INSTALL_DIR}/swiftformat"
@@ -82,5 +85,5 @@ jobs:
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
-            "ghcr.io/realm/swiftlint:${SWIFTLINT_VERSION}" \
+            "ghcr.io/realm/swiftlint:${SWIFTLINT_VERSION}@${SWIFTLINT_IMAGE_DIGEST}" \
             lint --strict --baseline .swiftlint-baseline.json
