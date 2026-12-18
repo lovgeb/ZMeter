@@ -27,3 +27,13 @@ custom_rules:
       - string_interpolation_anchor
     message: "Avoid inline semicolons; put each statement on its own line."
     severity: warning
+  deprecated_foreground_color:
+    name: "Deprecated foregroundColor"
+    regex: '\.foregroundColor\('
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+      - string_interpolation_anchor
+    message: "Use .foregroundStyle(_:) instead of deprecated .foregroundColor(_:)."
+    severity: error

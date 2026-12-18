@@ -21,11 +21,11 @@ struct SetupCardView: View {
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(warningColor)
+                    .foregroundStyle(warningColor)
                 Text(L("SETUP REQUIRED"))
                     .font(ZType.section)
                     .tracking(ZType.sectionTracking)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer()
             }
 
@@ -34,7 +34,7 @@ struct SetupCardView: View {
                 HStack(alignment: .center, spacing: 6) {
                     Text(L("tokscale CLI"))
                         .font(ZType.rowTitleBold)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     HStack(spacing: 4) {
@@ -43,7 +43,7 @@ struct SetupCardView: View {
                             .frame(width: 5.5, height: 5.5)
                         Text(hasTokscale ? L("Ready") : L("Not found"))
                             .font(ZType.microMedium)
-                            .foregroundColor(hasTokscale ? positiveColor : warningColor)
+                            .foregroundStyle(hasTokscale ? positiveColor : warningColor)
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 7)
@@ -60,7 +60,7 @@ struct SetupCardView: View {
                     HStack(alignment: .center, spacing: 6) {
                         Text(Store.tokscaleInstallCommand)
                             .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                            .foregroundColor(.primary.opacity(0.88))
+                            .foregroundStyle(Color.primary.opacity(0.88))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -70,7 +70,7 @@ struct SetupCardView: View {
                         } label: {
                             Text(copiedCommand ? L("Copied") : L("Copy"))
                                 .font(ZType.microSemibold)
-                                .foregroundColor(copiedCommand ? positiveColor : .primary)
+                                .foregroundStyle(copiedCommand ? positiveColor : Color.primary)
                                 .lineLimit(1)
                         }
                         .buttonStyle(HoverPillButtonStyle(
@@ -90,7 +90,7 @@ struct SetupCardView: View {
                     } label: {
                         Text(L("Install in Terminal"))
                             .font(ZType.microSemibold)
-                            .foregroundColor(.white)
+                            .foregroundStyle(.white)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                             .frame(maxWidth: .infinity)
@@ -106,7 +106,7 @@ struct SetupCardView: View {
                     } label: {
                         Text(L("Choose Binary…"))
                             .font(ZType.microMedium)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                     }
                     .buttonStyle(HoverPillButtonStyle(
@@ -128,7 +128,7 @@ struct SetupCardView: View {
                             }
                             Text(L("Re-check"))
                                 .font(ZType.microMedium)
-                                .foregroundColor(.primary)
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                         }
                     }
@@ -146,11 +146,11 @@ struct SetupCardView: View {
                     HStack(alignment: .top, spacing: 4) {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.system(size: 10))
-                            .foregroundColor(warningColor)
+                            .foregroundStyle(warningColor)
                             .padding(.top, 1)
                         Text(notice)
                             .font(ZType.micro)
-                            .foregroundColor(warningColor)
+                            .foregroundStyle(warningColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -162,7 +162,7 @@ struct SetupCardView: View {
             HStack(alignment: .center, spacing: 6) {
                 Text(L("Provider API Keys"))
                     .font(ZType.rowTitleBold)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if store.apiKeySource == .none {
@@ -173,7 +173,7 @@ struct SetupCardView: View {
                     } label: {
                         Text(L("Optional for quota"))
                             .font(ZType.microMedium)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
@@ -184,7 +184,7 @@ struct SetupCardView: View {
                             .frame(width: 5.5, height: 5.5)
                         Text(store.apiKeySource.displayLabel())
                             .font(ZType.microMedium)
-                            .foregroundColor(positiveColor)
+                            .foregroundStyle(positiveColor)
                             .lineLimit(1)
                     }
                 }
