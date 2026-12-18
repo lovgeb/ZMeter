@@ -1244,53 +1244,33 @@ enum ReportExporter {
     }
 
     nonisolated static func periodWindow(forReportKey key: String, calendar: Calendar = .current) -> PeriodSnapshot? {
+        let period: TimePeriod
+        let year: Int
+        let month: Int?
         if key.contains("-") {
             let parts = key.split(separator: "-")
-            guard parts.count == 2,
-                  let year = Int(parts[0]),
-                  let month = Int(parts[1]),
-                  let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
-                  let count = calendar.range(of: .day, in: .month, for: start)?.count,
-                  let end = calendar.date(byAdding: .day, value: count - 1, to: start) else
-            {
-                return nil
-            }
-            return PeriodSnapshot(
-                period: .month,
-                granularity: .daily,
-                startKey: key + "-01",
-                endKey: String(format: "%@-%02d", key, count),
-                calendarStartDate: start,
-                calendarEndDate: end,
-                spanDays: count,
-                activeDays: 0,
-                bucket: Bucket(),
-                previousTokens: 0,
-                previousStartKey: "",
-                previousEndKey: "",
-                modelBars: [],
-                agentBars: [],
-                agentModelBars: [:],
-                modelTotals: [],
-                modelClients: [:],
-                agentTotals: [],
-                modelsByAgent: [:],
-                subscriptionUsage: [:],
-                trackedSubscriptionTokens: 0
-            )
+            guard parts.count == 2, let parsedYear = Int(parts[0]), let parsedMonth = Int(parts[1]) else { return nil }
+            period = .month
+            year = parsedYear
+            month = parsedMonth
+        } else {
+            guard let parsedYear = Int(key) else { return nil }
+            period = .year
+            year = parsedYear
+            month = nil
         }
-        guard let year = Int(key),
-              let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
-              let count = calendar.range(of: .day, in: .year, for: start)?.count,
-              let end = calendar.date(byAdding: .day, value: count - 1, to: start) else
-        {
-            return nil
-        }
+        let unit: Calendar.Component = period == .month ? .month : .year
+        let components = DateComponents(year: year, month: month ?? 1, day: 1)
+        guard let start = calendar.date(from: components) else { return nil }
+        let count = calendar.range(of: .day, in: unit, for: start)?.count ?? 0
+        guard count > 0, let end = calendar.date(byAdding: .day, value: count - 1, to: start) else { return nil }
+        let startKey = period == .month ? "\(key)-01" : "\(key)-01-01"
+        let endKey = period == .month ? String(format: "%@-%02d", key, count) : "\(key)-12-31"
         return PeriodSnapshot(
-            period: .year,
+            period: period,
             granularity: .daily,
-            startKey: "\(key)-01-01",
-            endKey: "\(key)-12-31",
+            startKey: startKey,
+            endKey: endKey,
             calendarStartDate: start,
             calendarEndDate: end,
             spanDays: count,
