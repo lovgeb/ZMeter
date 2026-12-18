@@ -5,6 +5,11 @@ CONFIG ?= release
 XCODE_CONFIG ?= Release
 CODESIGN_IDENTITY ?= -
 DEVELOPMENT_TEAM ?=
+BUNDLE_ENTITLEMENTS := Resources/ZMeter-Bundle.entitlements
+CODESIGN_FLAGS := --force --options runtime
+ifneq (,$(findstring Developer ID,$(CODESIGN_IDENTITY)))
+CODESIGN_FLAGS += --timestamp
+endif
 BIN := .build/$(CONFIG)/$(APP_NAME)
 CLI_BIN := .build/$(CONFIG)/zmeter-cli
 APP := .build/$(APP_NAME).app
@@ -29,9 +34,11 @@ bundle: build
 	cp Resources/AppIcon.icns "$(APP)/Contents/Resources/AppIcon.icns"
 	rm -rf "$(APP)/Contents/Resources/icons"
 	if [ -d Resources/icons ]; then cp -R Resources/icons "$(APP)/Contents/Resources/icons"; fi
-	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)/Contents/Helpers/$(CLI_NAME)"
-	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)"
+	codesign $(CODESIGN_FLAGS) --sign "$(CODESIGN_IDENTITY)" "$(APP)/Contents/Helpers/$(CLI_NAME)"
+	codesign $(CODESIGN_FLAGS) --entitlements "$(BUNDLE_ENTITLEMENTS)" --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 	codesign --verify --deep --strict "$(APP)"
+	codesign -dv --verbose=4 "$(APP)/Contents/Helpers/$(CLI_NAME)" 2>&1 | grep -iq "flags=.*runtime" || { echo "Error: Hardened Runtime flag missing on $(APP)/Contents/Helpers/$(CLI_NAME)" >&2; exit 1; }
+	codesign -dv --verbose=4 "$(APP)" 2>&1 | grep -iq "flags=.*runtime" || { echo "Error: Hardened Runtime flag missing on $(APP)" >&2; exit 1; }
 	@echo "Bundled at $(APP)"
 
 install-cli: bundle
