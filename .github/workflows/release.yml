@@ -59,6 +59,33 @@ jobs:
           make checksum
           (cd .build && shasum -a 256 -c SHA256SUMS.txt)
 
+      - name: Verify Hardened Runtime and entitlements
+        shell: bash
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict .build/ZMeter.app
+
+          for target in .build/ZMeter.app .build/ZMeter.app/Contents/Helpers/zmeter; do
+            CODESIGN_INFO="$(codesign -dv --verbose=4 "$target" 2>&1)"
+            if ! grep -iq "flags=.*runtime" <<< "$CODESIGN_INFO"; then
+              echo "::error::Hardened Runtime flag missing on $target"
+              echo "$CODESIGN_INFO"
+              exit 1
+            fi
+            echo "Verified Hardened Runtime flag on $target"
+          done
+
+          ENTITLEMENTS_XML="$(codesign -d --entitlements :- .build/ZMeter.app 2>/dev/null)"
+          python3 -c '
+          import plistlib, sys
+          data = plistlib.loads(sys.stdin.read().encode("utf-8"))
+          expected = {"com.apple.security.automation.apple-events": True}
+          if data != expected:
+              print(f"::error::Unexpected entitlements on ZMeter.app: {data!r} (expected {expected!r})", file=sys.stderr)
+              sys.exit(1)
+          print("Verified ZMeter.app entitlements:", data)
+          ' <<< "$ENTITLEMENTS_XML"
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
