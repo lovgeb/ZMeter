@@ -2171,40 +2171,9 @@ struct ModelUsageCardView: View {
                         cacheRead: breakdown.cacheRead,
                         reasoning: breakdown.reasoning
                     )
-                    let pctText = TreemapGrid.sharePercentText(for: tile.share)
                     VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .center, spacing: 5) {
-                            TreemapHoverIconView(item: tile.item)
-                            Text(tile.item.label)
-                                .font(ZType.microSemibold)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .layoutPriority(1)
-                            if let detail = tile.item.detail, !detail.isEmpty {
-                                Text("· \(detail)")
-                                    .font(ZType.micro.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                            Spacer(minLength: 4)
-                            Text(Fmt.tokens(tile.item.tokens))
-                                .font(ZType.microSemibold.monospacedDigit())
-                                .foregroundStyle(.primary)
-                                .fixedSize()
-                            Text(pctText)
-                                .font(ZType.microMedium.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: Capsule())
-                                .fixedSize()
-                            if isPinned, let onUnpin {
-                                TreemapUnpinButton(action: onUnpin)
-                            }
-                        }
-                        .frame(height: 15)
+                        TreemapHoverHeaderRow(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
+                            .frame(height: 15)
 
                         TokenCompositionBar(
                             input: breakdown.input,
@@ -2609,39 +2578,8 @@ struct AgentUsageCardView: View {
             CardHairline()
             Group {
                 if let tile = hovered {
-                    let pctText = TreemapGrid.sharePercentText(for: tile.share)
-                    HStack(alignment: .center, spacing: 5) {
-                        TreemapHoverIconView(item: tile.item)
-                        Text(tile.item.label)
-                            .font(ZType.microSemibold)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .layoutPriority(1)
-                        if let detail = tile.item.detail, !detail.isEmpty {
-                            Text("· \(detail)")
-                                .font(ZType.micro.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        Spacer(minLength: 4)
-                        Text(Fmt.tokens(tile.item.tokens))
-                            .font(ZType.microSemibold.monospacedDigit())
-                            .foregroundStyle(.primary)
-                            .fixedSize()
-                        Text(pctText)
-                            .font(ZType.microMedium.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: Capsule())
-                            .fixedSize()
-                        if isPinned, let onUnpin {
-                            TreemapUnpinButton(action: onUnpin)
-                        }
-                    }
-                    .transaction { $0.animation = nil }
+                    TreemapHoverHeaderRow(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
+                        .transaction { $0.animation = nil }
                 } else {
                     HStack(alignment: .center, spacing: 6) {
                         Text(idleLeading)
@@ -3153,6 +3091,49 @@ private struct TokenBreakdownStripView: View {
     }
 }
 
+private struct TreemapHoverHeaderRow: View {
+    let tile: TreemapTile
+    let isPinned: Bool
+    let onUnpin: (() -> Void)?
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let pctText = TreemapGrid.sharePercentText(for: tile.share)
+        HStack(alignment: .center, spacing: 5) {
+            TreemapHoverIconView(item: tile.item)
+            Text(tile.item.label)
+                .font(ZType.microSemibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            if let detail = tile.item.detail, !detail.isEmpty {
+                Text("· \(detail)")
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 4)
+            Text(Fmt.tokens(tile.item.tokens))
+                .font(ZType.microSemibold.monospacedDigit())
+                .foregroundStyle(.primary)
+                .fixedSize()
+            Text(pctText)
+                .font(ZType.microMedium.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: Capsule())
+                .fixedSize()
+            if isPinned, let onUnpin {
+                TreemapUnpinButton(action: onUnpin)
+            }
+        }
+    }
+}
+
 private struct TreemapHoverIconView: View {
     let item: TreemapItem
 
@@ -3322,103 +3303,27 @@ private struct DockPeriodCostButton: View {
                 ? (hovering ? 0.16 : 0.10)
                 : (hovering ? 0.12 : 0.07)
         )
-        let amountColor: Color = summary.isZero
-            ? .secondary
-            : (summary.isNetIncome ? ZColor.positive(for: colorScheme) : .primary.opacity(0.9))
-
         return Button(action: onTap) {
             Group {
                 if summary.isEstimatedAPI {
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
-                            Text("\(summary.tag) API")
-                                .font(ZType.micro)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Text(summary.amount)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(amountColor)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text("API")
-                                .font(ZType.micro)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Text(summary.amount)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(amountColor)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        Text(summary.amount)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(amountColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .allowsTightening(true)
+                        taggedAmountRow(tag: "\(summary.tag) API")
+                        taggedAmountRow(tag: "API", spacing: 3)
+                        scaledAmountText
                     }
                 } else if !summary.isZero, summary.estimatedCostUSD >= 0.005 {
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
-                            Text(summary.tag)
-                                .font(ZType.micro)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Text(summary.amount)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(amountColor)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Text("· API \(Fmt.usdCompact(summary.estimatedCostUSD))")
-                                .font(ZType.micro.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
-                            Text(summary.tag)
-                                .font(ZType.micro)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Text(summary.amount)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(amountColor)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        Text(summary.amount)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(amountColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .allowsTightening(true)
+                        taggedAmountRow(
+                            tag: summary.tag,
+                            suffix: "· API \(Fmt.usdCompact(summary.estimatedCostUSD))"
+                        )
+                        taggedAmountRow(tag: summary.tag)
+                        scaledAmountText
                     }
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 3.5) {
-                            Text(summary.tag)
-                                .font(ZType.micro)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Text(summary.amount)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(amountColor)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        Text(summary.amount)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(amountColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .allowsTightening(true)
+                        taggedAmountRow(tag: summary.tag)
+                        scaledAmountText
                     }
                 }
             }
@@ -3440,6 +3345,52 @@ private struct DockPeriodCostButton: View {
                 ? "\(L("Est. API Value")) \(summary.tag) \(summary.amount)"
                 : "\(L("Total cost")) \(summary.tag) \(summary.amount)"
         )
+    }
+
+    private var amountColor: Color {
+        summary.isZero
+            ? .secondary
+            : (summary.isNetIncome ? ZColor.positive(for: colorScheme) : .primary.opacity(0.9))
+    }
+
+    private func tagText(_ text: String, monospacedDigit: Bool = false) -> some View {
+        Text(text)
+            .font(monospacedDigit ? ZType.micro.monospacedDigit() : ZType.micro)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private var baseAmountText: some View {
+        Text(summary.amount)
+            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(amountColor)
+            .lineLimit(1)
+    }
+
+    private var fixedAmountText: some View {
+        baseAmountText
+            .fixedSize()
+    }
+
+    private var scaledAmountText: some View {
+        baseAmountText
+            .minimumScaleFactor(0.8)
+            .allowsTightening(true)
+    }
+
+    private func taggedAmountRow(
+        tag: String,
+        spacing: CGFloat = 3.5,
+        suffix: String? = nil
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: spacing) {
+            tagText(tag)
+            fixedAmountText
+            if let suffix {
+                tagText(suffix, monospacedDigit: true)
+            }
+        }
     }
 }
 
