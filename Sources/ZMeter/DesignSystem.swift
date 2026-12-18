@@ -667,3 +667,206 @@ struct FilterPillButtonStyle: ButtonStyle {
             }
     }
 }
+
+struct NativeMenuItem {
+    let title: String
+    let isSelected: Bool
+    let image: NSImage?
+    let isSeparator: Bool
+    let action: () -> Void
+
+    init(
+        title: String,
+        isSelected: Bool = false,
+        image: NSImage? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.isSelected = isSelected
+        self.image = image
+        isSeparator = false
+        self.action = action
+    }
+
+    static var separator: NativeMenuItem {
+        NativeMenuItem(separator: true)
+    }
+
+    private init(separator: Bool) {
+        title = ""
+        isSelected = false
+        image = nil
+        isSeparator = separator
+        action = {}
+    }
+}
+
+@MainActor
+private final class NativeMenuActionTarget: NSObject {
+    private let handler: () -> Void
+
+    init(handler: @escaping () -> Void) {
+        self.handler = handler
+    }
+
+    @objc func invoke(_: Any?) {
+        handler()
+    }
+}
+
+@MainActor
+final class NativeMenuAnchorBox: ObservableObject {
+    weak var view: NSView?
+    private var activeTargets: [NativeMenuActionTarget] = []
+
+    func popUp(items: [NativeMenuItem], yOffset: CGFloat = 2) {
+        guard let anchor = view else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        var targets: [NativeMenuActionTarget] = []
+
+        for entry in items {
+            if entry.isSeparator {
+                menu.addItem(.separator())
+                continue
+            }
+            let target = NativeMenuActionTarget(handler: entry.action)
+            targets.append(target)
+            let item = NSMenuItem(
+                title: entry.title,
+                action: #selector(NativeMenuActionTarget.invoke(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.state = entry.isSelected ? .on : .off
+            item.image = entry.image
+            item.isEnabled = true
+            menu.addItem(item)
+        }
+
+        activeTargets = targets
+        let anchorPoint = NSPoint(
+            x: 0,
+            y: anchor.isFlipped ? anchor.bounds.maxY + yOffset : -yOffset
+        )
+        menu.popUp(positioning: nil, at: anchorPoint, in: anchor)
+        activeTargets.removeAll()
+    }
+}
+
+final class NonHitTestingAnchorView: NSView {
+    override func hitTest(_: NSPoint) -> NSView? {
+        nil
+    }
+}
+
+private struct NativeMenuAnchorOverlay: NSViewRepresentable {
+    let anchorBox: NativeMenuAnchorBox
+
+    func makeNSView(context _: Context) -> NonHitTestingAnchorView {
+        let view = NonHitTestingAnchorView(frame: .zero)
+        anchorBox.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NonHitTestingAnchorView, context _: Context) {
+        anchorBox.view = nsView
+    }
+}
+
+private struct OptionalAccessibilityValueModifier: ViewModifier {
+    let value: String?
+
+    func body(content: Content) -> some View {
+        if let value {
+            content.accessibilityValue(value)
+        } else {
+            content
+        }
+    }
+}
+
+/// Renders a pure-SwiftUI pill label (preserving image sizing & clipping)
+/// while opening a native NSMenu anchored via a non-hit-testing AppKit view.
+struct NativeMenuPill<Label: View>: View {
+    private let itemsProvider: @MainActor () -> [NativeMenuItem]
+    private let yOffset: CGFloat
+    private let animateHover: Bool
+    private let capsuleHitShape: Bool
+    private let accessibilityLabel: String
+    private let accessibilityValue: String?
+    private let accessibilityHint: String
+    private let label: (_ isHovering: Bool) -> Label
+
+    @State private var hovering = false
+    @StateObject private var anchorBox = NativeMenuAnchorBox()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        items: [NativeMenuItem],
+        yOffset: CGFloat = 2,
+        animateHover: Bool = false,
+        capsuleHitShape: Bool = false,
+        accessibilityLabel: String,
+        accessibilityValue: String? = nil,
+        accessibilityHint: String = L("Opens popup menu"),
+        @ViewBuilder label: @escaping (_ isHovering: Bool) -> Label
+    ) {
+        itemsProvider = { items }
+        self.yOffset = yOffset
+        self.animateHover = animateHover
+        self.capsuleHitShape = capsuleHitShape
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityValue = accessibilityValue
+        self.accessibilityHint = accessibilityHint
+        self.label = label
+    }
+
+    init(
+        items: @escaping @MainActor () -> [NativeMenuItem],
+        yOffset: CGFloat = 2,
+        animateHover: Bool = false,
+        capsuleHitShape: Bool = false,
+        accessibilityLabel: String,
+        accessibilityValue: String? = nil,
+        accessibilityHint: String = L("Opens popup menu"),
+        @ViewBuilder label: @escaping (_ isHovering: Bool) -> Label
+    ) {
+        itemsProvider = items
+        self.yOffset = yOffset
+        self.animateHover = animateHover
+        self.capsuleHitShape = capsuleHitShape
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityValue = accessibilityValue
+        self.accessibilityHint = accessibilityHint
+        self.label = label
+    }
+
+    var body: some View {
+        Button {
+            anchorBox.popUp(items: itemsProvider(), yOffset: yOffset)
+        } label: {
+            if capsuleHitShape {
+                label(hovering)
+                    .contentShape(Capsule())
+            } else {
+                label(hovering)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .background { NativeMenuAnchorOverlay(anchorBox: anchorBox).allowsHitTesting(false) }
+        .onHover { inside in
+            if animateHover {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    hovering = inside
+                }
+            } else {
+                hovering = inside
+            }
+        }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(accessibilityHint)
+        .modifier(OptionalAccessibilityValueModifier(value: accessibilityValue))
+    }
+}
