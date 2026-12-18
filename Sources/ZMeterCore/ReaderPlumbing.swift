@@ -109,3 +109,105 @@ public struct ReaderDateParsers {
         return parseISO8601(string) ?? dayFormatter.date(from: string)
     }
 }
+
+protocol CachedTranscriptEntry {
+    var mtime: Double { get }
+    var size: Int { get }
+    var offset: UInt64 { get }
+    var daily: DailyUsageTable { get }
+    var last: Double? { get }
+    var hourTokens: Int { get }
+    var hourMessages: Int { get }
+    var hourStamp: String { get }
+}
+
+protocol ReaderUsageSummary {
+    var daily: DailyUsageTable { get set }
+    var lastActivity: Date? { get set }
+    var lastWrite: Date? { get set }
+    var currentHour: ReaderHourStats? { get set }
+}
+
+extension ReaderUsageSummary {
+    mutating func merge(
+        _ entry: some CachedTranscriptEntry,
+        mtime: Date,
+        nowHourStamp: String
+    ) {
+        DayModelUsage.merge(entry.daily, into: &daily)
+        if entry.hourStamp == nowHourStamp, entry.hourTokens > 0 {
+            var current = currentHour ?? ReaderHourStats()
+            current.add(ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages))
+            currentHour = current
+        }
+        if let lastSec = entry.last {
+            let last = Date(timeIntervalSince1970: lastSec)
+            if last > (lastActivity ?? .distantPast) {
+                lastActivity = last
+            }
+        }
+        if mtime > (lastWrite ?? .distantPast) {
+            lastWrite = mtime
+        }
+    }
+}
+
+struct TranscriptFileStat {
+    let mtime: Date
+    let size: Int
+
+    var mtimeSec: Double {
+        mtime.timeIntervalSince1970
+    }
+}
+
+struct TranscriptCacheWindow {
+    let hourStart: Date
+    let nowHourStamp: String
+}
+
+enum ReaderTranscriptCache {
+    static func resolve<Entry: CachedTranscriptEntry>(
+        cached: Entry?,
+        stat: TranscriptFileStat,
+        window: TranscriptCacheWindow,
+        canReuse: (Entry) -> Bool = { _ in true },
+        parse: (Entry?) -> Entry?
+    ) -> (entry: Entry, updated: Bool)? {
+        if let cached, isExactHit(cached, stat: stat, window: window), canReuse(cached) {
+            return (cached, false)
+        }
+        if let cached, canTailAppend(cached, size: stat.size), canReuse(cached) {
+            if let parsed = parse(cached) {
+                return (parsed, true)
+            }
+            return (cached, false)
+        }
+        if let parsed = parse(nil) {
+            return (parsed, true)
+        }
+        if let cached {
+            return (cached, false)
+        }
+        return nil
+    }
+
+    private static func isExactHit(
+        _ cached: some CachedTranscriptEntry,
+        stat: TranscriptFileStat,
+        window: TranscriptCacheWindow
+    ) -> Bool {
+        guard stat.size >= 0 else { return false }
+        let sameMeta = cached.mtime == stat.mtimeSec && cached.size == stat.size
+        let fullOffset = cached.offset == UInt64(stat.size)
+        let crossedHour = stat.mtime >= window.hourStart && cached.hourStamp != window.nowHourStamp
+        return sameMeta && fullOffset && !crossedHour
+    }
+
+    private static func canTailAppend(
+        _ cached: some CachedTranscriptEntry,
+        size: Int
+    ) -> Bool {
+        size >= 0 && UInt64(size) > cached.offset && cached.offset > 0
+    }
+}

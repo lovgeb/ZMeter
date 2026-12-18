@@ -12,6 +12,8 @@ public struct AntigravitySummary {
     public var liveModels: [String] = []
 }
 
+extension AntigravitySummary: ReaderUsageSummary {}
+
 /// Antigravity Desktop writes per-step JSONL transcripts to
 /// `~/.gemini/antigravity/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
 /// This reader scans those transcripts purely locally (read-only) via
@@ -37,7 +39,7 @@ public final class AntigravityReader {
         let sessions: [Session]?
     }
 
-    private struct CachedSession: Codable {
+    private struct CachedSession: Codable, CachedTranscriptEntry {
         var mtime: Double
         var size: Int
         var offset: UInt64
@@ -116,6 +118,7 @@ public final class AntigravityReader {
         let now = Date()
         let nowHourStamp = dates.hourStamp(for: now)
         let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+        let cacheWindow = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: nowHourStamp)
 
         let fm = FileManager.default
         let sessionDirs: [URL]
@@ -173,70 +176,37 @@ public final class AntigravityReader {
 
             activeIDs.insert(sessionID)
 
-            let entry: CachedSession
-            if let cached = cache[sessionID],
-               cached.mtime == mtimeSec,
-               cached.size == size,
-               size >= 0,
-               cached.offset == UInt64(size),
-               cached.minTimestamp == minTimestamp,
-               !(mtime >= hourStart && cached.hourStamp != nowHourStamp)
-            {
-                entry = cached
-            } else if let cached = cache[sessionID],
-                      cached.minTimestamp == minTimestamp,
-                      size >= 0,
-                      UInt64(size) > cached.offset,
-                      cached.offset > 0
-            {
-                if let parsed = tailParse(
-                    transcriptURL,
-                    existing: cached,
-                    mtimeSec: mtimeSec,
-                    size: size,
-                    minTimestamp: minTimestamp,
-                    now: now,
-                    nowHourStamp: nowHourStamp,
-                    calendar: calendar
-                ) {
-                    entry = parsed
-                    cache[sessionID] = parsed
-                    dirty = true
-                } else {
-                    entry = cached
+            let stat = TranscriptFileStat(mtime: mtime, size: size)
+            guard let resolved = ReaderTranscriptCache.resolve(
+                cached: cache[sessionID],
+                stat: stat,
+                window: cacheWindow,
+                canReuse: { $0.minTimestamp == minTimestamp },
+                parse: { existing in
+                    tailParse(
+                        transcriptURL,
+                        existing: existing,
+                        mtimeSec: mtimeSec,
+                        size: size,
+                        minTimestamp: minTimestamp,
+                        now: now,
+                        nowHourStamp: nowHourStamp,
+                        calendar: calendar
+                    )
                 }
-            } else {
-                if let parsed = tailParse(
-                    transcriptURL,
-                    existing: nil,
-                    mtimeSec: mtimeSec,
-                    size: size,
-                    minTimestamp: minTimestamp,
-                    now: now,
-                    nowHourStamp: nowHourStamp,
-                    calendar: calendar
-                ) {
-                    entry = parsed
-                    cache[sessionID] = parsed
-                    dirty = true
-                } else if let cached = cache[sessionID] {
-                    entry = cached
-                } else {
-                    continue
-                }
+            ) else { continue }
+            if resolved.updated {
+                cache[sessionID] = resolved.entry
+                dirty = true
             }
 
-            if mtime > (merged.lastWrite ?? .distantPast) {
-                merged.lastWrite = mtime
-            }
-            let hour: ReaderHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
-                ? ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
-                : nil
-            let last = entry.last.map { Date(timeIntervalSince1970: $0) }
-            merge(entry.daily, hour: hour, last: last, into: &merged)
-            if let modelDate = entry.latestModelDate, let model = entry.latestModel {
-                latestReplies.append((Date(timeIntervalSince1970: modelDate), model))
-            }
+            accumulate(
+                resolved.entry,
+                mtime: mtime,
+                nowHourStamp: nowHourStamp,
+                into: &merged,
+                latestReplies: &latestReplies
+            )
         }
 
         for key in cache.keys where !activeIDs.contains(key) {
@@ -248,19 +218,7 @@ public final class AntigravityReader {
             ReaderDiskCache.save(cache, name: cacheName)
         }
 
-        if !latestReplies.isEmpty {
-            var seen = Set<String>()
-            merged.liveModels = latestReplies
-                .filter { now.timeIntervalSince($0.date) <= Self.liveWindow }
-                .sorted { $0.date > $1.date }
-                .map(\.model)
-                .filter { seen.insert($0).inserted }
-        }
-
-        if hasActiveRunningSession() {
-            merged.lastWrite = max(merged.lastWrite ?? .distantPast, now)
-        }
-
+        finalize(&merged, latestReplies: latestReplies, now: now)
         return merged
     }
 
@@ -268,31 +226,47 @@ public final class AntigravityReader {
         var merged = AntigravitySummary()
         var latestReplies: [(date: Date, model: String)] = []
         for entry in cache.values {
-            let mtime = Date(timeIntervalSince1970: entry.mtime)
-            if mtime > (merged.lastWrite ?? .distantPast) {
-                merged.lastWrite = mtime
-            }
-            let hour: ReaderHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
-                ? ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
-                : nil
-            let last = entry.last.map { Date(timeIntervalSince1970: $0) }
-            merge(entry.daily, hour: hour, last: last, into: &merged)
-            if let modelDate = entry.latestModelDate, let model = entry.latestModel {
-                latestReplies.append((Date(timeIntervalSince1970: modelDate), model))
-            }
+            accumulate(
+                entry,
+                mtime: Date(timeIntervalSince1970: entry.mtime),
+                nowHourStamp: nowHourStamp,
+                into: &merged,
+                latestReplies: &latestReplies
+            )
         }
+        finalize(&merged, latestReplies: latestReplies, now: now)
+        return merged
+    }
+
+    private func accumulate(
+        _ entry: CachedSession,
+        mtime: Date,
+        nowHourStamp: String,
+        into summary: inout AntigravitySummary,
+        latestReplies: inout [(date: Date, model: String)]
+    ) {
+        summary.merge(entry, mtime: mtime, nowHourStamp: nowHourStamp)
+        if let modelDate = entry.latestModelDate, let model = entry.latestModel {
+            latestReplies.append((Date(timeIntervalSince1970: modelDate), model))
+        }
+    }
+
+    private func finalize(
+        _ summary: inout AntigravitySummary,
+        latestReplies: [(date: Date, model: String)],
+        now: Date
+    ) {
         if !latestReplies.isEmpty {
             var seen = Set<String>()
-            merged.liveModels = latestReplies
+            summary.liveModels = latestReplies
                 .filter { now.timeIntervalSince($0.date) <= Self.liveWindow }
                 .sorted { $0.date > $1.date }
                 .map(\.model)
                 .filter { seen.insert($0).inserted }
         }
         if hasActiveRunningSession() {
-            merged.lastWrite = max(merged.lastWrite ?? .distantPast, now)
+            summary.lastWrite = max(summary.lastWrite ?? .distantPast, now)
         }
-        return merged
     }
 
     private func loadTokscaleWatermarks() -> [String: Date]? {
@@ -437,22 +411,5 @@ public final class AntigravityReader {
         return (try? ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "agy-sum") { db in
             try db.exists(sql)
         }) ?? false
-    }
-
-    private func merge(
-        _ daily: DailyUsageTable,
-        hour: ReaderHourStats?,
-        last: Date?,
-        into summary: inout AntigravitySummary
-    ) {
-        DayModelUsage.merge(daily, into: &summary.daily)
-        if let hour {
-            var current = summary.currentHour ?? ReaderHourStats()
-            current.add(hour)
-            summary.currentHour = current
-        }
-        if let last, last > (summary.lastActivity ?? .distantPast) {
-            summary.lastActivity = last
-        }
     }
 }

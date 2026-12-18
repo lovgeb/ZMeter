@@ -13,6 +13,8 @@ public struct AutoClawSummary {
     public var currentHour: ReaderHourStats?
 }
 
+extension AutoClawSummary: ReaderUsageSummary {}
+
 /// AutoClaw embeds a pi runtime that records per-step usage in
 /// `~/Library/Application Support/AutoClaw*/accounts/<hash>/runtime/traces/
 /// <run>/transcript-<runId>.jsonl`: each committed `assistant` entry carries
@@ -31,7 +33,7 @@ public final class AutoClawReader {
     /// A run within this window counts the agent as "working now".
     public static let activeWindow: TimeInterval = 15 * 60
 
-    private struct CachedFile: Codable {
+    private struct CachedFile: Codable, CachedTranscriptEntry {
         var mtime: Double
         var size: Int
         var offset: UInt64
@@ -89,6 +91,7 @@ public final class AutoClawReader {
         let now = Date()
         let nowHourStamp = dates.hourStamp(for: now)
         let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+        let cacheWindow = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: nowHourStamp)
 
         var merged = AutoClawSummary()
         var seenPaths = Set<String>()
@@ -118,60 +121,29 @@ public final class AutoClawReader {
                         let key = file.path(percentEncoded: false)
                         seenPaths.insert(key)
 
-                        let entry: CachedFile
-                        if let cached = cache[key],
-                           cached.mtime == mtimeSec,
-                           cached.size == size,
-                           size >= 0,
-                           cached.offset == UInt64(size),
-                           !(mtime >= hourStart && cached.hourStamp != nowHourStamp)
-                        {
-                            entry = cached
-                        } else if let cached = cache[key],
-                                  size >= 0,
-                                  UInt64(size) > cached.offset,
-                                  cached.offset > 0
-                        {
-                            if let parsed = tailParse(
-                                file,
-                                existing: cached,
-                                mtimeSec: mtimeSec,
-                                size: size,
-                                now: now,
-                                nowHourStamp: nowHourStamp,
-                                calendar: calendar
-                            ) {
-                                entry = parsed
-                                cache[key] = parsed
-                                dirty = true
-                            } else {
-                                entry = cached
+                        let stat = TranscriptFileStat(mtime: mtime, size: size)
+                        guard let resolved = ReaderTranscriptCache.resolve(
+                            cached: cache[key],
+                            stat: stat,
+                            window: cacheWindow,
+                            parse: { existing in
+                                tailParse(
+                                    file,
+                                    existing: existing,
+                                    mtimeSec: mtimeSec,
+                                    size: size,
+                                    now: now,
+                                    nowHourStamp: nowHourStamp,
+                                    calendar: calendar
+                                )
                             }
-                        } else {
-                            if let parsed = tailParse(
-                                file,
-                                existing: nil,
-                                mtimeSec: mtimeSec,
-                                size: size,
-                                now: now,
-                                nowHourStamp: nowHourStamp,
-                                calendar: calendar
-                            ) {
-                                entry = parsed
-                                cache[key] = parsed
-                                dirty = true
-                            } else if let cached = cache[key] {
-                                entry = cached
-                            } else {
-                                continue
-                            }
+                        ) else { continue }
+                        if resolved.updated {
+                            cache[key] = resolved.entry
+                            dirty = true
                         }
 
-                        let hour: ReaderHourStats? = (entry.hourStamp == nowHourStamp && entry.hourTokens > 0)
-                            ? ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages)
-                            : nil
-                        let last = entry.last.map { Date(timeIntervalSince1970: $0) }
-                        merge(entry.daily, hour: hour, last: last, mtime: mtime, into: &merged)
+                        merged.merge(resolved.entry, mtime: mtime, nowHourStamp: nowHourStamp)
                     }
                 }
             }
@@ -268,26 +240,5 @@ public final class AutoClawReader {
             hourMessages: hourMessages,
             hourStamp: nowHourStamp
         )
-    }
-
-    private func merge(
-        _ daily: DailyUsageTable,
-        hour: ReaderHourStats?,
-        last: Date?,
-        mtime: Date,
-        into summary: inout AutoClawSummary
-    ) {
-        DayModelUsage.merge(daily, into: &summary.daily)
-        if let hour {
-            var current = summary.currentHour ?? ReaderHourStats()
-            current.add(hour)
-            summary.currentHour = current
-        }
-        if let last, last > (summary.lastActivity ?? .distantPast) {
-            summary.lastActivity = last
-        }
-        if mtime > (summary.lastWrite ?? .distantPast) {
-            summary.lastWrite = mtime
-        }
     }
 }
