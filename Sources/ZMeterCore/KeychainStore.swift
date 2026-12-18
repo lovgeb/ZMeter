@@ -15,27 +15,84 @@ public final class KeychainStore: APIKeyStoring {
     public static let shared = KeychainStore()
     public static let defaultService = "com.zmeter.menubar.provider-keys"
     public static let glmAccount = "z.ai-glm-api-key"
+    public static let itemAccessibility: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
+    static let attributeUpdateFallbackStatuses: Set<OSStatus> = [
+        errSecParam,
+        errSecUnimplemented,
+        errSecNotAvailable,
+        errSecReadOnlyAttr,
+        errSecNoSuchAttr
+    ]
+
+    struct Operations {
+        let copyMatching: ([String: Any]) -> (OSStatus, Any?)
+        let update: ([String: Any], [String: Any]) -> OSStatus
+        let add: ([String: Any]) -> OSStatus
+        let delete: ([String: Any]) -> OSStatus
+
+        static let live = Operations(
+            copyMatching: { query in
+                var item: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &item)
+                return (status, item)
+            },
+            update: { query, attributes in
+                SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            },
+            add: { query in
+                SecItemAdd(query as CFDictionary, nil)
+            },
+            delete: { query in
+                SecItemDelete(query as CFDictionary)
+            }
+        )
+    }
 
     public let service: String
+    private let operations: Operations
 
     public init(service: String = KeychainStore.defaultService) {
         self.service = service
+        operations = .live
+    }
+
+    init(service: String = KeychainStore.defaultService, operations: Operations) {
+        self.service = service
+        self.operations = operations
+    }
+
+    func matchQuery(account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+    }
+
+    func readQuery(account: String) -> [String: Any] {
+        var query = matchQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        return query
+    }
+
+    func updateAttributes(data: Data) -> [String: Any] {
+        [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: Self.itemAccessibility
+        ]
+    }
+
+    func addQuery(account: String, data: Data) -> [String: Any] {
+        var query = matchQuery(account: account)
+        query[kSecValueData as String] = data
+        query[kSecAttrAccessible as String] = Self.itemAccessibility
+        return query
     }
 
     public func readKey(account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let raw = String(data: data, encoding: .utf8) else
-        {
+        guard let data = readKeyData(account: account), let raw = String(data: data, encoding: .utf8) else {
             return nil
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -49,36 +106,54 @@ public final class KeychainStore: APIKeyStoring {
             return false
         }
 
-        let matchQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        let attributesToUpdate: [String: Any] = [
-            kSecValueData as String: data
-        ]
+        let match = matchQuery(account: account)
+        let attributesToUpdate = updateAttributes(data: data)
 
-        let updateStatus = SecItemUpdate(matchQuery as CFDictionary, attributesToUpdate as CFDictionary)
+        let updateStatus = operations.update(match, attributesToUpdate)
         if updateStatus == errSecSuccess {
             return true
         }
         if updateStatus == errSecItemNotFound {
-            var addQuery = matchQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+            return operations.add(addQuery(account: account, data: data)) == errSecSuccess
+        }
+        if Self.attributeUpdateFallbackStatuses.contains(updateStatus) {
+            return replaceItemWithNewAccessibility(account: account, matchQuery: match, data: data)
         }
         return false
     }
 
     @discardableResult
     public func deleteKey(account: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = operations.delete(matchQuery(account: account))
         return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    private func readKeyData(account: String) -> Data? {
+        let (status, item) = operations.copyMatching(readQuery(account: account))
+        guard status == errSecSuccess, let data = item as? Data else {
+            return nil
+        }
+        return data
+    }
+
+    private func replaceItemWithNewAccessibility(
+        account: String,
+        matchQuery: [String: Any],
+        data: Data
+    ) -> Bool {
+        let previousData = readKeyData(account: account)
+        let deleteStatus = operations.delete(matchQuery)
+        guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
+            return false
+        }
+        if operations.add(addQuery(account: account, data: data)) == errSecSuccess {
+            return true
+        }
+        if let previousData {
+            var restoreQuery = matchQuery
+            restoreQuery[kSecValueData as String] = previousData
+            _ = operations.add(restoreQuery)
+        }
+        return false
     }
 }
