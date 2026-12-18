@@ -219,6 +219,7 @@ final class BoundedPipeReaderTests: XCTestCase {
         XCTAssertEqual(invocations, 1)
     }
 
+    @MainActor
     func testTokscaleErrorOutputLimitExceededLocalizationAndCategory() {
         let error = TokscaleError.outputLimitExceeded(tool: "tokscale", limitBytes: 16 * 1024 * 1024)
         XCTAssertEqual(error.localizedDescription(chinese: false), "tokscale output exceeded 16 MiB limit")
