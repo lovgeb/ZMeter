@@ -1316,14 +1316,14 @@ struct DashboardView: View {
                 HStack(alignment: .center, spacing: 8) {
                     Text(item.label)
                         .font(ZType.microMedium)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(width: 46, alignment: .leading)
                     quotaPaceBar(percent: pct, pace: item.pace, healthColor: healthColor)
                     Text(remainingText)
                         .font(ZType.microSemibold.monospacedDigit())
-                        .foregroundColor(isQuotaLow(item.percent, pace: item.pace) ? healthColor : .primary
+                        .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
                             .opacity(0.88))
                         .lineLimit(1)
                         .fixedSize()
@@ -1331,7 +1331,7 @@ struct DashboardView: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(ZType.micro.monospacedDigit())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.leading, 54)
@@ -1344,12 +1344,12 @@ struct DashboardView: View {
                     .frame(width: 5, height: 5)
                 Text(item.label)
                     .font(ZType.micro)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 Text(item.value)
                     .font(ZType.microSemibold.monospacedDigit())
-                    .foregroundColor(.primary.opacity(0.85))
+                    .foregroundStyle(Color.primary.opacity(0.85))
                     .lineLimit(1)
             }
         }
@@ -1396,7 +1396,7 @@ struct DashboardView: View {
                 .frame(width: 5, height: 5)
             Text(tier.label())
                 .font(ZType.microSemibold)
-                .foregroundColor(tone)
+                .foregroundStyle(tone)
                 .lineLimit(1)
         }
         .padding(.horizontal, 7)
@@ -1431,7 +1431,7 @@ struct DashboardView: View {
             HStack(alignment: .center, spacing: 8) {
                 Text(providerTitle)
                     .font(ZType.microSemibold)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .fixedSize()
                 Spacer(minLength: 8)
                 quotaMetricsCluster(items)
@@ -1440,7 +1440,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(providerTitle)
                     .font(ZType.microSemibold)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 quotaMetricsCluster(items)
                     .fixedSize(horizontal: true, vertical: false)
@@ -1449,7 +1449,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(providerTitle)
                     .font(ZType.microSemibold)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 VStack(alignment: .leading, spacing: 2.5) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -1461,13 +1461,13 @@ struct DashboardView: View {
                                     .frame(width: 5, height: 5)
                                 Text(item.label)
                                     .font(ZType.micro)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 6)
                             Text(item.value)
                                 .font(ZType.microSemibold.monospacedDigit())
-                                .foregroundColor(isQuotaLow(item.percent, pace: item.pace) ? healthColor : .primary
+                                .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
                                     .opacity(0.85))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
