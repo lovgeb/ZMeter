@@ -11,7 +11,8 @@ extension StatusBarProviderStyle {
         case .rainbowRings: L("7-Day", chinese: chinese)
         case .progressiveRings: L("7-Fill", chinese: chinese)
         case .monochromeRings: L("Classic rings short", chinese: chinese)
-        case .bars: L("Bars", chinese: chinese)
+        case .bars: L("Color bars short", chinese: chinese)
+        case .monochromeBars: L("Monochrome bars short", chinese: chinese)
         }
     }
 
@@ -24,7 +25,8 @@ extension StatusBarProviderStyle {
         case .rainbowRings: L("Rings · 7-Day", chinese: chinese)
         case .progressiveRings: L("Rings · 7-Fill", chinese: chinese)
         case .monochromeRings: L("Rings · Classic", chinese: chinese)
-        case .bars: L("Bars", chinese: chinese)
+        case .bars: L("Bars · Color", chinese: chinese)
+        case .monochromeBars: L("Bars · Classic", chinese: chinese)
         }
     }
 
@@ -39,7 +41,7 @@ extension StatusBarProviderStyle {
             StatusBarRingStyle.progressiveRainbow.legend(orientation: orientation, chinese: chinese)
         case .monochromeRings:
             StatusBarRingStyle.monochrome.legend(orientation: orientation, chinese: chinese)
-        case .bars:
+        case .bars, .monochromeBars:
             orientation == .used
                 ? L("Bars used legend", chinese: chinese)
                 : L("Bars legend", chinese: chinese)
@@ -110,6 +112,7 @@ extension StatusBarRingStyle {
 /// per-provider style selector pills.
 struct StatusBarStyleGlyph: View {
     let style: StatusBarProviderStyle
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
@@ -128,8 +131,14 @@ struct StatusBarStyleGlyph: View {
                     .scaleEffect(12.0 / 16.0)
             case .bars:
                 HStack(alignment: .bottom, spacing: 1.5) {
-                    miniBar(filledHeight: 8.5)
-                    miniBar(filledHeight: 5.5)
+                    miniBar(filledHeight: 8.5, fill: SharedQuotaColors.positive(for: colorScheme))
+                    miniBar(filledHeight: 5.5, fill: SharedQuotaColors.warning(for: colorScheme))
+                }
+                .frame(width: 12, height: 11, alignment: .center)
+            case .monochromeBars:
+                HStack(alignment: .bottom, spacing: 1.5) {
+                    miniBar(filledHeight: 8.5, fill: .primary)
+                    miniBar(filledHeight: 5.5, fill: .primary)
                 }
                 .frame(width: 12, height: 11, alignment: .center)
             }
@@ -137,12 +146,12 @@ struct StatusBarStyleGlyph: View {
         .frame(width: 12, height: 12, alignment: .center)
     }
 
-    private func miniBar(filledHeight: CGFloat) -> some View {
+    private func miniBar(filledHeight: CGFloat, fill: Color) -> some View {
         ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: 1.0)
                 .fill(Color.secondary.opacity(0.35))
             RoundedRectangle(cornerRadius: 1.0)
-                .fill(Color.primary)
+                .fill(fill)
                 .frame(height: filledHeight)
         }
         .frame(width: 2.5, height: 11, alignment: .bottom)

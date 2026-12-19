@@ -13,6 +13,11 @@ struct QuotaSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var apiKeyInput = ""
+    @State private var showAllMenuBarCandidates = false
+    @State private var showAvailableTopBarProviders = false
+    @State private var showHiddenProviders = false
+
+    static let maxInlineUnselectedMenuBarCandidates = 2
 
     var onDone: (() -> Void)?
 
@@ -24,17 +29,29 @@ struct QuotaSettingsView: View {
         let isSelected: Bool
     }
 
+    private struct HiddenProviderItem: Identifiable {
+        var id: String { key }
+        let key: String
+        let name: String
+    }
+
     var body: some View {
         let detected = store.quotas
         let settings = store.quotaSettings
         let shownStatusBar = store.statusBarQuotas
         let shownStatusBarKeys = Set(shownStatusBar.map(\.canonicalKey))
 
+        let detectedByKey = Dictionary(
+            detected.map { ($0.canonicalKey, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let visibleDetected = detected.filter { !settings.isProviderHidden($0.canonicalKey) }
         let effectiveSelectedKeys: [String] = settings.hasCustomized
-            ? settings.statusBarProviderKeys
+            ? settings.statusBarProviderKeys.filter { !settings.isProviderHidden($0) }
             : shownStatusBar.map(\.canonicalKey)
 
-        let windowDetected = detected.filter(\.hasWindowQuota)
+        let windowDetected = visibleDetected.filter(\.hasWindowQuota)
+        let hasAnyDetectedWindowQuota = detected.contains(where: \.hasWindowQuota)
         let windowByKey = Dictionary(
             windowDetected.map { ($0.canonicalKey, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -63,10 +80,36 @@ struct QuotaSettingsView: View {
             return rows
         }()
 
+        let selectedCandidates = candidates.filter(\.isSelected)
+        let unselectedCandidates = candidates.filter { !$0.isSelected }
         let selectedCount = effectiveSelectedKeys.count
         let activeSelectedCount = effectiveSelectedKeys.filter { windowByKey[$0] != nil }.count
-        let allDetectedWithMetrics = detected.filter { !$0.metrics.isEmpty }
-        let hasActiveOverrides = settings.hasCustomStyles(for: effectiveSelectedKeys)
+        let atMenuBarCapacity = selectedCount >= QuotaDisplaySettings.maxStatusBarProviders
+        let inlineUnselectedLimit = atMenuBarCapacity ? 0 : Self.maxInlineUnselectedMenuBarCandidates
+        let overflowUnselectedCount = max(0, unselectedCandidates.count - inlineUnselectedLimit)
+        let visibleUnselectedCandidates = showAllMenuBarCandidates
+            ? unselectedCandidates
+            : Array(unselectedCandidates.prefix(inlineUnselectedLimit))
+
+        let supplementaryCandidates = visibleDetected.filter {
+            !$0.metrics.isEmpty && !shownStatusBarKeys.contains($0.canonicalKey)
+        }
+        let supplementaryByKey = Dictionary(
+            supplementaryCandidates.map { ($0.canonicalKey, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let enabledSupplementary: [ProviderQuota] = settings.hasCustomized
+            ? settings.todayCardProviderKeys.compactMap { supplementaryByKey[$0] }
+            : []
+        let enabledKeySet = Set(enabledSupplementary.map(\.canonicalKey))
+        let availableSupplementary = supplementaryCandidates.filter { !enabledKeySet.contains($0.canonicalKey) }
+        let hiddenProviderItems = settings.hiddenProviderKeys.map { key in
+            HiddenProviderItem(
+                key: key,
+                name: detectedByKey[key]?.provider ?? QuotaParser.displayName(forProvider: key)
+            )
+        }
+        let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
         let previewNow = store.statusBarNow
         let previewMode: StatusBarQuotaMode = {
             if shownStatusBar.isEmpty {
@@ -148,26 +191,6 @@ struct QuotaSettingsView: View {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if hasActiveOverrides {
-                        Button {
-                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                                store.resetStatusBarProviderStyles()
-                            }
-                        } label: {
-                            Text(L("Reset styles"))
-                                .font(ZType.microMedium)
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        .buttonStyle(
-                            HoverPillButtonStyle(
-                                horizontalPadding: 6,
-                                verticalPadding: 1.5,
-                                cornerRadius: 99,
-                                baseOpacity: 0.08
-                            )
-                        )
-                        .help(L("Reset all providers to default style"))
-                    }
                     Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
                         .font(ZType.microMedium.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -179,50 +202,6 @@ struct QuotaSettingsView: View {
                         )
                 }
                 .frame(height: 18)
-
-                // Default style selector + live gauge preview
-                HStack(alignment: .center, spacing: 8) {
-                    Text(L("Default style"))
-                        .font(ZType.rowTitle)
-                        .foregroundStyle(.primary)
-                    Spacer(minLength: 4)
-                    CapsuleSegmentedToggle(
-                        leftTitle: L("Rings"),
-                        rightTitle: L("Bars"),
-                        isRightSelected: Binding(
-                            get: { store.quotaSettings.statusBarStyle == .bars },
-                            set: { isBars in
-                                store.setStatusBarStyle(isBars ? .bars : .rings)
-                            }
-                        )
-                    )
-                    previewWell(
-                        mode: previewMode,
-                        tokens: previewTokens,
-                        readoutMode: settings.readoutMode,
-                        quotaOrientation: settings.quotaOrientation,
-                        isSample: shownStatusBar.isEmpty,
-                        now: previewNow
-                    )
-                }
-
-                HStack(alignment: .center, spacing: 8) {
-                    Text(L("Inner ring"))
-                        .font(ZType.rowTitle)
-                        .foregroundStyle(settings.statusBarStyle == .rings ? .primary : .secondary)
-                    Spacer(minLength: 4)
-                    CapsuleSegmentedPicker(
-                        options: StatusBarRingStyle.allCases,
-                        title: { $0.shortTitle },
-                        selection: Binding(
-                            get: { store.quotaSettings.ringStyle },
-                            set: { store.setStatusBarRingStyle($0) }
-                        ),
-                        expandEqually: false
-                    )
-                    .disabled(settings.statusBarStyle != .rings)
-                    .opacity(settings.statusBarStyle == .rings ? 1.0 : 0.42)
-                }
 
                 HStack(alignment: .center, spacing: 8) {
                     Text(L("Quota"))
@@ -238,6 +217,14 @@ struct QuotaSettingsView: View {
                                 store.setStatusBarQuotaOrientation(isUsed ? .used : .remaining)
                             }
                         )
+                    )
+                    previewWell(
+                        mode: previewMode,
+                        tokens: previewTokens,
+                        readoutMode: settings.readoutMode,
+                        quotaOrientation: settings.quotaOrientation,
+                        isSample: shownStatusBar.isEmpty,
+                        now: previewNow
                     )
                 }
 
@@ -264,19 +251,29 @@ struct QuotaSettingsView: View {
                 )
 
                 if candidates.isEmpty {
-                    Text(L("No 5h/weekly quota detected"))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 2)
+                    Text(
+                        hasAnyDetectedWindowQuota
+                            ? L("All quota providers hidden")
+                            : L("No 5h/weekly quota detected")
+                    )
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 2)
                 } else {
                     VStack(spacing: 4) {
-                        ForEach(candidates) { item in
+                        ForEach(selectedCandidates + visibleUnselectedCandidates) { item in
                             menuBarRow(
                                 item: item,
                                 settings: settings,
                                 selectedKeys: effectiveSelectedKeys,
                                 selectedCount: selectedCount,
                                 activeSelectedCount: activeSelectedCount
+                            )
+                        }
+                        if overflowUnselectedCount > 0 {
+                            menuBarOverflowButton(
+                                count: overflowUnselectedCount,
+                                atCapacity: atMenuBarCapacity
                             )
                         }
                     }
@@ -286,35 +283,17 @@ struct QuotaSettingsView: View {
             CardHairline()
 
             // Section 2: Top Bar supplementary providers
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(L("TOP BAR"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Text(L("Auto-hidden if shown in menu bar"))
-                        .font(ZType.micro)
-                        .foregroundStyle(Color.secondary.opacity(0.85))
-                        .lineLimit(1)
-                }
+            topBarSection(
+                enabledSupplementary: enabledSupplementary,
+                availableSupplementary: availableSupplementary,
+                hasMenuBarQuotas: !shownStatusBar.isEmpty
+            )
 
-                if allDetectedWithMetrics.isEmpty {
-                    Text(L("No additional subscriptions detected"))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 2)
-                } else {
-                    VStack(spacing: 4) {
-                        ForEach(allDetectedWithMetrics) { quota in
-                            todayCardRow(
-                                quota: quota,
-                                isShownInMenuBar: shownStatusBarKeys.contains(quota.canonicalKey),
-                                isOptedIn: settings.hasCustomized
-                                    && settings.todayCardProviderKeys.contains(quota.canonicalKey)
-                            )
-                        }
-                    }
-                }
+            if !hiddenProviderItems.isEmpty {
+                hiddenProvidersSection(
+                    items: hiddenProviderItems,
+                    detectedByKey: detectedByKey
+                )
             }
 
             CardHairline()
@@ -359,15 +338,15 @@ struct QuotaSettingsView: View {
                         .foregroundStyle(ZColor.warning(for: colorScheme))
                         .lineLimit(2)
                 }
-                if !store.unavailableQuotaProviders.isEmpty {
-                    let list = store.unavailableQuotaProviders.joined(separator: " · ")
+                if !visibleUnavailable.isEmpty {
+                    let list = visibleUnavailable.joined(separator: " · ")
                     Text(prefersChinese
                         ? "\(list)：omp 暂无实时配额数据"
                         : "\(list): no live quota from omp")
                         .font(ZType.micro)
                         .foregroundStyle(Color.secondary.opacity(0.76))
                 }
-                if !store.unavailableQuotaProviders.isEmpty || store.quotaHealth.hasFailure {
+                if !visibleUnavailable.isEmpty || store.quotaHealth.hasFailure {
                     Text(L("Check CLI login or open logs for details"))
                         .font(ZType.micro)
                         .foregroundStyle(Color.secondary.opacity(0.76))
@@ -379,6 +358,16 @@ struct QuotaSettingsView: View {
             store.refreshLaunchAtLoginStatus()
             store.refreshNotificationAuthorizationStatus()
             store.refreshCLIInstallPath()
+        }
+        .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
+            if isEmpty {
+                showHiddenProviders = false
+            }
+        }
+        .onChange(of: availableSupplementary.isEmpty) { isEmpty in
+            if isEmpty {
+                showAvailableTopBarProviders = false
+            }
         }
     }
 
@@ -954,7 +943,7 @@ struct QuotaSettingsView: View {
         return ZStack(alignment: .leading) {
             ForEach(StatusBarProviderStyle.allCases) { candidate in
                 HStack(alignment: .center, spacing: 5) {
-                    if candidate == .bars {
+                    if candidate.quotaStyle == .bars {
                         HStack(alignment: .bottom, spacing: 1.5) {
                             RoundedRectangle(cornerRadius: 0.8)
                                 .fill(Color.secondary)
@@ -1051,6 +1040,49 @@ struct QuotaSettingsView: View {
         return "\(action) \(providerName)"
     }
 
+    static func hideActionLabel(providerName: String, chinese: Bool = prefersChinese) -> String {
+        "\(L("Hide", chinese: chinese)) \(providerName)"
+    }
+
+    static func unhideActionLabel(providerName: String, chinese: Bool = prefersChinese) -> String {
+        "\(L("Restore", chinese: chinese)) \(providerName)"
+    }
+
+    static func moreMenuBarCandidatesLabel(
+        count: Int,
+        atCapacity: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if atCapacity {
+            return chinese ? "其余 \(count) 项可用" : "\(count) more available"
+        }
+        return chinese ? "展开其余 \(count) 项" : "Show \(count) more"
+    }
+
+    static func topBarSummaryLabel(
+        enabledCount: Int,
+        availableCount: Int,
+        hasMenuBarQuotas: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if enabledCount > 0, availableCount > 0 {
+            return chinese ? "可选 +\(availableCount)" : "+\(availableCount) more"
+        }
+        if enabledCount > 0 {
+            return chinese ? "已开启 \(enabledCount)" : "\(enabledCount) active"
+        }
+        if availableCount > 0 {
+            return chinese ? "\(availableCount) 项可选" : "\(availableCount) available"
+        }
+        return hasMenuBarQuotas
+            ? L("All in menu bar", chinese: chinese)
+            : L("None available", chinese: chinese)
+    }
+
+    static func hiddenProvidersLabel(count: Int, chinese: Bool = prefersChinese) -> String {
+        chinese ? "已隐藏 \(count) 项" : "\(count) hidden"
+    }
+
     static func menuBarRowAccessibility(
         providerName: String,
         subtitle: String,
@@ -1096,62 +1128,126 @@ struct QuotaSettingsView: View {
         )
 
         return HStack(alignment: .center, spacing: 7) {
-            Button {
+            menuBarRowSelectionButton(
+                item: item,
+                subtitle: subtitle,
+                rowA11y: rowA11y,
+                cannotDeselect: cannotDeselect,
+                atCapacity: atCapacity
+            )
+            menuBarRowTrailingControls(
+                item: item,
+                settings: settings,
+                selectedIndex: selectedIndex,
+                selectedCount: selectedCount,
+                atCapacity: atCapacity
+            )
+        }
+        .hoverRowHighlight()
+        .contextMenu {
+            hideProviderContextMenuItem(key: item.key)
+        }
+    }
+
+    private func menuBarRowSelectionButton(
+        item: MenuBarCandidate,
+        subtitle: String,
+        rowA11y: MenuBarRowAccessibilityInfo,
+        cannotDeselect: Bool,
+        atCapacity: Bool
+    ) -> some View {
+        Button {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                store.toggleStatusBarProvider(item.key)
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 7) {
+                Image(systemName: item.isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(
+                        item.isSelected
+                            ? Color.accentColor
+                            : Color.secondary.opacity(atCapacity ? 0.35 : 0.7)
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.displayName)
+                        .font(item.isSelected ? ZType.rowTitleBold : ZType.rowTitle)
+                        .foregroundStyle(atCapacity ? .secondary : .primary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(ZType.micro.monospacedDigit())
+                        .foregroundStyle(item.quota == nil ? ZColor.warning(for: colorScheme) : Color.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(cannotDeselect || atCapacity)
+        .help(rowA11y.hint)
+        .accessibilityLabel(rowA11y.label)
+        .accessibilityValue(rowA11y.value)
+        .accessibilityHint(rowA11y.hint)
+        .accessibilityAddTraits(rowA11y.isSelected ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    @ViewBuilder
+    private func menuBarRowTrailingControls(
+        item: MenuBarCandidate,
+        settings: QuotaDisplaySettings,
+        selectedIndex: Int?,
+        selectedCount: Int,
+        atCapacity: Bool
+    ) -> some View {
+        if item.isSelected {
+            ProviderStyleMenuButton(
+                providerName: item.displayName,
+                effectiveStyle: settings.resolvedStyle(forProvider: item.key)
+            ) { chosen in
                 withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                    store.toggleStatusBarProvider(item.key)
+                    store.setStatusBarProviderStyle(chosen, forProvider: item.key)
                 }
-            } label: {
-                HStack(alignment: .center, spacing: 7) {
-                    Image(systemName: item.isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 13))
-                        .foregroundStyle(
-                            item.isSelected
-                                ? Color.accentColor
-                                : Color.secondary.opacity(atCapacity ? 0.35 : 0.7)
-                        )
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.displayName)
-                            .font(item.isSelected ? ZType.rowTitleBold : ZType.rowTitle)
-                            .foregroundStyle(atCapacity ? .secondary : .primary)
-                            .lineLimit(1)
-                        Text(subtitle)
-                            .font(ZType.micro.monospacedDigit())
-                            .foregroundStyle(item.quota == nil ? ZColor.warning(for: colorScheme) : Color.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(cannotDeselect || atCapacity)
-            .help(rowA11y.hint)
-            .accessibilityLabel(rowA11y.label)
-            .accessibilityValue(rowA11y.value)
-            .accessibilityHint(rowA11y.hint)
-            .accessibilityAddTraits(rowA11y.isSelected ? [.isButton, .isSelected] : [.isButton])
-
-            if item.isSelected {
-                ProviderStyleMenuButton(
-                    providerName: item.displayName,
-                    customStyle: settings.customStyle(forProvider: item.key),
-                    defaultStyle: settings.defaultProviderStyle
-                ) { chosen in
-                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                        store.setStatusBarProviderStyle(chosen, forProvider: item.key)
-                    }
-                }
-            }
-
-            if atCapacity {
-                Text(L("Max 3"))
-                    .font(ZType.micro)
-                    .foregroundStyle(Color.secondary.opacity(0.75))
-                    .accessibilityHidden(true)
-            } else if let idx = selectedIndex, selectedCount > 1 {
-                menuBarReorderButtons(item: item, index: idx, selectedCount: selectedCount)
             }
         }
+
+        if atCapacity {
+            Text(L("Max 3"))
+                .font(ZType.micro)
+                .foregroundStyle(Color.secondary.opacity(0.75))
+                .accessibilityHidden(true)
+            hideProviderButton(key: item.key, displayName: item.displayName)
+        } else if let idx = selectedIndex, selectedCount > 1 {
+            menuBarReorderButtons(item: item, index: idx, selectedCount: selectedCount)
+        } else if !item.isSelected {
+            hideProviderButton(key: item.key, displayName: item.displayName)
+        }
+    }
+
+    private func menuBarOverflowButton(count: Int, atCapacity: Bool) -> some View {
+        Button {
+            performMicroAction {
+                showAllMenuBarCandidates.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(showAllMenuBarCandidates ? 90 : 0))
+                Text(
+                    showAllMenuBarCandidates
+                        ? L("Show less")
+                        : Self.moreMenuBarCandidatesLabel(count: count, atCapacity: atCapacity)
+                )
+                .font(ZType.microMedium.monospacedDigit())
+                .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .frame(height: 18)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .hoverRowHighlight()
     }
 
@@ -1199,46 +1295,328 @@ struct QuotaSettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private func topBarSection(
+        enabledSupplementary: [ProviderQuota],
+        availableSupplementary: [ProviderQuota],
+        hasMenuBarQuotas: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if enabledSupplementary.isEmpty, availableSupplementary.isEmpty {
+                topBarEmptyHeader(hasMenuBarQuotas: hasMenuBarQuotas)
+            } else if enabledSupplementary.isEmpty {
+                topBarCollapsedOnlySection(
+                    availableSupplementary: availableSupplementary,
+                    hasMenuBarQuotas: hasMenuBarQuotas
+                )
+            } else {
+                topBarActiveSection(
+                    enabledSupplementary: enabledSupplementary,
+                    availableSupplementary: availableSupplementary,
+                    hasMenuBarQuotas: hasMenuBarQuotas
+                )
+            }
+        }
+    }
+
+    private func topBarEmptyHeader(hasMenuBarQuotas: Bool) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(L("TOP BAR"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(Self.topBarSummaryLabel(
+                enabledCount: 0,
+                availableCount: 0,
+                hasMenuBarQuotas: hasMenuBarQuotas
+            ))
+            .font(ZType.micro)
+            .foregroundStyle(Color.secondary.opacity(0.85))
+            .lineLimit(1)
+        }
+        .frame(height: 18)
+    }
+
+    @ViewBuilder
+    private func topBarCollapsedOnlySection(
+        availableSupplementary: [ProviderQuota],
+        hasMenuBarQuotas: Bool
+    ) -> some View {
+        let badgeTitle = showAvailableTopBarProviders
+            ? L("Collapse")
+            : Self.topBarSummaryLabel(
+                enabledCount: 0,
+                availableCount: availableSupplementary.count,
+                hasMenuBarQuotas: hasMenuBarQuotas
+            )
+        Button {
+            performMicroAction {
+                showAvailableTopBarProviders.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(showAvailableTopBarProviders ? 90 : 0))
+                Text(L("TOP BAR"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                topBarCountBadge(badgeTitle)
+            }
+            .frame(height: 18)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverRowHighlight()
+
+        if showAvailableTopBarProviders {
+            VStack(spacing: 4) {
+                ForEach(availableSupplementary) { quota in
+                    todayCardRow(quota: quota, isOptedIn: false)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func topBarActiveSection(
+        enabledSupplementary: [ProviderQuota],
+        availableSupplementary: [ProviderQuota],
+        hasMenuBarQuotas: Bool
+    ) -> some View {
+        let summaryTitle = Self.topBarSummaryLabel(
+            enabledCount: enabledSupplementary.count,
+            availableCount: availableSupplementary.count,
+            hasMenuBarQuotas: hasMenuBarQuotas
+        )
+        HStack(alignment: .center, spacing: 6) {
+            Text(L("TOP BAR"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            if !availableSupplementary.isEmpty {
+                topBarToggleMoreButton(title: showAvailableTopBarProviders ? L("Collapse") : summaryTitle)
+            } else {
+                topBarCountBadge(summaryTitle)
+            }
+        }
+        .frame(height: 18)
+
+        VStack(spacing: 4) {
+            ForEach(enabledSupplementary) { quota in
+                todayCardRow(quota: quota, isOptedIn: true)
+            }
+        }
+
+        if showAvailableTopBarProviders, !availableSupplementary.isEmpty {
+            CardHairline()
+            VStack(spacing: 4) {
+                ForEach(availableSupplementary) { quota in
+                    todayCardRow(quota: quota, isOptedIn: false)
+                }
+            }
+        }
+    }
+
+    private func topBarCountBadge(_ title: String) -> some View {
+        Text(title)
+            .font(ZType.microMedium.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                in: Capsule()
+            )
+    }
+
+    private func topBarToggleMoreButton(title: String) -> some View {
+        Button {
+            performMicroAction {
+                showAvailableTopBarProviders.toggle()
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(ZType.microMedium.monospacedDigit())
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .rotationEffect(.degrees(showAvailableTopBarProviders ? 90 : 0))
+            }
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(
+            HoverPillButtonStyle(
+                horizontalPadding: 6,
+                verticalPadding: 1.5,
+                cornerRadius: 99,
+                baseOpacity: 0.07
+            )
+        )
+    }
+
+    private func hiddenProvidersSection(
+        items: [HiddenProviderItem],
+        detectedByKey: [String: ProviderQuota]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
+                Button {
+                    performMicroAction {
+                        showHiddenProviders.toggle()
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: 5) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Color.secondary.opacity(0.85))
+                            .rotationEffect(.degrees(showHiddenProviders ? 90 : 0))
+                        Text(Self.hiddenProvidersLabel(count: items.count))
+                            .font(ZType.microMedium.monospacedDigit())
+                            .foregroundStyle(Color.secondary.opacity(0.85))
+                    }
+                    .frame(height: 18)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 4)
+
+                if showHiddenProviders, items.count > 1 {
+                    restoreAllHiddenProvidersButton(items: items, detectedByKey: detectedByKey)
+                }
+            }
+            .hoverRowHighlight()
+
+            if showHiddenProviders {
+                VStack(spacing: 3) {
+                    ForEach(items) { item in
+                        hiddenProviderRow(item: item, detectedByKey: detectedByKey)
+                    }
+                }
+            }
+        }
+    }
+
+    private func restoreAllHiddenProvidersButton(
+        items: [HiddenProviderItem],
+        detectedByKey: [String: ProviderQuota]
+    ) -> some View {
+        Button {
+            performMicroAction {
+                let keysToCheck = items.map(\.key)
+                store.unhideAllQuotaProviders()
+                let shownKeys = Set(store.statusBarQuotas.map(\.canonicalKey))
+                if keysToCheck.contains(where: { key in
+                    guard let quota = detectedByKey[key], !quota.metrics.isEmpty else { return false }
+                    return !shownKeys.contains(key)
+                }) {
+                    showAvailableTopBarProviders = true
+                }
+            }
+        } label: {
+            Text(L("Restore all"))
+                .font(ZType.microMedium)
+                .foregroundStyle(Color.accentColor)
+        }
+        .buttonStyle(
+            HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 1.5, cornerRadius: 99, baseOpacity: 0.08)
+        )
+    }
+
+    private func hiddenProviderRow(
+        item: HiddenProviderItem,
+        detectedByKey: [String: ProviderQuota]
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(item.name)
+                .font(ZType.captionMedium)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Button {
+                performMicroAction {
+                    store.unhideQuotaProvider(item.key)
+                    let isNowInMenuBar = store.statusBarQuotas.contains { $0.canonicalKey == item.key }
+                    if let quota = detectedByKey[item.key], !quota.metrics.isEmpty, !isNowInMenuBar {
+                        showAvailableTopBarProviders = true
+                    }
+                }
+            } label: {
+                Text(L("Restore"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 1.5, cornerRadius: 99, baseOpacity: 0.08)
+            )
+            .accessibilityLabel(Self.unhideActionLabel(providerName: item.name))
+        }
+        .hoverRowHighlight()
+    }
+
+    private func hideProviderButton(key: String, displayName: String) -> some View {
+        Button {
+            performMicroAction {
+                store.hideQuotaProvider(key)
+            }
+        } label: {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Color.secondary.opacity(0.75))
+        }
+        .buttonStyle(
+            HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04)
+        )
+        .accessibleIconButton(
+            Self.hideActionLabel(providerName: displayName),
+            hint: L("Stop tracking and hide")
+        )
+    }
+
+    private func hideProviderContextMenuItem(key: String) -> some View {
+        Button {
+            performMicroAction {
+                store.hideQuotaProvider(key)
+            }
+        } label: {
+            Label(L("Stop tracking and hide"), systemImage: "eye.slash")
+        }
+    }
+
     private func todayCardRow(
         quota: ProviderQuota,
-        isShownInMenuBar: Bool,
         isOptedIn: Bool
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(quota.provider)
                     .font(ZType.rowTitle)
-                    .foregroundStyle(isShownInMenuBar ? .secondary : .primary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(metricsSummary(for: quota))
                     .font(ZType.micro.monospacedDigit())
-                    .foregroundStyle(Color.secondary.opacity(isShownInMenuBar ? 0.75 : 0.9))
+                    .foregroundStyle(Color.secondary.opacity(0.9))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
-            if isShownInMenuBar {
-                Text(L("In menu bar"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
-                        in: Capsule()
-                    )
-            } else {
-                Toggle("", isOn: Binding(
-                    get: { isOptedIn },
-                    set: { _ in store.toggleTodayCardProvider(quota.canonicalKey) }
-                ))
-                .labelsHidden()
-                .toggleStyle(ZSwitchStyle())
-                .fixedSize()
-            }
+            hideProviderButton(key: quota.canonicalKey, displayName: quota.provider)
+            Toggle(quota.provider, isOn: Binding(
+                get: { isOptedIn },
+                set: { _ in store.toggleTodayCardProvider(quota.canonicalKey) }
+            ))
+            .labelsHidden()
+            .toggleStyle(ZSwitchStyle())
+            .fixedSize()
+            .accessibilityLabel(quota.provider)
         }
         .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
+        .contextMenu {
+            hideProviderContextMenuItem(key: quota.canonicalKey)
+        }
     }
 
     private func windowSubtitle(
@@ -1289,33 +1667,19 @@ struct QuotaSettingsView: View {
 
 private struct ProviderStyleMenuButton: View {
     let providerName: String
-    let customStyle: StatusBarProviderStyle?
-    let defaultStyle: StatusBarProviderStyle
-    let onSelect: (StatusBarProviderStyle?) -> Void
+    let effectiveStyle: StatusBarProviderStyle
+    let onSelect: (StatusBarProviderStyle) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let isCustom = customStyle != nil
-        let effectiveStyle = customStyle ?? defaultStyle
-        let pillTitle = isCustom ? effectiveStyle.shortTitle : L("Default")
-        let defaultOptionTitle = prefersChinese
-            ? "跟随默认（\(defaultStyle.shortTitle)）"
-            : "Default (\(defaultStyle.shortTitle))"
-        let tooltipText: String = {
-            if let customStyle {
-                return prefersChinese
-                    ? "\(providerName)：独立显示为「\(customStyle.menuTitle)」"
-                    : "\(providerName): custom style (\(customStyle.menuTitle))"
-            }
-            return prefersChinese
-                ? "\(providerName)：跟随默认（\(defaultStyle.menuTitle)）"
-                : "\(providerName): following default (\(defaultStyle.menuTitle))"
-        }()
+        let tooltipText = prefersChinese
+            ? "\(providerName)：\(effectiveStyle.menuTitle)"
+            : "\(providerName): \(effectiveStyle.menuTitle)"
 
         NativeMenuPill(
             items: {
-                menuItems(defaultOptionTitle: defaultOptionTitle)
+                menuItems()
             },
             yOffset: 4,
             animateHover: true,
@@ -1325,19 +1689,19 @@ private struct ProviderStyleMenuButton: View {
                 HStack(alignment: .center, spacing: 4) {
                     StatusBarStyleGlyph(style: effectiveStyle)
                         .foregroundStyle(.primary)
-                    Text(pillTitle)
-                        .font(isCustom ? ZType.microSemibold : ZType.microMedium)
-                        .foregroundStyle(isCustom ? Color.accentColor : (hovering ? Color.primary : Color.secondary))
+                    Text(effectiveStyle.shortTitle)
+                        .font(ZType.microMedium)
+                        .foregroundStyle(hovering ? Color.primary : Color.secondary)
                         .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 6.5, weight: .semibold))
-                        .foregroundStyle(isCustom ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.75))
+                        .foregroundStyle(Color.secondary.opacity(0.75))
                 }
                 .padding(.horizontal, 7)
                 .frame(height: 20, alignment: .center)
-                .background(pillFillColor(isCustom: isCustom, hovering: hovering), in: Capsule())
+                .background(pillFillColor(hovering: hovering), in: Capsule())
                 .overlay {
-                    Capsule().strokeBorder(pillBorderColor(isCustom: isCustom, hovering: hovering), lineWidth: 0.5)
+                    Capsule().strokeBorder(pillBorderColor(hovering: hovering), lineWidth: 0.5)
                 }
             }
         )
@@ -1345,26 +1709,16 @@ private struct ProviderStyleMenuButton: View {
         .help(tooltipText)
     }
 
-    private func pillFillColor(isCustom: Bool, hovering: Bool) -> Color {
-        if isCustom {
-            return Color.accentColor.opacity(
-                colorScheme == .dark
-                    ? (hovering ? 0.24 : 0.18)
-                    : (hovering ? 0.17 : 0.12)
-            )
-        }
-        return Color.primary.opacity(
+    private func pillFillColor(hovering: Bool) -> Color {
+        Color.primary.opacity(
             colorScheme == .dark
                 ? (hovering ? 0.13 : 0.08)
                 : (hovering ? 0.09 : 0.055)
         )
     }
 
-    private func pillBorderColor(isCustom: Bool, hovering: Bool) -> Color {
-        if isCustom {
-            return Color.accentColor.opacity(colorScheme == .dark ? 0.42 : 0.32)
-        }
-        return Color.primary.opacity(
+    private func pillBorderColor(hovering: Bool) -> Color {
+        Color.primary.opacity(
             colorScheme == .dark
                 ? (hovering ? 0.16 : 0.09)
                 : (hovering ? 0.12 : 0.07)
@@ -1372,31 +1726,16 @@ private struct ProviderStyleMenuButton: View {
     }
 
     @MainActor
-    private func menuItems(defaultOptionTitle: String) -> [NativeMenuItem] {
-        var items: [NativeMenuItem] = [
+    private func menuItems() -> [NativeMenuItem] {
+        StatusBarProviderStyle.allCases.map { option in
             NativeMenuItem(
-                title: defaultOptionTitle,
-                isSelected: customStyle == nil,
-                image: glyphImage(for: defaultStyle, colorScheme: colorScheme)
+                title: option.menuTitle,
+                isSelected: effectiveStyle == option,
+                image: glyphImage(for: option, colorScheme: colorScheme)
             ) {
-                onSelect(nil)
-            },
-            .separator
-        ]
-
-        for option in StatusBarProviderStyle.allCases {
-            items.append(
-                NativeMenuItem(
-                    title: option.menuTitle,
-                    isSelected: customStyle == option,
-                    image: glyphImage(for: option, colorScheme: colorScheme)
-                ) {
-                    onSelect(option)
-                }
-            )
+                onSelect(option)
+            }
         }
-
-        return items
     }
 
     @MainActor

@@ -884,6 +884,24 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func hideQuotaProvider(_ canonicalKey: String) {
+        var next = quotaSettings
+        next.hideProvider(canonicalKey)
+        applyQuotaSettings(next)
+    }
+
+    func unhideQuotaProvider(_ canonicalKey: String) {
+        var next = quotaSettings
+        next.unhideProvider(canonicalKey)
+        applyQuotaSettings(next)
+    }
+
+    func unhideAllQuotaProviders() {
+        var next = quotaSettings
+        next.unhideAllProviders()
+        applyQuotaSettings(next)
+    }
+
     func setQuotaAlertsEnabled(_ enabled: Bool) {
         var next = quotaSettings
         next.setAlertsEnabled(enabled)

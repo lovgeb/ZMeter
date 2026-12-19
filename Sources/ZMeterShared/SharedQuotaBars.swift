@@ -3,6 +3,13 @@ import Foundation
 #if canImport(SwiftUI)
     import SwiftUI
 
+    public enum QuotaBarFillTone: Equatable, Sendable {
+        case primary
+        case positive
+        case warning
+        case critical
+    }
+
     /// Single tightly paired vertical bar gauge (`[5h | weekly]`) for one provider.
     public struct QuotaBarPair: View {
         public let session: Double?
@@ -10,6 +17,7 @@ import Foundation
         public let weekly: Double?
         public var weeklyPace: QuotaPaceAssessment?
         public var quotaOrientation: StatusBarQuotaOrientation
+        public var monochrome: Bool
 
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,13 +27,40 @@ import Foundation
             sessionPace: QuotaPaceAssessment? = nil,
             weekly: Double?,
             weeklyPace: QuotaPaceAssessment? = nil,
-            quotaOrientation: StatusBarQuotaOrientation = .remaining
+            quotaOrientation: StatusBarQuotaOrientation = .remaining,
+            monochrome: Bool = false
         ) {
             self.session = session
             self.sessionPace = sessionPace
             self.weekly = weekly
             self.weeklyPace = weeklyPace
             self.quotaOrientation = quotaOrientation
+            self.monochrome = monochrome
+        }
+
+        public static func fillTone(
+            remainingPercent: Double?,
+            pace: QuotaPaceAssessment?,
+            monochrome: Bool
+        ) -> QuotaBarFillTone {
+            if monochrome { return .primary }
+            if let pace, let tier = pace.tier {
+                switch tier {
+                case .runningHot:
+                    return .critical
+                case .onTrack:
+                    if let ratio = pace.paceRatio, ratio > 1.0 {
+                        return .warning
+                    }
+                    return .positive
+                case .roomToSpare:
+                    return .positive
+                }
+            }
+            guard let remainingPercent, remainingPercent.isFinite else { return .primary }
+            if remainingPercent < 15 { return .critical }
+            if remainingPercent < 45 { return .warning }
+            return .positive
         }
 
         public var body: some View {
@@ -36,18 +71,16 @@ import Foundation
             .frame(height: QuotaBars.barHeight, alignment: .bottom)
         }
 
-        private func barFillColor(pace: QuotaPaceAssessment?) -> Color {
-            guard let pace, let tier = pace.tier else { return Color.primary }
-            switch tier {
-            case .runningHot:
-                return SharedQuotaColors.critical(for: colorScheme)
-            case .onTrack:
-                if let ratio = pace.paceRatio, ratio > 1.0 {
-                    return SharedQuotaColors.warning(for: colorScheme)
-                }
-                return SharedQuotaColors.positive(for: colorScheme)
-            case .roomToSpare:
-                return SharedQuotaColors.positive(for: colorScheme)
+        private func barFillColor(remainingPercent: Double?, pace: QuotaPaceAssessment?) -> Color {
+            switch Self.fillTone(remainingPercent: remainingPercent, pace: pace, monochrome: monochrome) {
+            case .primary:
+                Color.primary
+            case .positive:
+                SharedQuotaColors.positive(for: colorScheme)
+            case .warning:
+                SharedQuotaColors.warning(for: colorScheme)
+            case .critical:
+                SharedQuotaColors.critical(for: colorScheme)
             }
         }
 
@@ -64,7 +97,7 @@ import Foundation
                 RoundedRectangle(cornerRadius: 1.2)
                     .fill(Color.secondary.opacity(displayPercent != nil ? 0.35 : 0.20))
                 RoundedRectangle(cornerRadius: 1.2)
-                    .fill(barFillColor(pace: pace))
+                    .fill(barFillColor(remainingPercent: percent, pace: pace))
                     .frame(height: filled)
                     .opacity(filled > 0 ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: filled)
@@ -84,6 +117,7 @@ import Foundation
     public struct QuotaBars: View {
         public let quotas: [ProviderQuota]
         public var quotaOrientation: StatusBarQuotaOrientation
+        public var monochrome: Bool
         public var now: Date
 
         public static let barWidth: CGFloat = 3
@@ -92,10 +126,12 @@ import Foundation
         public init(
             quotas: [ProviderQuota],
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
+            monochrome: Bool = false,
             now: Date = Date()
         ) {
             self.quotas = quotas
             self.quotaOrientation = quotaOrientation
+            self.monochrome = monochrome
             self.now = now
         }
 
@@ -124,7 +160,12 @@ import Foundation
         public var body: some View {
             HStack(alignment: .bottom, spacing: 3.5) {
                 if quotas.isEmpty {
-                    QuotaBarPair(session: nil, weekly: nil, quotaOrientation: quotaOrientation)
+                    QuotaBarPair(
+                        session: nil,
+                        weekly: nil,
+                        quotaOrientation: quotaOrientation,
+                        monochrome: monochrome
+                    )
                 } else {
                     ForEach(Array(quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders))) { quota in
                         QuotaBarPair(
@@ -132,7 +173,8 @@ import Foundation
                             sessionPace: QuotaPaceCalculator.evaluateSession(for: quota, now: now),
                             weekly: quota.weeklyRemainingPercent,
                             weeklyPace: QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
-                            quotaOrientation: quotaOrientation
+                            quotaOrientation: quotaOrientation,
+                            monochrome: monochrome
                         )
                     }
                 }

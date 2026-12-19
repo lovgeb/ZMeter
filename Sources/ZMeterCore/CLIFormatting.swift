@@ -213,7 +213,9 @@ public enum CLIFormatter {
             return resolved
         }
         let byKey = Dictionary(
-            snapshot.quotas.filter(\.hasWindowQuota).map { ($0.canonicalKey, $0) },
+            snapshot.quotas
+                .filter { $0.hasWindowQuota && !settings.isProviderHidden($0.canonicalKey) }
+                .map { ($0.canonicalKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         let cachedOrder = snapshot.statusBarProviderKeys.compactMap { byKey[$0] }
@@ -387,7 +389,9 @@ public enum CLIFormatter {
     ) -> [ProviderQuota] {
         let active = orderedActiveQuotas(from: snapshot, settings: settings)
         let activeKeys = Set(active.map(\.canonicalKey))
-        let remaining = snapshot.quotas.filter { !activeKeys.contains($0.canonicalKey) }
+        let remaining = snapshot.quotas.filter {
+            !activeKeys.contains($0.canonicalKey) && !settings.isProviderHidden($0.canonicalKey)
+        }
         return active + remaining
     }
 

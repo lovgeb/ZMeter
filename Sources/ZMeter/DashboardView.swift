@@ -592,7 +592,11 @@ struct DashboardView: View {
     private var resolvedExtraQuotas: [ProviderQuota] {
         if let overrideQuotas {
             let shownKeys = Set(store.statusBarQuotas.map(\.canonicalKey))
-            return overrideQuotas.filter { !shownKeys.contains($0.canonicalKey) && !$0.metrics.isEmpty }
+            return overrideQuotas.filter {
+                !shownKeys.contains($0.canonicalKey)
+                    && !store.quotaSettings.isProviderHidden($0.canonicalKey)
+                    && !$0.metrics.isEmpty
+            }
         }
         return store.todayCardQuotas
     }

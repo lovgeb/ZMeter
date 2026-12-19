@@ -82,13 +82,14 @@ public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable,
     case progressiveRings
     case monochromeRings
     case bars
+    case monochromeBars
 
     public var id: String { rawValue }
 
     public var quotaStyle: StatusBarQuotaStyle {
         switch self {
         case .rainbowRings, .progressiveRings, .monochromeRings: .rings
-        case .bars: .bars
+        case .bars, .monochromeBars: .bars
         }
     }
 
@@ -97,8 +98,12 @@ public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable,
         case .rainbowRings: .rainbowSegments
         case .progressiveRings: .progressiveRainbow
         case .monochromeRings: .monochrome
-        case .bars: nil
+        case .bars, .monochromeBars: nil
         }
+    }
+
+    public var isMonochromeBars: Bool {
+        self == .monochromeBars
     }
 
     public init(quotaStyle: StatusBarQuotaStyle, ringStyle: StatusBarRingStyle) {
@@ -160,6 +165,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var providerStyles: [String: StatusBarProviderStyle] = [:]
     public var statusBarProviderKeys: [String] = []
     public var todayCardProviderKeys: [String] = []
+    public var hiddenProviderKeys: [String] = []
     public var hasCustomized: Bool = false
     public var alertsEnabled: Bool = false
     public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
@@ -176,6 +182,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         providerStyles: [String: StatusBarProviderStyle] = [:],
         statusBarProviderKeys: [String] = [],
         todayCardProviderKeys: [String] = [],
+        hiddenProviderKeys: [String] = [],
         hasCustomized: Bool = false,
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
@@ -187,11 +194,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.readoutMode = readoutMode
         self.quotaOrientation = quotaOrientation
         self.providerStyles = Self.sanitizeProviderStyles(providerStyles)
+        let cleanedHidden = Self.sanitizeKeys(hiddenProviderKeys, limit: nil)
+        let hiddenSet = Set(cleanedHidden)
+        self.hiddenProviderKeys = cleanedHidden
         self.statusBarProviderKeys = Self.sanitizeKeys(
-            statusBarProviderKeys,
+            statusBarProviderKeys.filter { !hiddenSet.contains(QuotaParser.canonicalKey(for: $0)) },
             limit: Self.maxStatusBarProviders
         )
-        self.todayCardProviderKeys = Self.sanitizeKeys(todayCardProviderKeys, limit: nil)
+        self.todayCardProviderKeys = Self.sanitizeKeys(
+            todayCardProviderKeys.filter { !hiddenSet.contains(QuotaParser.canonicalKey(for: $0)) },
+            limit: nil
+        )
         self.hasCustomized = hasCustomized
         self.alertsEnabled = alertsEnabled
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
@@ -207,6 +220,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case providerStyles
         case statusBarProviderKeys
         case todayCardProviderKeys
+        case hiddenProviderKeys
         case hasCustomized
         case alertsEnabled
         case lowThresholdPercent
@@ -226,10 +240,20 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let rawStyles = try container
             .decodeIfPresent([String: StatusBarProviderStyle].self, forKey: .providerStyles) ?? [:]
         providerStyles = Self.sanitizeProviderStyles(rawStyles)
+        let rawHidden = try container.decodeIfPresent([String].self, forKey: .hiddenProviderKeys) ?? []
+        let cleanedHidden = Self.sanitizeKeys(rawHidden, limit: nil)
+        let hiddenSet = Set(cleanedHidden)
+        hiddenProviderKeys = cleanedHidden
         let rawBar = try container.decodeIfPresent([String].self, forKey: .statusBarProviderKeys) ?? []
         let rawToday = try container.decodeIfPresent([String].self, forKey: .todayCardProviderKeys) ?? []
-        statusBarProviderKeys = Self.sanitizeKeys(rawBar, limit: Self.maxStatusBarProviders)
-        todayCardProviderKeys = Self.sanitizeKeys(rawToday, limit: nil)
+        statusBarProviderKeys = Self.sanitizeKeys(
+            rawBar.filter { !hiddenSet.contains(QuotaParser.canonicalKey(for: $0)) },
+            limit: Self.maxStatusBarProviders
+        )
+        todayCardProviderKeys = Self.sanitizeKeys(
+            rawToday.filter { !hiddenSet.contains(QuotaParser.canonicalKey(for: $0)) },
+            limit: nil
+        )
         hasCustomized = try container.decodeIfPresent(Bool.self, forKey: .hasCustomized) ?? false
         alertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertsEnabled) ?? false
         let rawThreshold = try container.decodeIfPresent(
@@ -251,11 +275,23 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(readoutMode, forKey: .readoutMode)
         try container.encode(quotaOrientation, forKey: .quotaOrientation)
         try container.encode(Self.sanitizeProviderStyles(providerStyles), forKey: .providerStyles)
+        let cleanedHidden = Self.sanitizeKeys(hiddenProviderKeys, limit: nil)
+        let hiddenSet = Set(cleanedHidden)
         try container.encode(
-            Self.sanitizeKeys(statusBarProviderKeys, limit: Self.maxStatusBarProviders),
+            Self.sanitizeKeys(
+                statusBarProviderKeys.filter { !hiddenSet.contains(QuotaParser.canonicalKey(for: $0)) },
+                limit: Self.maxStatusBarProviders
+            ),
             forKey: .statusBarProviderKeys
         )
-        try container.encode(Self.sanitizeKeys(todayCardProviderKeys, limit: nil), forKey: .todayCardProviderKeys)
+        try container.encode(
+            Self.sanitizeKeys(
+                todayCardProviderKeys.filter { !hiddenSet.contains(QuotaParser.canonicalKey(for: $0)) },
+                limit: nil
+            ),
+            forKey: .todayCardProviderKeys
+        )
+        try container.encode(cleanedHidden, forKey: .hiddenProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
         try container.encode(alertsEnabled, forKey: .alertsEnabled)
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
@@ -281,6 +317,31 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         keys.contains { customStyle(forProvider: $0) != nil }
     }
 
+    public func isProviderHidden(_ rawKey: String) -> Bool {
+        let key = QuotaParser.canonicalKey(for: rawKey)
+        return !key.isEmpty && hiddenProviderKeys.contains(key)
+    }
+
+    public mutating func hideProvider(_ rawKey: String) {
+        let key = QuotaParser.canonicalKey(for: rawKey)
+        guard !key.isEmpty else { return }
+        if !hiddenProviderKeys.contains(key) {
+            hiddenProviderKeys.append(key)
+        }
+        statusBarProviderKeys.removeAll { $0 == key }
+        todayCardProviderKeys.removeAll { $0 == key }
+    }
+
+    public mutating func unhideProvider(_ rawKey: String) {
+        let key = QuotaParser.canonicalKey(for: rawKey)
+        guard !key.isEmpty else { return }
+        hiddenProviderKeys.removeAll { $0 == key }
+    }
+
+    public mutating func unhideAllProviders() {
+        hiddenProviderKeys.removeAll()
+    }
+
     /// Resolves the ordered list (up to 3) of window-quota providers shown in the menu bar.
     /// When `hasCustomized == false`, prioritizes detected window-quota providers matching
     /// configured subscriptions, then highest recent period token usage, then alphabetical order.
@@ -288,7 +349,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         from detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) -> [ProviderQuota] {
-        let windowDetected = detected.filter(\.hasWindowQuota)
+        let hiddenSet = Set(hiddenProviderKeys)
+        let windowDetected = detected.filter { $0.hasWindowQuota && !hiddenSet.contains($0.canonicalKey) }
         var uniqueWindow: [ProviderQuota] = []
         var byKey: [String: ProviderQuota] = [:]
         for quota in windowDetected where byKey[quota.canonicalKey] == nil {
@@ -336,13 +398,16 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         context: QuotaDefaultContext = .empty
     ) -> [ProviderQuota] {
         guard hasCustomized else { return [] }
+        let hiddenSet = Set(hiddenProviderKeys)
         let statusBarKeys = Set(resolvedStatusBarQuotas(from: detected, context: context).map(\.canonicalKey))
         let byKey = Dictionary(
-            detected.filter { !$0.metrics.isEmpty }.map { ($0.canonicalKey, $0) },
+            detected
+                .filter { !$0.metrics.isEmpty && !hiddenSet.contains($0.canonicalKey) }
+                .map { ($0.canonicalKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         return todayCardProviderKeys.compactMap { key in
-            guard !statusBarKeys.contains(key) else { return nil }
+            guard !hiddenSet.contains(key), !statusBarKeys.contains(key) else { return nil }
             return byKey[key]
         }
     }
@@ -401,11 +466,15 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) {
-        materializeDefaultsIfNeeded(from: detected, context: context)
         let key = QuotaParser.canonicalKey(for: rawKey)
-        guard !key.isEmpty else { return }
+        guard !key.isEmpty, !isProviderHidden(key) else { return }
+        materializeDefaultsIfNeeded(from: detected, context: context)
 
-        let activeWindowKeys = Set(detected.filter(\.hasWindowQuota).map(\.canonicalKey))
+        let activeWindowKeys = Set(
+            detected
+                .filter { $0.hasWindowQuota && !isProviderHidden($0.canonicalKey) }
+                .map(\.canonicalKey)
+        )
 
         if let index = statusBarProviderKeys.firstIndex(of: key) {
             var remaining = statusBarProviderKeys
@@ -445,9 +514,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) {
-        materializeDefaultsIfNeeded(from: detected, context: context)
         let key = QuotaParser.canonicalKey(for: rawKey)
-        guard !key.isEmpty else { return }
+        guard !key.isEmpty, !isProviderHidden(key) else { return }
+        materializeDefaultsIfNeeded(from: detected, context: context)
         let statusBarKeys = Set(resolvedStatusBarQuotas(from: detected, context: context).map(\.canonicalKey))
         guard !statusBarKeys.contains(key) else { return }
 
@@ -483,6 +552,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             providerStyles: providerStyles,
             statusBarProviderKeys: statusBarProviderKeys,
             todayCardProviderKeys: todayCardProviderKeys,
+            hiddenProviderKeys: hiddenProviderKeys,
             hasCustomized: hasCustomized,
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,

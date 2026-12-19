@@ -47,12 +47,13 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         )
     }
 
-    public static func bars(_ quotas: [ProviderQuota]) -> StatusBarQuotaMode {
-        StatusBarQuotaMode(
+    public static func bars(_ quotas: [ProviderQuota], monochrome: Bool = false) -> StatusBarQuotaMode {
+        let style: StatusBarProviderStyle = monochrome ? .monochromeBars : .bars
+        return StatusBarQuotaMode(
             items: quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders).map {
-                StatusBarQuotaItem(quota: $0, style: .bars)
+                StatusBarQuotaItem(quota: $0, style: style)
             },
-            placeholderStyle: .bars
+            placeholderStyle: style
         )
     }
 
@@ -241,7 +242,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     sessionPace: quota.flatMap { QuotaPaceCalculator.evaluateSession(for: $0, now: now) },
                     weekly: weekly,
                     weeklyPace: quota.flatMap { QuotaPaceCalculator.evaluateWeekly(for: $0, now: now) },
-                    quotaOrientation: quotaOrientation
+                    quotaOrientation: quotaOrientation,
+                    monochrome: style.isMonochromeBars
                 )
             }
         }

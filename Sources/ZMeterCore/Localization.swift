@@ -31,11 +31,11 @@ private let enMap: [String: String] = [
     "other (legend)": "other",
     "subscriptions (kpi)": "subscriptions",
     "Rings legend": "Outer: 5h left · Inner: weekly left",
-    "Rings rainbow legend": "Outer: 5h · Inner: 7-day rainbow (dims used)",
-    "Rings progressive legend": "Outer: 5h · +1 color per 1/7 used (7 = 0%)",
+    "Rings rainbow legend": "Outer: 5h left · Inner: 7-day rainbow (remaining)",
+    "Rings progressive legend": "Outer: 5h left · +1 color per 1/7 left",
     "Bars legend": "Left: 5h left · Right: weekly left",
     "Rings used legend": "Outer: 5h used · Inner: weekly used",
-    "Rings rainbow used legend": "Outer: 5h used · Inner: 7-day rainbow (dims used)",
+    "Rings rainbow used legend": "Outer: 5h used · Inner: 7-day rainbow (used)",
     "Rings progressive used legend": "Outer: 5h used · +1 color per 1/7 used (7 = 100%)",
     "Bars used legend": "Left: 5h used · Right: weekly used",
     "Readout percent": "%",
@@ -53,7 +53,9 @@ private let enMap: [String: String] = [
     "Unpin token breakdown": "Select to unpin token breakdown",
     "Pin model details": "Select to pin model details",
     "Unpin model details": "Select to unpin model details",
-    "Filter by agent": "Select to filter by agent"
+    "Filter by agent": "Select to filter by agent",
+    "Color bars short": "Color Bars",
+    "Monochrome bars short": "Mono Bars"
 ]
 
 private let zhMap: [String: String] = [
@@ -171,7 +173,11 @@ private let zhMap: [String: String] = [
     "MENU BAR": "状态栏显示",
     "Style": "显示形式",
     "Rings": "双环",
-    "Bars": "竖状血条",
+    "Bars": "双柱 · 彩色",
+    "Color bars short": "双柱·彩色",
+    "Monochrome bars short": "双柱·单色",
+    "Bars · Color": "双柱 · 彩色",
+    "Bars · Classic": "双柱 · 单色",
     "Auto-hidden if shown in menu bar": "状态栏已显示时自动隐藏",
     "In menu bar": "已在状态栏",
     "Unavailable": "暂未获取到",
@@ -183,11 +189,11 @@ private let zhMap: [String: String] = [
     "Move up": "上移",
     "Move down": "下移",
     "Rings legend": "外环 5 小时剩余 · 内环 周剩余",
-    "Rings rainbow legend": "外环 5h · 内环彩虹七段，用完变淡",
-    "Rings progressive legend": "外环 5h · 每用 1/7 亮一色，集齐 7 色用尽",
+    "Rings rainbow legend": "外环 5h 剩余 · 内环彩虹七段（亮剩余）",
+    "Rings progressive legend": "外环 5h 剩余 · 每剩 1/7 亮一色",
     "Bars legend": "左条 5 小时剩余 · 右条 周剩余",
     "Rings used legend": "外环 5 小时已用 · 内环 周已用",
-    "Rings rainbow used legend": "外环 5h 已用 · 内环彩虹七段，用完变淡",
+    "Rings rainbow used legend": "外环 5h 已用 · 内环彩虹七段（亮已用）",
     "Rings progressive used legend": "外环 5h 已用 · 每用 1/7 亮一色，集齐 7 色用尽",
     "Bars used legend": "左条 5 小时已用 · 右条 周已用",
     "Readout": "数值显示",
@@ -418,7 +424,17 @@ private let zhMap: [String: String] = [
     "Next year": "下一年",
     "Opens popup menu": "打开弹出菜单",
     "Select to record entry": "选择以记一笔",
-    "Select to view or record entries": "选择以查看或记录明细"
+    "Select to view or record entries": "选择以查看或记录明细",
+    "All in menu bar": "均已在状态栏",
+    "None available": "暂无可补充项",
+    "All quota providers hidden": "已隐藏全部配额订阅",
+    "Hide": "隐藏",
+    "Hide provider": "隐藏此订阅",
+    "Stop tracking and hide": "停止跟踪并隐藏",
+    "Restore": "恢复",
+    "Restore all": "全部恢复",
+    "Show less": "收起更多",
+    "Collapse": "收起"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

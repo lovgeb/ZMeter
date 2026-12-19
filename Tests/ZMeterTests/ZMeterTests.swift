@@ -4233,11 +4233,15 @@ final class ZMeterTests: XCTestCase {
         // (.rings x 3 ring styles + .bars); switching styles must produce zero width or height jump.
         XCTAssertTrue(L("Rings legend", chinese: true).contains("外环"))
         XCTAssertTrue(L("Rings rainbow legend", chinese: true).contains("彩虹七段"))
-        XCTAssertTrue(L("Rings progressive legend", chinese: true).contains("每用 1/7"))
+        XCTAssertTrue(L("Rings rainbow used legend", chinese: true).contains("亮已用"))
+        XCTAssertTrue(L("Rings progressive legend", chinese: true).contains("每剩 1/7"))
+        XCTAssertTrue(L("Rings progressive used legend", chinese: true).contains("每用 1/7"))
         XCTAssertTrue(L("Bars legend", chinese: true).contains("左条"))
         XCTAssertTrue(L("Rings legend", chinese: false).contains("Outer"))
         XCTAssertTrue(L("Rings rainbow legend", chinese: false).contains("7-day rainbow"))
-        XCTAssertTrue(L("Rings progressive legend", chinese: false).contains("1/7 used"))
+        XCTAssertTrue(L("Rings rainbow used legend", chinese: false).contains("(used)"))
+        XCTAssertTrue(L("Rings progressive legend", chinese: false).contains("1/7 left"))
+        XCTAssertTrue(L("Rings progressive used legend", chinese: false).contains("1/7 used"))
         XCTAssertTrue(L("Bars legend", chinese: false).contains("Left"))
 
         let styleConfigs: [(StatusBarQuotaStyle, StatusBarRingStyle, [String: StatusBarProviderStyle])] =
@@ -14213,5 +14217,300 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(loginScan.summary.contains("/Users/alice"))
         XCTAssertFalse(loginScan.technicalDetails?.contains("GenericSecret88") == true)
         XCTAssertFalse(loginScan.technicalDetails?.contains("/Users/alice") == true)
+    }
+
+    private func makeTestWindowQuota(_ name: String) -> ProviderQuota {
+        ProviderQuota(
+            provider: name,
+            plan: "Pro",
+            sessionRemainingPercent: 80,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: 60,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "5h", remainingPercent: 80, remainingLabel: nil, resetsAt: nil),
+                QuotaMetricItem(label: "Weekly", remainingPercent: 60, remainingLabel: nil, resetsAt: nil)
+            ]
+        )
+    }
+
+    private func makeTestNonWindowQuota(_ name: String) -> ProviderQuota {
+        ProviderQuota(
+            provider: name,
+            plan: "Individual",
+            sessionRemainingPercent: nil,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: nil,
+            weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil)]
+        )
+    }
+
+    func testHiddenProviderSettingsUncustomizedFiltering() {
+        let detected = [
+            makeTestWindowQuota("Z.ai"),
+            makeTestWindowQuota("Google One"),
+            makeTestWindowQuota("Claude"),
+            makeTestNonWindowQuota("Copilot")
+        ]
+        let subContext = QuotaDefaultContext(subscribedProviderKeys: ["z.ai", "google-one"])
+
+        var settings = QuotaDisplaySettings.default
+        settings.hideProvider("github-copilot")
+        XCTAssertEqual(settings.hiddenProviderKeys, ["copilot"])
+        XCTAssertTrue(settings.isProviderHidden("copilot"))
+        XCTAssertTrue(settings.isProviderHidden("github-copilot"))
+        XCTAssertFalse(settings.hasCustomized)
+
+        settings.toggleTodayCardProvider("copilot", detected: detected, context: subContext)
+        XCTAssertFalse(settings.hasCustomized)
+        XCTAssertTrue(settings.todayCardProviderKeys.isEmpty)
+
+        settings.hideProvider("z.ai")
+        XCTAssertEqual(settings.hiddenProviderKeys, ["copilot", "z.ai"])
+        XCTAssertFalse(settings.hasCustomized)
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: detected, context: subContext).map(\.canonicalKey),
+            ["google-one"]
+        )
+        settings.toggleStatusBarProvider("z.ai", detected: detected, context: subContext)
+        XCTAssertFalse(settings.hasCustomized)
+    }
+
+    func testHiddenProviderSettingsCustomizedAndUnhide() {
+        let detected = [
+            makeTestWindowQuota("Z.ai"),
+            makeTestWindowQuota("Google One"),
+            makeTestWindowQuota("Claude"),
+            makeTestNonWindowQuota("Copilot")
+        ]
+        var customized = QuotaDisplaySettings(
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            todayCardProviderKeys: ["copilot", "claude"],
+            hiddenProviderKeys: ["github-copilot"],
+            hasCustomized: true
+        )
+        XCTAssertEqual(customized.hiddenProviderKeys, ["copilot"])
+        XCTAssertEqual(customized.todayCardProviderKeys, ["claude"])
+        XCTAssertEqual(customized.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey), ["claude"])
+        XCTAssertEqual(
+            customized.activeTrackedQuotas(from: detected).map(\.canonicalKey),
+            ["z.ai", "google-one", "claude"]
+        )
+
+        customized.hideProvider("z.ai")
+        XCTAssertEqual(customized.statusBarProviderKeys, ["google-one"])
+        XCTAssertEqual(customized.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["google-one"])
+        XCTAssertEqual(customized.activeTrackedQuotas(from: detected).map(\.canonicalKey), ["google-one", "claude"])
+
+        customized.unhideProvider("copilot")
+        XCTAssertEqual(customized.hiddenProviderKeys, ["z.ai"])
+        XCTAssertFalse(customized.todayCardProviderKeys.contains("copilot"))
+        XCTAssertEqual(customized.resolvedTodayCardQuotas(from: detected).map(\.canonicalKey), ["claude"])
+
+        customized.unhideAllProviders()
+        XCTAssertTrue(customized.hiddenProviderKeys.isEmpty)
+        XCTAssertEqual(customized.statusBarProviderKeys, ["google-one"])
+        XCTAssertEqual(customized.todayCardProviderKeys, ["claude"])
+    }
+
+    func testHiddenProviderPersistenceAndLegacyDecode() throws {
+        var customized = QuotaDisplaySettings(
+            statusBarProviderKeys: ["google-one"],
+            todayCardProviderKeys: ["claude"],
+            hasCustomized: true
+        )
+        customized.hideProvider("copilot")
+        let suiteName = "ZMeterHiddenQuotaTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        QuotaDisplayPersistence.save(customized, to: defaults)
+        let loaded = QuotaDisplayPersistence.load(from: defaults)
+        XCTAssertEqual(loaded, customized)
+        XCTAssertEqual(loaded.hiddenProviderKeys, ["copilot"])
+
+        let conflictingJSON = """
+        {
+          "statusBarStyle": "rings",
+          "statusBarProviderKeys": ["z.ai", "google-one"],
+          "todayCardProviderKeys": ["copilot", "claude"],
+          "hiddenProviderKeys": ["z.ai", "github-copilot"],
+          "hasCustomized": true
+        }
+        """
+        let sanitizedDecoded = try JSONDecoder().decode(
+            QuotaDisplaySettings.self,
+            from: Data(conflictingJSON.utf8)
+        )
+        XCTAssertEqual(sanitizedDecoded.hiddenProviderKeys, ["z.ai", "copilot"])
+        XCTAssertEqual(sanitizedDecoded.statusBarProviderKeys, ["google-one"])
+        XCTAssertEqual(sanitizedDecoded.todayCardProviderKeys, ["claude"])
+
+        let legacyJSON = """
+        {"statusBarStyle":"rings","statusBarProviderKeys":["z.ai"],"todayCardProviderKeys":[],"hasCustomized":true}
+        """
+        let legacyDecoded = try JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.hiddenProviderKeys, [])
+    }
+
+    @MainActor
+    func testStoreHideAndUnhideQuotaProviders() {
+        let savedQuotaSettings = QuotaDisplayPersistence.load()
+        defer { QuotaDisplayPersistence.save(savedQuotaSettings) }
+
+        let store = Store()
+        let copilot = ProviderQuota(
+            provider: "Copilot",
+            plan: "Individual",
+            sessionRemainingPercent: nil,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: nil,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "Chat", remainingPercent: 100, remainingLabel: nil, resetsAt: nil)
+            ]
+        )
+        store.quotas = makeMenuBarTestQuotas() + [copilot]
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            todayCardProviderKeys: ["copilot"],
+            hasCustomized: true
+        )
+
+        var stateEmissions = 0
+        let cancellable = store.statusBarState.objectWillChange.sink { stateEmissions += 1 }
+        defer { cancellable.cancel() }
+
+        // Hiding non-window Copilot removes it from Today/active quotas without emitting StatusBarState changes
+        store.hideQuotaProvider("copilot")
+        XCTAssertEqual(store.quotaSettings.hiddenProviderKeys, ["copilot"])
+        XCTAssertTrue(store.todayCardQuotas.isEmpty)
+        XCTAssertEqual(store.activeQuotas.map(\.canonicalKey), ["z.ai", "google-one"])
+        XCTAssertEqual(stateEmissions, 0)
+
+        // Hiding an active menu bar provider updates statusBarQuotas and emits StatusBarState once
+        store.hideQuotaProvider("z.ai")
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["google-one"])
+        XCTAssertEqual(stateEmissions, 1)
+
+        store.unhideQuotaProvider("copilot")
+        XCTAssertEqual(store.quotaSettings.hiddenProviderKeys, ["z.ai"])
+        XCTAssertTrue(store.todayCardQuotas.isEmpty)
+
+        store.unhideAllQuotaProviders()
+        XCTAssertTrue(store.quotaSettings.hiddenProviderKeys.isEmpty)
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["google-one"])
+    }
+
+    func testQuotaSettingsViewActionAndOverflowLabels() {
+        XCTAssertEqual(QuotaSettingsView.hideActionLabel(providerName: "Copilot", chinese: false), "Hide Copilot")
+        XCTAssertEqual(QuotaSettingsView.hideActionLabel(providerName: "Copilot", chinese: true), "隐藏 Copilot")
+        XCTAssertEqual(
+            QuotaSettingsView.unhideActionLabel(providerName: "Copilot", chinese: false), "Restore Copilot"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.unhideActionLabel(providerName: "Copilot", chinese: true), "恢复 Copilot"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.moreMenuBarCandidatesLabel(count: 3, atCapacity: false, chinese: false),
+            "Show 3 more"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.moreMenuBarCandidatesLabel(count: 3, atCapacity: true, chinese: false),
+            "3 more available"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.moreMenuBarCandidatesLabel(count: 3, atCapacity: false, chinese: true),
+            "展开其余 3 项"
+        )
+        XCTAssertEqual(
+            QuotaSettingsView.moreMenuBarCandidatesLabel(count: 3, atCapacity: true, chinese: true),
+            "其余 3 项可用"
+        )
+        XCTAssertEqual(QuotaSettingsView.hiddenProvidersLabel(count: 2, chinese: false), "2 hidden")
+        XCTAssertEqual(QuotaSettingsView.hiddenProvidersLabel(count: 2, chinese: true), "已隐藏 2 项")
+    }
+
+    func testQuotaSettingsViewTopBarSummaryLabels() {
+        struct LabelCase {
+            let enabled: Int
+            let available: Int
+            let hasMenuBar: Bool
+            let chinese: Bool
+            let expected: String
+        }
+        let cases = [
+            LabelCase(enabled: 1, available: 2, hasMenuBar: true, chinese: false, expected: "+2 more"),
+            LabelCase(enabled: 1, available: 2, hasMenuBar: true, chinese: true, expected: "可选 +2"),
+            LabelCase(enabled: 1, available: 0, hasMenuBar: true, chinese: false, expected: "1 active"),
+            LabelCase(enabled: 1, available: 0, hasMenuBar: true, chinese: true, expected: "已开启 1"),
+            LabelCase(enabled: 0, available: 3, hasMenuBar: true, chinese: false, expected: "3 available"),
+            LabelCase(enabled: 0, available: 3, hasMenuBar: true, chinese: true, expected: "3 项可选"),
+            LabelCase(enabled: 0, available: 0, hasMenuBar: true, chinese: false, expected: "All in menu bar"),
+            LabelCase(enabled: 0, available: 0, hasMenuBar: true, chinese: true, expected: "均已在状态栏"),
+            LabelCase(enabled: 0, available: 0, hasMenuBar: false, chinese: false, expected: "None available"),
+            LabelCase(enabled: 0, available: 0, hasMenuBar: false, chinese: true, expected: "暂无可补充项")
+        ]
+        for item in cases {
+            XCTAssertEqual(
+                QuotaSettingsView.topBarSummaryLabel(
+                    enabledCount: item.enabled,
+                    availableCount: item.available,
+                    hasMenuBarQuotas: item.hasMenuBar,
+                    chinese: item.chinese
+                ),
+                item.expected
+            )
+        }
+    }
+
+    @MainActor
+    func testQuotaSettingsViewCompactionHeights() {
+        func measureHeight(store: Store) -> CGFloat {
+            let hosting = NSHostingView(
+                rootView: QuotaSettingsView()
+                    .environmentObject(store)
+                    .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
+            )
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize.height
+        }
+
+        let store = Store()
+        store.quotas = [
+            makeTestWindowQuota("Z.ai"), makeTestWindowQuota("Google One"), makeTestWindowQuota("Claude"),
+            makeTestWindowQuota("Codex"), makeTestWindowQuota("Kimi"),
+            makeTestNonWindowQuota("Copilot"), makeTestNonWindowQuota("Cursor"), makeTestNonWindowQuota("MiniMax")
+        ]
+
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["z.ai", "google-one"], todayCardProviderKeys: [], hasCustomized: true
+        )
+        let collapsedHeight = measureHeight(store: store)
+
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            todayCardProviderKeys: ["copilot", "cursor", "minimax"],
+            hasCustomized: true
+        )
+        XCTAssertLessThan(collapsedHeight, measureHeight(store: store))
+
+        let smallStore = Store()
+        smallStore.quotas = [
+            makeTestWindowQuota("Z.ai"), makeTestWindowQuota("Google One"), makeTestNonWindowQuota("Copilot")
+        ]
+        smallStore.quotaSettings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["z.ai", "google-one"], todayCardProviderKeys: ["copilot"], hasCustomized: true
+        )
+        let copilotEnabledHeight = measureHeight(store: smallStore)
+        smallStore.quotaSettings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["z.ai", "google-one"],
+            todayCardProviderKeys: [],
+            hiddenProviderKeys: ["copilot"],
+            hasCustomized: true
+        )
+        XCTAssertLessThan(measureHeight(store: smallStore), copilotEnabledHeight)
     }
 }

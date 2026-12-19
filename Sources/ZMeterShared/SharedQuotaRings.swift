@@ -156,7 +156,11 @@ import Foundation
         @ViewBuilder
         private var rainbowSegmentsRing: some View {
             let metrics = Self.rainbowRingMetrics(compact: compact)
-            let specs = Self.rainbowSegmentSpecs(weeklyPercent: weekly, gap: metrics.segmentGap)
+            let specs = Self.rainbowSegmentSpecs(
+                weeklyPercent: weekly,
+                gap: metrics.segmentGap,
+                orientation: quotaOrientation
+            )
             let hasQuota = weekly != nil
             let dimAlpha = QuotaRingPalette.dimmedOpacity(for: colorScheme)
 
@@ -174,9 +178,11 @@ import Foundation
                         )
                         .rotationEffect(.degrees(-90))
                     if hasQuota, spec.activeFraction > 0 {
-                        let activeEnd = spec.start + (spec.end - spec.start) * spec.activeFraction
+                        let span = (spec.end - spec.start) * spec.activeFraction
+                        let activeStart = quotaOrientation == .used ? (spec.end - span) : spec.start
+                        let activeEnd = quotaOrientation == .used ? spec.end : (spec.start + span)
                         Circle()
-                            .trim(from: spec.start, to: activeEnd)
+                            .trim(from: activeStart, to: activeEnd)
                             .stroke(
                                 segmentColor,
                                 style: StrokeStyle(lineWidth: metrics.innerLineWidth, lineCap: .butt)
@@ -186,19 +192,25 @@ import Foundation
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: weekly)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: quotaOrientation)
             .padding(metrics.innerInset)
         }
 
         @ViewBuilder
         private var progressiveRainbowRing: some View {
             let metrics = Self.rainbowRingMetrics(compact: compact)
-            let segments = Self.progressiveUsedSpecs(weeklyPercent: weekly).segments
+            let segments = Self.progressiveSpecs(weeklyPercent: weekly, orientation: quotaOrientation).segments
             ZStack {
                 Color.clear
                 ForEach(Array(segments.enumerated()), id: \.element.index) { offset, spec in
-                    let drawEnd = (offset > 0) ? min(1.0, spec.end + 0.002) : spec.end
+                    let drawStart = (quotaOrientation == .remaining && offset > 0)
+                        ? max(0.0, spec.start - 0.002)
+                        : spec.start
+                    let drawEnd = (quotaOrientation == .used && offset > 0)
+                        ? min(1.0, spec.end + 0.002)
+                        : spec.end
                     Circle()
-                        .trim(from: spec.start, to: drawEnd)
+                        .trim(from: drawStart, to: drawEnd)
                         .stroke(
                             QuotaRingPalette.color(at: spec.colorIndex, colorScheme: colorScheme),
                             style: StrokeStyle(lineWidth: metrics.innerLineWidth, lineCap: .butt)
@@ -207,6 +219,7 @@ import Foundation
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: weekly)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: quotaOrientation)
             .padding(metrics.innerInset)
         }
 
@@ -257,68 +270,100 @@ import Foundation
         static func rainbowRingMetrics(compact: Bool) -> RainbowRingMetrics {
             if compact {
                 return RainbowRingMetrics(
-                    outerInset: 0.5,
-                    outerLineWidth: 1.5,
-                    innerInset: 3.70,
-                    innerLineWidth: 2.90,
-                    segmentGap: 0.026
+                    outerInset: 0.5, outerLineWidth: 1.5, innerInset: 3.70, innerLineWidth: 2.90, segmentGap: 0.026
                 )
             }
             return RainbowRingMetrics(
-                outerInset: 0.5,
-                outerLineWidth: 1.6,
-                innerInset: 3.90,
-                innerLineWidth: 3.20,
-                segmentGap: 0.024
+                outerInset: 0.5, outerLineWidth: 1.6, innerInset: 3.90, innerLineWidth: 3.20, segmentGap: 0.024
             )
         }
 
-        static func rainbowSegmentSpecs(weeklyPercent: Double?, gap: Double = 0.018) -> [QuotaRingSegmentSpec] {
+        private static func snappedDays(for displayedPercent: Double?) -> Double? {
+            let epsilon = 1e-6
+            guard let displayedPercent, displayedPercent.isFinite else { return nil }
+            let clamped = min(max(displayedPercent / 100.0, 0), 1)
+            let days = clamped * Double(dayCount)
+            if days < epsilon { return 0 }
+            if days > Double(dayCount) - epsilon { return Double(dayCount) }
+            return days
+        }
+
+        private static func snappedFraction(_ value: Double) -> Double {
+            let epsilon = 1e-6
+            let clamped = min(max(value, 0), 1)
+            if clamped < epsilon { return 0 }
+            if clamped > 1.0 - epsilon { return 1.0 }
+            return clamped
+        }
+
+        static func rainbowSegmentSpecs(
+            weeklyPercent: Double?,
+            gap: Double = 0.018,
+            orientation: StatusBarQuotaOrientation = .remaining
+        ) -> [QuotaRingSegmentSpec] {
             let epsilon = 1e-6
             let slot = 1.0 / Double(dayCount)
             let halfGap = min(max(gap, 0), slot * 0.45) / 2.0
-
-            let remainingDays: Double? = {
-                guard let weeklyPercent, weeklyPercent.isFinite else { return nil }
-                let clamped = min(max(weeklyPercent / 100.0, 0), 1)
-                var days = clamped * Double(dayCount)
-                if days < epsilon {
-                    days = 0
-                } else if days > Double(dayCount) - epsilon {
-                    days = Double(dayCount)
-                }
-                return days
-            }()
+            let activeDays = snappedDays(for: orientation.displayedPercent(fromRemaining: weeklyPercent))
 
             return (0 ..< dayCount).map { dayIndex in
                 let start = Double(dayIndex) * slot + halfGap
                 let end = Double(dayIndex + 1) * slot - halfGap
-                guard let remainingDays else {
+                guard let activeDays else {
                     return QuotaRingSegmentSpec(
-                        index: dayIndex,
-                        colorIndex: dayIndex,
-                        start: start,
-                        end: end,
-                        activeFraction: 0
+                        index: dayIndex, colorIndex: dayIndex, start: start, end: end, activeFraction: 0
                     )
                 }
-                var active = min(max(remainingDays - Double(dayIndex), 0), 1)
-                if active < epsilon {
-                    active = 0
-                } else if active > 1.0 - epsilon {
-                    active = 1.0
-                }
-                if dayIndex == 0, remainingDays > epsilon, active < 0.18 {
+                let orderIndex = orientation == .used ? (dayCount - 1) - dayIndex : dayIndex
+                var active = snappedFraction(activeDays - Double(orderIndex))
+                let isLeadingSlot = orientation == .used ? (dayIndex == dayCount - 1) : (dayIndex == 0)
+                if isLeadingSlot, activeDays > epsilon, active < 0.18 {
                     active = 0.18
                 }
                 return QuotaRingSegmentSpec(
-                    index: dayIndex,
-                    colorIndex: dayIndex,
-                    start: start,
-                    end: end,
-                    activeFraction: active
+                    index: dayIndex, colorIndex: dayIndex, start: start, end: end, activeFraction: active
                 )
             }
+        }
+
+        static func progressiveSpecs(
+            weeklyPercent: Double?,
+            orientation: StatusBarQuotaOrientation
+        ) -> ProgressiveRingSpec {
+            switch orientation {
+            case .remaining:
+                progressiveRemainingSpecs(weeklyPercent: weeklyPercent)
+            case .used:
+                progressiveUsedSpecs(weeklyPercent: weeklyPercent)
+            }
+        }
+
+        static func progressiveRemainingSpecs(weeklyPercent: Double?) -> ProgressiveRingSpec {
+            let epsilon = 1e-6
+            guard let weeklyPercent, weeklyPercent.isFinite else {
+                return ProgressiveRingSpec(unusedEnd: 0.0, segments: [])
+            }
+            let remaining = snappedFraction(weeklyPercent / 100.0)
+            guard remaining > epsilon else {
+                return ProgressiveRingSpec(unusedEnd: 0.0, segments: [])
+            }
+            let slot = 1.0 / Double(dayCount)
+            let remainingDays = remaining * Double(dayCount)
+            var specs: [QuotaRingSegmentSpec] = []
+            for dayIndex in 0 ..< dayCount {
+                let segRemaining = snappedFraction(remainingDays - Double(dayIndex))
+                guard segRemaining > epsilon else { continue }
+                let slotStart = Double(dayIndex) * slot
+                let end = (dayIndex == dayCount - 1 && segRemaining >= 1.0)
+                    ? 1.0
+                    : min(1.0, slotStart + segRemaining * slot)
+                specs.append(
+                    QuotaRingSegmentSpec(
+                        index: dayIndex, colorIndex: dayIndex, start: slotStart, end: end, activeFraction: segRemaining
+                    )
+                )
+            }
+            return ProgressiveRingSpec(unusedEnd: remaining, segments: specs)
         }
 
         static func progressiveUsedSpecs(weeklyPercent: Double?) -> ProgressiveRingSpec {
@@ -326,48 +371,27 @@ import Foundation
             guard let weeklyPercent, weeklyPercent.isFinite else {
                 return ProgressiveRingSpec(unusedEnd: 1.0, segments: [])
             }
-            var remaining = min(max(weeklyPercent / 100.0, 0), 1)
-            if remaining < epsilon {
-                remaining = 0
-            } else if remaining > 1.0 - epsilon {
-                remaining = 1.0
-            }
-
-            var used = 1.0 - remaining
-            if used < epsilon {
-                used = 0
-            } else if used > 1.0 - epsilon {
-                used = 1.0
-            }
-            let unusedEnd = 1.0 - used
-
+            let remaining = snappedFraction(weeklyPercent / 100.0)
+            let used = snappedFraction(1.0 - remaining)
             let slot = 1.0 / Double(dayCount)
             let usedDays = used * Double(dayCount)
             var specs: [QuotaRingSegmentSpec] = []
             for dayIndex in 0 ..< dayCount {
-                var segUsed = min(max(usedDays - Double(dayIndex), 0), 1)
-                if segUsed < epsilon {
-                    segUsed = 0
-                } else if segUsed > 1.0 - epsilon {
-                    segUsed = 1.0
-                }
-                if segUsed > epsilon {
-                    let slotEnd = (dayIndex == 0) ? 1.0 : Double(dayCount - dayIndex) * slot
-                    let start = (dayIndex == dayCount - 1 && segUsed >= 1.0)
-                        ? 0.0
-                        : max(0.0, slotEnd - segUsed * slot)
-                    specs.append(
-                        QuotaRingSegmentSpec(
-                            index: dayIndex,
-                            colorIndex: (dayCount - 1) - dayIndex,
-                            start: start,
-                            end: slotEnd,
-                            activeFraction: segUsed
-                        )
+                let segUsed = snappedFraction(usedDays - Double(dayIndex))
+                guard segUsed > epsilon else { continue }
+                let slotEnd = (dayIndex == 0) ? 1.0 : Double(dayCount - dayIndex) * slot
+                let start = (dayIndex == dayCount - 1 && segUsed >= 1.0) ? 0.0 : max(0.0, slotEnd - segUsed * slot)
+                specs.append(
+                    QuotaRingSegmentSpec(
+                        index: dayIndex,
+                        colorIndex: (dayCount - 1) - dayIndex,
+                        start: start,
+                        end: slotEnd,
+                        activeFraction: segUsed
                     )
-                }
+                )
             }
-            return ProgressiveRingSpec(unusedEnd: unusedEnd, segments: specs)
+            return ProgressiveRingSpec(unusedEnd: 1.0 - used, segments: specs)
         }
     }
 #endif
