@@ -1295,7 +1295,6 @@ struct QuotaSettingsView: View {
         }
     }
 
-    @ViewBuilder
     private func topBarSection(
         enabledSupplementary: [ProviderQuota],
         availableSupplementary: [ProviderQuota],
