@@ -260,6 +260,93 @@ final class ZMeterCoreCLITests: XCTestCase {
         XCTAssertTrue(output.stderr.contains("npm install -g tokscale"))
     }
 
+    func testCLIRunnerUsageRedactsTokscaleErrorStderr() throws {
+        let dir = try makeTempDir()
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "missing.json"))
+        let suiteName = "com.zmeter.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let rawMessage = "HTTP 401 Authorization: Bearer PLACEHOLDER_TOKEN_12345 /Users/alice/.config"
+        let runner = ZMeterCLIRunner(
+            cache: cache,
+            defaults: defaults,
+            now: Date.init,
+            fetchUsageLive: { _ in throw TokscaleError.executionFailed(exitCode: 1, message: rawMessage) },
+            fetchQuotaLive: { _ in throw TokscaleError.binaryNotFound }
+        )
+
+        let output = runner.execute(ZMeterCLIOptions(command: .usage, format: .json))
+        XCTAssertEqual(output.exitCode, 1)
+        XCTAssertTrue(output.stdout.isEmpty)
+        XCTAssertTrue(output.stderr.hasPrefix("Error: tokscale exited with code 1:"))
+        XCTAssertTrue(output.stderr.contains("[REDACTED]"))
+        XCTAssertTrue(output.stderr.contains("/Users/<redacted>/.config"))
+        XCTAssertFalse(output.stderr.contains("PLACEHOLDER_TOKEN_12345"))
+        XCTAssertFalse(output.stderr.contains("/Users/alice"))
+    }
+
+    func testCLIRunnerQuotaRedactsQuotaFetchFailureStderr() throws {
+        let dir = try makeTempDir()
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "missing.json"))
+        let suiteName = "com.zmeter.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let rawMessage = "HTTP 401 Authorization: Bearer PLACEHOLDER_TOKEN_12345 /Users/alice/.config"
+        let quotaError = QuotaFetchFailure(
+            underlying: TokscaleError.executionFailed(exitCode: 1, message: rawMessage),
+            sourceHealth: []
+        )
+        let runner = ZMeterCLIRunner(
+            cache: cache,
+            defaults: defaults,
+            now: Date.init,
+            fetchUsageLive: { _ in throw TokscaleError.binaryNotFound },
+            fetchQuotaLive: { _ in throw quotaError }
+        )
+
+        let output = runner.execute(ZMeterCLIOptions(command: .quota, format: .json))
+        XCTAssertEqual(output.exitCode, 1)
+        XCTAssertTrue(output.stdout.isEmpty)
+        XCTAssertTrue(output.stderr.hasPrefix("Error: tokscale exited with code 1:"))
+        XCTAssertTrue(output.stderr.contains("[REDACTED]"))
+        XCTAssertTrue(output.stderr.contains("/Users/<redacted>/.config"))
+        XCTAssertFalse(output.stderr.contains("PLACEHOLDER_TOKEN_12345"))
+        XCTAssertFalse(output.stderr.contains("/Users/alice"))
+    }
+
+    func testCLIRunnerPreservesEmptyTokscaleErrorAndRedactsParseError() throws {
+        let dir = try makeTempDir()
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "missing.json"))
+        let suiteName = "com.zmeter.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let runner = ZMeterCLIRunner(
+            cache: cache,
+            defaults: defaults,
+            now: Date.init,
+            fetchUsageLive: { _ in throw TokscaleError.executionFailed(exitCode: 1, message: "") },
+            fetchQuotaLive: { _ in throw TokscaleError.binaryNotFound }
+        )
+
+        let emptyOutput = runner.execute(ZMeterCLIOptions(command: .usage, format: .text))
+        XCTAssertEqual(emptyOutput.exitCode, 1)
+        XCTAssertEqual(emptyOutput.stderr, "Error: tokscale exited with code 1")
+
+        let parseOutput = ZMeterCLIRunner.run(
+            arguments: ["usage", "--format", "Bearer PLACEHOLDER_TOKEN_12345 /Users/alice/.config"]
+        )
+        XCTAssertEqual(parseOutput.exitCode, 2)
+        XCTAssertTrue(parseOutput.stdout.isEmpty)
+        XCTAssertTrue(parseOutput.stderr.hasPrefix("Error: "))
+        XCTAssertTrue(parseOutput.stderr.contains("[REDACTED]"))
+        XCTAssertTrue(parseOutput.stderr.contains("/Users/<redacted>/.config"))
+        XCTAssertFalse(parseOutput.stderr.contains("PLACEHOLDER_TOKEN_12345"))
+        XCTAssertFalse(parseOutput.stderr.contains("/Users/alice"))
+    }
+
     func testCLIRunnerUsageFreshReturnsValidJSON() throws {
         let dir = try makeTempDir()
         let cache = SnapshotCache(cacheURL: dir.appending(component: "snapshot.json"))
