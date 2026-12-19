@@ -4,9 +4,15 @@ import ZMeterCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
-    let store = Store()
+    static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
+
+    let store: Store
     var statusItem: NSStatusItem?
     let popover = NSPopover()
+    private let now: () -> Date
+    private let deepLinkRefreshCooldown: TimeInterval
+    private let activateApp: @MainActor () -> Void
+    private var lastDeepLinkRefreshAt: Date?
     private var statusMenu: NSMenu?
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
@@ -20,6 +26,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private(set) var fitStatusItemCount = 0
     private var lastFittedStatusBarContent: StatusBarContent?
     private var isFitStatusItemScheduled = false
+
+    override convenience init() {
+        self.init(store: Store())
+    }
+
+    init(
+        store: Store,
+        now: @escaping () -> Date = Date.init,
+        deepLinkRefreshCooldown: TimeInterval = AppDelegate.defaultDeepLinkRefreshCooldown,
+        activateApp: (@MainActor () -> Void)? = nil
+    ) {
+        self.store = store
+        self.now = now
+        self.deepLinkRefreshCooldown = deepLinkRefreshCooldown
+        self.activateApp = activateApp ?? { NSApp.activate(ignoringOtherApps: true) }
+        super.init()
+    }
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -87,19 +110,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @discardableResult
     func handleDeepLink(_ url: URL) -> Bool {
         guard let route = WidgetDeepLink.parse(url) else { return false }
-        NSApp.activate(ignoringOtherApps: true)
         switch route {
         case .dashboard:
-            if !popover.isShown {
+            if !popover.isShown, statusItem?.button != nil {
+                activateApp()
                 showPopover()
             }
         case .refresh:
-            store.refresh(force: true)
+            let currentTime = now()
+            let isThrottled = isDeepLinkRefreshThrottled(at: currentTime)
+            if !isThrottled {
+                lastDeepLinkRefreshAt = currentTime
+                store.refreshFromDeepLink()
+            }
             if !popover.isShown, let button = statusItem?.button {
+                if !isThrottled {
+                    activateApp()
+                }
                 presentPopover(relativeTo: button)
             }
         }
         return true
+    }
+
+    private func isDeepLinkRefreshThrottled(at currentTime: Date) -> Bool {
+        guard let lastDeepLinkRefreshAt else { return false }
+        let elapsed = currentTime.timeIntervalSince(lastDeepLinkRefreshAt)
+        return elapsed >= 0 && elapsed < deepLinkRefreshCooldown
     }
 
     /// Detects missing `tokscale` / `npx` on launch and opens the popover once

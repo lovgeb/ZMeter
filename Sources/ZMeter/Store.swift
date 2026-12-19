@@ -313,6 +313,8 @@ final class Store: ObservableObject {
     private let hourlyTTL: TimeInterval = 120
     /// Quota comes from a network call; don't hit the provider every token refresh.
     private let quotaTTL: TimeInterval = 300
+    /// Minimum interval between deep-link-triggered forced quota fetches.
+    private let deepLinkQuotaCooldown: TimeInterval = 60
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
     private let installedAgentsTTL: TimeInterval = 300
 
@@ -484,8 +486,35 @@ final class Store: ObservableObject {
     }
 
     func refresh(force: Bool = false) {
+        performRefresh(
+            forceGraph: force,
+            forceQuota: force,
+            forceInstalledAgents: force
+        )
+    }
+
+    func refreshFromDeepLink() {
+        let shouldForceQuota: Bool
+        if let lastQuotaFetch {
+            let elapsed = now().timeIntervalSince(lastQuotaFetch)
+            shouldForceQuota = elapsed < 0 || elapsed >= deepLinkQuotaCooldown
+        } else {
+            shouldForceQuota = true
+        }
+        performRefresh(
+            forceGraph: true,
+            forceQuota: shouldForceQuota,
+            forceInstalledAgents: false
+        )
+    }
+
+    private func performRefresh(
+        forceGraph: Bool,
+        forceQuota: Bool,
+        forceInstalledAgents: Bool
+    ) {
         if inflight { return }
-        if !force, let lastRefresh, Date().timeIntervalSince(lastRefresh) < 15 { return }
+        if !forceGraph, let lastRefresh, now().timeIntervalSince(lastRefresh) < 15 { return }
         inflight = true
         loading = true
         service.fetchGraph { [weak self] result in
@@ -515,9 +544,9 @@ final class Store: ObservableObject {
                 }
             }
         }
-        maybeFetchQuota(force: force)
+        maybeFetchQuota(force: forceQuota)
         fetchWorkingAgents()
-        refreshInstalledAgentsIfNeeded(force: force)
+        refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
     }
 
     func refreshInstalledAgentsIfNeeded(force: Bool = false) {
@@ -526,7 +555,7 @@ final class Store: ObservableObject {
             if force { return true }
             guard let inventory = installedAgentInventory,
                   let lastInstalledScan,
-                  Date().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else
+                  now().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else
             {
                 return true
             }
@@ -663,7 +692,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isTestingAPIKey = false
-                self.lastQuotaFetch = Date()
+                self.lastQuotaFetch = self.now()
                 switch result {
                 case let .success(payload):
                     self.applyQuotaFetchResult(.success(payload))
@@ -1128,7 +1157,7 @@ final class Store: ObservableObject {
         errorMessage = nil
         isBinaryMissing = false
         setupNotice = nil
-        lastRefresh = Date()
+        lastRefresh = now()
         scheduleFlush(needsSnapshotRebuild: true)
     }
 
@@ -1163,7 +1192,7 @@ final class Store: ObservableObject {
 
     func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory, force: Bool = false) {
         installedScanArrived = true
-        lastInstalledScan = Date()
+        lastInstalledScan = now()
         let changed = installedAgentInventory != inventory
         if force || changed {
             AgentIcon.invalidateInstalledAppsCache()
@@ -1513,13 +1542,13 @@ final class Store: ObservableObject {
 
     private func maybeFetchQuota(force: Bool) {
         if quotaInflight { return }
-        if !force, let lastQuotaFetch, Date().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
+        if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
         quotaInflight = true
         service.fetchQuota { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.quotaInflight = false
-                self.lastQuotaFetch = Date()
+                self.lastQuotaFetch = self.now()
                 self.refreshAPIKeyState()
                 self.applyQuotaFetchResult(result)
                 switch result {
