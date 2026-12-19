@@ -103,6 +103,7 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
 /// never observe a partially written file.
 public final class SnapshotCache: @unchecked Sendable {
     public static let shared = SnapshotCache()
+    public static let maxCacheBytes = BoundedFileReader.maxSnapshotCacheBytes
 
     public static var defaultCacheURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -130,8 +131,8 @@ public final class SnapshotCache: @unchecked Sendable {
         return decoder
     }
 
-    public func read() -> CachedSnapshot? {
-        guard let data = try? Data(contentsOf: cacheURL) else {
+    public func read(maxBytes: Int = SnapshotCache.maxCacheBytes) -> CachedSnapshot? {
+        guard let data = BoundedFileReader.readData(at: cacheURL, maxBytes: maxBytes) else {
             return nil
         }
         return try? Self.makeDecoder().decode(CachedSnapshot.self, from: data)

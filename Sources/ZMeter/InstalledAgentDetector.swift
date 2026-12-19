@@ -544,7 +544,7 @@ final class InstalledAgentDetector {
     private func readBundleIdentifier(at appURL: URL) -> String? {
         let plistURL = appURL.appending(path: "Contents/Info.plist")
         onPlistRead?(plistURL)
-        guard let data = try? Data(contentsOf: plistURL),
+        guard let data = BoundedFileReader.readData(at: plistURL, maxBytes: BoundedFileReader.maxInfoPlistBytes),
               let plist = try? PropertyListSerialization.propertyList(
                   from: data,
                   options: [],

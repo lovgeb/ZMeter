@@ -1021,7 +1021,7 @@ public final class TokscaleService {
                 }
             }
         }
-        if let data = try? Data(contentsOf: localConfigURL),
+        if let data = BoundedFileReader.readData(at: localConfigURL, maxBytes: BoundedFileReader.maxLocalConfigBytes),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let model = json["model"] as? [String: Any],
            let main = model["main"] as? [String: Any],
