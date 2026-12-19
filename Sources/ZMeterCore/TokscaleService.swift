@@ -365,7 +365,8 @@ public struct QuotaHealthState: Equatable, Sendable {
 
     public static func staleAgeLabel(since date: Date?, now: Date = Date(), chinese: Bool = prefersChinese) -> String? {
         guard let date else { return nil }
-        let elapsed = max(0, Int(now.timeIntervalSince(date)))
+        let rawElapsed = floor(now.timeIntervalSince(date))
+        guard let elapsed = SafeNumerics.safeSaturatingRoundedInt(rawElapsed) else { return nil }
         let minutes = elapsed / 60
         if minutes < 1 {
             return chinese ? "刚刚" : "just now"

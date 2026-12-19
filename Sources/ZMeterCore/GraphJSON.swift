@@ -18,6 +18,17 @@ public struct UsageEntry: Decodable {
 public enum QuotaWindowDuration {
     public static let session: TimeInterval = 18000
     public static let weekly: TimeInterval = 604_800
+    /// Upper bound for realistic quota window durations (10 years in seconds).
+    public static let maxValidDuration: TimeInterval = 10 * 365 * 86400
+
+    /// Validates that a quota window duration is finite, strictly positive,
+    /// and within realistic bounds (`0 < duration <= maxValidDuration`).
+    public static func sanitized(_ duration: TimeInterval?) -> TimeInterval? {
+        guard let duration, duration.isFinite, duration > 0, duration <= maxValidDuration else {
+            return nil
+        }
+        return duration
+    }
 }
 
 public struct QuotaMetricItem: Codable, Equatable, Sendable {
@@ -26,6 +37,14 @@ public struct QuotaMetricItem: Codable, Equatable, Sendable {
     public let remainingLabel: String?
     public let resetsAt: Date?
     public let windowDuration: TimeInterval?
+
+    private enum CodingKeys: String, CodingKey {
+        case label
+        case remainingPercent
+        case remainingLabel
+        case resetsAt
+        case windowDuration
+    }
 
     public init(
         label: String,
@@ -39,6 +58,19 @@ public struct QuotaMetricItem: Codable, Equatable, Sendable {
         self.remainingLabel = remainingLabel
         self.resetsAt = resetsAt
         self.windowDuration = windowDuration
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        label = try container.decode(String.self, forKey: .label)
+        remainingPercent = try container
+            .decodeIfPresent(Double.self, forKey: .remainingPercent)
+            .flatMap(SafeNumerics.clampedPercent)
+        remainingLabel = try container.decodeIfPresent(String.self, forKey: .remainingLabel)
+        resetsAt = try container.decodeIfPresent(Date.self, forKey: .resetsAt)
+        windowDuration = try QuotaWindowDuration.sanitized(
+            container.decodeIfPresent(TimeInterval.self, forKey: .windowDuration)
+        )
     }
 }
 
@@ -54,6 +86,19 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
     public let weeklyResetsAt: Date?
     public let weeklyWindowDuration: TimeInterval?
     public let metrics: [QuotaMetricItem]
+
+    private enum CodingKeys: String, CodingKey {
+        case canonicalKey
+        case provider
+        case plan
+        case sessionRemainingPercent
+        case sessionResetsAt
+        case sessionWindowDuration
+        case weeklyRemainingPercent
+        case weeklyResetsAt
+        case weeklyWindowDuration
+        case metrics
+    }
 
     public init(
         provider: String,
@@ -77,6 +122,28 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         self.weeklyResetsAt = weeklyResetsAt
         self.weeklyWindowDuration = weeklyWindowDuration
         self.metrics = metrics
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        canonicalKey = try container.decode(String.self, forKey: .canonicalKey)
+        provider = try container.decode(String.self, forKey: .provider)
+        plan = try container.decode(String.self, forKey: .plan)
+        sessionRemainingPercent = try container
+            .decodeIfPresent(Double.self, forKey: .sessionRemainingPercent)
+            .flatMap(SafeNumerics.clampedPercent)
+        sessionResetsAt = try container.decodeIfPresent(Date.self, forKey: .sessionResetsAt)
+        sessionWindowDuration = try QuotaWindowDuration.sanitized(
+            container.decodeIfPresent(TimeInterval.self, forKey: .sessionWindowDuration)
+        )
+        weeklyRemainingPercent = try container
+            .decodeIfPresent(Double.self, forKey: .weeklyRemainingPercent)
+            .flatMap(SafeNumerics.clampedPercent)
+        weeklyResetsAt = try container.decodeIfPresent(Date.self, forKey: .weeklyResetsAt)
+        weeklyWindowDuration = try QuotaWindowDuration.sanitized(
+            container.decodeIfPresent(TimeInterval.self, forKey: .weeklyWindowDuration)
+        )
+        metrics = try container.decode([QuotaMetricItem].self, forKey: .metrics)
     }
 
     public var hasWindowQuota: Bool {
@@ -246,15 +313,22 @@ public enum QuotaParser {
 // Shapes and parser for `omp usage --json` live quota output.
 
 public enum OmpUsageParser {
+    /// Upper bound for realistic Unix epoch reset timestamps (2100-01-01T00:00:00Z).
+    private static let maxResetEpochSeconds: TimeInterval = 4_102_444_800
+
     private struct FlexibleDateValue: Decodable {
         let date: Date?
 
         init(from decoder: Decoder) throws {
             let container = try decoder.singleValueContainer()
-            if let ts = try? container.decode(Double.self), ts.isFinite, ts > 0 {
+            if let timestamp = try? container.decode(Double.self) {
                 // omp timestamps are epoch ms (13 digits), accept seconds too
-                let seconds = ts > 100_000_000_000 ? ts / 1000.0 : ts
-                date = Date(timeIntervalSince1970: seconds)
+                let seconds = timestamp > 100_000_000_000 ? timestamp / 1000.0 : timestamp
+                if seconds.isFinite, seconds > 0, seconds <= OmpUsageParser.maxResetEpochSeconds {
+                    date = Date(timeIntervalSince1970: seconds)
+                } else {
+                    date = nil
+                }
             } else if let str = try? container.decode(String.self) {
                 date = QuotaParser.parseDate(str)
             } else {
@@ -385,8 +459,9 @@ public enum OmpUsageParser {
             guard seenKeys.insert(dedupKey).inserted else { continue }
 
             let windowDuration: TimeInterval? = {
-                if let durationMs = limit.window?.durationMs, durationMs.isFinite, durationMs > 0 {
-                    return durationMs / 1000.0
+                let rawDuration = limit.window?.durationMs.map { $0 / 1000.0 }
+                if let sanitized = QuotaWindowDuration.sanitized(rawDuration) {
+                    return sanitized
                 }
                 switch kind {
                 case .session: return QuotaWindowDuration.session

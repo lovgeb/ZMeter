@@ -578,13 +578,13 @@ struct DashboardView: View {
     }
 
     static func activityAge(_ date: Date, now: Date = Date(), chinese: Bool = prefersChinese) -> String {
-        let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
+        let minutes = SafeNumerics.safeSaturatingRoundedInt(floor(now.timeIntervalSince(date) / 60)) ?? 0
         if minutes < 1 { return chinese ? "刚刚活跃" : "active just now" }
         return chinese ? "\(minutes) 分钟前活跃" : "active \(minutes) min ago"
     }
 
     static func compactActivityAge(_ date: Date, now: Date = Date(), chinese: Bool = prefersChinese) -> String {
-        let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
+        let minutes = SafeNumerics.safeSaturatingRoundedInt(floor(now.timeIntervalSince(date) / 60)) ?? 0
         if minutes < 1 { return chinese ? "刚刚" : "now" }
         return chinese ? "\(minutes)m前" : "\(minutes)m ago"
     }

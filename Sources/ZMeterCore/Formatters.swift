@@ -21,7 +21,9 @@ public enum Fmt {
         if remaining <= 0 {
             return "0m"
         }
-        let totalMinutes = Int(ceil(remaining / 60.0))
+        guard let totalMinutes = SafeNumerics.safeRoundedInt(ceil(remaining / 60.0)) else {
+            return nil
+        }
         let minutesPerHour = 60
         let minutesPerDay = 24 * minutesPerHour
         if totalMinutes >= minutesPerDay {

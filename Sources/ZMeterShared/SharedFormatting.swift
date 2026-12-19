@@ -6,6 +6,17 @@ public enum SharedTokenFormatter {
     }
 }
 
+public enum SharedPercentFormatter {
+    /// Formats a percentage clamped to `0...100` as a rounded integer string (for example `"76%"`),
+    /// returning `"—"` when the input is non-finite.
+    public static func roundedPercent(_ value: Double) -> String {
+        guard let clamped = SafeNumerics.clampedRoundedPercent(value) else {
+            return "—"
+        }
+        return "\(clamped)%"
+    }
+}
+
 public enum WidgetResetFormatter {
     public static func shortStamp(
         for date: Date,

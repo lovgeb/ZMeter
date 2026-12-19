@@ -15,10 +15,8 @@ extension QuotaPaceTier {
 enum QuotaPaceFormatter {
     static func compactDuration(_ interval: TimeInterval) -> String {
         guard interval.isFinite, interval > 0 else { return "<1m" }
-        let totalMinutes = Int((interval / 60.0).rounded())
-        if totalMinutes < 1 {
-            return "<1m"
-        }
+        let minutes = SafeNumerics.safeSaturatingRoundedInt(interval / 60.0)
+        guard let totalMinutes = minutes, totalMinutes >= 1 else { return "<1m" }
         if totalMinutes < 60 {
             return "\(totalMinutes)m"
         }

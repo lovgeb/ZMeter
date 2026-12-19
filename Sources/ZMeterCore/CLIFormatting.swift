@@ -233,11 +233,11 @@ public enum CLIFormatter {
 
         for quota in activeQuotas {
             var metricParts: [String] = []
-            if let session = quota.sessionRemainingPercent {
-                metricParts.append("5h \(Int(session.rounded()))%")
+            if let session = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+                metricParts.append("5h \(session)%")
             }
-            if let weekly = quota.weeklyRemainingPercent {
-                metricParts.append("7d \(Int(weekly.rounded()))%")
+            if let weekly = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+                metricParts.append("7d \(weekly)%")
             }
             if !metricParts.isEmpty {
                 parts.append("\(quota.provider) \(metricParts.joined(separator: " · "))")
@@ -248,7 +248,7 @@ public enum CLIFormatter {
 
         var line = parts.joined(separator: " | ")
         if snapshot.isStale(maxAge: maxAge, now: now) || snapshot.isQuotaStale {
-            let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
+            let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
             if age >= 60 {
                 line += " (stale \(formatCompactAge(age)))"
             } else {
@@ -397,16 +397,16 @@ public enum CLIFormatter {
 
     private static func formatQuotaLine(_ quota: ProviderQuota) -> String {
         var segments: [String] = []
-        if let session = quota.sessionRemainingPercent {
-            segments.append("5h \(Int(session.rounded()))% left")
+        if let session = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+            segments.append("5h \(session)% left")
         }
-        if let weekly = quota.weeklyRemainingPercent {
-            segments.append("7d \(Int(weekly.rounded()))% left")
+        if let weekly = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+            segments.append("7d \(weekly)% left")
         }
         if segments.isEmpty {
             segments = quota.metrics.compactMap { metric in
-                if let pct = metric.remainingPercent {
-                    return "\(metric.label) \(Int(pct.rounded()))%"
+                if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
+                    return "\(metric.label) \(pct)%"
                 }
                 if let label = metric.remainingLabel {
                     return "\(metric.label) \(label)"
@@ -548,7 +548,7 @@ public struct ZMeterCLIRunner {
             }
         }
 
-        let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
+        let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         do {
             let output: String = switch options.format {
@@ -579,7 +579,7 @@ public struct ZMeterCLIRunner {
             }
         }
 
-        let age = Int(snapshot.ageSeconds(relativeTo: now).rounded())
+        let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         do {
             let output: String = switch options.format {
