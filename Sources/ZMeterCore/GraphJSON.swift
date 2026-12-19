@@ -68,8 +68,8 @@ public struct QuotaMetricItem: Codable, Equatable, Sendable {
             .flatMap(SafeNumerics.clampedPercent)
         remainingLabel = try container.decodeIfPresent(String.self, forKey: .remainingLabel)
         resetsAt = try container.decodeIfPresent(Date.self, forKey: .resetsAt)
-        windowDuration = QuotaWindowDuration.sanitized(
-            try container.decodeIfPresent(TimeInterval.self, forKey: .windowDuration)
+        windowDuration = try QuotaWindowDuration.sanitized(
+            container.decodeIfPresent(TimeInterval.self, forKey: .windowDuration)
         )
     }
 }
@@ -133,15 +133,15 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
             .decodeIfPresent(Double.self, forKey: .sessionRemainingPercent)
             .flatMap(SafeNumerics.clampedPercent)
         sessionResetsAt = try container.decodeIfPresent(Date.self, forKey: .sessionResetsAt)
-        sessionWindowDuration = QuotaWindowDuration.sanitized(
-            try container.decodeIfPresent(TimeInterval.self, forKey: .sessionWindowDuration)
+        sessionWindowDuration = try QuotaWindowDuration.sanitized(
+            container.decodeIfPresent(TimeInterval.self, forKey: .sessionWindowDuration)
         )
         weeklyRemainingPercent = try container
             .decodeIfPresent(Double.self, forKey: .weeklyRemainingPercent)
             .flatMap(SafeNumerics.clampedPercent)
         weeklyResetsAt = try container.decodeIfPresent(Date.self, forKey: .weeklyResetsAt)
-        weeklyWindowDuration = QuotaWindowDuration.sanitized(
-            try container.decodeIfPresent(TimeInterval.self, forKey: .weeklyWindowDuration)
+        weeklyWindowDuration = try QuotaWindowDuration.sanitized(
+            container.decodeIfPresent(TimeInterval.self, forKey: .weeklyWindowDuration)
         )
         metrics = try container.decode([QuotaMetricItem].self, forKey: .metrics)
     }
@@ -321,9 +321,9 @@ public enum OmpUsageParser {
 
         init(from decoder: Decoder) throws {
             let container = try decoder.singleValueContainer()
-            if let ts = try? container.decode(Double.self) {
+            if let timestamp = try? container.decode(Double.self) {
                 // omp timestamps are epoch ms (13 digits), accept seconds too
-                let seconds = ts > 100_000_000_000 ? ts / 1000.0 : ts
+                let seconds = timestamp > 100_000_000_000 ? timestamp / 1000.0 : timestamp
                 if seconds.isFinite, seconds > 0, seconds <= OmpUsageParser.maxResetEpochSeconds {
                     date = Date(timeIntervalSince1970: seconds)
                 } else {
@@ -459,9 +459,8 @@ public enum OmpUsageParser {
             guard seenKeys.insert(dedupKey).inserted else { continue }
 
             let windowDuration: TimeInterval? = {
-                if let durationMs = limit.window?.durationMs,
-                   let sanitized = QuotaWindowDuration.sanitized(durationMs / 1000.0)
-                {
+                let rawDuration = limit.window?.durationMs.map { $0 / 1000.0 }
+                if let sanitized = QuotaWindowDuration.sanitized(rawDuration) {
                     return sanitized
                 }
                 switch kind {
