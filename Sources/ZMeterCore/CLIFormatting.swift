@@ -479,7 +479,10 @@ public struct ZMeterCLIRunner {
             let runner = ZMeterCLIRunner(cache: cache, defaults: ZMeterDefaults.shared)
             return runner.execute(options)
         } catch {
-            return ZMeterCLIOutput(exitCode: 2, stderr: "Error: \(error.localizedDescription)")
+            return ZMeterCLIOutput(
+                exitCode: 2,
+                stderr: "Error: \(ZMeterLogger.redact(error.localizedDescription))"
+            )
         }
     }
 
@@ -602,23 +605,21 @@ public struct ZMeterCLIRunner {
     }
 
     private func errorOutput(_ error: Error) -> ZMeterCLIOutput {
-        if let tokError = error as? TokscaleError {
-            return ZMeterCLIOutput(
-                exitCode: 1,
-                stderr: "Error: \(tokError.localizedDescription(chinese: false))"
-            )
-        }
-        if let quotaFailure = error as? QuotaFetchFailure,
-           let tokError = quotaFailure.underlying as? TokscaleError
-        {
-            return ZMeterCLIOutput(
-                exitCode: 1,
-                stderr: "Error: \(tokError.localizedDescription(chinese: false))"
-            )
+        let rawMessage: String = switch error {
+        case let tokError as TokscaleError:
+            tokError.localizedDescription(chinese: false)
+        case let quotaFailure as QuotaFetchFailure:
+            if let tokError = quotaFailure.underlying as? TokscaleError {
+                tokError.localizedDescription(chinese: false)
+            } else {
+                quotaFailure.localizedDescription
+            }
+        default:
+            error.localizedDescription
         }
         return ZMeterCLIOutput(
             exitCode: 1,
-            stderr: "Error: \(ZMeterLogger.redact(error.localizedDescription))"
+            stderr: "Error: \(ZMeterLogger.redact(rawMessage))"
         )
     }
 }
