@@ -14,9 +14,10 @@ extension QuotaPaceTier {
 /// Compact localized formatting for pace forecasts and durations.
 enum QuotaPaceFormatter {
     static func compactDuration(_ interval: TimeInterval) -> String {
-        guard interval.isFinite, interval > 0 else { return "<1m" }
-        let totalMinutes = Int((interval / 60.0).rounded())
-        if totalMinutes < 1 {
+        guard interval.isFinite, interval > 0,
+              let totalMinutes = SafeNumerics.safeSaturatingRoundedInt(interval / 60.0),
+              totalMinutes >= 1 else
+        {
             return "<1m"
         }
         if totalMinutes < 60 {

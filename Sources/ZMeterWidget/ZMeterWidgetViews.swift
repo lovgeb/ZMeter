@@ -114,7 +114,7 @@ struct ZMeterSmallWidgetView: View {
             Text(label)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("\(Int(percent.rounded()))%")
+            Text(SharedPercentFormatter.roundedPercent(percent))
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.primary)
         }
@@ -264,7 +264,7 @@ struct ZMeterMediumWidgetView: View {
             Text(label)
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("\(Int(percent.rounded()))%")
+            Text(SharedPercentFormatter.roundedPercent(percent))
                 .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.primary)
         }
