@@ -156,14 +156,21 @@ public enum JSONLStream {
 /// Lightweight per-reader JSON index cache stored in `~/Library/Caches/ZMeter/`
 /// so cold starts skip re-parsing untouched historical JSONL transcripts.
 public enum ReaderDiskCache {
+    public static let maxCacheBytes = BoundedFileReader.maxReaderDiskCacheBytes
+
     public static var cacheDir: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Library/Caches/ZMeter", directoryHint: .isDirectory)
     }
 
-    public static func load<T: Decodable>(_ type: T.Type, name: String) -> T? {
-        let url = cacheDir.appending(component: name)
-        guard let data = try? Data(contentsOf: url) else { return nil }
+    public static func load<T: Decodable>(
+        _ type: T.Type,
+        name: String,
+        in directory: URL = ReaderDiskCache.cacheDir,
+        maxBytes: Int = ReaderDiskCache.maxCacheBytes
+    ) -> T? {
+        let url = directory.appending(component: name)
+        guard let data = BoundedFileReader.readData(at: url, maxBytes: maxBytes) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
 

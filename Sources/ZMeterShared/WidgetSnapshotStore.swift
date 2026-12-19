@@ -1,4 +1,5 @@
 import Foundation
+import ZMeterCore
 #if os(macOS)
     import Security
 #endif
@@ -11,6 +12,7 @@ public final class WidgetSnapshotStore: Sendable {
     public static let appGroupSuffix = "com.zmeter.menubar"
     public static let appGroupIdentifier = "group.\(appGroupSuffix)"
     public static let defaultFileName = "widget-snapshot.json"
+    public static let maxSnapshotBytes = BoundedFileReader.maxWidgetSnapshotBytes
     public static let shared = WidgetSnapshotStore(
         appGroupIdentifier: WidgetSnapshotStore.resolveAppGroupIdentifier()
     )
@@ -112,9 +114,12 @@ public final class WidgetSnapshotStore: Sendable {
     }
 
     /// Reads and validates the latest snapshot from disk.
-    /// Returns `nil` when the file is missing, empty, corrupt, or has an unsupported schema version.
-    public func load() -> WidgetSnapshot? {
-        guard let targetURL = snapshotFileURL, let data = try? Data(contentsOf: targetURL), !data.isEmpty,
+    /// Returns `nil` when the file is missing, empty, oversized, non-regular, corrupt,
+    /// or has an unsupported schema version.
+    public func load(maxBytes: Int = WidgetSnapshotStore.maxSnapshotBytes) -> WidgetSnapshot? {
+        guard let targetURL = snapshotFileURL,
+              let data = BoundedFileReader.readData(at: targetURL, maxBytes: maxBytes),
+              !data.isEmpty,
               let decoded = try? Self.makeDecoder().decode(
                   WidgetSnapshot.self,
                   from: data

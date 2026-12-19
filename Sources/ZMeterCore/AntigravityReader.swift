@@ -281,7 +281,7 @@ public final class AntigravityReader {
         if let cached = manifestCache, cached.mtime == mtime, cached.size == size {
             return cached.watermarks
         }
-        guard let data = try? Data(contentsOf: url),
+        guard let data = BoundedFileReader.readData(at: url, maxBytes: BoundedFileReader.maxAntigravityManifestBytes),
               let manifest = try? JSONDecoder().decode(ManifestFile.self, from: data) else
         {
             return manifestCache?.watermarks
