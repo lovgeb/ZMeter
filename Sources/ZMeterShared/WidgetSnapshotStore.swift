@@ -23,7 +23,6 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
     private let containerURLProvider: @Sendable (String) -> URL?
     let writeQueue = DispatchQueue(label: "zmeter.widget.snapshot", qos: .utility)
     private let stateLock = NSLock()
-    private var hasResolvedContainerURL = false
     private var cachedContainerURL: URL?
     private var pendingSnapshot: WidgetSnapshot?
     private var pendingCompletions: [@Sendable (Bool) -> Void] = []
@@ -33,12 +32,12 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
     public init(
         appGroupIdentifier: String = WidgetSnapshotStore.appGroupIdentifier,
         fileName: String = WidgetSnapshotStore.defaultFileName,
-        containerURLProvider: @escaping @Sendable (String) -> URL? = WidgetSnapshotStore.defaultContainerURL(for:)
+        containerURLProvider: (@Sendable (String) -> URL?)? = nil
     ) {
         self.appGroupIdentifier = appGroupIdentifier
         self.fileName = fileName
         explicitFileURL = nil
-        self.containerURLProvider = containerURLProvider
+        self.containerURLProvider = containerURLProvider ?? WidgetSnapshotStore.defaultContainerURL(for:)
     }
 
     public init(fileURL: URL) {
@@ -100,13 +99,18 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
 
     private func resolvedContainerURL(for appGroupIdentifier: String) -> URL? {
         stateLock.lock()
-        defer { stateLock.unlock() }
-        if hasResolvedContainerURL {
-            return cachedContainerURL
+        if let cached = cachedContainerURL {
+            stateLock.unlock()
+            return cached
         }
+        stateLock.unlock()
+
         let resolved = containerURLProvider(appGroupIdentifier)
-        cachedContainerURL = resolved
-        hasResolvedContainerURL = true
+        if let resolved {
+            stateLock.lock()
+            cachedContainerURL = resolved
+            stateLock.unlock()
+        }
         return resolved
     }
 

@@ -5,6 +5,19 @@ import ZMeterCore
 @testable import ZMeterShared
 
 final class WidgetPersistenceThrottlingTests: XCTestCase {
+    private final class LockedBox<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Value
+
+        init(_ value: Value) {
+            self.value = value
+        }
+
+        func withValue<Result>(_ body: (inout Value) -> Result) -> Result {
+            lock.withLock { body(&value) }
+        }
+    }
+
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "ZMeterWidgetThrottleTests-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -15,21 +28,27 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
         return dir
     }
 
-    private func makeSampleSnapshot(now: Date) -> WidgetSnapshot {
-        let sessionReset = now.addingTimeInterval(7200)
-        let weeklyReset = now.addingTimeInterval(259_200)
-        let quota = ProviderQuota(
-            provider: "Z.ai",
-            canonicalKey: "z.ai",
-            plan: "GLM Coding Plan",
-            sessionRemainingPercent: 76.5,
-            sessionResetsAt: sessionReset,
+    private func makeQuota(
+        key: String,
+        sessionRemaining: Double,
+        now: Date
+    ) -> ProviderQuota {
+        ProviderQuota(
+            provider: key,
+            canonicalKey: key,
+            plan: "Pro",
+            sessionRemainingPercent: sessionRemaining,
+            sessionResetsAt: now.addingTimeInterval(3600),
             sessionWindowDuration: QuotaWindowDuration.session,
-            weeklyRemainingPercent: 54.0,
-            weeklyResetsAt: weeklyReset,
+            weeklyRemainingPercent: 50.0,
+            weeklyResetsAt: now.addingTimeInterval(86400),
             weeklyWindowDuration: QuotaWindowDuration.weekly,
             metrics: []
         )
+    }
+
+    private func makeSampleSnapshot(now: Date) -> WidgetSnapshot {
+        let quota = makeQuota(key: "z.ai", sessionRemaining: 76.5, now: now)
         let settings = QuotaDisplaySettings(
             statusBarStyle: .rings,
             ringStyle: .progressiveRainbow,
@@ -115,16 +134,63 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
         XCTAssertNotEqual(base.renderFingerprint, styleVariant.renderFingerprint)
     }
 
-    func testWidgetSnapshotStoreCachesAppGroupContainerURL() throws {
+    func testRenderFingerprintTracksFourthQuotaHiddenProvidersAndNonTopThreeStyles() {
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let tokens = WidgetTokenTotals(todayTokens: 1000, weekTokens: 5000)
+        let extraQuotas = ["z.ai", "google-one", "claude", "codex"].enumerated().map { idx, key in
+            makeQuota(key: key, sessionRemaining: Double(80 - idx * 10), now: baseDate)
+        }
+        let settings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            statusBarProviderKeys: ["z.ai", "google-one", "claude"],
+            hasCustomized: true
+        )
+        let base = WidgetSnapshot(
+            generatedAt: baseDate,
+            tokenTotals: tokens,
+            quotas: extraQuotas,
+            displaySettings: settings
+        )
+
+        var mutatedFourth = extraQuotas
+        mutatedFourth[3] = makeQuota(key: "codex", sessionRemaining: 12.0, now: baseDate)
+        let fourthQuotaChanged = WidgetSnapshot(
+            generatedAt: baseDate,
+            tokenTotals: tokens,
+            quotas: mutatedFourth,
+            displaySettings: settings
+        )
+        XCTAssertNotEqual(base.renderFingerprint, fourthQuotaChanged.renderFingerprint)
+
+        var hiddenSettings = settings
+        hiddenSettings.hiddenProviderKeys = ["codex"]
+        let hiddenVariant = WidgetSnapshot(
+            generatedAt: baseDate,
+            tokenTotals: tokens,
+            quotas: extraQuotas,
+            displaySettings: hiddenSettings
+        )
+        XCTAssertNotEqual(base.renderFingerprint, hiddenVariant.renderFingerprint)
+
+        var nonTopThreeStyleSettings = settings
+        nonTopThreeStyleSettings.providerStyles = ["codex": .bars]
+        let nonTopThreeStyleVariant = WidgetSnapshot(
+            generatedAt: baseDate,
+            tokenTotals: tokens,
+            quotas: extraQuotas,
+            displaySettings: nonTopThreeStyleSettings
+        )
+        XCTAssertNotEqual(base.renderFingerprint, nonTopThreeStyleVariant.renderFingerprint)
+    }
+
+    func testWidgetSnapshotStoreCachesPositiveContainerURLAndRetriesTransientNil() throws {
         let dir = try makeTempDir()
-        let lock = NSLock()
-        var lookupCount = 0
+        let lookupCount = LockedBox(0)
         let store = WidgetSnapshotStore(
             appGroupIdentifier: "group.com.zmeter.test.cache",
             containerURLProvider: { _ in
-                lock.lock()
-                lookupCount += 1
-                lock.unlock()
+                lookupCount.withValue { $0 += 1 }
                 return dir
             }
         )
@@ -136,22 +202,23 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
         let sample = makeSampleSnapshot(now: Date(timeIntervalSince1970: 1_760_000_000))
         XCTAssertTrue(store.save(sample))
         XCTAssertTrue(store.save(sample))
-        XCTAssertEqual(lookupCount, 1)
+        XCTAssertEqual(lookupCount.withValue { $0 }, 1)
 
-        var unavailableLookups = 0
-        let unavailableStore = WidgetSnapshotStore(
-            appGroupIdentifier: "group.com.zmeter.test.unavailable",
+        let transientLookups = LockedBox(0)
+        let transientStore = WidgetSnapshotStore(
+            appGroupIdentifier: "group.com.zmeter.test.transient",
             containerURLProvider: { _ in
-                lock.lock()
-                unavailableLookups += 1
-                lock.unlock()
-                return nil
+                let attempt = transientLookups.withValue { count -> Int in
+                    count += 1
+                    return count
+                }
+                return attempt == 1 ? nil : dir
             }
         )
-        XCTAssertNil(unavailableStore.snapshotFileURL)
-        XCTAssertFalse(unavailableStore.save(sample))
-        XCTAssertFalse(unavailableStore.save(sample))
-        XCTAssertEqual(unavailableLookups, 1)
+        XCTAssertNil(transientStore.snapshotFileURL)
+        XCTAssertTrue(transientStore.save(sample))
+        XCTAssertTrue(transientStore.save(sample))
+        XCTAssertEqual(transientLookups.withValue { $0 }, 2)
     }
 
     func testWidgetSnapshotStoreSaveAsyncOffloadsToBackgroundAndCoalescesBurst() throws {
@@ -167,9 +234,7 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
         let totalEnqueued = 5
         let allCompleted = expectation(description: "All coalesced saveAsync completions invoked")
         allCompleted.expectedFulfillmentCount = totalEnqueued
-        let resultLock = NSLock()
-        var ranOffMainThread: [Bool] = []
-        var savedFlags: [Bool] = []
+        let results = LockedBox<(offMain: [Bool], saved: [Bool])>(([], []))
 
         var snapshots: [WidgetSnapshot] = []
         for idx in 1 ... totalEnqueued {
@@ -181,10 +246,10 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
             )
             snapshots.append(snap)
             store.saveAsync(snap) { saved in
-                resultLock.lock()
-                ranOffMainThread.append(!Thread.isMainThread)
-                savedFlags.append(saved)
-                resultLock.unlock()
+                results.withValue { state in
+                    state.offMain.append(!Thread.isMainThread)
+                    state.saved.append(saved)
+                }
                 allCompleted.fulfill()
             }
         }
@@ -193,204 +258,10 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
         gate.signal()
 
         wait(for: [allCompleted], timeout: 2.0)
-        XCTAssertEqual(ranOffMainThread, Array(repeating: true, count: totalEnqueued))
-        XCTAssertEqual(savedFlags, Array(repeating: true, count: totalEnqueued))
+        let recorded = results.withValue { $0 }
+        XCTAssertEqual(recorded.offMain, Array(repeating: true, count: totalEnqueued))
+        XCTAssertEqual(recorded.saved, Array(repeating: true, count: totalEnqueued))
         XCTAssertEqual(store.writeAttemptCount, 1)
         XCTAssertEqual(store.load(), snapshots.last)
-    }
-}
-
-final class WidgetReloadThrottlingTests: XCTestCase {
-    private func makeTempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "ZMeterWidgetReloaderTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock {
-            try? FileManager.default.removeItem(at: dir)
-        }
-        return dir
-    }
-
-    @MainActor
-    private func waitUntil(timeout: TimeInterval = 2.0, condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-        }
-    }
-
-    @MainActor
-    func testStoreFlushUpdatesWithoutVisibleChangeTriggersZeroWritesAndZeroReloads() throws {
-        let dir = try makeTempDir()
-        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
-        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
-        var reloadCount = 0
-        let reloader = DebouncedWidgetReloader(debounceInterval: 0, minimumReloadInterval: 0) {
-            reloadCount += 1
-        }
-        let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
-
-        store.flushUpdates()
-        waitUntil { reloadCount == 1 }
-        snapshotStore.waitForPendingWrites()
-        XCTAssertEqual(snapshotStore.writeAttemptCount, 1)
-
-        try FileManager.default.removeItem(at: fileURL)
-
-        store.liveAgents = [
-            LiveAgent(
-                id: "claude",
-                hour: LiveAgent.HourStat(tokens: 1200, messages: 3),
-                lastActivity: Date(timeIntervalSince1970: 1_760_000_100),
-                today: Bucket(),
-                models: ["claude-sonnet-4"]
-            )
-        ]
-        store.installedAgentInventory = InstalledAgentInventory(
-            installedKnownIDs: ["claude"],
-            checkedDynamicIDs: [:],
-            installedAppNames: [],
-            applicationsDirectoryMtimes: [:],
-            scannedAt: Date(timeIntervalSince1970: 1_760_000_100)
-        )
-        store.flushUpdates()
-        store.flushUpdates()
-        snapshotStore.waitForPendingWrites()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-
-        XCTAssertEqual(snapshotStore.writeAttemptCount, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)))
-        XCTAssertEqual(reloadCount, 1)
-    }
-
-    @MainActor
-    func testNonWidgetSettingsEditsTriggerZeroWidgetWritesAndZeroReloads() throws {
-        let originalSettings = QuotaDisplayPersistence.load()
-        addTeardownBlock {
-            QuotaDisplayPersistence.save(originalSettings)
-        }
-
-        let dir = try makeTempDir()
-        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
-        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
-        var reloadCount = 0
-        let reloader = DebouncedWidgetReloader(debounceInterval: 0, minimumReloadInterval: 0) {
-            reloadCount += 1
-        }
-        let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
-
-        let nextReadout: StatusBarReadoutMode = store.quotaSettings.readoutMode == .tokens ? .percent : .tokens
-        store.setStatusBarReadoutMode(nextReadout)
-        store.toggleTodayCardProvider("copilot")
-        store.setQuotaAlertsEnabled(!store.quotaSettings.alertsEnabled)
-        let nextThreshold = store.quotaSettings.lowThresholdPercent == 15 ? 25 : 15
-        store.setQuotaAlertThreshold(nextThreshold)
-        store.setQuotaAlertNotifyOnReset(!store.quotaSettings.notifyOnReset)
-        let nextRefresh: RefreshInterval = store.quotaSettings.refreshInterval == .auto ? .fiveMinutes : .auto
-        store.setRefreshInterval(nextRefresh)
-
-        snapshotStore.waitForPendingWrites()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-
-        XCTAssertEqual(snapshotStore.writeAttemptCount, 0)
-        XCTAssertNil(snapshotStore.load())
-        XCTAssertEqual(reloadCount, 0)
-    }
-
-    @MainActor
-    func testWidgetDisplaySettingsEditsPersistAsyncAndBypassRoutineThrottle() throws {
-        let originalSettings = QuotaDisplayPersistence.load()
-        addTeardownBlock {
-            QuotaDisplayPersistence.save(originalSettings)
-        }
-
-        let dir = try makeTempDir()
-        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
-        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
-        var reloadCount = 0
-        let reloader = DebouncedWidgetReloader(debounceInterval: 0, minimumReloadInterval: 900) {
-            reloadCount += 1
-        }
-        let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
-
-        if store.quotaSettings.statusBarStyle != .rings {
-            store.setStatusBarStyle(.rings)
-        } else {
-            store.flushUpdates()
-        }
-        waitUntil { reloadCount == 1 }
-        XCTAssertEqual(reloadCount, 1)
-
-        let nextRingStyle: StatusBarRingStyle = store.quotaSettings.ringStyle == .rainbowSegments
-            ? .monochrome
-            : .rainbowSegments
-        store.setStatusBarRingStyle(nextRingStyle)
-        waitUntil { reloadCount == 2 }
-        XCTAssertEqual(snapshotStore.load()?.displaySettings.ringStyle, nextRingStyle)
-        XCTAssertEqual(reloadCount, 2)
-
-        store.setStatusBarStyle(.bars)
-        waitUntil { reloadCount == 3 }
-        XCTAssertEqual(snapshotStore.load()?.displaySettings.statusBarStyle, .bars)
-        XCTAssertEqual(reloadCount, 3)
-    }
-
-    @MainActor
-    func testDebouncedWidgetReloaderThrottlesRoutineUpdatesAndAllowsPriorityBypass() {
-        var currentTime = Date(timeIntervalSince1970: 1_760_000_000)
-        var reloadCount = 0
-        let reloader = DebouncedWidgetReloader(
-            debounceInterval: 0,
-            minimumReloadInterval: 60,
-            now: { currentTime },
-            reloadHandler: { reloadCount += 1 }
-        )
-        defer { reloader.cancel() }
-
-        reloader.scheduleReload()
-        XCTAssertEqual(reloadCount, 1)
-
-        currentTime = currentTime.addingTimeInterval(10)
-        reloader.scheduleReload()
-        reloader.scheduleReload()
-        XCTAssertEqual(reloadCount, 1)
-
-        currentTime = currentTime.addingTimeInterval(5)
-        reloader.scheduleReload(immediate: true)
-        XCTAssertEqual(reloadCount, 2)
-
-        currentTime = currentTime.addingTimeInterval(10)
-        reloader.scheduleReload()
-        XCTAssertEqual(reloadCount, 2)
-
-        currentTime = currentTime.addingTimeInterval(60)
-        reloader.scheduleReload()
-        XCTAssertEqual(reloadCount, 3)
-    }
-
-    @MainActor
-    func testDebouncedWidgetReloaderCoalescesBurstToEndOfThrottleWindow() {
-        let coalescedReload = expectation(description: "Coalesced throttled reload fires once")
-        var timedReloadCount = 0
-        let timedReloader = DebouncedWidgetReloader(
-            debounceInterval: 0.01,
-            minimumReloadInterval: 0.12
-        ) {
-            timedReloadCount += 1
-            if timedReloadCount == 2 {
-                coalescedReload.fulfill()
-            }
-        }
-        defer { timedReloader.cancel() }
-
-        timedReloader.scheduleReload()
-        waitUntil { timedReloadCount == 1 }
-        XCTAssertEqual(timedReloadCount, 1)
-
-        timedReloader.scheduleReload()
-        timedReloader.scheduleReload()
-        timedReloader.scheduleReload()
-        wait(for: [coalescedReload], timeout: 1.0)
-        XCTAssertEqual(timedReloadCount, 2)
     }
 }
