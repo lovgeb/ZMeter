@@ -23,3 +23,7 @@
   1. 运行 `make format`（`swiftformat Sources Tests`）按 `.swiftformat` 规则自动格式化 Swift 代码。
   2. 运行 `make format-check`（`swiftformat --lint -- Sources Tests`）确认无未格式化代码。
   3. 运行 `make lint`（`swiftlint lint --strict --baseline .swiftlint-baseline.json`）确认无新增 SwiftLint 违规（包括 force unwrap、行内/行尾分号与超长行等）。
+- 如因清理既有违规或调整代码行号需要刷新 `.swiftlint-baseline.json`，**必须运行 `make lint-baseline`**（依赖 `jq`）：该命令会重新生成基线并按 `.violation.location.file`、`.violation.location.line`、`.violation.location.character`、`.violation.ruleIdentifier` 以规范化多行 JSON 格式排序输出，避免单行压缩导致的合并冲突与不可审阅 diff。
+- **CI 基线棘轮（ratchet）策略**（见 `.github/workflows/lint.yml`）：
+  - `push` 与 `pull_request` 均会校验 `.swiftlint-baseline.json` 是否保持规范化多行排序格式。
+  - `pull_request` 会将 PR 的 `.swiftlint-baseline.json` 与目标基线分支对比：禁止总基线违规数增加、禁止 `error` 级别基线违规数增加，且禁止受保护规则（`force_unwrapping`、`deprecated_foreground_color`、`deprecated_url_path_api`、`inline_semicolon`）的基线违规数增加；仅允许持平（如行号偏移）或减少。

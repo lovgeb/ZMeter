@@ -18,7 +18,7 @@ ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
 CLI_INSTALL_DIR ?= /usr/local/bin
 
-.PHONY: all build bundle install-cli xcodeproj bundle-widget dist checksum run clean lint format format-check install-hooks
+.PHONY: all build bundle install-cli xcodeproj bundle-widget dist checksum run clean lint lint-baseline format format-check install-hooks
 
 all: bundle
 
@@ -115,6 +115,17 @@ format-check:
 
 lint:
 	swiftlint lint --strict --baseline .swiftlint-baseline.json
+
+lint-baseline:
+	@set -eu; \
+	command -v jq >/dev/null 2>&1 || { echo "Error: jq is required for make lint-baseline." >&2; exit 1; }; \
+	status=0; \
+	swiftlint lint --write-baseline .swiftlint-baseline.json || status=$$?; \
+	if [ "$$status" -ne 0 ] && [ "$$status" -ne 2 ]; then exit "$$status"; fi; \
+	tmp="$$(mktemp .swiftlint-baseline.json.XXXXXX)"; \
+	trap 'rm -f "$$tmp"' EXIT; \
+	jq -S 'sort_by(.violation.location.file, .violation.location.line, .violation.location.character, .violation.ruleIdentifier)' .swiftlint-baseline.json > "$$tmp"; \
+	mv "$$tmp" .swiftlint-baseline.json
 
 install-hooks:
 	pre-commit install
