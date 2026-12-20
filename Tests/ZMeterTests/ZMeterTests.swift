@@ -10351,6 +10351,102 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(quotaFailure.sourceHealth.filter { $0.status == .failed }.count, 2)
     }
 
+    func testAssembleQuotaResultFiltersUnavailableProvidersInHealthyAndDegradedPaths() throws {
+        let dir = try makeTempDir()
+        let logger = ZMeterLogger(logURL: dir.appending(component: "quota-filter.log"))
+        let now = Date()
+        let claudeQuota = makeTestWindowQuota("Claude")
+        let googleQuota = makeTestWindowQuota("Google One")
+
+        let healthy = TokscaleService.assembleQuotaResult(
+            tokscaleResult: .success([claudeQuota]),
+            ompResult: .success(OmpUsageParser.ParsedResult(
+                quotas: [],
+                unavailableProviders: ["anthropic", "kimi"]
+            )),
+            agyResult: nil,
+            at: now,
+            logger: logger
+        )
+        guard case let .success(healthyPayload) = healthy else {
+            return XCTFail("Expected healthy assembly to succeed")
+        }
+        XCTAssertEqual(healthyPayload.quotas.map(\.canonicalKey), ["claude"])
+        XCTAssertEqual(healthyPayload.unavailableProviders, ["kimi"])
+        XCTAssertEqual(healthyPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy])
+
+        let degraded = TokscaleService.assembleQuotaResult(
+            tokscaleResult: .failure(TokscaleError.executionFailed(exitCode: 1, message: "tokscale failed")),
+            ompResult: .success(OmpUsageParser.ParsedResult(
+                quotas: [claudeQuota],
+                unavailableProviders: ["anthropic", "google-antigravity", "kimi"]
+            )),
+            agyResult: .success(googleQuota),
+            at: now,
+            logger: logger
+        )
+        guard case let .success(degradedPayload) = degraded else {
+            return XCTFail("Expected degraded assembly to succeed with omp and agy fallback")
+        }
+        XCTAssertEqual(Set(degradedPayload.quotas.map(\.canonicalKey)), ["claude", "google-one"])
+        XCTAssertEqual(degradedPayload.unavailableProviders, ["kimi"])
+        XCTAssertEqual(degradedPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy])
+        XCTAssertEqual(degradedPayload.sourceHealth.map(\.status), [.failed, .healthy, .healthy])
+    }
+
+    func testFetchCLIQuotaMapsRetryParseFailureToInvalidOutput() throws {
+        let defaults = try makeIsolatedUserDefaults()
+        let tempDir = try makeTempDir()
+        let stalePath = try makeExecutableScript(in: tempDir, name: "bin/stale-omp", contents: "#!/bin/sh\nexit 1\n")
+            .path(percentEncoded: false)
+        let freshPath = try makeExecutableScript(in: tempDir, name: "bin/fresh-omp", contents: "#!/bin/sh\nexit 0\n")
+            .path(percentEncoded: false)
+
+        let whichCount = LockedBox(0)
+        let invokedBinaries = LockedBox<[String]>([])
+        let service = TokscaleService(
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            shellWhichProvider: { command in
+                guard command == "omp" else { return nil }
+                let call = whichCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                return call == 1 ? stalePath : freshPath
+            },
+            isExecutableFile: { $0 == stalePath || $0 == freshPath },
+            commandRunner: { argv, _, _, _ in
+                let attempt = invokedBinaries.withLock { list -> Int in
+                    list.append(argv.first ?? "")
+                    return list.count
+                }
+                if attempt == 1 { throw TokscaleError.executionFailed(exitCode: 1, message: "stale omp binary") }
+                return Data("warning: noise {not-valid-json".utf8)
+            }
+        )
+
+        let done = expectation(description: "fetchQuota retry parse failure finishes")
+        var fetchedResult: Result<QuotaFetchResult, Error>?
+        service.fetchQuota { result in
+            fetchedResult = result
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        XCTAssertEqual(whichCount.withLock { $0 }, 2)
+        XCTAssertEqual(invokedBinaries.withLock { $0 }, [stalePath, freshPath])
+        guard case let .some(.failure(error)) = fetchedResult, let quotaFailure = error as? QuotaFetchFailure else {
+            return XCTFail("Expected QuotaFetchFailure when tokscale is missing and omp retry fails parsing")
+        }
+        let ompHealth = try XCTUnwrap(quotaFailure.sourceHealth.first { $0.source == .omp })
+        XCTAssertEqual(ompHealth.status, .failed)
+        XCTAssertEqual(ompHealth.errorCategory, .invalidOutput)
+        XCTAssertEqual(ompHealth.message, TokscaleError.invalidOutput.localizedDescription)
+    }
+
     @MainActor
     func testStoreStaleQuotaTrackingAndAutomaticRecovery() {
         let store = Store()
