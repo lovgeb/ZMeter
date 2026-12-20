@@ -4,7 +4,7 @@ import ZMeterCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
-    static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
+    nonisolated static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
 
     let store: Store
     var statusItem: NSStatusItem?
