@@ -1,6 +1,6 @@
 import Foundation
 
-public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable {
+public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable, Sendable {
     case cny
     case usd
 
@@ -20,7 +20,7 @@ public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable {
     }
 }
 
-public enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable {
+public enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable, Sendable {
     case daily
     case weekly
     case monthly
@@ -56,7 +56,7 @@ public enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable
     }
 }
 
-public struct AgentSubscription: Codable, Equatable, Identifiable {
+public struct AgentSubscription: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public var amount: Double
     public var currency: SubscriptionCurrency
@@ -756,6 +756,28 @@ public enum SubscriptionPersistence {
         return decode(from: data)
     }
 
+    public static func sanitize(_ rawMap: [String: [AgentSubscription]]) -> [String: [AgentSubscription]] {
+        var cleaned: [String: [AgentSubscription]] = [:]
+        var seenIDsByAgent: [String: Set<UUID>] = [:]
+        for rawID in rawMap.keys.sorted() {
+            guard let subs = rawMap[rawID] else { continue }
+            let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !id.isEmpty else { continue }
+            var seenIDs = seenIDsByAgent[id] ?? []
+            var valid: [AgentSubscription] = []
+            for sub in subs where sub.isValid {
+                guard seenIDs.insert(sub.id).inserted else { continue }
+                valid.append(sub)
+            }
+            guard !valid.isEmpty else { continue }
+            var combined = cleaned[id, default: []]
+            combined.append(contentsOf: valid)
+            cleaned[id] = combined
+            seenIDsByAgent[id] = seenIDs
+        }
+        return cleaned
+    }
+
     public static func decode(from data: Data) -> [String: [AgentSubscription]] {
         let rawMap: [String: [AgentSubscription]]
         if let decoded = try? JSONDecoder().decode([String: [AgentSubscription]].self, from: data) {
@@ -765,26 +787,11 @@ public enum SubscriptionPersistence {
         } else {
             return [:]
         }
-        var cleaned: [String: [AgentSubscription]] = [:]
-        for (rawID, subs) in rawMap {
-            let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let valid = subs.filter(\.isValid)
-            guard !id.isEmpty, !valid.isEmpty else { continue }
-            var combined = cleaned[id, default: []]
-            combined.append(contentsOf: valid)
-            cleaned[id] = combined
-        }
-        return cleaned
+        return sanitize(rawMap)
     }
 
     public static func save(_ map: [String: [AgentSubscription]], to defaults: UserDefaults = .standard) {
-        var filtered: [String: [AgentSubscription]] = [:]
-        for (rawID, subs) in map {
-            let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let valid = subs.filter(\.isValid)
-            guard !id.isEmpty, !valid.isEmpty else { continue }
-            filtered[id] = valid
-        }
+        let filtered = sanitize(map)
         guard let data = try? JSONEncoder().encode(filtered) else { return }
         defaults.set(data, forKey: defaultsKey)
     }
