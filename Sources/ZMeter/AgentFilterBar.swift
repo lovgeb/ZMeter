@@ -294,7 +294,15 @@ struct AgentFilterChip: View {
             .padding(.trailing, trailingPadding)
             .frame(height: AgentFilterLayout.pillHeight)
         }
-        .buttonStyle(AgentFilterChipButtonStyle(isSelected: isSelected, onHoverChanged: onHoverChanged))
+        .buttonStyle(
+            FilterPillButtonStyle(
+                isSelected: isSelected,
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                clipToCapsule: true,
+                onHoverChanged: onHoverChanged
+            )
+        )
         .fixedSize()
         .help(tooltip)
         .accessibilityLabel(displayName)
@@ -313,38 +321,5 @@ struct AgentFilterChip: View {
         } else {
             base.fixedSize()
         }
-    }
-}
-
-private struct AgentFilterChipButtonStyle: ButtonStyle {
-    let isSelected: Bool
-    let onHoverChanged: (Bool) -> Void
-
-    @State private var hovering = false
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        let restFill = colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045)
-        let hoverFill = colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
-        let fill: Color = isSelected
-            ? Color.accentColor.opacity(configuration.isPressed ? 0.80 : 0.92)
-            : (configuration.isPressed ? hoverFill : (hovering ? hoverFill : restFill))
-        let border: Color = isSelected
-            ? Color.accentColor.opacity(0.55)
-            : Color.primary.opacity(hovering ? 0.16 : 0.08)
-
-        configuration.label
-            .foregroundStyle(isSelected ? Color.white : (hovering ? Color.primary : Color.secondary))
-            .background(fill, in: Capsule())
-            .overlay { Capsule().strokeBorder(border, lineWidth: 0.5) }
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-            .onHover { inside in
-                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                    hovering = inside
-                }
-                onHoverChanged(inside)
-            }
     }
 }
