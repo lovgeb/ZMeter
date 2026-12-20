@@ -36,8 +36,8 @@ env:
   SWIFTLINT_IMAGE_DIGEST: sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057
 
 jobs:
-  lint:
-    name: SwiftFormat & SwiftLint
+  swiftformat:
+    name: SwiftFormat
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -77,6 +77,14 @@ jobs:
 
       - name: Check Swift formatting
         run: make format-check
+
+  swiftlint:
+    name: SwiftLint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Run SwiftLint (strict)
         shell: bash
