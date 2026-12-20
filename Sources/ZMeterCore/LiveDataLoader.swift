@@ -308,7 +308,7 @@ public final class LiveDataLoader: @unchecked Sendable {
             .map(\.canonicalKey)
     }
 
-    private static func buildLiveAgents(
+    static func buildLiveAgents(
         snapshot: UsageSnapshot,
         hourlyEntries: [HourlyJSON.Entry],
         autoclaw: AutoClawSummary?,
@@ -353,12 +353,12 @@ public final class LiveDataLoader: @unchecked Sendable {
             let hourEntry = currentHourByClient[id].flatMap { $0.clients == [id] ? $0 : nil }
             var hour: LiveAgent.HourStat?
             if id == AntigravityReader.clientID {
-                let totalTokens = (hourEntry?.tokens ?? 0) + (antigravity?.currentHour?.tokens ?? 0)
+                let agHour = antigravity?.currentHour
+                let totalTokens = (hourEntry?.tokens ?? 0).addingSaturating(agHour?.tokens ?? 0)
                 if totalTokens > 0 {
-                    hour = LiveAgent.HourStat(
-                        tokens: totalTokens,
-                        messages: (hourEntry?.messageCount ?? 0) + (antigravity?.currentHour?.messages ?? 0)
-                    )
+                    let entryMessages = hourEntry?.messageCount ?? 0
+                    let totalMessages = entryMessages.addingSaturating(agHour?.messages ?? 0)
+                    hour = LiveAgent.HourStat(tokens: totalTokens, messages: totalMessages)
                 }
             } else if let entry = hourEntry {
                 hour = LiveAgent.HourStat(tokens: entry.tokens, messages: entry.messageCount ?? 0)

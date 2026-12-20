@@ -96,6 +96,7 @@ struct DashboardView: View {
     var body: some View {
         let extraQuotas = resolvedExtraQuotas
         let activePeriod = activePeriodSnapshot
+        let periodSummary = store.periodSubscriptionSummary(for: activePeriod)
         let pinnedHeaderHeight: CGFloat = headerHeight > 0 ? ceil(headerHeight + 0.5) : 0
         let pinnedFooterHeight: CGFloat = footerHeight > 0 ? ceil(footerHeight + 0.5) : 0
         let pinnedHeight = pinnedHeaderHeight + pinnedFooterHeight
@@ -123,7 +124,7 @@ struct DashboardView: View {
             CardHairline()
 
             if isSnapshot, unclipped {
-                scrollableBody(period: activePeriod)
+                scrollableBody(period: activePeriod, periodSummary: periodSummary)
             } else {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
@@ -131,7 +132,7 @@ struct DashboardView: View {
                             Color.clear
                                 .frame(height: 0)
                                 .id("dashboard-top")
-                            scrollableBody(period: activePeriod)
+                            scrollableBody(period: activePeriod, periodSummary: periodSummary)
                         }
                         .background {
                             GeometryReader { geo in
@@ -161,6 +162,7 @@ struct DashboardView: View {
             CardHairline()
             BottomDockBarView(
                 activePeriod: activePeriod,
+                periodSummary: periodSummary,
                 selectedPeriod: selectedPeriod,
                 periodOffset: periodOffset,
                 selectedModelAgent: selectedModelAgent,
@@ -297,16 +299,22 @@ struct DashboardView: View {
         }
     }
 
-    private func scrollableBody(period: PeriodSnapshot) -> some View {
+    private func scrollableBody(
+        period: PeriodSnapshot,
+        periodSummary: PeriodSubscriptionSummary
+    ) -> some View {
         VStack(spacing: 0) {
-            cardStack(period: period)
+            cardStack(period: period, periodSummary: periodSummary)
                 .padding(.horizontal, ZMetrics.contentPadding)
                 .padding(.top, 9)
                 .padding(.bottom, 10)
         }
     }
 
-    private func cardStack(period: PeriodSnapshot) -> some View {
+    private func cardStack(
+        period: PeriodSnapshot,
+        periodSummary: PeriodSubscriptionSummary
+    ) -> some View {
         VStack(spacing: ZMetrics.sectionSpacing) {
             if let notice = store.exportNotice {
                 exportSuccessBanner(notice)
@@ -347,7 +355,8 @@ struct DashboardView: View {
                 SubscriptionSectionView(
                     snapshot: snapshot,
                     period: period,
-                    initialEditing: initialEditingSubs
+                    initialEditing: initialEditingSubs,
+                    periodSummary: periodSummary
                 )
                 .id("card-subscriptions")
             } else if !store.isBinaryMissing, let error = store.lastError {
@@ -426,6 +435,13 @@ struct DashboardView: View {
         return .defaultForLocale
     }
 
+    struct PrecomputedPeriodAllocation {
+        let activeEntries: [(key: String, items: [AllocatedSubscription])]
+        let periodTotal: String?
+        let dailyAvg: String?
+        let isNetIncome: Bool
+    }
+
     static func dockPeriodCostSummary(
         _ subscriptions: [String: [AgentSubscription]],
         in period: PeriodSnapshot,
@@ -434,20 +450,45 @@ struct DashboardView: View {
     ) -> DockPeriodCostSummary {
         let entries = SubscriptionFmt.activeEntries(subscriptions, in: period, calendar: calendar)
         let allocated = entries.flatMap(\.items)
+        let total = SubscriptionFmt.periodTotal(for: allocated)
+        let dailyAvg = (total != nil && period.period != .day)
+            ? SubscriptionFmt.periodDailyAverage(for: allocated, in: period, calendar: calendar)
+            : nil
+        let isNetIncome = total != nil ? SubscriptionFmt.isNetIncome(for: allocated) : false
+        let precomputed = PrecomputedPeriodAllocation(
+            activeEntries: entries,
+            periodTotal: total,
+            dailyAvg: dailyAvg,
+            isNetIncome: isNetIncome
+        )
+        return dockPeriodCostSummary(
+            subscriptions,
+            precomputed: precomputed,
+            in: period,
+            calendar: calendar,
+            chinese: chinese
+        )
+    }
+
+    static func dockPeriodCostSummary(
+        _ subscriptions: [String: [AgentSubscription]],
+        precomputed: PrecomputedPeriodAllocation,
+        in period: PeriodSnapshot,
+        calendar: Calendar = .current,
+        chinese: Bool = prefersChinese
+    ) -> DockPeriodCostSummary {
         let tag = dockCostPeriodTag(for: period, calendar: calendar, chinese: chinese)
-        if let total = SubscriptionFmt.periodTotal(for: allocated) {
+        if let total = precomputed.periodTotal {
             return DockPeriodCostSummary(
                 tag: tag,
                 amount: total,
-                isNetIncome: SubscriptionFmt.isNetIncome(for: allocated),
+                isNetIncome: precomputed.isNetIncome,
                 isZero: false,
                 isEstimatedAPI: false,
                 estimatedCostUSD: period.estimatedCostUSD,
                 hasPartialCostCoverage: period.hasPartialCostCoverage,
-                entries: entries,
-                dailyAvg: period.period == .day
-                    ? nil
-                    : SubscriptionFmt.periodDailyAverage(for: allocated, in: period, calendar: calendar)
+                entries: precomputed.activeEntries,
+                dailyAvg: period.period == .day ? nil : precomputed.dailyAvg
             )
         }
         if period.hasEstimatedCost {
@@ -482,6 +523,22 @@ struct DashboardView: View {
         rangeLabel: String,
         chinese: Bool = prefersChinese
     ) -> String {
+        formatDockCostTooltip(
+            summary,
+            activePeriod: activePeriod,
+            rangeLabel: rangeLabel,
+            roi: nil,
+            chinese: chinese
+        )
+    }
+
+    static func formatDockCostTooltip(
+        _ summary: DockPeriodCostSummary,
+        activePeriod: PeriodSnapshot,
+        rangeLabel: String,
+        roi precomputedROI: SubscriptionROI?,
+        chinese: Bool = prefersChinese
+    ) -> String {
         var lines = ["\(L("Subscriptions", chinese: chinese)) · \(rangeLabel)"]
         if summary.isEstimatedAPI {
             var apiLine = "\(L("Est. API Value", chinese: chinese)) \(summary.amount)"
@@ -493,41 +550,54 @@ struct DashboardView: View {
         } else if summary.isZero {
             lines.append(L("No subscriptions in this period", chinese: chinese))
         } else {
-            let kindLabel = summary.isNetIncome
-                ? L("Net income", chinese: chinese)
-                : L("Total cost", chinese: chinese)
-            var totalLine = "\(kindLabel) \(summary.amount)"
-            if let dailyAvg = summary.dailyAvg {
-                totalLine += " · \(L("Daily avg", chinese: chinese)) \(dailyAvg)"
-            }
-            lines.append(totalLine)
-            if summary.estimatedCostUSD > 0.0001 {
-                let allocated = summary.entries.flatMap(\.items)
-                let roi = SubscriptionROI.evaluate(
-                    items: allocated,
-                    estimatedAPIUSD: summary.estimatedCostUSD
-                )
-                var apiLine = "\(L("Est. API Value", chinese: chinese)) \(Fmt.usd(summary.estimatedCostUSD))"
-                if roi.isPureUSDComparison, let subtitle = roi.headerSubtitle(chinese: chinese) {
-                    apiLine += " · \(subtitle.text)"
-                }
-                if let partial = SubscriptionSectionView.partialCoverageText(for: activePeriod, chinese: chinese) {
-                    apiLine += " · \(partial)"
-                }
-                lines.append(apiLine)
-            }
-            if !summary.entries.isEmpty {
-                let agentLines = summary.entries.prefix(6).compactMap { entry -> String? in
-                    guard let total = SubscriptionFmt.periodTotal(for: entry.items) else { return nil }
-                    return "\(AgentStyle.displayName(for: entry.key)) \(total)"
-                }
-                if !agentLines.isEmpty {
-                    lines.append(agentLines.joined(separator: " · "))
-                }
-            }
+            appendActiveCostTooltipLines(
+                to: &lines,
+                summary: summary,
+                activePeriod: activePeriod,
+                precomputedROI: precomputedROI,
+                chinese: chinese
+            )
         }
         lines.append(L("Click to view Subscriptions", chinese: chinese))
         return lines.joined(separator: "\n")
+    }
+
+    private static func appendActiveCostTooltipLines(
+        to lines: inout [String],
+        summary: DockPeriodCostSummary,
+        activePeriod: PeriodSnapshot,
+        precomputedROI: SubscriptionROI?,
+        chinese: Bool
+    ) {
+        let kindLabel = summary.isNetIncome
+            ? L("Net income", chinese: chinese)
+            : L("Total cost", chinese: chinese)
+        var totalLine = "\(kindLabel) \(summary.amount)"
+        if let dailyAvg = summary.dailyAvg {
+            totalLine += " · \(L("Daily avg", chinese: chinese)) \(dailyAvg)"
+        }
+        lines.append(totalLine)
+        if summary.estimatedCostUSD > 0.0001 {
+            let roi = precomputedROI ?? SubscriptionROI.evaluate(
+                items: summary.entries.flatMap(\.items),
+                estimatedAPIUSD: summary.estimatedCostUSD
+            )
+            var apiLine = "\(L("Est. API Value", chinese: chinese)) \(Fmt.usd(summary.estimatedCostUSD))"
+            if roi.isPureUSDComparison, let subtitle = roi.headerSubtitle(chinese: chinese) {
+                apiLine += " · \(subtitle.text)"
+            }
+            if let partial = SubscriptionSectionView.partialCoverageText(for: activePeriod, chinese: chinese) {
+                apiLine += " · \(partial)"
+            }
+            lines.append(apiLine)
+        }
+        let agentLines = summary.entries.prefix(6).compactMap { entry -> String? in
+            guard let total = SubscriptionFmt.periodTotal(for: entry.items) else { return nil }
+            return "\(AgentStyle.displayName(for: entry.key)) \(total)"
+        }
+        if !agentLines.isEmpty {
+            lines.append(agentLines.joined(separator: " · "))
+        }
     }
 
     private func focusAgentFromLive(_ agentID: String, target: (TimePeriod, Int)) {
@@ -2345,10 +2415,16 @@ struct AgentUsageCardView: View {
                             size: 16,
                             ringColor: Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.14)
                         )
+                        Text(AgentStyle.displayName(for: agent))
+                            .font(ZType.rowTitle)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Text(Fmt.tokens(scopeTokens))
                             .font(ZType.stat)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .fixedSize()
                         if allPeriodTokens > 0 {
                             Text("\(L("of period")) \(DashboardView.shareText(scopeTokens, of: allPeriodTokens))")
                                 .font(ZType.microMedium.monospacedDigit())
@@ -2380,6 +2456,7 @@ struct AgentUsageCardView: View {
                             cornerRadius: 4,
                             baseOpacity: 0.09
                         ))
+                        .fixedSize()
                     }
 
                     if let seg, seg.tokens > 0 {
@@ -2631,6 +2708,7 @@ struct BottomDockBarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let activePeriod: PeriodSnapshot
+    var periodSummary: PeriodSubscriptionSummary?
     let selectedPeriod: TimePeriod
     let periodOffset: Int
     let selectedModelAgent: String?
@@ -2639,27 +2717,13 @@ struct BottomDockBarView: View {
     let onFocusAgentFromLive: (String, (TimePeriod, Int)) -> Void
     let onScrollToSubscriptions: () -> Void
 
-    @State private var hoveredDockAgent: LiveAgent?
-
     var body: some View {
         let live = overrideLiveAgents ?? store.liveAgents
         let snapshot = store.snapshot
-        let calendar = snapshot?.calendar ?? .current
-        let costSummary = DashboardView.dockPeriodCostSummary(
-            store.subscriptions,
-            in: activePeriod,
-            calendar: calendar,
-            chinese: prefersChinese
-        )
+        let summary = periodSummary ?? store.periodSubscriptionSummary(for: activePeriod)
+        let costSummary = summary.dockSummary
         let todayActiveAgents = snapshot?.agents.filter { $0.isActiveToday && store.isAgentInstalled($0.id) } ?? []
         let maxIcons = costSummary.amount.count > 9 ? 4 : 5
-        let shownLive = Array(live.prefix(maxIcons))
-        let overflowLive = Array(live.dropFirst(maxIcons))
-        let activeHoverAgent = hoveredDockAgent.flatMap { hovered in
-            live.first(where: { $0.id == hovered.id })
-        }
-        let trayFill = Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
-        let trayBorder = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
 
         HStack(alignment: .center, spacing: 6) {
             if live.isEmpty {
@@ -2683,76 +2747,24 @@ struct BottomDockBarView: View {
                 .help(idleLiveTooltip(snapshot: snapshot, activeAgents: todayActiveAgents))
                 .accessibilityLabel(L("All agents idle"))
             } else {
-                HStack(alignment: .center, spacing: 5) {
-                    LiveDot(active: store.isPopoverOpen, reduceMotion: reduceMotion)
-                        .help(liveSummaryTooltip(live))
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11))
-                        .frame(width: 0.5, height: 11)
-
-                    HStack(alignment: .center, spacing: 4) {
-                        ForEach(shownLive) { agent in
-                            let target = snapshot.flatMap {
-                                resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
-                            }
-                            DockAgentLogoButton(
-                                clientID: agent.id,
-                                isSelected: selectedModelAgent == agent.id,
-                                isClickable: target != nil,
-                                tooltip: liveTooltip(
-                                    agent,
-                                    todayTotal: snapshot?.today.tokens ?? 0,
-                                    clickable: target != nil
-                                ),
-                                onTap: target.map { resolved in
-                                    { onFocusAgentFromLive(agent.id, resolved) }
-                                },
-                                onHoverChanged: { inside in
-                                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                                        if inside {
-                                            hoveredDockAgent = agent
-                                        } else if hoveredDockAgent?.id == agent.id {
-                                            hoveredDockAgent = nil
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                    }
-
-                    if !overflowLive.isEmpty {
-                        dockOverflowMenu(
-                            overflow: overflowLive,
-                            snapshot: snapshot,
-                            activePeriod: activePeriod
-                        )
-                    }
-                }
-                .padding(.leading, 6.5)
-                .padding(.trailing, 4.5)
-                .frame(height: 26)
-                .background(trayFill, in: Capsule())
-                .overlay { Capsule().strokeBorder(trayBorder, lineWidth: 0.5) }
-                .overlay(alignment: .topLeading) {
-                    if let hovered = activeHoverAgent {
-                        dockHoverCallout(for: hovered)
-                            .offset(y: -30)
-                            .allowsHitTesting(false)
-                            .transition(
-                                ZMotion.shouldReduce(reduceMotion)
-                                    ? .identity
-                                    : .opacity.combined(with: .offset(y: 3))
-                            )
-                    }
-                }
+                BottomDockLiveTrayView(
+                    live: live,
+                    snapshot: snapshot,
+                    activePeriod: activePeriod,
+                    selectedPeriod: selectedPeriod,
+                    periodOffset: periodOffset,
+                    selectedModelAgent: selectedModelAgent,
+                    maxIcons: maxIcons,
+                    isPopoverOpen: store.isPopoverOpen,
+                    onFocusAgentFromLive: onFocusAgentFromLive
+                )
             }
 
             Spacer(minLength: 4)
 
             DockPeriodCostButton(
                 summary: costSummary,
-                tooltip: dockCostTooltip(costSummary, activePeriod: activePeriod),
+                tooltip: summary.dockTooltip,
                 onTap: onScrollToSubscriptions
             )
             .layoutPriority(1)
@@ -2776,88 +2788,6 @@ struct BottomDockBarView: View {
         .padding(.vertical, 6.5)
     }
 
-    private func dockOverflowMenu(
-        overflow: [LiveAgent],
-        snapshot: UsageSnapshot?,
-        activePeriod: PeriodSnapshot
-    ) -> some View {
-        let overflowSelected = selectedModelAgent.map { id in
-            overflow.contains(where: { $0.id == id })
-        } ?? false
-
-        return Menu {
-            ForEach(overflow) { agent in
-                let target = snapshot.flatMap {
-                    resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
-                }
-                let name = AgentStyle.displayName(for: agent.id)
-                let label = agent.today.tokens > 0
-                    ? "\(name) · \(Fmt.tokens(agent.today.tokens))"
-                    : name
-                Button {
-                    if let target {
-                        onFocusAgentFromLive(agent.id, target)
-                    }
-                } label: {
-                    if selectedModelAgent == agent.id {
-                        Label(label, systemImage: "checkmark")
-                    } else {
-                        Text(label)
-                    }
-                }
-                .disabled(target == nil)
-            }
-        } label: {
-            HStack(spacing: 2) {
-                Text("+\(overflow.count)")
-                    .font(ZType.microMedium.monospacedDigit())
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 6.5, weight: .bold))
-                    .opacity(0.75)
-            }
-            .foregroundStyle(overflowSelected ? Color.white : Color.secondary)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 2)
-            .background(
-                overflowSelected
-                    ? Color.accentColor.opacity(0.92)
-                    : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065),
-                in: Capsule()
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(overflow.map { AgentStyle.displayName(for: $0.id) }.joined(separator: " · "))
-    }
-
-    private func liveSummaryTooltip(_ live: [LiveAgent]) -> String {
-        let activeText = prefersChinese ? "\(live.count) 个活跃" : "\(live.count) \(L("active"))"
-        let hourTokens = live.compactMap(\.hour?.tokens).reduce(0, +)
-        if hourTokens > 0 {
-            return "\(L("WORKING NOW")) · \(activeText) · \(L("this hour")) \(Fmt.tokens(hourTokens))"
-        }
-        return "\(L("WORKING NOW")) · \(activeText)"
-    }
-
-    private func dockCostTooltip(
-        _ summary: DashboardView.DockPeriodCostSummary,
-        activePeriod: PeriodSnapshot
-    ) -> String {
-        let range = DashboardView.formatPeriodRangeLabel(
-            activePeriod,
-            referenceDate: store.snapshot?.generatedAt ?? Date(),
-            calendar: store.snapshot?.calendar ?? .current,
-            chinese: prefersChinese
-        )
-        return DashboardView.formatDockCostTooltip(
-            summary,
-            activePeriod: activePeriod,
-            rangeLabel: range,
-            chinese: prefersChinese
-        )
-    }
-
     private func idleLiveTooltip(snapshot: UsageSnapshot?, activeAgents: [AgentUsage]) -> String {
         var lines: [String] = [L("All agents idle")]
         if let lastRefresh = store.lastRefresh {
@@ -2873,52 +2803,6 @@ struct BottomDockBarView: View {
             lines.append(L("No usage today"))
         }
         return lines.joined(separator: "\n")
-    }
-
-    private func resolveAgentTarget(
-        for agentID: String,
-        snapshot: UsageSnapshot,
-        activePeriod: PeriodSnapshot
-    ) -> (TimePeriod, Int)? {
-        if activePeriod.modelsByAgent[agentID] != nil {
-            return (selectedPeriod, periodOffset)
-        }
-        for period in TimePeriod.allCases where snapshot.period(period, offset: 0).modelsByAgent[agentID] != nil {
-            return (period, 0)
-        }
-        return nil
-    }
-
-    private func dockHoverCallout(for hovered: LiveAgent) -> some View {
-        let fill: Color = colorScheme == .dark
-            ? Color(nsColor: .windowBackgroundColor).opacity(0.96)
-            : Color.white.opacity(0.97)
-        let border = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.12)
-
-        return HStack(alignment: .center, spacing: 4) {
-            Text(AgentStyle.displayName(for: hovered.id))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if hovered.today.tokens > 0 {
-                Text("· \(Fmt.tokens(hovered.today.tokens))")
-                    .font(ZType.micro.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(fill, in: Capsule())
-        .overlay { Capsule().strokeBorder(border, lineWidth: 0.6) }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 6, y: 2)
-        .fixedSize()
-    }
-
-    private func liveTooltip(_ live: LiveAgent, todayTotal: Int, clickable: Bool) -> String {
-        DashboardView.liveTooltip(live, todayTotal: todayTotal, clickable: clickable, chinese: prefersChinese)
     }
 
     private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {
@@ -2996,6 +2880,197 @@ struct BottomDockBarView: View {
             .accessibilityLabel(L("Export reports"))
             .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
         }
+    }
+}
+
+private struct BottomDockLiveTrayView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let live: [LiveAgent]
+    let snapshot: UsageSnapshot?
+    let activePeriod: PeriodSnapshot
+    let selectedPeriod: TimePeriod
+    let periodOffset: Int
+    let selectedModelAgent: String?
+    let maxIcons: Int
+    let isPopoverOpen: Bool
+    let onFocusAgentFromLive: (String, (TimePeriod, Int)) -> Void
+
+    @State private var hoveredDockAgent: LiveAgent?
+
+    var body: some View {
+        let shownLive = Array(live.prefix(maxIcons))
+        let overflowLive = Array(live.dropFirst(maxIcons))
+        let activeHoverAgent = hoveredDockAgent.flatMap { hovered in
+            live.first(where: { $0.id == hovered.id })
+        }
+        let trayFill = Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
+        let trayBorder = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
+
+        HStack(alignment: .center, spacing: 5) {
+            LiveDot(active: isPopoverOpen, reduceMotion: reduceMotion)
+                .help(liveSummaryTooltip(live))
+
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11))
+                .frame(width: 0.5, height: 11)
+
+            HStack(alignment: .center, spacing: 4) {
+                ForEach(shownLive) { agent in
+                    let target = snapshot.flatMap {
+                        resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
+                    }
+                    DockAgentLogoButton(
+                        clientID: agent.id,
+                        isSelected: selectedModelAgent == agent.id,
+                        isClickable: target != nil,
+                        tooltip: liveTooltip(
+                            agent,
+                            todayTotal: snapshot?.today.tokens ?? 0,
+                            clickable: target != nil
+                        ),
+                        onTap: target.map { resolved in
+                            { onFocusAgentFromLive(agent.id, resolved) }
+                        },
+                        onHoverChanged: { inside in
+                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                                if inside {
+                                    hoveredDockAgent = agent
+                                } else if hoveredDockAgent?.id == agent.id {
+                                    hoveredDockAgent = nil
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            if !overflowLive.isEmpty {
+                dockOverflowMenu(
+                    overflow: overflowLive,
+                    snapshot: snapshot,
+                    activePeriod: activePeriod
+                )
+            }
+        }
+        .padding(.leading, 6.5)
+        .padding(.trailing, 4.5)
+        .frame(height: 26)
+        .background(trayFill, in: Capsule())
+        .overlay { Capsule().strokeBorder(trayBorder, lineWidth: 0.5) }
+        .overlay(alignment: .topLeading) {
+            if let hovered = activeHoverAgent {
+                dockHoverCallout(for: hovered)
+                    .offset(y: -30)
+                    .allowsHitTesting(false)
+                    .transition(
+                        ZMotion.shouldReduce(reduceMotion)
+                            ? .identity
+                            : .opacity.combined(with: .offset(y: 3))
+                    )
+            }
+        }
+    }
+
+    private func dockOverflowMenu(
+        overflow: [LiveAgent],
+        snapshot: UsageSnapshot?,
+        activePeriod: PeriodSnapshot
+    ) -> some View {
+        let overflowSelected = selectedModelAgent.map { id in overflow.contains(where: { $0.id == id }) } ?? false
+        return Menu {
+            ForEach(overflow) { agent in
+                let target = snapshot.flatMap {
+                    resolveAgentTarget(for: agent.id, snapshot: $0, activePeriod: activePeriod)
+                }
+                let name = AgentStyle.displayName(for: agent.id)
+                let label = agent.today.tokens > 0 ? "\(name) · \(Fmt.tokens(agent.today.tokens))" : name
+                Button {
+                    if let target { onFocusAgentFromLive(agent.id, target) }
+                } label: {
+                    if selectedModelAgent == agent.id {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+                .disabled(target == nil)
+            }
+        } label: {
+            HStack(spacing: 2) {
+                Text("+\(overflow.count)").font(ZType.microMedium.monospacedDigit())
+                Image(systemName: "chevron.down").font(.system(size: 6.5, weight: .bold)).opacity(0.75)
+            }
+            .foregroundStyle(overflowSelected ? Color.white : Color.secondary)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 2)
+            .background(
+                overflowSelected
+                    ? Color.accentColor.opacity(0.92)
+                    : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065),
+                in: Capsule()
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(overflow.map { AgentStyle.displayName(for: $0.id) }.joined(separator: " · "))
+    }
+
+    private func liveSummaryTooltip(_ live: [LiveAgent]) -> String {
+        let activeText = prefersChinese ? "\(live.count) 个活跃" : "\(live.count) \(L("active"))"
+        let hourTokens = live.compactMap(\.hour?.tokens).reduce(0, +)
+        if hourTokens > 0 {
+            return "\(L("WORKING NOW")) · \(activeText) · \(L("this hour")) \(Fmt.tokens(hourTokens))"
+        }
+        return "\(L("WORKING NOW")) · \(activeText)"
+    }
+
+    private func resolveAgentTarget(
+        for agentID: String,
+        snapshot: UsageSnapshot,
+        activePeriod: PeriodSnapshot
+    ) -> (TimePeriod, Int)? {
+        if activePeriod.modelsByAgent[agentID] != nil {
+            return (selectedPeriod, periodOffset)
+        }
+        for period in TimePeriod.allCases where snapshot.period(period, offset: 0).modelsByAgent[agentID] != nil {
+            return (period, 0)
+        }
+        return nil
+    }
+
+    private func dockHoverCallout(for hovered: LiveAgent) -> some View {
+        let fill: Color = colorScheme == .dark
+            ? Color(nsColor: .windowBackgroundColor).opacity(0.96)
+            : Color.white.opacity(0.97)
+        let border = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.12)
+
+        return HStack(alignment: .center, spacing: 4) {
+            Text(AgentStyle.displayName(for: hovered.id))
+                .font(ZType.microSemibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if hovered.today.tokens > 0 {
+                Text("· \(Fmt.tokens(hovered.today.tokens))")
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(fill, in: Capsule())
+        .overlay { Capsule().strokeBorder(border, lineWidth: 0.6) }
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 6, y: 2)
+        .fixedSize()
+    }
+
+    private func liveTooltip(_ live: LiveAgent, todayTotal: Int, clickable: Bool) -> String {
+        DashboardView.liveTooltip(live, todayTotal: todayTotal, clickable: clickable, chinese: prefersChinese)
     }
 }
 
