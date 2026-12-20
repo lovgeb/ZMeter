@@ -44,6 +44,18 @@ public final class T3Reader {
     /// Activity within this window counts the host as "working now".
     public static let activeWindow: TimeInterval = 15 * 60
 
+    private struct CachedHostedAgent: Codable, Equatable {
+        var agentID: String
+        var model: String?
+        var lastActivity: Double
+
+        init(_ agent: HostedAgent) {
+            agentID = agent.agentID
+            model = agent.model
+            lastActivity = agent.lastActivity.timeIntervalSince1970
+        }
+    }
+
     private struct CachedDaily: Codable {
         var count: Int
         var maxWatermark: String
@@ -53,6 +65,8 @@ public final class T3Reader {
         var finalizedDaily: DailyUsageTable
         var daily: DailyUsageTable
         var timeZoneID: String
+        var fileSignature: SQLiteFileSignature?
+        var hosted: [CachedHostedAgent]?
     }
 
     private struct DailyWatermark {
@@ -91,6 +105,9 @@ public final class T3Reader {
 
     private let dates = ReaderDateParsers()
 
+    /// Counter for unit tests verifying idle file-signature skips.
+    private(set) var databaseOpenCount = 0
+
     public init(dbURL: URL? = nil, cacheName: String? = "t3-v2.json") {
         customDBURL = dbURL
         self.cacheName = cacheName
@@ -108,6 +125,10 @@ public final class T3Reader {
     }
 
     public func summarySync() -> T3Summary {
+        summarySync(now: Date(), timeZone: Calendar.current.timeZone)
+    }
+
+    func summarySync(now: Date, timeZone: TimeZone = Calendar.current.timeZone) -> T3Summary {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,
@@ -130,12 +151,56 @@ public final class T3Reader {
             return T3Summary()
         }
 
-        dates.syncTimeZone(Calendar.current.timeZone)
-        return (try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { db in
-            let hosted = try queryHosted(using: db)
-            let daily = try queryDaily(using: db)
-            return T3Summary(hosted: hosted, daily: daily)
-        }) ?? T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
+        dates.syncTimeZone(timeZone)
+        let timeZoneID = dates.timeZoneIdentifier
+        let currentSignature = ReadOnlySQLite.fileSignature(at: path)
+        if let currentSignature,
+           let cached = dailyCache,
+           cached.fileSignature == currentSignature,
+           cached.timeZoneID == timeZoneID,
+           let cachedHosted = cached.hosted
+        {
+            return T3Summary(
+                hosted: Self.filterHosted(cachedHosted, now: now),
+                daily: cached.daily
+            )
+        }
+
+        databaseOpenCount += 1
+        let outcome: (summary: T3Summary, cache: CachedDaily, shouldPersist: Bool)?
+        outcome = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { database in
+            let hosted = try queryHosted(using: database, now: now)
+            let cachedHosted = hosted.map(CachedHostedAgent.init)
+            let dailyResult = try queryDaily(
+                using: database,
+                fileSignature: currentSignature,
+                hosted: cachedHosted
+            )
+            return (
+                T3Summary(hosted: hosted, daily: dailyResult.cache.daily),
+                dailyResult.cache,
+                dailyResult.shouldPersist
+            )
+        }
+
+        guard let outcome else {
+            return T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
+        }
+
+        dailyCache = outcome.cache
+        if outcome.shouldPersist, let cacheName {
+            ReaderDiskCache.save(outcome.cache, name: cacheName)
+        }
+        return outcome.summary
+    }
+
+    private static func filterHosted(_ cached: [CachedHostedAgent], now: Date) -> [HostedAgent] {
+        cached.compactMap { entry in
+            let last = Date(timeIntervalSince1970: entry.lastActivity)
+            guard now.timeIntervalSince(last) < activeWindow else { return nil }
+            return HostedAgent(agentID: entry.agentID, model: entry.model, lastActivity: last)
+        }
+        .sorted { $0.lastActivity > $1.lastActivity }
     }
 
     // MARK: - Working card
@@ -144,13 +209,12 @@ public final class T3Reader {
     /// freshest turn names the moment. A pair last touched outside the
     /// active window is a parked session, not a running model — yesterday's
     /// claude-haiku must not trail today's antigravity on the card.
-    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {
-        let now = Date()
+    private func queryHosted(using database: ReadOnlySQLite, now: Date) throws -> [HostedAgent] {
         // Subtract a 1-second buffer because fractional-second ISO-8601 strings
         // (".998Z") sort before whole-second strings ("Z") in ASCII.
         let cutoff = dates.iso8601String(from: now.addingTimeInterval(-(Self.activeWindow + 1)))
         var sessions: [(provider: String, model: String?, updated: Date)] = []
-        try db.query("""
+        try database.query("""
         SELECT provider, updated_at, json_extract(payload_json, '$.model')
         FROM orchestration_v2_projection_provider_sessions
         WHERE updated_at >= ?1
@@ -163,7 +227,7 @@ public final class T3Reader {
         }
 
         var turns: [String: Date] = [:]
-        try db.query("""
+        try database.query("""
         SELECT pth.provider, MAX(t.completed_at), MAX(t.started_at)
         FROM orchestration_v2_projection_provider_turns t
         JOIN orchestration_v2_projection_provider_threads pth
@@ -182,7 +246,7 @@ public final class T3Reader {
         // outside the active window, fetch its newest session to resolve the model.
         let recentProviders = Set(sessions.map(\.provider))
         for provider in turns.keys where !recentProviders.contains(provider) {
-            try db.query("""
+            try database.query("""
             SELECT updated_at, json_extract(payload_json, '$.model')
             FROM orchestration_v2_projection_provider_sessions
             WHERE provider = ?1
@@ -331,8 +395,12 @@ public final class T3Reader {
 
     /// Watermarked & incremental: idle databases skip row scans entirely, and
     /// active refreshes seek only new or previously pending `rowid`s.
-    private func queryDaily(using db: ReadOnlySQLite) throws -> DailyUsageTable {
-        let watermark = try queryDailyWatermark(using: db)
+    private func queryDaily(
+        using database: ReadOnlySQLite,
+        fileSignature: SQLiteFileSignature?,
+        hosted: [CachedHostedAgent]
+    ) throws -> (cache: CachedDaily, shouldPersist: Bool) {
+        let watermark = try queryDailyWatermark(using: database)
         let timeZoneID = dates.timeZoneIdentifier
         if let cached = dailyCache,
            cached.timeZoneID == timeZoneID,
@@ -341,7 +409,11 @@ public final class T3Reader {
            cached.completedCount == watermark.completedCount,
            !watermark.supportsRowID || cached.finalizedUpToRowID == watermark.maxRowID
         {
-            return cached.daily
+            var next = cached
+            let needsMigrationPersist = cached.fileSignature == nil || cached.hosted == nil
+            next.fileSignature = fileSignature
+            next.hosted = hosted
+            return (next, needsMigrationPersist)
         }
 
         let canIncremental = if let cached = dailyCache,
@@ -390,7 +462,7 @@ public final class T3Reader {
         var nextPendingRowIDs = Set<Int64>()
         var fullDaily: DailyUsageTable = [:]
 
-        try db.query(sql, bind: bind) { stmt in
+        try database.query(sql, bind: bind) { stmt in
             guard let provider = ReadOnlySQLite.text(stmt, 2),
                   !Self.isTokscaleVisible(provider) else { return }
             let rowID = ReadOnlySQLite.int64(stmt, 0)
@@ -438,7 +510,9 @@ public final class T3Reader {
                 pendingRowIDs: nextPendingRowIDs.sorted(),
                 finalizedDaily: finalizedDaily,
                 daily: daily,
-                timeZoneID: timeZoneID
+                timeZoneID: timeZoneID,
+                fileSignature: fileSignature,
+                hosted: hosted
             )
         } else {
             daily = fullDaily
@@ -450,14 +524,12 @@ public final class T3Reader {
                 pendingRowIDs: [],
                 finalizedDaily: [:],
                 daily: daily,
-                timeZoneID: timeZoneID
+                timeZoneID: timeZoneID,
+                fileSignature: fileSignature,
+                hosted: hosted
             )
         }
-        dailyCache = updated
-        if let cacheName {
-            ReaderDiskCache.save(updated, name: cacheName)
-        }
-        return daily
+        return (updated, true)
     }
 
     private static func isTokscaleVisible(_ provider: String) -> Bool {
