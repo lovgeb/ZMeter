@@ -199,10 +199,8 @@ enum QuotaCandidateEngine {
         case .inputOrderByDedupKey:
             var seenKeys = Set<String>()
             var deduped: [QuotaCandidate] = []
-            for candidate in candidates {
-                if seenKeys.insert(candidate.dedupKey).inserted {
-                    deduped.append(candidate)
-                }
+            for candidate in candidates where seenKeys.insert(candidate.dedupKey).inserted {
+                deduped.append(candidate)
             }
             return deduped
 
