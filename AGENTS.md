@@ -19,6 +19,7 @@
 ## 提交前代码格式与静态检查
 
 - 首次配置本地开发环境时，运行 `make install-hooks` 安装 `.pre-commit-config.yaml` 中的 Git pre-commit 钩子，确保每次提交前自动检查暂存的 `.swift` 文件。
+- 本地安装的 `swiftformat` 必须为 `0.64.8` 或更高版本，以与 CI（`.github/workflows/lint.yml`）保持一致并满足 `.swiftformat` 中的 `--minversion 0.64.8` 校验。
 - 提交或发起 Pull Request 前，**必须运行以下与 CI 完全一致的检查命令并全部通过**：
   1. 运行 `make format`（`swiftformat Sources Tests`）按 `.swiftformat` 规则自动格式化 Swift 代码。
   2. 运行 `make format-check`（`swiftformat --lint -- Sources Tests`）确认无未格式化代码。
