@@ -12,6 +12,16 @@ public enum ZMeterDefaults {
         }
         return UserDefaults(suiteName: appSuiteName) ?? .standard
     }
+
+    public static func userDefaults(forDomain domain: String?) -> UserDefaults {
+        guard let raw = domain?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return shared
+        }
+        if raw == Bundle.main.bundleIdentifier {
+            return .standard
+        }
+        return UserDefaults(suiteName: raw) ?? .standard
+    }
 }
 
 /// Zero-PII atomic snapshot persisted to `~/Library/Caches/ZMeter/snapshot.json`

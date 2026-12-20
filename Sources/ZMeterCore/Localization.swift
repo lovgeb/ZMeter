@@ -434,7 +434,16 @@ private let zhMap: [String: String] = [
     "Restore": "恢复",
     "Restore all": "全部恢复",
     "Show less": "收起更多",
-    "Collapse": "收起"
+    "Collapse": "收起",
+    "PORTABLE PREFERENCES": "便携偏好设置",
+    "Versioned JSON": "版本化 JSON",
+    "Display, alerts & subscriptions": "显示样式、提醒与订阅",
+    "Excludes Keychain keys and local paths": "不含钥匙串密钥与本地路径",
+    "Export…": "导出…",
+    "Import…": "导入…",
+    "Exported to %@": "已导出至 %@",
+    "Imported from %@": "已从 %@ 导入",
+    "Import Portable Preferences": "导入便携偏好设置"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
