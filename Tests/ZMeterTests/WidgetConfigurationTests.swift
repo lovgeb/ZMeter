@@ -137,7 +137,7 @@ final class WidgetConfigurationTests: XCTestCase {
         XCTAssertEqual(largeItems.map(\.id), ["z.ai", "google-one", "claude", "codex"])
     }
 
-    func testNextRefreshDateSchedulesPerPinnedProviderAndUncappedLargeWidget() {
+    func testNextRefreshDateSchedulesPerPinnedProviderAndWidgetScope() {
         let now = Date(timeIntervalSince1970: 1_760_000_000)
         let snapshot = makeFourProviderSnapshot(now: now)
 
@@ -145,7 +145,7 @@ final class WidgetConfigurationTests: XCTestCase {
         let zaiNext = WidgetRefreshSchedule.nextRefreshDate(
             for: snapshot,
             providerKey: "z.ai",
-            uncapped: false,
+            scope: .small,
             now: now
         )
         XCTAssertEqual(zaiNext, now.addingTimeInterval(10 * 60 + 5))
@@ -154,25 +154,34 @@ final class WidgetConfigurationTests: XCTestCase {
         let claudeNext = WidgetRefreshSchedule.nextRefreshDate(
             for: snapshot,
             providerKey: "claude",
-            uncapped: false,
+            scope: .medium,
             now: now
         )
         XCTAssertEqual(claudeNext, now.addingTimeInterval(4 * 60 + 5))
 
-        // Follow Menu Bar (capped to z.ai, google-one, claude) -> earliest is Claude (4m + 5s).
+        // Small Follow Menu Bar only renders .first (Z.ai, 10m + 5s), ignoring 2nd/3rd providers.
+        let smallNext = WidgetRefreshSchedule.nextRefreshDate(
+            for: snapshot,
+            providerKey: nil,
+            scope: .small,
+            now: now
+        )
+        XCTAssertEqual(smallNext, now.addingTimeInterval(10 * 60 + 5))
+
+        // Medium Follow Menu Bar (capped to z.ai, google-one, claude) -> earliest is Claude (4m + 5s).
         let menuBarNext = WidgetRefreshSchedule.nextRefreshDate(
             for: snapshot,
             providerKey: nil,
-            uncapped: false,
+            scope: .medium,
             now: now
         )
         XCTAssertEqual(menuBarNext, now.addingTimeInterval(4 * 60 + 5))
 
-        // Uncapped large widget includes Codex (4th provider, resets in 2m) -> 2m + 5s.
+        // Large widget includes Codex (4th provider, resets in 2m) -> 2m + 5s.
         let largeNext = WidgetRefreshSchedule.nextRefreshDate(
             for: snapshot,
             providerKey: nil,
-            uncapped: true,
+            scope: .large,
             now: now
         )
         XCTAssertEqual(largeNext, now.addingTimeInterval(2 * 60 + 5))
@@ -184,7 +193,85 @@ final class WidgetConfigurationTests: XCTestCase {
         )
     }
 
-    @MainActor
+    func testHiddenAndNonWindowProvidersAreExcludedFromPickerLargeAndPinnedResolution() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let balanceOnly = ProviderQuota(
+            provider: "OpenRouter",
+            canonicalKey: "openrouter",
+            plan: "Credits",
+            sessionRemainingPercent: nil,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: nil,
+            weeklyResetsAt: nil,
+            metrics: [
+                QuotaMetricItem(label: "Balance", remainingPercent: nil, remainingLabel: "$12.50", resetsAt: nil)
+            ]
+        )
+        let quotas = [
+            makeQuota(provider: "Z.ai", canonicalKey: "z.ai"),
+            makeQuota(provider: "Claude", canonicalKey: "claude"),
+            balanceOnly
+        ]
+        let settings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["z.ai", "claude"],
+            hiddenProviderKeys: ["claude"],
+            hasCustomized: true
+        )
+        let snapshot = WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: nil,
+            quotas: quotas,
+            displaySettings: settings
+        )
+
+        XCTAssertEqual(snapshot.allQuotaItems.map(\.id), ["z.ai"])
+        // Hidden pinned provider falls back to visible menu bar selection instead of leaking.
+        XCTAssertEqual(snapshot.resolvedQuotaItems(forProviderKey: "claude").map(\.id), ["z.ai"])
+        XCTAssertEqual(snapshot.primaryQuotaItem(forProviderKey: "claude")?.id, "z.ai")
+        // Balance/credit-only provider is excluded from large widget and pinned resolution.
+        XCTAssertEqual(snapshot.resolvedQuotaItems(forProviderKey: "openrouter", uncapped: true).map(\.id), ["z.ai"])
+        XCTAssertEqual(snapshot.largeWidgetDisplaySlice(forProviderKey: nil).items.map(\.id), ["z.ai"])
+    }
+
+    func testLargeWidgetDisplaySliceCapsRowsAndComputesOverflowCount() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let quotas = (1 ... 8).map { index in
+            makeQuota(
+                provider: "Provider \(index)",
+                canonicalKey: "provider-\(index)",
+                sessionReset: now.addingTimeInterval(TimeInterval((10 - index) * 60))
+            )
+        }
+        let snapshot = WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: nil,
+            quotas: quotas,
+            displaySettings: QuotaDisplaySettings(
+                statusBarProviderKeys: ["provider-1", "provider-2", "provider-3"],
+                hasCustomized: true
+            )
+        )
+
+        let slice = snapshot.largeWidgetDisplaySlice(forProviderKey: nil)
+        XCTAssertEqual(slice.items.count, WidgetSnapshot.maxLargeWidgetProviders)
+        XCTAssertEqual(slice.overflowCount, 2)
+        XCTAssertEqual(
+            slice.items.map(\.id),
+            ["provider-1", "provider-2", "provider-3", "provider-4", "provider-5", "provider-6"]
+        )
+        // Large timeline refresh follows visible 6 providers (provider-6 resets in 4m), not hidden overflow (2m).
+        let largeNext = WidgetRefreshSchedule.nextRefreshDate(
+            for: snapshot,
+            providerKey: nil,
+            scope: .large,
+            now: now
+        )
+        XCTAssertEqual(largeNext, now.addingTimeInterval(4 * 60 + 5))
+    }
+}
+
+@MainActor
+extension WidgetConfigurationTests {
     private func makeSilentRefreshDelegate(
         now: Date,
         onQuotaFetch: @escaping @Sendable () -> Void,
@@ -232,7 +319,6 @@ final class WidgetConfigurationTests: XCTestCase {
         return AppDelegate(store: store, now: { now }, activateApp: onActivate)
     }
 
-    @MainActor
     func testSilentRefreshDeepLinkAndWidgetSignalDoNotActivateAppOrOpenPopover() throws {
         _ = NSApplication.shared
         let now = Date(timeIntervalSince1970: 1_760_000_000)

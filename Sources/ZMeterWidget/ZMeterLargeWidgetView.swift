@@ -11,14 +11,15 @@ struct ZMeterLargeWidgetView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let items = snapshot.resolvedQuotaItems(forProviderKey: selectedProviderKey, uncapped: true)
-        let rowSpacing: CGFloat = items.count > 5 ? 6 : 8
-        let verticalPadding: CGFloat = items.count > 5 ? 5 : 7
+        let slice = snapshot.largeWidgetDisplaySlice(forProviderKey: selectedProviderKey)
+        let isCompactLayout = slice.items.count > 5 || slice.overflowCount > 0
+        let rowSpacing: CGFloat = isCompactLayout ? 5 : 8
+        let verticalPadding: CGFloat = isCompactLayout ? 5 : 7
 
         VStack(alignment: .leading, spacing: 10) {
             ZMeterWidgetHeaderView(snapshot: snapshot)
 
-            if items.isEmpty {
+            if slice.items.isEmpty {
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
                     StatusBarQuotaGauge(
@@ -38,8 +39,17 @@ struct ZMeterLargeWidgetView: View {
                 Spacer(minLength: 0)
             } else {
                 VStack(alignment: .leading, spacing: rowSpacing) {
-                    ForEach(items) { item in
+                    ForEach(slice.items) { item in
                         largeProviderRow(item: item, verticalPadding: verticalPadding)
+                    }
+                    if slice.overflowCount > 0 {
+                        HStack(spacing: 4) {
+                            Text("+\(slice.overflowCount) more")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 4)
                     }
                 }
                 Spacer(minLength: 0)

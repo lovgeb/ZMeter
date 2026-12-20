@@ -58,22 +58,33 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
         let nextRefresh = Self.nextRefreshDate(
             for: stored,
             providerKey: nil,
-            uncapped: context.family == .systemLarge,
+            scope: Self.displayScope(for: context.family),
             now: now
         )
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 
+    static func displayScope(for family: WidgetFamily) -> WidgetDisplayScope {
+        switch family {
+        case .systemLarge:
+            .large
+        case .systemMedium:
+            .medium
+        default:
+            .small
+        }
+    }
+
     static func nextRefreshDate(
         for snapshot: WidgetSnapshot?,
         providerKey: String? = nil,
-        uncapped: Bool = false,
+        scope: WidgetDisplayScope = .medium,
         now: Date = Date()
     ) -> Date {
         WidgetRefreshSchedule.nextRefreshDate(
             for: snapshot,
             providerKey: providerKey,
-            uncapped: uncapped,
+            scope: scope,
             now: now
         )
     }
@@ -160,7 +171,7 @@ struct ZMeterQuotaWidget: Widget {
             let nextRefresh = ZMeterWidgetTimelineProvider.nextRefreshDate(
                 for: stored,
                 providerKey: providerKey,
-                uncapped: context.family == .systemLarge,
+                scope: ZMeterWidgetTimelineProvider.displayScope(for: context.family),
                 now: now
             )
             return Timeline(entries: [entry], policy: .after(nextRefresh))

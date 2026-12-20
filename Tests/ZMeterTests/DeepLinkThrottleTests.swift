@@ -238,3 +238,51 @@ final class DeepLinkThrottleTests: XCTestCase {
         XCTAssertEqual(activationCount, 1)
     }
 }
+
+@MainActor
+extension DeepLinkThrottleTests {
+    func testWidgetRefreshSignalEnforcesSharedCooldownAndQuotaThrottle() throws {
+        let clock = MockClock(Date(timeIntervalSince1970: 1_760_000_000))
+        let delegate = try makeTestDelegate(clock: clock, activateApp: {})
+        let refreshURL = try XCTUnwrap(URL(string: "zmeter://refresh"))
+
+        // First Darwin signal triggers graph + quota refresh.
+        delegate.handleWidgetRefreshSignal()
+        waitUntil {
+            clock.graphCallCount() == 1
+                && clock.quotaCallCount() == 1
+                && delegate.store.lastRefresh == clock.now()
+        }
+        XCTAssertEqual(clock.graphCallCount(), 1)
+        XCTAssertEqual(clock.quotaCallCount(), 1)
+
+        // Repeated Darwin signals or deep-link refreshes within 15s are throttled.
+        clock.advance(by: 5)
+        delegate.handleWidgetRefreshSignal()
+        XCTAssertTrue(delegate.handleDeepLink(refreshURL))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(clock.graphCallCount(), 1)
+        XCTAssertEqual(clock.quotaCallCount(), 1)
+
+        // After 15s (before 60s quota cooldown), graph refreshes while quota stays throttled.
+        clock.advance(by: 11)
+        delegate.handleWidgetRefreshSignal()
+        waitUntil {
+            clock.graphCallCount() == 2 && delegate.store.lastRefresh == clock.now()
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(clock.graphCallCount(), 2)
+        XCTAssertEqual(clock.quotaCallCount(), 1)
+
+        // After 60s quota cooldown, both graph and quota refresh.
+        clock.advance(by: 45)
+        delegate.handleWidgetRefreshSignal()
+        waitUntil {
+            clock.graphCallCount() == 3
+                && clock.quotaCallCount() == 2
+                && delegate.store.lastRefresh == clock.now()
+        }
+        XCTAssertEqual(clock.graphCallCount(), 3)
+        XCTAssertEqual(clock.quotaCallCount(), 2)
+    }
+}

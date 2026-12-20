@@ -61,10 +61,10 @@ import ZMeterShared
                 return entities
             }
             var seen: Set<String> = [WidgetProviderEntity.followMenuBarID]
-            for quota in snapshot.quotas {
-                let key = quota.canonicalKey
+            for item in snapshot.allQuotaItems {
+                let key = item.quota.canonicalKey
                 guard !key.isEmpty, seen.insert(key).inserted else { continue }
-                entities.append(WidgetProviderEntity(id: key, displayName: quota.provider))
+                entities.append(WidgetProviderEntity(id: key, displayName: item.quota.provider))
             }
             return entities
         }

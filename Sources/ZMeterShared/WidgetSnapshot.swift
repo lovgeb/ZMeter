@@ -92,20 +92,25 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         statusBarQuotaMode.displayedQuotas.first
     }
 
-    /// Returns all unique non-hidden provider quotas as styled items without applying
-    /// `QuotaDisplaySettings.maxStatusBarProviders`, ordering menu bar selections first.
+    /// Maximum number of provider rows displayed in `.systemLarge` before collapsing into `+N more`.
+    public static let maxLargeWidgetProviders = 6
+
+    /// Returns all unique non-hidden provider quotas with window metrics as styled items
+    /// without applying `QuotaDisplaySettings.maxStatusBarProviders`, ordering menu bar selections first.
     public var allQuotaItems: [StatusBarQuotaItem] {
         let hiddenSet = Set(displaySettings.hiddenProviderKeys)
         var ordered: [ProviderQuota] = []
         var seen: Set<String> = []
 
-        for quota in statusBarQuotaMode.displayedQuotas where !hiddenSet.contains(quota.canonicalKey) {
-            if seen.insert(quota.canonicalKey).inserted {
+        for quota in statusBarQuotaMode.displayedQuotas {
+            let isVisibleWindow = quota.hasWindowQuota && !hiddenSet.contains(quota.canonicalKey)
+            if isVisibleWindow, seen.insert(quota.canonicalKey).inserted {
                 ordered.append(quota)
             }
         }
-        for quota in quotas where !hiddenSet.contains(quota.canonicalKey) {
-            if seen.insert(quota.canonicalKey).inserted {
+        for quota in quotas {
+            let isVisibleWindow = quota.hasWindowQuota && !hiddenSet.contains(quota.canonicalKey)
+            if isVisibleWindow, seen.insert(quota.canonicalKey).inserted {
                 ordered.append(quota)
             }
         }
@@ -121,7 +126,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// Resolves widget quota items for either a pinned canonical provider key or
     /// the default menu bar selection ("Follow Menu Bar"). When `uncapped` is `true`,
     /// Follow Menu Bar returns `allQuotaItems` beyond `QuotaDisplaySettings.maxStatusBarProviders`.
-    /// Falls back cleanly to the default selection if a pinned provider is no longer present.
+    /// Hidden and non-window providers are excluded, falling back cleanly to the default selection.
     public func resolvedQuotaItems(
         forProviderKey rawKey: String?,
         uncapped: Bool = false
@@ -131,13 +136,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             if !trimmed.isEmpty {
                 let normalized = QuotaParser.canonicalKey(for: trimmed)
                 let lookupKey = normalized.isEmpty ? trimmed.lowercased() : normalized
-                if let matched = quotas.first(where: { $0.canonicalKey == lookupKey }) {
-                    return [
-                        StatusBarQuotaItem(
-                            quota: matched,
-                            style: displaySettings.resolvedStyle(forProvider: matched.canonicalKey)
-                        )
-                    ]
+                if let matched = allQuotaItems.first(where: { $0.quota.canonicalKey == lookupKey }) {
+                    return [matched]
                 }
             }
         }
@@ -153,6 +153,20 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public func primaryQuotaItem(forProviderKey rawKey: String?) -> StatusBarQuotaItem? {
         resolvedQuotaItems(forProviderKey: rawKey, uncapped: false).first
+    }
+
+    /// Returns the bounded visible rows and overflow count for `.systemLarge` widgets.
+    public func largeWidgetDisplaySlice(
+        forProviderKey rawKey: String?,
+        maxVisible: Int = WidgetSnapshot.maxLargeWidgetProviders
+    ) -> WidgetLargeDisplaySlice {
+        let allResolved = resolvedQuotaItems(forProviderKey: rawKey, uncapped: true)
+        let limit = max(1, maxVisible)
+        let visible = Array(allResolved.prefix(limit))
+        return WidgetLargeDisplaySlice(
+            items: visible,
+            overflowCount: max(0, allResolved.count - visible.count)
+        )
     }
 
     /// Sample snapshot used for Widget Gallery previews and placeholders.

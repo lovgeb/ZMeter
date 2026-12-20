@@ -1,5 +1,23 @@
 import Foundation
 
+/// Display scope matching the subset of providers rendered by each widget family.
+public enum WidgetDisplayScope: Equatable, Sendable {
+    case small
+    case medium
+    case large
+}
+
+/// Bounded provider slice rendered in `.systemLarge` widgets.
+public struct WidgetLargeDisplaySlice: Equatable, Sendable {
+    public let items: [StatusBarQuotaItem]
+    public let overflowCount: Int
+
+    public init(items: [StatusBarQuotaItem], overflowCount: Int) {
+        self.items = items
+        self.overflowCount = max(0, overflowCount)
+    }
+}
+
 /// Computes the next WidgetKit timeline reload date around the reset timestamps
 /// of a widget's displayed quotas.
 public enum WidgetRefreshSchedule {
@@ -10,12 +28,19 @@ public enum WidgetRefreshSchedule {
     public static func nextRefreshDate(
         for snapshot: WidgetSnapshot?,
         providerKey: String? = nil,
-        uncapped: Bool = false,
+        scope: WidgetDisplayScope = .medium,
         now: Date = Date()
     ) -> Date {
         let defaultNext = now.addingTimeInterval(defaultRefreshInterval)
         guard let snapshot else { return defaultNext }
-        let displayed = snapshot.resolvedQuotas(forProviderKey: providerKey, uncapped: uncapped)
+        let displayed: [ProviderQuota] = switch scope {
+        case .small:
+            snapshot.primaryQuotaItem(forProviderKey: providerKey).map { [$0.quota] } ?? []
+        case .medium:
+            snapshot.resolvedQuotas(forProviderKey: providerKey, uncapped: false)
+        case .large:
+            snapshot.largeWidgetDisplaySlice(forProviderKey: providerKey).items.map(\.quota)
+        }
         guard let nextReset = WidgetResetFormatter.nextResetDate(in: displayed, after: now) else {
             return defaultNext
         }

@@ -124,17 +124,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 showPopover()
             }
         case .refresh:
-            let currentTime = now()
-            if !isDeepLinkRefreshThrottled(at: currentTime) {
-                lastDeepLinkRefreshAt = currentTime
-                store.refreshFromDeepLink()
-            }
+            triggerThrottledSilentRefresh()
         }
         return true
     }
 
     func handleWidgetRefreshSignal() {
-        store.refresh(force: true)
+        triggerThrottledSilentRefresh()
+    }
+
+    private func triggerThrottledSilentRefresh() {
+        let currentTime = now()
+        if !isDeepLinkRefreshThrottled(at: currentTime) {
+            lastDeepLinkRefreshAt = currentTime
+            store.refreshFromDeepLink()
+        }
     }
 
     private func isDeepLinkRefreshThrottled(at currentTime: Date) -> Bool {
