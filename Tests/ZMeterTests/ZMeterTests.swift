@@ -6312,14 +6312,20 @@ final class ZMeterTests: XCTestCase {
         }
         XCTAssertEqual(model.dayByKey["2026-06-01"]?.kind, .empty)
 
-        // Totals must scope to 2026 dated entries (exclude 2025 & undated).
-        XCTAssertEqual(model.expenseCount, 2)
+        // Totals include 2026 dated entries plus undated evergreen entries (exclude 2025).
+        XCTAssertEqual(model.expenseCount, 3)
+        XCTAssertEqual(model.datedExpenseCount, 2)
+        XCTAssertEqual(model.evergreenExpenseCount, 1)
         XCTAssertEqual(model.rentalCount, 2)
+        XCTAssertEqual(model.datedRentalCount, 2)
+        XCTAssertEqual(model.evergreenRentalCount, 0)
         XCTAssertEqual(model.undatedEntries.count, 1)
-        XCTAssertTrue(model.expenseTotal?.contains("¥140") == true)
+        XCTAssertTrue(model.expenseTotal?.contains("¥190") == true)
         XCTAssertTrue(model.expenseTotal?.contains("$20") == true)
         XCTAssertEqual(model.rentalTotal, "¥320")
-        XCTAssertTrue(model.netTotal?.contains("-¥180") == true)
+        XCTAssertTrue(
+            model.netTotal?.contains("-¥130") == true || model.netTotal?.contains("- ¥130") == true
+        )
         XCTAssertTrue(model.netTotal?.contains("$20") == true)
         XCTAssertFalse(model.isNetIncome)
 
