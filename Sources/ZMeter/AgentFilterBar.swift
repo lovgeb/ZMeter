@@ -11,6 +11,9 @@ enum AgentFilterLayout {
     static let itemSpacing: CGFloat = 5
     static let maxExpandedLabelWidth: CGFloat = 112
     static let collapsedChipWidth: CGFloat = iconSize + iconLeadingPadding * 2
+    static let floatingPreviewHeight: CGFloat = 20
+    static let floatingPreviewSpacing: CGFloat = 5
+    static let floatingPreviewHorizontalPadding: CGFloat = 8
     static let defaultAvailableWidth: CGFloat =
         ZMetrics.popoverWidth - ZMetrics.contentPadding * 2 - ZMetrics.cardPadding * 2
 
@@ -55,22 +58,24 @@ enum AgentFilterLayout {
     ) -> Partition {
         let initialCount = fitCount(
             for: agentTotals,
+            activeAgent: activeAgent,
             allLabel: allLabel,
             availableWidth: availableWidth,
             measureWidth: measureWidth
         )
         let ordered: [ModelSegment]
         let finalCount: Int
-        if let active = activeAgent,
-           let idx = agentTotals.firstIndex(where: { $0.model == active }),
-           idx >= initialCount
-        {
+        let activeIndex = activeAgent.flatMap { active in
+            agentTotals.firstIndex { $0.model == active }
+        }
+        if let idx = activeIndex, idx >= initialCount {
             var reordered = agentTotals
             let chosen = reordered.remove(at: idx)
             reordered.insert(chosen, at: 0)
             ordered = reordered
             finalCount = fitCount(
                 for: reordered,
+                activeAgent: activeAgent,
                 allLabel: allLabel,
                 availableWidth: availableWidth,
                 measureWidth: measureWidth
@@ -85,14 +90,21 @@ enum AgentFilterLayout {
         )
     }
 
+    /// Reserves static horizontal space for one expanded active chip within `availableWidth`
+    /// so selecting any visible chip pins its label open without changing visible membership
+    /// or reflowing on pointer hover.
     private static func fitCount(
         for ordered: [ModelSegment],
+        activeAgent: String?,
         allLabel: String,
         availableWidth: CGFloat,
         measureWidth: (String) -> CGFloat
     ) -> Int {
         guard !ordered.isEmpty else { return 0 }
         let allWidth = allPillWidth(label: allLabel, measureWidth: measureWidth)
+        let activeExpansionReserve = activeAgent.map {
+            expansionDelta(for: AgentStyle.displayName(for: $0), measureWidth: measureWidth)
+        } ?? 0
         for count in stride(from: ordered.count, through: 1, by: -1) {
             let visibleSlice = ordered.prefix(count)
             let overflowCount = ordered.count - count
@@ -100,10 +112,13 @@ enum AgentFilterLayout {
                 ? (itemSpacing + overflowPillWidth(count: overflowCount, measureWidth: measureWidth))
                 : 0
             let collapsedTotal = allWidth + CGFloat(count) * (itemSpacing + collapsedChipWidth) + overflowSlot
-            let maxDelta = visibleSlice.map {
+            let maxVisibleDelta = visibleSlice.map {
                 expansionDelta(for: AgentStyle.displayName(for: $0.model), measureWidth: measureWidth)
             }.max() ?? 0
-            if collapsedTotal + maxDelta <= availableWidth {
+            let staticActiveReserve = visibleSlice.contains { $0.model == activeAgent }
+                ? max(maxVisibleDelta, activeExpansionReserve)
+                : maxVisibleDelta
+            if collapsedTotal + staticActiveReserve <= availableWidth {
                 return count
             }
         }
@@ -112,12 +127,18 @@ enum AgentFilterLayout {
 }
 
 struct AgentFilterBar: View {
+    private static let coordinateSpaceName = "AgentFilterBarSpace"
+
     let period: PeriodSnapshot
     let agentTotals: [ModelSegment]
     let activeAgent: String?
     let onSelectAgent: (String?) -> Void
 
     @State private var hoveredAgentID: String?
+    @State private var previewFocusedAgentID: String?
+    @State private var chipFrames: [String: CGRect] = [:]
+    @State private var barWidth: CGFloat = AgentFilterLayout.defaultAvailableWidth
+    @FocusState private var focusedAgentID: String?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -126,18 +147,36 @@ struct AgentFilterBar: View {
         agentTotals: [ModelSegment],
         activeAgent: String?,
         onSelectAgent: @escaping (String?) -> Void,
-        initialHoveredAgentID: String? = nil
+        initialHoveredAgentID: String? = nil,
+        initialFocusedAgentID: String? = nil
     ) {
         self.period = period
         self.agentTotals = agentTotals
         self.activeAgent = activeAgent
         self.onSelectAgent = onSelectAgent
         _hoveredAgentID = State(initialValue: initialHoveredAgentID)
+        _previewFocusedAgentID = State(initialValue: initialFocusedAgentID)
+    }
+
+    static func overflowAccessibilityLabel(count: Int, chinese: Bool = prefersChinese) -> String {
+        if chinese {
+            return "更多 \(count) 个 Agent"
+        }
+        return count == 1 ? "1 more agent" : "\(count) more agents"
     }
 
     var body: some View {
         let partition = AgentFilterLayout.partition(agentTotals: agentTotals, activeAgent: activeAgent)
         let allTokens = agentTotals.reduce(0) { $0 + $1.tokens }
+        let previewAgentID = AgentFilterPreview.resolvedAgentID(
+            hoveredAgentID: hoveredAgentID,
+            focusedAgentID: previewFocusedAgentID,
+            activeAgent: activeAgent,
+            visibleAgentIDs: partition.visible.map(\.model)
+        )
+        let previewSegment = previewAgentID.flatMap { id in
+            partition.visible.first { $0.model == id }
+        }
 
         HStack(alignment: .center, spacing: AgentFilterLayout.itemSpacing) {
             allButton
@@ -151,37 +190,74 @@ struct AgentFilterBar: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 1)
-        .onChange(of: period.period) { _ in hoveredAgentID = nil }
-        .onChange(of: period.offset) { _ in hoveredAgentID = nil }
+        .coordinateSpace(name: Self.coordinateSpaceName)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: AgentFilterBarWidthKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(AgentFilterChipFramesKey.self) { chipFrames = $0 }
+        .onPreferenceChange(AgentFilterBarWidthKey.self) { barWidth = $0 }
+        .overlay(alignment: .topLeading) {
+            if let previewSegment {
+                floatingPreviewOverlay(
+                    for: previewSegment,
+                    in: partition.visible,
+                    allTokens: allTokens
+                )
+            }
+        }
+        .zIndex(previewSegment != nil ? 10 : 0)
+        .onChange(of: focusedAgentID) { newValue in
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                previewFocusedAgentID = newValue
+            }
+        }
+        .onChange(of: period.period) { _ in
+            hoveredAgentID = nil
+            previewFocusedAgentID = nil
+            focusedAgentID = nil
+        }
+        .onChange(of: period.offset) { _ in
+            hoveredAgentID = nil
+            previewFocusedAgentID = nil
+            focusedAgentID = nil
+        }
         .onChange(of: partition.visible) { visible in
             if let hovered = hoveredAgentID, !visible.contains(where: { $0.model == hovered }) {
                 hoveredAgentID = nil
+            }
+            if let focused = previewFocusedAgentID, !visible.contains(where: { $0.model == focused }) {
+                previewFocusedAgentID = nil
             }
         }
     }
 
     private var allButton: some View {
-        Button {
+        let isSelected = activeAgent == nil
+        return Button {
             onSelectAgent(nil)
         } label: {
             Text(L("All"))
-                .font(activeAgent == nil ? ZType.microSemibold : ZType.microMedium)
+                .font(isSelected ? ZType.microSemibold : ZType.microMedium)
                 .lineLimit(1)
                 .frame(height: AgentFilterLayout.pillHeight - 7)
         }
-        .buttonStyle(FilterPillButtonStyle(isSelected: activeAgent == nil))
+        .buttonStyle(FilterPillButtonStyle(isSelected: isSelected))
         .fixedSize()
+        .accessibilityLabel(L("All"))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
     }
 
     private func chipView(for agentSeg: ModelSegment, allTokens: Int) -> some View {
         let isSelected = activeAgent == agentSeg.model
-        let isExpanded = hoveredAgentID == agentSeg.model
+        let isFocused = previewFocusedAgentID == agentSeg.model
         let displayName = AgentStyle.displayName(for: agentSeg.model)
         return AgentFilterChip(
             clientID: agentSeg.model,
             displayName: displayName,
             isSelected: isSelected,
-            isExpanded: isExpanded,
+            isFocused: isFocused,
             tooltip: chipTooltip(for: agentSeg, displayName: displayName, allTokens: allTokens),
             onTap: {
                 onSelectAgent(isSelected ? nil : agentSeg.model)
@@ -196,6 +272,58 @@ struct AgentFilterBar: View {
                 }
             }
         )
+        .focused($focusedAgentID, equals: agentSeg.model)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: AgentFilterChipFramesKey.self,
+                    value: [agentSeg.model: proxy.frame(in: .named(Self.coordinateSpaceName))]
+                )
+            }
+        )
+    }
+
+    private func floatingPreviewOverlay(
+        for agentSeg: ModelSegment,
+        in visible: [ModelSegment],
+        allTokens: Int
+    ) -> some View {
+        let displayName = AgentStyle.displayName(for: agentSeg.model)
+        let previewText = floatingPreviewText(for: agentSeg, displayName: displayName, allTokens: allTokens)
+        let containerWidth = barWidth > 0 ? barWidth : AgentFilterLayout.defaultAvailableWidth
+        let pillWidth = AgentFilterLayout.floatingPreviewWidth(for: previewText, maxWidth: containerWidth)
+        let anchorMidX = chipFrames[agentSeg.model]?.midX ?? fallbackAnchorMidX(for: agentSeg.model, in: visible)
+        let originX = AgentFilterLayout.floatingPreviewOffsetX(
+            anchorMidX: anchorMidX,
+            pillWidth: pillWidth,
+            containerWidth: containerWidth
+        )
+        return AgentFilterFloatingPreview(
+            text: previewText,
+            originX: originX,
+            containerWidth: containerWidth
+        )
+    }
+
+    private func fallbackAnchorMidX(for agentID: String, in visible: [ModelSegment]) -> CGFloat {
+        var cursorX = AgentFilterLayout.allPillWidth(label: L("All")) + AgentFilterLayout.itemSpacing
+        for seg in visible {
+            let chipWidth: CGFloat = activeAgent == seg.model
+                ? AgentFilterLayout.collapsedChipWidth
+                + AgentFilterLayout.expansionDelta(for: AgentStyle.displayName(for: seg.model))
+                : AgentFilterLayout.collapsedChipWidth
+            if seg.model == agentID {
+                return cursorX + chipWidth / 2
+            }
+            cursorX += chipWidth + AgentFilterLayout.itemSpacing
+        }
+        return cursorX
+    }
+
+    private func floatingPreviewText(for agentSeg: ModelSegment, displayName: String, allTokens: Int) -> String {
+        guard allTokens > 0 else { return displayName }
+        let share = DashboardView.shareText(agentSeg.tokens, of: allTokens)
+        return "\(displayName) · \(Fmt.tokens(agentSeg.tokens)) (\(share))"
     }
 
     private func chipTooltip(for agentSeg: ModelSegment, displayName: String, allTokens: Int) -> String {
@@ -237,6 +365,7 @@ struct AgentFilterBar: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(overflow.map { AgentStyle.displayName(for: $0.model) }.joined(separator: " · "))
+        .accessibilityLabel(Self.overflowAccessibilityLabel(count: overflow.count))
     }
 
     @ViewBuilder
@@ -250,76 +379,6 @@ struct AgentFilterBar: View {
             } else {
                 Text(labelText)
             }
-        }
-    }
-}
-
-struct AgentFilterChip: View {
-    let clientID: String
-    let displayName: String
-    let isSelected: Bool
-    let isExpanded: Bool
-    let tooltip: String
-    let onTap: () -> Void
-    let onHoverChanged: (Bool) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let ringColor = isSelected
-            ? Color.white.opacity(0.35)
-            : Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.12)
-        let trailingPadding = isExpanded
-            ? AgentFilterLayout.expandedTrailingPadding
-            : AgentFilterLayout.iconLeadingPadding
-
-        Button(action: onTap) {
-            HStack(alignment: .center, spacing: AgentFilterLayout.iconLabelSpacing) {
-                AgentIconView(
-                    clientID: clientID,
-                    size: AgentFilterLayout.iconSize,
-                    ringColor: ringColor
-                )
-                if isExpanded {
-                    expandedLabel
-                        .transition(
-                            ZMotion.shouldReduce(reduceMotion)
-                                ? .identity
-                                : .opacity.combined(with: .move(edge: .leading))
-                        )
-                }
-            }
-            .padding(.leading, AgentFilterLayout.iconLeadingPadding)
-            .padding(.trailing, trailingPadding)
-            .frame(height: AgentFilterLayout.pillHeight)
-        }
-        .buttonStyle(
-            FilterPillButtonStyle(
-                isSelected: isSelected,
-                horizontalPadding: 0,
-                verticalPadding: 0,
-                clipToCapsule: true,
-                onHoverChanged: onHoverChanged
-            )
-        )
-        .fixedSize()
-        .help(tooltip)
-        .accessibilityLabel(displayName)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
-    }
-
-    @ViewBuilder
-    private var expandedLabel: some View {
-        let needsCap = AgentFilterLayout.measureTextWidth(displayName) + 2 > AgentFilterLayout.maxExpandedLabelWidth
-        let base = Text(displayName)
-            .font(isSelected ? ZType.microSemibold : ZType.microMedium)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        if needsCap {
-            base.frame(maxWidth: AgentFilterLayout.maxExpandedLabelWidth, alignment: .leading)
-        } else {
-            base.fixedSize()
         }
     }
 }

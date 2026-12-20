@@ -627,6 +627,7 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
 /// Unified capsule pill button style for horizontal filter rails (All & Agents share identical active treatment).
 struct FilterPillButtonStyle: ButtonStyle {
     var isSelected: Bool
+    var isFocused: Bool = false
     var horizontalPadding: CGFloat = 8
     var verticalPadding: CGFloat = 3.5
     var clipToCapsule: Bool = false
@@ -636,21 +637,22 @@ struct FilterPillButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let isHighlighted = hovering || isFocused
         let restFill = colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045)
         let hoverFill = colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
         let fill: Color = isSelected
             ? Color.accentColor.opacity(configuration.isPressed ? 0.80 : 0.92)
-            : (configuration.isPressed ? hoverFill : (hovering ? hoverFill : restFill))
+            : (configuration.isPressed ? hoverFill : (isHighlighted ? hoverFill : restFill))
         let border: Color = isSelected
             ? Color.accentColor.opacity(0.55)
-            : Color.primary.opacity(hovering ? 0.16 : 0.08)
+            : (isFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(hovering ? 0.16 : 0.08))
 
         let pill = configuration.label
-            .foregroundStyle(isSelected ? Color.white : (hovering ? Color.primary : Color.secondary))
+            .foregroundStyle(isSelected ? Color.white : (isHighlighted ? Color.primary : Color.secondary))
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
             .background(fill, in: Capsule())
-            .overlay { Capsule().strokeBorder(border, lineWidth: 0.5) }
+            .overlay { Capsule().strokeBorder(border, lineWidth: isFocused && !isSelected ? 1 : 0.5) }
 
         Group {
             if clipToCapsule {
