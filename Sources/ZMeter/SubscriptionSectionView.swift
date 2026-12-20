@@ -593,7 +593,7 @@ struct SubscriptionSectionView: View {
         for rawKey in subscriptionKeys {
             let canonical = SubscriptionAttribution.canonicalKey(for: rawKey)
             guard !canonical.isEmpty, seenCanonicalKeys.insert(canonical).inserted else { continue }
-            total += period.subscription(for: canonical).bucket.tokens
+            total = total.addingSaturating(period.subscription(for: canonical).bucket.tokens)
         }
         return total
     }

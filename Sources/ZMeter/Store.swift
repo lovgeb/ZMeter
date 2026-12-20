@@ -289,7 +289,7 @@ final class Store: ObservableObject {
     private var autoclaw: AutoClawSummary?
     private var omp: OmpSummary?
     private var deveco: DevecoSummary?
-    private var antigravity: AntigravitySummary?
+    var antigravity: AntigravitySummary?
     /// host tools that attach agents; they surface on the working card, and
     /// T3 additionally merges usage for the providers tokscale cannot see
     private var t3: T3Summary?
@@ -308,7 +308,7 @@ final class Store: ObservableObject {
     var hasPendingFlush: Bool { flushWorkItem != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
-    private var currentHourByClient: [String: HourlyJSON.Entry] = [:]
+    var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window.
     private let hourlyTTL: TimeInterval = 120
     /// Quota comes from a network call; don't hit the provider every token refresh.
@@ -1412,7 +1412,7 @@ final class Store: ObservableObject {
     /// AutoClaw run / DevEco activity within the active window. The set
     /// feeds both the working-now card and the energy backoff
     /// (lastActiveSeen).
-    private func recomputeWorking() {
+    func recomputeWorking() {
         var working = Set(currentHourByClient.keys)
         if let ac = autoclaw {
             // a run can outlast the window between model calls (long tool
@@ -1454,12 +1454,12 @@ final class Store: ObservableObject {
             let hourEntry = currentHourByClient[id].flatMap { $0.clients == [id] ? $0 : nil }
             var hour: LiveAgent.HourStat?
             if id == AntigravityReader.clientID {
-                let totalTokens = (hourEntry?.tokens ?? 0) + (antigravity?.currentHour?.tokens ?? 0)
+                let agHour = antigravity?.currentHour
+                let totalTokens = (hourEntry?.tokens ?? 0).addingSaturating(agHour?.tokens ?? 0)
                 if totalTokens > 0 {
-                    hour = LiveAgent.HourStat(
-                        tokens: totalTokens,
-                        messages: (hourEntry?.messageCount ?? 0) + (antigravity?.currentHour?.messages ?? 0)
-                    )
+                    let entryMessages = hourEntry?.messageCount ?? 0
+                    let totalMessages = entryMessages.addingSaturating(agHour?.messages ?? 0)
+                    hour = LiveAgent.HourStat(tokens: totalTokens, messages: totalMessages)
                 }
             } else if let entry = hourEntry {
                 hour = LiveAgent.HourStat(

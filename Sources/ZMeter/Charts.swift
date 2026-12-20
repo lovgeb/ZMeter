@@ -1251,7 +1251,7 @@ struct StackedBars: View {
         maxNamedSlices: Int = 8
     ) -> [RenderedSlice] {
         let positive = segments.filter { $0.tokens > 0 }
-        let totalTokens = positive.reduce(0) { $0 + $1.tokens }
+        let totalTokens = SafeNumerics.sumSaturating(positive.map(\.tokens))
         guard totalTokens > 0, totalBarHeight > 0 else { return [] }
 
         if totalBarHeight < minSliceHeight * 2 + gap {
@@ -1291,7 +1291,7 @@ struct StackedBars: View {
             if keptIndices.contains(idx) {
                 entries.append(BucketEntry(id: seg.model, model: seg.model, tokens: seg.tokens, isTail: false))
             } else {
-                tailTokens += seg.tokens
+                tailTokens = tailTokens.addingSaturating(seg.tokens)
             }
         }
         if tailTokens > 0 {
@@ -1305,14 +1305,14 @@ struct StackedBars: View {
             if nonTailIndices.count <= 1, let tailIdx = entries.firstIndex(where: \.isTail) {
                 let extra = entries.remove(at: tailIdx).tokens
                 if let first = entries.indices.first {
-                    entries[first].tokens += extra
+                    entries[first].tokens = entries[first].tokens.addingSaturating(extra)
                 }
                 break
             }
             if let dropIdx = nonTailIndices.min(by: { entries[$0].tokens < entries[$1].tokens }) {
                 let dropped = entries.remove(at: dropIdx)
                 if let tailIdx = entries.firstIndex(where: \.isTail) {
-                    entries[tailIdx].tokens += dropped.tokens
+                    entries[tailIdx].tokens = entries[tailIdx].tokens.addingSaturating(dropped.tokens)
                 } else {
                     entries.append(BucketEntry(id: tailID, model: tailID, tokens: dropped.tokens, isTail: true))
                 }
