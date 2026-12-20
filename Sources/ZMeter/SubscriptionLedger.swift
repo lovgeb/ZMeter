@@ -67,7 +67,51 @@ struct SubscriptionHeatmapYear: Equatable {
     let isNetIncome: Bool
     let expenseCount: Int
     let rentalCount: Int
+    let datedExpenseCount: Int
+    let evergreenExpenseCount: Int
+    let datedRentalCount: Int
+    let evergreenRentalCount: Int
     let agentSummaries: [SubscriptionAgentLedgerSummary]
+
+    var hasExportableEntries: Bool {
+        !entries.isEmpty || !undatedEntries.isEmpty
+    }
+
+    func expenseSubtitle(chinese: Bool = prefersChinese) -> String {
+        Self.entryCountSubtitle(
+            dated: datedExpenseCount,
+            evergreen: evergreenExpenseCount,
+            hasAnyUndated: !undatedEntries.isEmpty,
+            chinese: chinese
+        )
+    }
+
+    func rentalSubtitle(chinese: Bool = prefersChinese) -> String {
+        Self.entryCountSubtitle(
+            dated: datedRentalCount,
+            evergreen: evergreenRentalCount,
+            hasAnyUndated: !undatedEntries.isEmpty,
+            chinese: chinese
+        )
+    }
+
+    static func entryCountSubtitle(
+        dated: Int,
+        evergreen: Int,
+        hasAnyUndated: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if evergreen > 0, dated > 0 {
+            return chinese ? "\(dated) 笔按日 · \(evergreen) 笔常驻" : "\(dated) dated · \(evergreen) evergreen"
+        }
+        if evergreen > 0 {
+            return chinese ? "\(evergreen) 笔常驻" : "\(evergreen) evergreen"
+        }
+        if hasAnyUndated, dated > 0 {
+            return chinese ? "\(dated) 笔按日" : "\(dated) dated"
+        }
+        return chinese ? "\(dated) 笔" : "\(dated) \(dated == 1 ? "entry" : "entries")"
+    }
 }
 
 enum SubscriptionLedgerBuilder {
@@ -254,8 +298,13 @@ enum SubscriptionLedgerBuilder {
             columnIndexByDayKey[key] = col
         }
 
-        let allExpenses = yearEntries.filter { $0.subscription.amount > 0 }
-        let allRentals = yearEntries.filter { $0.subscription.amount < 0 }
+        let datedExpenses = yearEntries.filter { $0.subscription.amount > 0 }
+        let datedRentals = yearEntries.filter { $0.subscription.amount < 0 }
+        let evergreenExpenses = undatedEntries.filter { $0.subscription.amount > 0 }
+        let evergreenRentals = undatedEntries.filter { $0.subscription.amount < 0 }
+        let countedEntries = yearEntries + undatedEntries
+        let allExpenses = datedExpenses + evergreenExpenses
+        let allRentals = datedRentals + evergreenRentals
 
         let expenseTotal = SubscriptionFmt.formatCurrencyTotals(
             allExpenses.map { ($0.subscription.currency, $0.subscription.amount) },
@@ -265,13 +314,13 @@ enum SubscriptionLedgerBuilder {
             allRentals.map { ($0.subscription.currency, abs($0.subscription.amount)) },
             unit: ""
         )
-        let netPairs = yearEntries.map { ($0.subscription.currency, $0.subscription.amount) }
+        let netPairs = countedEntries.map { ($0.subscription.currency, $0.subscription.amount) }
         let netTotal = SubscriptionFmt.formatCurrencyTotals(netPairs, unit: "")
         let isNetIncome = isNetNegative(netPairs)
 
         let agentSummaries: [SubscriptionAgentLedgerSummary]
         if includeAgentSummaries {
-            let groupedByAgent = Dictionary(grouping: yearEntries, by: \.agentID)
+            let groupedByAgent = Dictionary(grouping: countedEntries, by: \.agentID)
             agentSummaries = groupedByAgent.map { agentID, entries in
                 let agentExp = entries.filter { $0.subscription.amount > 0 }
                 let agentRent = entries.filter { $0.subscription.amount < 0 }
@@ -315,6 +364,10 @@ enum SubscriptionLedgerBuilder {
             isNetIncome: isNetIncome,
             expenseCount: allExpenses.count,
             rentalCount: allRentals.count,
+            datedExpenseCount: datedExpenses.count,
+            evergreenExpenseCount: evergreenExpenses.count,
+            datedRentalCount: datedRentals.count,
+            evergreenRentalCount: evergreenRentals.count,
             agentSummaries: agentSummaries
         )
     }
@@ -805,14 +858,14 @@ struct SubscriptionLedgerCardView: View {
                 summaryKPI(
                     title: L("Subscription expense"),
                     value: model.expenseTotal ?? zeroText,
-                    subtitle: prefersChinese ? "\(model.expenseCount) 笔" : "\(model.expenseCount) entries",
+                    subtitle: model.expenseSubtitle(),
                     color: model.expenseTotal == nil ? sub : expenseRed
                 )
                 kpiDivider
                 summaryKPI(
                     title: L("Rental income"),
                     value: model.rentalTotal ?? zeroText,
-                    subtitle: prefersChinese ? "\(model.rentalCount) 笔" : "\(model.rentalCount) entries",
+                    subtitle: model.rentalSubtitle(),
                     color: model.rentalTotal == nil ? sub : rentalGreen
                 )
                 kpiDivider
@@ -935,8 +988,9 @@ struct SubscriptionLedgerCardView: View {
     }
 
     private var detailTableCard: some View {
-        let visible = Array(model.entries.prefix(40))
-        let overflowCount = max(0, model.entries.count - visible.count)
+        let allDetailEntries = model.entries + model.undatedEntries
+        let visible = Array(allDetailEntries.prefix(40))
+        let overflowCount = max(0, allDetailEntries.count - visible.count)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -945,7 +999,9 @@ struct SubscriptionLedgerCardView: View {
                     .tracking(prefersChinese ? 0 : 0.8)
                     .foregroundStyle(sub)
                 Spacer()
-                Text(prefersChinese ? "共 \(model.entries.count) 笔" : "\(model.entries.count) entries")
+                Text(prefersChinese
+                    ? "共 \(allDetailEntries.count) 笔"
+                    : "\(allDetailEntries.count) \(allDetailEntries.count == 1 ? "entry" : "entries")")
                     .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(sub)
             }
@@ -1023,9 +1079,12 @@ struct SubscriptionLedgerCardView: View {
             }
 
             if !model.undatedEntries.isEmpty {
+                let count = model.undatedEntries.count
+                let enNotice = "\(count) undated evergreen \(count == 1 ? "entry is" : "entries are") "
+                    + "included in totals and not plotted on the annual heatmap."
                 Text(prefersChinese
-                    ? "另有 \(model.undatedEntries.count) 笔未设置日期的常驻订阅未计入年度热力图。"
-                    : "\(model.undatedEntries.count) undated evergreen entries are not plotted on the annual heatmap.")
+                    ? "包含 \(count) 笔未设日期常驻订阅，已计入汇总，未在年度热力图中标点。"
+                    : enNotice)
                     .font(.system(size: 8.5))
                     .foregroundStyle(sub)
                     .padding(.top, 2)
@@ -1125,7 +1184,9 @@ enum SubscriptionLedgerExporter {
     ) -> Result<Data, ReportExportError> {
         let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
         let clientIDs = Array(
-            Set(model.agentSummaries.map(\.agentID)).union(model.entries.map(\.agentID))
+            Set(model.agentSummaries.map(\.agentID))
+                .union(model.entries.map(\.agentID))
+                .union(model.undatedEntries.map(\.agentID))
         )
         AgentIcon.prewarmSync(clientIDs: clientIDs)
         return ExportPipeline.renderPNGResult(
@@ -1157,13 +1218,8 @@ enum SubscriptionLedgerExporter {
 
         for (agentID, items) in subscriptions {
             for sub in items where sub.isValid {
-                if let year {
-                    guard let key = sub.startDate,
-                          let date = SubscriptionFmt.date(from: key, calendar: calendar),
-                          calendar.component(.year, from: date) == year else
-                    {
-                        continue
-                    }
+                if let year, !matchesExportYear(sub.startDate, year: year, calendar: calendar) {
+                    continue
                 }
                 entries.append(
                     SubscriptionLedgerEntry(
@@ -1322,6 +1378,13 @@ enum SubscriptionLedgerExporter {
         }
 
         return CSVEncoding.encode(lines: lines)
+    }
+
+    private static func matchesExportYear(_ startDate: String?, year: Int, calendar: Calendar) -> Bool {
+        guard let key = startDate, let date = SubscriptionFmt.date(from: key, calendar: calendar) else {
+            return true
+        }
+        return calendar.component(.year, from: date) == year
     }
 
     nonisolated static func csvRow(_ fields: [String]) -> String {
