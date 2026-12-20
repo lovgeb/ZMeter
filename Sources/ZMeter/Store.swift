@@ -112,7 +112,10 @@ final class Store: ObservableObject {
     @Published var liveAgents: [LiveAgent] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
     @Published var subscriptions: [String: [AgentSubscription]] = SubscriptionPersistence.load() {
-        didSet { syncStatusBarState() }
+        didSet {
+            periodSubscriptionSummaryCache.invalidate()
+            syncStatusBarState()
+        }
     }
 
     @Published var isPopoverOpen = false {
@@ -174,6 +177,24 @@ final class Store: ObservableObject {
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
 
     let statusBarState = StatusBarState()
+    let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
+
+    func periodSubscriptionSummary(
+        for period: PeriodSnapshot,
+        referenceDate: Date? = nil,
+        calendar: Calendar? = nil,
+        chinese: Bool = prefersChinese
+    ) -> PeriodSubscriptionSummary {
+        let resolvedCalendar = calendar ?? snapshot?.calendar ?? .current
+        let resolvedReferenceDate = referenceDate ?? snapshot?.generatedAt ?? Date()
+        return periodSubscriptionSummaryCache.summary(
+            subscriptions: subscriptions,
+            in: period,
+            referenceDate: resolvedReferenceDate,
+            calendar: resolvedCalendar,
+            chinese: chinese
+        )
+    }
 
     /// Convenience boolean reflecting whether Launch at Login is currently active.
     var launchAtLogin: Bool {
