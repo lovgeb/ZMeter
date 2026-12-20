@@ -2345,10 +2345,16 @@ struct AgentUsageCardView: View {
                             size: 16,
                             ringColor: Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.14)
                         )
+                        Text(AgentStyle.displayName(for: agent))
+                            .font(ZType.rowTitleBold)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Text(Fmt.tokens(scopeTokens))
                             .font(ZType.stat)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .fixedSize()
                         if allPeriodTokens > 0 {
                             Text("\(L("of period")) \(DashboardView.shareText(scopeTokens, of: allPeriodTokens))")
                                 .font(ZType.microMedium.monospacedDigit())
@@ -2369,6 +2375,7 @@ struct AgentUsageCardView: View {
                             HStack(spacing: 3) {
                                 Text(L("Reset filter"))
                                     .font(ZType.microMedium)
+                                    .lineLimit(1)
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8, weight: .bold))
                             }
@@ -2380,6 +2387,7 @@ struct AgentUsageCardView: View {
                             cornerRadius: 4,
                             baseOpacity: 0.09
                         ))
+                        .fixedSize()
                     }
 
                     if let seg, seg.tokens > 0 {
