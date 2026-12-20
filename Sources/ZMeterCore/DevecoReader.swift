@@ -372,13 +372,13 @@ private extension DevecoReader {
     }
 }
 
-private extension DayModelUsage {
+extension DayModelUsage {
     mutating func subtract(_ other: DayModelUsage) {
-        messages -= other.messages
-        input -= other.input
-        output -= other.output
-        cacheRead -= other.cacheRead
-        cacheWrite -= other.cacheWrite
-        reasoning -= other.reasoning
+        messages = messages.subtractingClampedToZero(other.messages)
+        input = input.subtractingClampedToZero(other.input)
+        output = output.subtractingClampedToZero(other.output)
+        cacheRead = cacheRead.subtractingClampedToZero(other.cacheRead)
+        cacheWrite = cacheWrite.subtractingClampedToZero(other.cacheWrite)
+        reasoning = reasoning.subtractingClampedToZero(other.reasoning)
     }
 }

@@ -253,6 +253,89 @@ final class ReportBuilderPipelineTests: XCTestCase {
     }
 }
 
+extension ReportBuilderPipelineTests {
+    func testReportCardPrevLabelValidAndOutOfRangeMonths() {
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: nil, chinese: false), "")
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2025", chinese: false), "vs 2025")
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2025", chinese: true), "vs 2025")
+
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2026-01", chinese: false), "vs Jan")
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2026-10", chinese: false), "vs Oct")
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2026-12", chinese: false), "vs Dec")
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2026-01", chinese: true), "vs 1月")
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2026-10", chinese: true), "vs 10月")
+        XCTAssertEqual(ReportCardFormatting.prevLabel(for: "2026-12", chinese: true), "vs 12月")
+
+        for invalidKey in ["2026-00", "2026-13", "2026-99", "2026--1"] {
+            XCTAssertEqual(ReportCardFormatting.prevLabel(for: invalidKey, chinese: false), "vs \(invalidKey)")
+            XCTAssertEqual(ReportCardFormatting.prevLabel(for: invalidKey, chinese: true), "vs \(invalidKey)")
+        }
+    }
+
+    func testReportCardAxisLabelAndShortDateValidAndOutOfRangeMonths() {
+        XCTAssertEqual(ReportCardFormatting.axisLabel(for: "2026-11-04", chinese: false), "4")
+        XCTAssertEqual(ReportCardFormatting.shortDate("2026-11-04", chinese: false), "11/4")
+
+        XCTAssertEqual(ReportCardFormatting.axisLabel(for: "2026-01", chinese: false), "Jan")
+        XCTAssertEqual(ReportCardFormatting.axisLabel(for: "2026-10", chinese: false), "Oct")
+        XCTAssertEqual(ReportCardFormatting.axisLabel(for: "2026-12", chinese: false), "Dec")
+        XCTAssertEqual(ReportCardFormatting.axisLabel(for: "2026-01", chinese: true), "1月")
+        XCTAssertEqual(ReportCardFormatting.axisLabel(for: "2026-10", chinese: true), "10月")
+        XCTAssertEqual(ReportCardFormatting.axisLabel(for: "2026-12", chinese: true), "12月")
+
+        for invalidKey in ["2026-00", "2026-13", "2026-99", "2026--1"] {
+            XCTAssertEqual(ReportCardFormatting.axisLabel(for: invalidKey, chinese: false), invalidKey)
+            XCTAssertEqual(ReportCardFormatting.axisLabel(for: invalidKey, chinese: true), invalidKey)
+            XCTAssertEqual(ReportCardFormatting.shortDate(invalidKey, chinese: false), invalidKey)
+            XCTAssertEqual(ReportCardFormatting.shortDate(invalidKey, chinese: true), invalidKey)
+        }
+    }
+
+    func testReportCardShortMonthLabelBoundsCheck() {
+        XCTAssertEqual(ReportCardFormatting.shortMonthLabel(for: 1, chinese: false), "Jan")
+        XCTAssertEqual(ReportCardFormatting.shortMonthLabel(for: 12, chinese: false), "Dec")
+        XCTAssertEqual(ReportCardFormatting.shortMonthLabel(for: 1, chinese: true), "1月")
+        XCTAssertEqual(ReportCardFormatting.shortMonthLabel(for: 12, chinese: true), "12月")
+
+        for outOfRange in [-1, 0, 13, 99] {
+            XCTAssertNil(ReportCardFormatting.shortMonthLabel(for: outOfRange, chinese: false))
+            XCTAssertNil(ReportCardFormatting.shortMonthLabel(for: outOfRange, chinese: true))
+        }
+    }
+
+    @MainActor
+    func testReportCardViewYearlyPaddingCapsAtTwelveAndHandlesInvalidMonthKeys() {
+        var entries = (1 ... 12).map { month in
+            DayContribution(
+                date: String(format: "2026-%02d", month),
+                segments: [],
+                totalTokens: 100
+            )
+        }
+        entries.append(DayContribution(date: "2026-00", segments: [], totalTokens: 50))
+        entries.append(DayContribution(date: "2026-13", segments: [], totalTokens: 900))
+        entries.append(DayContribution(date: "2026-99", segments: [], totalTokens: 75))
+        entries.append(DayContribution(date: "2026--1", segments: [], totalTokens: 25))
+
+        let yearReport = YearReport(
+            key: "2026",
+            tokens: 2250,
+            chart: entries,
+            prev: ReportPrev(key: "2026-13", tokens: 100, messages: 1, activeDays: 1)
+        )
+        let card = ReportCardView(data: yearReport, generatedAt: Date())
+
+        let padded = card.paddedChart
+        XCTAssertEqual(padded.count, 12)
+        XCTAssertEqual(padded.first?.date, "2026-01")
+        XCTAssertEqual(padded.last?.date, "2026-12")
+        XCTAssertFalse(padded.contains { $0.date == "2026-13" })
+        XCTAssertEqual(card.prevLabel, "vs 2026-13")
+        XCTAssertNotNil(card.peakLabel)
+        XCTAssertTrue(card.peakLabel?.contains("2026-13") == true)
+    }
+}
+
 final class ReportExporterPeriodWindowTests: XCTestCase {
     private func utcCalendar() -> Calendar {
         var calendar = Calendar(identifier: .gregorian)

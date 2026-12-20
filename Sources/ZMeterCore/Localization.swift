@@ -444,7 +444,16 @@ private let zhMap: [String: String] = [
     "No quota data": "暂无配额数据",
     "Idle": "空闲",
     "Low quota": "配额偏低",
-    "Hover to expand agents and quotas": "悬停展开活跃 Agent 与配额"
+    "Hover to expand agents and quotas": "悬停展开活跃 Agent 与配额",
+    "PORTABLE PREFERENCES": "便携偏好设置",
+    "Versioned JSON": "版本化 JSON",
+    "Display, alerts & subscriptions": "显示样式、提醒与订阅",
+    "Excludes Keychain keys and local paths": "不含钥匙串密钥与本地路径",
+    "Export…": "导出…",
+    "Import…": "导入…",
+    "Exported to %@": "已导出至 %@",
+    "Imported from %@": "已从 %@ 导入",
+    "Import Portable Preferences": "导入便携偏好设置"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
