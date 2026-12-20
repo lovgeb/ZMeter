@@ -5,7 +5,7 @@ import XCTest
 @testable import ZMeterCore
 
 final class AgentFilterBarTests: XCTestCase {
-    private func makeSegments(_ ids: [String]) -> [ModelSegment] {
+    static func makeSegments(_ ids: [String]) -> [ModelSegment] {
         ids.enumerated().map { idx, id in
             let tokens = max(1000, (ids.count - idx) * 100_000)
             return ModelSegment(
@@ -20,7 +20,7 @@ final class AgentFilterBarTests: XCTestCase {
         }
     }
 
-    private func makePeriod(with segments: [ModelSegment]) -> PeriodSnapshot {
+    static func makePeriod(with segments: [ModelSegment]) -> PeriodSnapshot {
         let now = Date()
         let calendar = Calendar.current
         let dayFormatter = DateFormatter()
@@ -52,6 +52,14 @@ final class AgentFilterBarTests: XCTestCase {
             ]
         )
         return SnapshotBuilder.build(from: json, now: now, calendar: calendar).period(.month)
+    }
+
+    private func makeSegments(_ ids: [String]) -> [ModelSegment] {
+        Self.makeSegments(ids)
+    }
+
+    private func makePeriod(with segments: [ModelSegment]) -> PeriodSnapshot {
+        Self.makePeriod(with: segments)
     }
 
     func testPartitionFitsMoreAgentsAndPreservesHoverExpansionBudget() {
@@ -135,40 +143,58 @@ final class AgentFilterBarTests: XCTestCase {
     }
 
     @MainActor
-    func testAgentFilterChipRendersCircularAtRestAndExpandsOnHoverAcrossAppearances() {
+    private func hostedSize(for view: some View, appearance: NSAppearance.Name? = nil) -> CGSize {
+        let host = NSHostingView(rootView: view)
+        if let appearance {
+            host.appearance = NSAppearance(named: appearance)
+        }
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize
+    }
+
+    @MainActor
+    func testAgentFilterChipRendersCircularAtRestAndExpandsWhenSelectedAcrossAppearances() {
         _ = NSApplication.shared
         for appearanceName in [NSAppearance.Name.aqua, NSAppearance.Name.darkAqua] {
-            let collapsed = AgentFilterChip(
-                clientID: "antigravity",
-                displayName: "Antigravity",
-                isSelected: false,
-                isExpanded: false,
-                tooltip: "Antigravity",
-                onTap: {},
-                onHoverChanged: { _ in }
+            let collapsedSize = hostedSize(
+                for: AgentFilterChip(
+                    clientID: "antigravity",
+                    displayName: "Antigravity",
+                    isSelected: false,
+                    tooltip: "Antigravity",
+                    onTap: {},
+                    onHoverChanged: { _ in }
+                ),
+                appearance: appearanceName
             )
-            let expanded = AgentFilterChip(
-                clientID: "antigravity",
-                displayName: "Antigravity",
-                isSelected: true,
-                isExpanded: true,
-                tooltip: "Antigravity",
-                onTap: {},
-                onHoverChanged: { _ in }
+            let focusedSize = hostedSize(
+                for: AgentFilterChip(
+                    clientID: "antigravity",
+                    displayName: "Antigravity",
+                    isSelected: false,
+                    isFocused: true,
+                    tooltip: "Antigravity",
+                    onTap: {},
+                    onHoverChanged: { _ in }
+                ),
+                appearance: appearanceName
             )
-
-            let collapsedHost = NSHostingView(rootView: collapsed)
-            collapsedHost.appearance = NSAppearance(named: appearanceName)
-            collapsedHost.layoutSubtreeIfNeeded()
-            let collapsedSize = collapsedHost.fittingSize
-
-            let expandedHost = NSHostingView(rootView: expanded)
-            expandedHost.appearance = NSAppearance(named: appearanceName)
-            expandedHost.layoutSubtreeIfNeeded()
-            let expandedSize = expandedHost.fittingSize
+            let expandedSize = hostedSize(
+                for: AgentFilterChip(
+                    clientID: "antigravity",
+                    displayName: "Antigravity",
+                    isSelected: true,
+                    tooltip: "Antigravity",
+                    onTap: {},
+                    onHoverChanged: { _ in }
+                ),
+                appearance: appearanceName
+            )
 
             XCTAssertLessThanOrEqual(collapsedSize.width, 26)
             XCTAssertEqual(collapsedSize.height, AgentFilterLayout.pillHeight, accuracy: 0.5)
+            XCTAssertEqual(focusedSize.width, collapsedSize.width, accuracy: 0.5)
+            XCTAssertEqual(focusedSize.height, collapsedSize.height, accuracy: 0.5)
             XCTAssertGreaterThan(expandedSize.width, collapsedSize.width + 20)
             XCTAssertEqual(expandedSize.height, collapsedSize.height, accuracy: 0.5)
         }
@@ -178,38 +204,160 @@ final class AgentFilterBarTests: XCTestCase {
     func testAgentFilterBarStaysWithinPopoverCardBudgetWhenHovered() {
         _ = NSApplication.shared
         let segments = makeSegments([
-            "antigravity",
-            "deveco",
-            "antigravity-cli",
-            "omp",
-            "claude",
-            "codex",
-            "opencode",
-            "zcode"
+            "antigravity", "deveco", "antigravity-cli", "omp", "claude", "codex", "opencode", "zcode"
         ])
         let period = makePeriod(with: segments)
 
-        let unhoveredBar = AgentFilterBar(
-            period: period,
-            agentTotals: segments,
-            activeAgent: nil,
-            onSelectAgent: { _ in },
-            initialHoveredAgentID: nil
-        )
-        let hoveredBar = AgentFilterBar(
+        let unhoveredSize = hostedSize(for: AgentFilterBar(
+            period: period, agentTotals: segments, activeAgent: nil, onSelectAgent: { _ in }
+        ))
+        let hoveredSize = hostedSize(for: AgentFilterBar(
             period: period,
             agentTotals: segments,
             activeAgent: nil,
             onSelectAgent: { _ in },
             initialHoveredAgentID: "antigravity-cli"
+        ))
+
+        XCTAssertLessThanOrEqual(unhoveredSize.width, AgentFilterLayout.defaultAvailableWidth)
+        XCTAssertLessThanOrEqual(hoveredSize.width, AgentFilterLayout.defaultAvailableWidth)
+        XCTAssertEqual(unhoveredSize.width, hoveredSize.width, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testActiveChipPinnedAtRestAndZeroSiblingShiftOnHoverAndFocusAcrossAppearances() {
+        _ = NSApplication.shared
+        let segments = makeSegments([
+            "antigravity", "deveco", "antigravity-cli", "omp", "claude", "codex", "opencode", "zcode"
+        ])
+        let period = makePeriod(with: segments)
+
+        for appearance in [NSAppearance.Name.aqua, NSAppearance.Name.darkAqua] {
+            let allWidth = hostedSize(
+                for: AgentFilterBar(period: period, agentTotals: segments, activeAgent: nil, onSelectAgent: { _ in }),
+                appearance: appearance
+            ).width
+            let activeWidth = hostedSize(
+                for: AgentFilterBar(
+                    period: period, agentTotals: segments, activeAgent: "antigravity-cli", onSelectAgent: { _ in }
+                ),
+                appearance: appearance
+            ).width
+            let hoverWidth = hostedSize(
+                for: AgentFilterBar(
+                    period: period,
+                    agentTotals: segments,
+                    activeAgent: "antigravity-cli",
+                    onSelectAgent: { _ in },
+                    initialHoveredAgentID: "claude"
+                ),
+                appearance: appearance
+            ).width
+            let focusWidth = hostedSize(
+                for: AgentFilterBar(
+                    period: period,
+                    agentTotals: segments,
+                    activeAgent: "antigravity-cli",
+                    onSelectAgent: { _ in },
+                    initialFocusedAgentID: "claude"
+                ),
+                appearance: appearance
+            ).width
+
+            XCTAssertGreaterThan(activeWidth, allWidth + 20)
+            XCTAssertLessThanOrEqual(activeWidth, AgentFilterLayout.defaultAvailableWidth)
+            XCTAssertEqual(hoverWidth, activeWidth, accuracy: 0.5)
+            XCTAssertEqual(focusWidth, activeWidth, accuracy: 0.5)
+        }
+    }
+}
+
+final class AgentFilterPreviewTests: XCTestCase {
+    @MainActor
+    func testOverflowPromotionKeepsExpandedLabelWithinBudgetAcrossAppearances() {
+        _ = NSApplication.shared
+        let segments = AgentFilterBarTests.makeSegments([
+            "antigravity", "deveco", "antigravity-cli", "omp", "claude", "codex", "opencode", "zcode"
+        ])
+        let period = AgentFilterBarTests.makePeriod(with: segments)
+        let baseline = AgentFilterLayout.partition(agentTotals: segments, activeAgent: nil)
+        guard let promotedID = baseline.overflow.first?.model else {
+            XCTFail("Expected at least one overflow agent")
+            return
+        }
+
+        let promoted = AgentFilterLayout.partition(agentTotals: segments, activeAgent: promotedID)
+        XCTAssertEqual(promoted.visible.first?.model, promotedID)
+        XCTAssertFalse(promoted.overflow.contains { $0.model == promotedID })
+
+        let allWidth = AgentFilterLayout.allPillWidth(label: L("All"))
+        let overflowWidth = promoted.overflow.isEmpty
+            ? 0
+            : AgentFilterLayout.itemSpacing + AgentFilterLayout.overflowPillWidth(count: promoted.overflow.count)
+        let collapsedTotal = allWidth
+            + CGFloat(promoted.visible.count) * (AgentFilterLayout.itemSpacing + AgentFilterLayout.collapsedChipWidth)
+            + overflowWidth
+        let promotedDelta = AgentFilterLayout.expansionDelta(for: AgentStyle.displayName(for: promotedID))
+        XCTAssertLessThanOrEqual(collapsedTotal + promotedDelta, AgentFilterLayout.defaultAvailableWidth)
+
+        for appearance in [NSAppearance.Name.aqua, NSAppearance.Name.darkAqua] {
+            let host = NSHostingView(rootView: AgentFilterBar(
+                period: period, agentTotals: segments, activeAgent: promotedID, onSelectAgent: { _ in }
+            ))
+            host.appearance = NSAppearance(named: appearance)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertLessThanOrEqual(host.fittingSize.width, AgentFilterLayout.defaultAvailableWidth)
+        }
+    }
+
+    func testFloatingPreviewOffsetClampsWithinContainerWidth() {
+        let width = AgentFilterLayout.defaultAvailableWidth
+        let pill: CGFloat = 120
+
+        XCTAssertEqual(
+            AgentFilterLayout.floatingPreviewOffsetX(anchorMidX: 20, pillWidth: pill, containerWidth: width),
+            0,
+            accuracy: 0.5
         )
+        XCTAssertEqual(
+            AgentFilterLayout.floatingPreviewOffsetX(anchorMidX: 160, pillWidth: pill, containerWidth: width),
+            100,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            AgentFilterLayout.floatingPreviewOffsetX(anchorMidX: 300, pillWidth: pill, containerWidth: width),
+            width - pill,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            AgentFilterLayout.floatingPreviewOffsetX(anchorMidX: 160, pillWidth: width + 80, containerWidth: width),
+            0,
+            accuracy: 0.5
+        )
+    }
 
-        let unhoveredHost = NSHostingView(rootView: unhoveredBar)
-        unhoveredHost.layoutSubtreeIfNeeded()
-        let hoveredHost = NSHostingView(rootView: hoveredBar)
-        hoveredHost.layoutSubtreeIfNeeded()
+    func testFocusStateTransitionsResolveFloatingPreviewCorrectly() {
+        let visible = ["antigravity-cli", "deveco", "claude", "codex"]
+        let resolve: (String?, String?) -> String? = { hover, focus in
+            AgentFilterPreview.resolvedAgentID(
+                hoveredAgentID: hover,
+                focusedAgentID: focus,
+                activeAgent: "antigravity-cli",
+                visibleAgentIDs: visible
+            )
+        }
 
-        XCTAssertLessThanOrEqual(unhoveredHost.fittingSize.width, AgentFilterLayout.defaultAvailableWidth)
-        XCTAssertLessThanOrEqual(hoveredHost.fittingSize.width, AgentFilterLayout.defaultAvailableWidth)
+        XCTAssertEqual(resolve(nil, "claude"), "claude")
+        XCTAssertEqual(resolve(nil, "codex"), "codex")
+        XCTAssertNil(resolve(nil, "antigravity-cli"))
+        XCTAssertNil(resolve(nil, "opencode"))
+        XCTAssertEqual(resolve("deveco", "claude"), "deveco")
+        XCTAssertNil(resolve(nil, nil))
+    }
+
+    func testOverflowAccessibilityLabelLocalizesCount() {
+        XCTAssertEqual(AgentFilterBar.overflowAccessibilityLabel(count: 1, chinese: false), "1 more agent")
+        XCTAssertEqual(AgentFilterBar.overflowAccessibilityLabel(count: 3, chinese: false), "3 more agents")
+        XCTAssertEqual(AgentFilterBar.overflowAccessibilityLabel(count: 2, chinese: true), "更多 2 个 Agent")
     }
 }

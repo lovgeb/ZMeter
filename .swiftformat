@@ -1,3 +1,4 @@
+--minversion 0.64.8
 --swiftversion 5.9
 --indent 4
 --trim-whitespace always
