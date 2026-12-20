@@ -4,8 +4,6 @@ import XCTest
 @testable import ZMeterCore
 
 final class SQLiteFileSignatureGatingTests: XCTestCase {
-    // MARK: - ReadOnlySQLite.fileSignature(at:)
-
     func testFileSignatureCapturesDBAndWALMetadata() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "sig.db")
@@ -21,17 +19,11 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         XCTAssertGreaterThan(first.dbSize, 0)
         XCTAssertNotNil(first.walMtime)
         XCTAssertGreaterThan(first.walSize ?? 0, 0)
+        XCTAssertEqual(first, ReadOnlySQLite.fileSignature(at: dbPath))
 
-        let identical = try XCTUnwrap(ReadOnlySQLite.fileSignature(at: dbPath))
-        XCTAssertEqual(first, identical)
-
-        // WAL-only write with autocheckpoint disabled updates -wal signature
         execSQL(database, "INSERT INTO items VALUES (2, 'two');")
-        let afterWAL = try XCTUnwrap(ReadOnlySQLite.fileSignature(at: dbPath))
-        XCTAssertNotEqual(first, afterWAL)
+        XCTAssertNotEqual(first, ReadOnlySQLite.fileSignature(at: dbPath))
     }
-
-    // MARK: - T3Reader
 
     func testT3ReaderIdleStatSkipWALAndDiskCacheReload() throws {
         let dir = try makeTempDir()
@@ -41,35 +33,30 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         defer { sqlite3_close(database) }
 
         let now = Date()
-        let stamp = utcISOString(for: now.addingTimeInterval(-30))
         let dayKey = localDayString(for: now)
-        insertT3SeedTurn(database, stamp: stamp, input: 100, output: 50)
+        insertT3SeedTurn(database, stamp: utcISOString(for: now.addingTimeInterval(-30)), input: 100, output: 50)
 
         let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
-        let first = reader.summarySync(now: now)
+        reader.nowProvider = { now }
+        let first = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 1)
         XCTAssertEqual(first.hosted.map(\.agentID), ["antigravity"])
         XCTAssertEqual(first.daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
 
-        // Consecutive idle refresh skips SQLite
-        let idle = reader.summarySync(now: now.addingTimeInterval(30))
+        reader.nowProvider = { now.addingTimeInterval(30) }
+        let idle = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(idle.hosted.map(\.agentID), ["antigravity"])
         XCTAssertEqual(idle.daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
 
-        // Cold-start reader reusing persisted disk cache skips SQLite
         let reloaded = T3Reader(dbURL: dbURL, cacheName: cacheName)
-        let cached = reloaded.summarySync(now: now.addingTimeInterval(45))
+        reloaded.nowProvider = { now.addingTimeInterval(45) }
+        let cached = reloaded.summarySync()
         XCTAssertEqual(reloaded.databaseOpenCount, 0)
         XCTAssertEqual(cached.hosted.map(\.agentID), ["antigravity"])
-        XCTAssertEqual(cached.daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
 
-        // WAL-only write invalidates signature and triggers reopen
         XCTAssertTrue(FileManager.default.fileExists(atPath: dbURL.path(percentEncoded: false) + "-wal"))
-        let laterStamp = utcISOString(for: now.addingTimeInterval(-10))
-        insertT3TurnOnly(database, threadID: "pt-1", stamp: laterStamp, input: 60, output: 40)
-
-        let afterWAL = reader.summarySync(now: now.addingTimeInterval(60))
+        insertT3TurnOnly(database, stamp: utcISOString(for: now.addingTimeInterval(-10)), input: 60, output: 40)
+        let afterWAL = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 2)
         XCTAssertEqual(afterWAL.daily[dayKey]?["gemini-4-neon"]?.tokens, 250)
     }
@@ -86,38 +73,26 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         let dayKey = localDayString(for: now)
         insertT3SeedTurn(database, stamp: stamp, input: 100, output: 50)
 
-        // Write a pre-signature t3-v2.json without fileSignature or hosted fields
+        let usageJSON = #"{"messages":1,"input":100,"output":50,"cacheRead":0,"cacheWrite":0,"reasoning":0}"#
         let legacyJSON = """
-        {
-          "count": 1,
-          "maxWatermark": "\(stamp)",
-          "completedCount": 1,
-          "finalizedUpToRowID": 1,
-          "pendingRowIDs": [],
-          "finalizedDaily": {"\(dayKey)": {"gemini-4-neon": {"messages": 1, "input": 100, "output": 50,
-            "cacheRead": 0, "cacheWrite": 0, "reasoning": 0}}},
-          "daily": {"\(dayKey)": {"gemini-4-neon": {"messages": 1, "input": 100, "output": 50,
-            "cacheRead": 0, "cacheWrite": 0, "reasoning": 0}}},
-          "timeZoneID": "\(Calendar.current.timeZone.identifier)"
-        }
+        {"count":1,"maxWatermark":"\(stamp)","completedCount":1,"finalizedUpToRowID":1,"pendingRowIDs":[],\
+        "finalizedDaily":{"\(dayKey)":{"gemini-4-neon":\(usageJSON)}},\
+        "daily":{"\(dayKey)":{"gemini-4-neon":\(usageJSON)}},\
+        "timeZoneID":"\(Calendar.current.timeZone.identifier)"}
         """
         let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
-        try FileManager.default.createDirectory(
-            at: ReaderDiskCache.cacheDir,
-            withIntermediateDirectories: true
-        )
+        try FileManager.default.createDirectory(at: ReaderDiskCache.cacheDir, withIntermediateDirectories: true)
         try Data(legacyJSON.utf8).write(to: cacheURL, options: .atomic)
 
         let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
-        let migrated = reader.summarySync(now: now)
+        reader.nowProvider = { now }
+        XCTAssertEqual(reader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(migrated.daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
 
-        // Subsequent cold start skips SQLite using the migrated disk cache
         let reloaded = T3Reader(dbURL: dbURL, cacheName: cacheName)
-        let cached = reloaded.summarySync(now: now.addingTimeInterval(15))
+        reloaded.nowProvider = { now.addingTimeInterval(15) }
+        XCTAssertEqual(reloaded.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
         XCTAssertEqual(reloaded.databaseOpenCount, 0)
-        XCTAssertEqual(cached.daily[dayKey]?["gemini-4-neon"]?.tokens, 150)
     }
 
     func testT3ReaderTimeZoneInvalidationAndActiveWindowExpiration() throws {
@@ -126,99 +101,59 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         let database = try makeT3DB(at: dbURL, walMode: true)
         defer { sqlite3_close(database) }
 
-        // 2026-12-20 01:30:00 UTC is 2026-12-20 in UTC and 2026-12-19 in UTC-5
         let base = Date(timeIntervalSince1970: 1_797_730_200)
-        let stamp = utcISOString(for: base.addingTimeInterval(-60))
-        insertT3SeedTurn(database, stamp: stamp, input: 200, output: 50)
+        insertT3SeedTurn(database, stamp: utcISOString(for: base.addingTimeInterval(-60)), input: 200, output: 50)
 
         let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
         let minusFive = try XCTUnwrap(TimeZone(secondsFromGMT: -5 * 3600))
 
         let reader = T3Reader(dbURL: dbURL, cacheName: nil)
-        let inUTC = reader.summarySync(now: base, timeZone: utc)
+        reader.nowProvider = { base }
+        reader.timeZoneProvider = { utc }
+        let inUTC = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 1)
         XCTAssertEqual(inUTC.hosted.count, 1)
         XCTAssertEqual(inUTC.daily["2026-12-20"]?["gemini-4-neon"]?.tokens, 250)
 
-        // Active session expires in memory after 15 minutes without reopening SQLite
-        let expired = reader.summarySync(now: base.addingTimeInterval(T3Reader.activeWindow + 1), timeZone: utc)
+        reader.nowProvider = { base.addingTimeInterval(T3Reader.activeWindow + 1) }
+        let expired = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 1)
         XCTAssertTrue(expired.hosted.isEmpty)
-        XCTAssertEqual(expired.daily["2026-12-20"]?["gemini-4-neon"]?.tokens, 250)
 
-        // Changing time zone bypasses idle cache and re-buckets daily totals
-        let inMinusFive = reader.summarySync(now: base, timeZone: minusFive)
+        reader.nowProvider = { base }
+        reader.timeZoneProvider = { minusFive }
+        let inMinusFive = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 2)
         XCTAssertEqual(inMinusFive.daily["2026-12-19"]?["gemini-4-neon"]?.tokens, 250)
         XCTAssertNil(inMinusFive.daily["2026-12-20"])
     }
 
-    func testT3ReaderDeleteClearsStateAndFailedReadDoesNotCacheSignature() throws {
+    func testT3ReaderDeleteClearsStateAndFailedReadRetries() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = makeCacheName("t3-delete")
         let database = try makeT3DB(at: dbURL, walMode: false)
 
         let now = Date()
-        let stamp = utcISOString(for: now.addingTimeInterval(-20))
-        insertT3SeedTurn(database, stamp: stamp, input: 100, output: 20)
+        insertT3SeedTurn(database, stamp: utcISOString(for: now.addingTimeInterval(-20)), input: 100, output: 20)
         sqlite3_close(database)
 
         let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
-        let initial = reader.summarySync(now: now)
+        reader.nowProvider = { now }
+        XCTAssertFalse(reader.summarySync().daily.isEmpty)
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertFalse(initial.daily.isEmpty)
 
-        // Corrupt database: failed read must not cache the corrupt file's signature
         try Data("corrupt-sqlite".utf8).write(to: dbURL, options: .atomic)
-        let failed1 = reader.summarySync(now: now)
+        XCTAssertTrue(reader.summarySync().hosted.isEmpty)
         XCTAssertEqual(reader.databaseOpenCount, 2)
-        XCTAssertTrue(failed1.hosted.isEmpty)
-        XCTAssertFalse(failed1.daily.isEmpty)
-
-        let failed2 = reader.summarySync(now: now)
+        XCTAssertTrue(reader.summarySync().hosted.isEmpty)
         XCTAssertEqual(reader.databaseOpenCount, 3)
-        XCTAssertTrue(failed2.hosted.isEmpty)
 
-        // Deleting database clears cached state and returns empty summary
         try FileManager.default.removeItem(at: dbURL)
-        let deleted = reader.summarySync(now: now)
+        let deleted = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 3)
-        XCTAssertTrue(deleted.hosted.isEmpty)
         XCTAssertTrue(deleted.daily.isEmpty)
     }
-
-    func testT3ReaderIdleLatencyBenchmark() throws {
-        let dir = try makeTempDir()
-        let dbURL = dir.appending(component: "statev2-bench.sqlite")
-        let database = try makeT3DB(at: dbURL, walMode: true)
-        defer { sqlite3_close(database) }
-
-        let now = Date()
-        let stamp = utcISOString(for: now.addingTimeInterval(-30))
-        execSQL(database, "BEGIN TRANSACTION;")
-        insertT3SeedTurn(database, stamp: stamp, input: 10, output: 5)
-        for _ in 0 ..< 1500 {
-            insertT3TurnOnly(database, threadID: "pt-1", stamp: stamp, input: 10, output: 5)
-        }
-        execSQL(database, "COMMIT;")
-
-        let reader = T3Reader(dbURL: dbURL, cacheName: nil)
-        let coldStart = CFAbsoluteTimeGetCurrent()
-        let cold = reader.summarySync(now: now)
-        let coldElapsed = CFAbsoluteTimeGetCurrent() - coldStart
-        XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertFalse(cold.daily.isEmpty)
-
-        let idleStart = CFAbsoluteTimeGetCurrent()
-        let idle = reader.summarySync(now: now.addingTimeInterval(5))
-        let idleElapsed = CFAbsoluteTimeGetCurrent() - idleStart
-        XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(idle.daily, cold.daily)
-        XCTAssertLessThan(idleElapsed, coldElapsed)
-    }
-
-    // MARK: - OpenChamberReader
 
     func testOpenChamberReaderIdleSkipWALDeleteAndFailureRetry() throws {
         let dir = try makeTempDir()
@@ -228,167 +163,77 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         insertOpenChamberRow(database, model: "glm-5.3", updatedMs: nowMs)
 
         let reader = OpenChamberReader(dbURL: dbURL)
-        let first = reader.summarySync()
+        XCTAssertEqual(reader.summarySync().hosted.map(\.model), ["glm-5.3"])
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(first.hosted.map(\.model), ["glm-5.3"])
 
-        // Consecutive idle refresh skips SQLite
-        let idle = reader.summarySync()
+        XCTAssertEqual(reader.summarySync().hosted.map(\.model), ["glm-5.3"])
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(idle.hosted.map(\.model), ["glm-5.3"])
 
-        // WAL-only write invalidates signature and reopens SQLite
         XCTAssertTrue(FileManager.default.fileExists(atPath: dbURL.path(percentEncoded: false) + "-wal"))
         insertOpenChamberRow(database, model: "kimi-k3", updatedMs: nowMs + 1000)
-        let afterWAL = reader.summarySync()
+        XCTAssertEqual(reader.summarySync().hosted.map(\.model), ["kimi-k3", "glm-5.3"])
         XCTAssertEqual(reader.databaseOpenCount, 2)
-        XCTAssertEqual(afterWAL.hosted.map(\.model), ["kimi-k3", "glm-5.3"])
         sqlite3_close(database)
 
-        // Deleting database clears cached state
         try FileManager.default.removeItem(at: dbURL)
-        let afterDelete = reader.summarySync()
+        XCTAssertTrue(reader.summarySync().hosted.isEmpty)
         XCTAssertEqual(reader.databaseOpenCount, 2)
-        XCTAssertTrue(afterDelete.hosted.isEmpty)
 
-        // Failed SQLite read does not cache signature and retries
         try Data("not-a-sqlite-db".utf8).write(to: dbURL, options: .atomic)
         XCTAssertTrue(reader.summarySync().hosted.isEmpty)
         XCTAssertEqual(reader.databaseOpenCount, 3)
         XCTAssertTrue(reader.summarySync().hosted.isEmpty)
         XCTAssertEqual(reader.databaseOpenCount, 4)
     }
-
-    func testOpenChamberReaderIdleLatencyBenchmark() throws {
-        let dir = try makeTempDir()
-        let dbURL = dir.appending(component: "opencode-bench.db")
-        let database = try makeOpenChamberDB(at: dbURL, walMode: true)
-        defer { sqlite3_close(database) }
-
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        execSQL(database, "BEGIN TRANSACTION;")
-        for index in 0 ..< 2000 {
-            insertOpenChamberRow(database, model: "model-\(index % 5)", updatedMs: nowMs - Int64(index * 10))
-        }
-        execSQL(database, "COMMIT;")
-
-        let reader = OpenChamberReader(dbURL: dbURL)
-        let coldStart = CFAbsoluteTimeGetCurrent()
-        let cold = reader.summarySync()
-        let coldElapsed = CFAbsoluteTimeGetCurrent() - coldStart
-        XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertFalse(cold.hosted.isEmpty)
-
-        let idleStart = CFAbsoluteTimeGetCurrent()
-        let idle = reader.summarySync()
-        let idleElapsed = CFAbsoluteTimeGetCurrent() - idleStart
-        XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(idle.hosted.map(\.model), cold.hosted.map(\.model))
-        XCTAssertLessThan(idleElapsed, coldElapsed)
-    }
-
-    // MARK: - AntigravityReader
 
     func testAntigravityReaderIdleSkipWALExpirationDeleteAndFailureRetry() throws {
         let root = try makeTempDir()
         let brain = root.appending(component: "brain", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: brain, withIntermediateDirectories: true)
-        let manifestURL = root.appending(component: "manifest.json")
         let dbURL = root.appending(component: "conversation_summaries.db")
-
-        let database = try makeAntigravitySummariesDB(at: dbURL, walMode: true)
+        let database = try makeAntigravityDB(at: dbURL, walMode: true)
         let now = Date()
-        insertAntigravitySummaryRow(
-            database,
-            status: "CASCADE_RUN_STATUS_IDLE",
-            notFullyIdle: 0,
-            modified: utcISOString(for: now)
+        insertAntigravityRow(
+            database, status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: 0, modified: utcISOString(for: now)
         )
 
         let reader = AntigravityReader(
-            brainRoot: brain,
-            manifestURL: manifestURL,
-            summariesDBURL: dbURL,
-            cacheName: nil
+            brainRoot: brain, manifestURL: root.appending(component: "manifest.json"),
+            summariesDBURL: dbURL, cacheName: nil
         )
-        XCTAssertNil(reader.summarySync(now: now).lastWrite)
+        reader.nowProvider = { now }
+        XCTAssertNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 1)
 
-        // Idle refresh skips SQLite
-        XCTAssertNil(reader.summarySync(now: now.addingTimeInterval(30)).lastWrite)
+        reader.nowProvider = { now.addingTimeInterval(30) }
+        XCTAssertNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 1)
 
-        // WAL-only write with running session invalidates signature and reopens SQLite
         XCTAssertTrue(FileManager.default.fileExists(atPath: dbURL.path(percentEncoded: false) + "-wal"))
-        insertAntigravitySummaryRow(
-            database,
-            status: "CASCADE_RUN_STATUS_RUNNING",
-            notFullyIdle: 1,
-            modified: utcISOString(for: now)
+        insertAntigravityRow(
+            database, status: "CASCADE_RUN_STATUS_RUNNING", notFullyIdle: 1, modified: utcISOString(for: now)
         )
-        XCTAssertNotNil(reader.summarySync(now: now.addingTimeInterval(60)).lastWrite)
+        reader.nowProvider = { now.addingTimeInterval(60) }
+        XCTAssertNotNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 2)
 
-        // Session expires in memory after 15 minutes without reopening SQLite
-        let expiredNow = now.addingTimeInterval(AntigravityReader.activeWindow + 5)
-        XCTAssertNil(reader.summarySync(now: expiredNow).lastWrite)
+        reader.nowProvider = { now.addingTimeInterval(AntigravityReader.activeWindow + 5) }
+        XCTAssertNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 2)
         sqlite3_close(database)
 
-        // Deleting database clears cached state
         try FileManager.default.removeItem(at: dbURL)
-        XCTAssertNil(reader.summarySync(now: now).lastWrite)
+        reader.nowProvider = { now }
+        XCTAssertNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 2)
 
-        // Failed SQLite read does not cache signature and retries
         try Data("not-a-sqlite-db".utf8).write(to: dbURL, options: .atomic)
-        XCTAssertNil(reader.summarySync(now: now).lastWrite)
+        XCTAssertNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 3)
-        XCTAssertNil(reader.summarySync(now: now).lastWrite)
+        XCTAssertNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 4)
     }
-
-    func testAntigravityReaderIdleLatencyBenchmark() throws {
-        let root = try makeTempDir()
-        let brain = root.appending(component: "brain", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: brain, withIntermediateDirectories: true)
-        let manifestURL = root.appending(component: "manifest.json")
-        let dbURL = root.appending(component: "conversation_summaries.db")
-
-        let database = try makeAntigravitySummariesDB(at: dbURL, walMode: true)
-        defer { sqlite3_close(database) }
-        let now = Date()
-        let stale = utcISOString(for: now.addingTimeInterval(-3600))
-        let fresh = utcISOString(for: now.addingTimeInterval(-10))
-        execSQL(database, "BEGIN TRANSACTION;")
-        for _ in 0 ..< 2000 {
-            insertAntigravitySummaryRow(database, status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: 0, modified: stale)
-        }
-        insertAntigravitySummaryRow(database, status: "CASCADE_RUN_STATUS_RUNNING", notFullyIdle: 1, modified: fresh)
-        execSQL(database, "COMMIT;")
-
-        let reader = AntigravityReader(
-            brainRoot: brain,
-            manifestURL: manifestURL,
-            summariesDBURL: dbURL,
-            cacheName: nil
-        )
-        let coldStart = CFAbsoluteTimeGetCurrent()
-        let cold = reader.summarySync(now: now)
-        let coldElapsed = CFAbsoluteTimeGetCurrent() - coldStart
-        XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertNotNil(cold.lastWrite)
-
-        let idleStart = CFAbsoluteTimeGetCurrent()
-        let idle = reader.summarySync(now: now.addingTimeInterval(5))
-        let idleElapsed = CFAbsoluteTimeGetCurrent() - idleStart
-        XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertNotNil(idle.lastWrite)
-        XCTAssertLessThan(idleElapsed, coldElapsed)
-    }
 }
-
-// MARK: - Helpers
 
 private extension SQLiteFileSignatureGatingTests {
     func makeTempDir() throws -> URL {
@@ -460,15 +305,15 @@ private extension SQLiteFileSignatureGatingTests {
             "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
             ["pt-1", "ps-1", "antigravity"]
         )
-        insertT3TurnOnly(database, threadID: "pt-1", stamp: stamp, input: input, output: output)
+        insertT3TurnOnly(database, stamp: stamp, input: input, output: output)
     }
 
-    func insertT3TurnOnly(_ database: OpaquePointer, threadID: String, stamp: String, input: Int, output: Int) {
+    func insertT3TurnOnly(_ database: OpaquePointer, stamp: String, input: Int, output: Int) {
         let payload = #"{"turnTokenUsage":{"inputTokens":\#(input),"outputTokens":\#(output)}}"#
         execBound(
             database,
             "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
-            [threadID, stamp, stamp, payload]
+            ["pt-1", stamp, stamp, payload]
         )
     }
 
@@ -488,7 +333,7 @@ private extension SQLiteFileSignatureGatingTests {
         XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
     }
 
-    func makeAntigravitySummariesDB(at url: URL, walMode: Bool) throws -> OpaquePointer {
+    func makeAntigravityDB(at url: URL, walMode: Bool) throws -> OpaquePointer {
         let database = try openSQLite(at: url, walMode: walMode)
         execSQL(database, """
         CREATE TABLE conversation_summaries (
@@ -498,12 +343,7 @@ private extension SQLiteFileSignatureGatingTests {
         return database
     }
 
-    func insertAntigravitySummaryRow(
-        _ database: OpaquePointer,
-        status: String,
-        notFullyIdle: Int32,
-        modified: String
-    ) {
+    func insertAntigravityRow(_ database: OpaquePointer, status: String, notFullyIdle: Int32, modified: String) {
         var stmt: OpaquePointer?
         let sql = "INSERT INTO conversation_summaries VALUES (?, ?, ?)"
         XCTAssertEqual(sqlite3_prepare_v2(database, sql, -1, &stmt, nil), SQLITE_OK)

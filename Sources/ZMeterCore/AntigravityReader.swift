@@ -83,7 +83,8 @@ public final class AntigravityReader {
         return formatter
     }()
 
-    /// Counter for unit tests verifying idle file-signature skips on `conversation_summaries.db`.
+    /// Test hooks for verifying idle skips and active-window expiration on `conversation_summaries.db`.
+    var nowProvider: () -> Date = Date.init
     private(set) var databaseOpenCount = 0
 
     public init(
@@ -120,10 +121,6 @@ public final class AntigravityReader {
     }
 
     public func summarySync() -> AntigravitySummary {
-        summarySync(now: Date())
-    }
-
-    func summarySync(now: Date) -> AntigravitySummary {
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,
@@ -136,6 +133,7 @@ public final class AntigravityReader {
         let calendar = Calendar.current
         dates.syncTimeZone(calendar.timeZone)
 
+        let now = nowProvider()
         let nowHourStamp = dates.hourStamp(for: now)
         let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
         let cacheWindow = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: nowHourStamp)
@@ -429,10 +427,7 @@ public final class AntigravityReader {
         }
 
         let currentSignature = ReadOnlySQLite.fileSignature(at: dbPath)
-        if let currentSignature,
-           let cached = summariesCache,
-           cached.signature == currentSignature
-        {
+        if let currentSignature, let cached = summariesCache, cached.signature == currentSignature {
             return isWithinActiveWindow(cached.latestActiveModified, now: now)
         }
 
