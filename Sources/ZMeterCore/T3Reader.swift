@@ -50,6 +50,27 @@ private struct T3CachedHostedAgent: Codable, Equatable {
     }
 }
 
+private struct T3CachedDaily: Codable {
+    var count: Int
+    var maxWatermark: String
+    var completedCount: Int
+    var finalizedUpToRowID: Int64
+    var pendingRowIDs: [Int64]
+    var finalizedDaily: DailyUsageTable
+    var daily: DailyUsageTable
+    var timeZoneID: String
+    var fileSignature: SQLiteFileSignature?
+    var hosted: [T3CachedHostedAgent]?
+}
+
+private struct T3DailyWatermark {
+    var count: Int = 0
+    var maxWatermark: String = ""
+    var maxRowID: Int64 = 0
+    var completedCount: Int = 0
+    var supportsRowID: Bool = true
+}
+
 private struct T3DailyQueryPlan {
     let sql: String
     let bind: ((OpaquePointer) -> Void)?
@@ -68,27 +89,6 @@ public final class T3Reader {
     public static let clientID = "t3"
     /// Activity within this window counts the host as "working now".
     public static let activeWindow: TimeInterval = 15 * 60
-
-    private struct CachedDaily: Codable {
-        var count: Int
-        var maxWatermark: String
-        var completedCount: Int
-        var finalizedUpToRowID: Int64
-        var pendingRowIDs: [Int64]
-        var finalizedDaily: DailyUsageTable
-        var daily: DailyUsageTable
-        var timeZoneID: String
-        var fileSignature: SQLiteFileSignature?
-        var hosted: [T3CachedHostedAgent]?
-    }
-
-    private struct DailyWatermark {
-        var count: Int = 0
-        var maxWatermark: String = ""
-        var maxRowID: Int64 = 0
-        var completedCount: Int = 0
-        var supportsRowID: Bool = true
-    }
 
     /// ACP driver id → the client that actually runs the turns. Unknown
     /// drivers pass through with generic suffixes stripped.
@@ -114,7 +114,7 @@ public final class T3Reader {
     private let lock = NSLock()
     private let customDBURL: URL?
     private let cacheName: String?
-    private var dailyCache: CachedDaily?
+    private var dailyCache: T3CachedDaily?
     private var cacheLoaded = false
 
     private let dates = ReaderDateParsers()
@@ -364,7 +364,7 @@ private extension T3Reader {
         guard !cacheLoaded else { return }
         cacheLoaded = true
         guard let cacheName,
-              let loaded = ReaderDiskCache.load(CachedDaily.self, name: cacheName) else { return }
+              let loaded = ReaderDiskCache.load(T3CachedDaily.self, name: cacheName) else { return }
         dailyCache = loaded
     }
 
@@ -390,8 +390,8 @@ private extension T3Reader {
         )
     }
 
-    private func queryDailyWatermark(using database: ReadOnlySQLite) throws -> DailyWatermark {
-        var watermark = DailyWatermark()
+    func queryDailyWatermark(using database: ReadOnlySQLite) throws -> T3DailyWatermark {
+        var watermark = T3DailyWatermark()
         do {
             try database.query("""
             SELECT COUNT(*),
@@ -403,7 +403,7 @@ private extension T3Reader {
               ON t.provider_thread_id = pth.provider_thread_id
             WHERE \(Self.includedProviderSQL)
             """) { stmt in
-                watermark = DailyWatermark(
+                watermark = T3DailyWatermark(
                     count: Int(sqlite3_column_int64(stmt, 0)),
                     maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
                     maxRowID: ReadOnlySQLite.int64(stmt, 2),
@@ -423,7 +423,7 @@ private extension T3Reader {
               ON t.provider_thread_id = pth.provider_thread_id
             WHERE \(Self.includedProviderSQL)
             """) { stmt in
-                watermark = DailyWatermark(
+                watermark = T3DailyWatermark(
                     count: Int(sqlite3_column_int64(stmt, 0)),
                     maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
                     maxRowID: 0,
@@ -435,9 +435,9 @@ private extension T3Reader {
         }
     }
 
-    private func canIncrementalDaily(
-        _ cached: CachedDaily,
-        watermark: DailyWatermark,
+    func canIncrementalDaily(
+        _ cached: T3CachedDaily,
+        watermark: T3DailyWatermark,
         timeZoneID: String
     ) -> Bool {
         guard watermark.supportsRowID, cached.timeZoneID == timeZoneID else { return false }
@@ -447,7 +447,7 @@ private extension T3Reader {
         return watermark.maxRowID > cached.finalizedUpToRowID || !cached.pendingRowIDs.isEmpty
     }
 
-    private func prepareDailyQuery(watermark: DailyWatermark, timeZoneID: String) -> T3DailyQueryPlan {
+    func prepareDailyQuery(watermark: T3DailyWatermark, timeZoneID: String) -> T3DailyQueryPlan {
         if let cached = dailyCache, canIncrementalDaily(cached, watermark: watermark, timeZoneID: timeZoneID) {
             let pendingIDs = cached.pendingRowIDs
             let rowFilter: String
@@ -515,15 +515,15 @@ private extension T3Reader {
         }
     }
 
-    private func buildCachedDaily(
-        watermark: DailyWatermark,
+    func buildCachedDaily(
+        watermark: T3DailyWatermark,
         timeZoneID: String,
         accumulator: T3DailyFoldAccumulator
-    ) -> CachedDaily {
+    ) -> T3CachedDaily {
         if watermark.supportsRowID {
             var merged = accumulator.finalizedDaily
             DayModelUsage.merge(accumulator.pendingDaily, into: &merged)
-            return CachedDaily(
+            return T3CachedDaily(
                 count: watermark.count,
                 maxWatermark: watermark.maxWatermark,
                 completedCount: watermark.completedCount,
@@ -534,7 +534,7 @@ private extension T3Reader {
                 timeZoneID: timeZoneID
             )
         }
-        return CachedDaily(
+        return T3CachedDaily(
             count: watermark.count,
             maxWatermark: watermark.maxWatermark,
             completedCount: watermark.completedCount,
@@ -546,7 +546,7 @@ private extension T3Reader {
         )
     }
 
-    private func shouldPersistCache(previous: CachedDaily?, updated: CachedDaily) -> Bool {
+    func shouldPersistCache(previous: T3CachedDaily?, updated: T3CachedDaily) -> Bool {
         guard let previous else { return true }
         return updated.count != previous.count
             || updated.maxWatermark != previous.maxWatermark
@@ -558,10 +558,10 @@ private extension T3Reader {
             || updated.hosted != previous.hosted
     }
 
-    private func commitSignature(
+    func commitSignature(
         _ signature: SQLiteFileSignature?,
         hosted: [HostedAgent],
-        previous: CachedDaily?
+        previous: T3CachedDaily?
     ) {
         guard var updated = dailyCache else { return }
         updated.fileSignature = signature
