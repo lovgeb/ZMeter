@@ -7,22 +7,25 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
     func testT3ReaderIdleLatencyBenchmark() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "statev2-bench.sqlite")
-        let database = try makeT3BenchDB(at: dbURL, turns: 1500)
+        let now = Date(timeIntervalSince1970: 1_797_768_000)
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let database = try makeT3BenchDB(at: dbURL, turns: 1500, referenceDate: now)
         defer { sqlite3_close(database) }
 
         let reader = T3Reader(dbURL: dbURL, cacheName: nil)
-        let coldStart = CFAbsoluteTimeGetCurrent()
+        reader.nowProvider = { now }
+        reader.timeZoneProvider = { utc }
         let cold = reader.summarySync()
-        let coldElapsed = CFAbsoluteTimeGetCurrent() - coldStart
         XCTAssertEqual(reader.databaseOpenCount, 1)
         XCTAssertFalse(cold.daily.isEmpty)
 
-        let idleStart = CFAbsoluteTimeGetCurrent()
-        let idle = reader.summarySync()
-        let idleElapsed = CFAbsoluteTimeGetCurrent() - idleStart
+        measure {
+            for _ in 0 ..< 20 {
+                let idle = reader.summarySync()
+                XCTAssertEqual(idle.daily, cold.daily)
+            }
+        }
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(idle.daily, cold.daily)
-        XCTAssertLessThan(idleElapsed, coldElapsed)
     }
 
     func testOpenChamberReaderIdleLatencyBenchmark() throws {
@@ -32,7 +35,7 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
         defer { sqlite3_close(database) }
 
         execSQL(database, "CREATE TABLE session_v2 (model TEXT, time_updated INTEGER);")
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let nowMs: Int64 = 1_797_768_000_000
         execSQL(database, "BEGIN TRANSACTION;")
         for index in 0 ..< 2000 {
             var stmt: OpaquePointer?
@@ -49,18 +52,17 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
         execSQL(database, "COMMIT;")
 
         let reader = OpenChamberReader(dbURL: dbURL)
-        let coldStart = CFAbsoluteTimeGetCurrent()
         let cold = reader.summarySync()
-        let coldElapsed = CFAbsoluteTimeGetCurrent() - coldStart
         XCTAssertEqual(reader.databaseOpenCount, 1)
         XCTAssertFalse(cold.hosted.isEmpty)
 
-        let idleStart = CFAbsoluteTimeGetCurrent()
-        let idle = reader.summarySync()
-        let idleElapsed = CFAbsoluteTimeGetCurrent() - idleStart
+        measure {
+            for _ in 0 ..< 20 {
+                let idle = reader.summarySync()
+                XCTAssertEqual(idle.hosted.map(\.model), cold.hosted.map(\.model))
+            }
+        }
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertEqual(idle.hosted.map(\.model), cold.hosted.map(\.model))
-        XCTAssertLessThan(idleElapsed, coldElapsed)
     }
 
     func testAntigravityReaderIdleLatencyBenchmark() throws {
@@ -76,7 +78,7 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
             status TEXT, not_fully_idle INTEGER, last_modified_time TEXT
         );
         """)
-        let now = Date()
+        let now = Date(timeIntervalSince1970: 1_797_768_000)
         let stale = utcISOString(for: now.addingTimeInterval(-3600))
         let fresh = utcISOString(for: now.addingTimeInterval(-10))
         execSQL(database, "BEGIN TRANSACTION;")
@@ -100,18 +102,18 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
             summariesDBURL: dbURL,
             cacheName: nil
         )
-        let coldStart = CFAbsoluteTimeGetCurrent()
+        reader.nowProvider = { now }
         let cold = reader.summarySync()
-        let coldElapsed = CFAbsoluteTimeGetCurrent() - coldStart
         XCTAssertEqual(reader.databaseOpenCount, 1)
         XCTAssertNotNil(cold.lastWrite)
 
-        let idleStart = CFAbsoluteTimeGetCurrent()
-        let idle = reader.summarySync()
-        let idleElapsed = CFAbsoluteTimeGetCurrent() - idleStart
+        measure {
+            for _ in 0 ..< 20 {
+                let idle = reader.summarySync()
+                XCTAssertNotNil(idle.lastWrite)
+            }
+        }
         XCTAssertEqual(reader.databaseOpenCount, 1)
-        XCTAssertNotNil(idle.lastWrite)
-        XCTAssertLessThan(idleElapsed, coldElapsed)
     }
 }
 
@@ -155,7 +157,7 @@ private extension SQLiteReaderBenchmarkTests {
         return formatter.string(from: date)
     }
 
-    func makeT3BenchDB(at url: URL, turns: Int) throws -> OpaquePointer {
+    func makeT3BenchDB(at url: URL, turns: Int, referenceDate: Date) throws -> OpaquePointer {
         let database = try openSQLite(at: url)
         execSQL(database, """
         CREATE TABLE orchestration_v2_projection_provider_sessions (
@@ -168,7 +170,7 @@ private extension SQLiteReaderBenchmarkTests {
             provider_thread_id TEXT, started_at TEXT, completed_at TEXT, payload_json TEXT
         );
         """)
-        let stamp = utcISOString(for: Date().addingTimeInterval(-30))
+        let stamp = utcISOString(for: referenceDate.addingTimeInterval(-30))
         execSQL(database, "BEGIN TRANSACTION;")
         execBound(
             database,

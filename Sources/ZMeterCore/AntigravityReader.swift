@@ -63,6 +63,7 @@ public final class AntigravityReader {
     private static let outputNeedle = Data("\"output_tokens\"".utf8)
 
     private let queue = DispatchQueue(label: "zmeter.antigravity", qos: .utility)
+    private let lock = NSLock()
     private let customBrainRoot: URL?
     private let customManifestURL: URL?
     private let customSummariesDBURL: URL?
@@ -121,6 +122,9 @@ public final class AntigravityReader {
     }
 
     public func summarySync() -> AntigravitySummary {
+        lock.lock()
+        defer { lock.unlock() }
+
         if !cacheLoaded {
             cacheLoaded = true
             if let cacheName,

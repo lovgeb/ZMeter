@@ -20,6 +20,7 @@ public final class OpenChamberReader {
     public static let liveWindow: TimeInterval = 15 * 60
 
     private let queue = DispatchQueue(label: "zmeter.openchamber", qos: .utility)
+    private let lock = NSLock()
     private let customDBURL: URL?
     private var cachedSignature: SQLiteFileSignature?
     private var cachedSummary: OpenChamberSummary?
@@ -43,6 +44,9 @@ public final class OpenChamberReader {
     }
 
     public func summarySync() -> OpenChamberSummary {
+        lock.lock()
+        defer { lock.unlock() }
+
         let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
             cachedSignature = nil

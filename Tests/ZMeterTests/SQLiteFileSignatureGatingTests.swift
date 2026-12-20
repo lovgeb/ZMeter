@@ -32,9 +32,10 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         let database = try makeT3DB(at: dbURL, walMode: true)
         defer { sqlite3_close(database) }
 
-        let now = Date()
-        let dayKey = localDayString(for: now)
-        insertT3SeedTurn(database, stamp: utcISOString(for: now.addingTimeInterval(-30)), input: 100, output: 50)
+        let now = fixedMiddayDate()
+        let turnDate = now.addingTimeInterval(-30)
+        let dayKey = localDayString(for: turnDate)
+        insertT3SeedTurn(database, stamp: utcISOString(for: turnDate), input: 100, output: 50)
 
         let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
         reader.nowProvider = { now }
@@ -68,9 +69,10 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         let database = try makeT3DB(at: dbURL, walMode: false)
         defer { sqlite3_close(database) }
 
-        let now = Date()
-        let stamp = utcISOString(for: now.addingTimeInterval(-30))
-        let dayKey = localDayString(for: now)
+        let now = fixedMiddayDate()
+        let turnDate = now.addingTimeInterval(-30)
+        let stamp = utcISOString(for: turnDate)
+        let dayKey = localDayString(for: turnDate)
         insertT3SeedTurn(database, stamp: stamp, input: 100, output: 50)
 
         let usageJSON = #"{"messages":1,"input":100,"output":50,"cacheRead":0,"cacheWrite":0,"reasoning":0}"#
@@ -134,7 +136,7 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         let cacheName = makeCacheName("t3-delete")
         let database = try makeT3DB(at: dbURL, walMode: false)
 
-        let now = Date()
+        let now = fixedMiddayDate()
         insertT3SeedTurn(database, stamp: utcISOString(for: now.addingTimeInterval(-20)), input: 100, output: 20)
         sqlite3_close(database)
 
@@ -159,7 +161,7 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "opencode.db")
         let database = try makeOpenChamberDB(at: dbURL, walMode: true)
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let nowMs = Int64(fixedMiddayDate().timeIntervalSince1970 * 1000)
         insertOpenChamberRow(database, model: "glm-5.3", updatedMs: nowMs)
 
         let reader = OpenChamberReader(dbURL: dbURL)
@@ -192,7 +194,7 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         try FileManager.default.createDirectory(at: brain, withIntermediateDirectories: true)
         let dbURL = root.appending(component: "conversation_summaries.db")
         let database = try makeAntigravityDB(at: dbURL, walMode: true)
-        let now = Date()
+        let now = fixedMiddayDate()
         insertAntigravityRow(
             database, status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: 0, modified: utcISOString(for: now)
         )
@@ -232,6 +234,38 @@ final class SQLiteFileSignatureGatingTests: XCTestCase {
         XCTAssertEqual(reader.databaseOpenCount, 3)
         XCTAssertNil(reader.summarySync().lastWrite)
         XCTAssertEqual(reader.databaseOpenCount, 4)
+    }
+
+    func testT3ReaderHostedOnlyUpdatePersistsSignatureAndHosted() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appending(component: "statev2-hosted.sqlite")
+        let cacheName = makeCacheName("t3-hosted-persist")
+        let database = try makeT3DB(at: dbURL, walMode: true)
+        defer { sqlite3_close(database) }
+
+        let now = fixedMiddayDate()
+        insertT3SeedTurn(database, stamp: utcISOString(for: now.addingTimeInterval(-60)), input: 100, output: 50)
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        reader.nowProvider = { now }
+        XCTAssertEqual(reader.summarySync().hosted.map(\.agentID), ["antigravity"])
+        XCTAssertEqual(reader.databaseOpenCount, 1)
+
+        // Add an excluded-provider session (claudeAgent) without touching included daily turns.
+        execBound(
+            database,
+            "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+            ["ps-2", "claudeAgent", utcISOString(for: now.addingTimeInterval(-5)), #"{"model":"claude-sonnet-4"}"#]
+        )
+        let refreshed = reader.summarySync()
+        XCTAssertEqual(reader.databaseOpenCount, 2)
+        XCTAssertEqual(refreshed.hosted.map(\.agentID), ["claude", "antigravity"])
+
+        let reloaded = T3Reader(dbURL: dbURL, cacheName: cacheName)
+        reloaded.nowProvider = { now.addingTimeInterval(10) }
+        let cached = reloaded.summarySync()
+        XCTAssertEqual(reloaded.databaseOpenCount, 0)
+        XCTAssertEqual(cached.hosted.map(\.agentID), ["claude", "antigravity"])
     }
 }
 
@@ -281,40 +315,28 @@ private extension SQLiteFileSignatureGatingTests {
     func makeT3DB(at url: URL, walMode: Bool) throws -> OpaquePointer {
         let database = try openSQLite(at: url, walMode: walMode)
         execSQL(database, """
-        CREATE TABLE orchestration_v2_projection_provider_sessions (
-            provider_session_id TEXT, provider TEXT, updated_at TEXT, payload_json TEXT
-        );
-        CREATE TABLE orchestration_v2_projection_provider_threads (
-            provider_thread_id TEXT, provider_session_id TEXT, provider TEXT
-        );
-        CREATE TABLE orchestration_v2_projection_provider_turns (
-            provider_thread_id TEXT, started_at TEXT, completed_at TEXT, payload_json TEXT
-        );
+        CREATE TABLE orchestration_v2_projection_provider_sessions \
+        (provider_session_id TEXT, provider TEXT, updated_at TEXT, payload_json TEXT);
+        CREATE TABLE orchestration_v2_projection_provider_threads \
+        (provider_thread_id TEXT, provider_session_id TEXT, provider TEXT);
+        CREATE TABLE orchestration_v2_projection_provider_turns \
+        (provider_thread_id TEXT, started_at TEXT, completed_at TEXT, payload_json TEXT);
         """)
         return database
     }
 
     func insertT3SeedTurn(_ database: OpaquePointer, stamp: String, input: Int, output: Int) {
-        execBound(
-            database,
-            "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
-            ["ps-1", "antigravity", stamp, #"{"model":"gemini-4-neon"}"#]
-        )
-        execBound(
-            database,
-            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
-            ["pt-1", "ps-1", "antigravity"]
-        )
+        let sessionSQL = "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)"
+        let threadSQL = "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)"
+        execBound(database, sessionSQL, ["ps-1", "antigravity", stamp, #"{"model":"gemini-4-neon"}"#])
+        execBound(database, threadSQL, ["pt-1", "ps-1", "antigravity"])
         insertT3TurnOnly(database, stamp: stamp, input: input, output: output)
     }
 
     func insertT3TurnOnly(_ database: OpaquePointer, stamp: String, input: Int, output: Int) {
         let payload = #"{"turnTokenUsage":{"inputTokens":\#(input),"outputTokens":\#(output)}}"#
-        execBound(
-            database,
-            "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
-            ["pt-1", stamp, stamp, payload]
-        )
+        let turnSQL = "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)"
+        execBound(database, turnSQL, ["pt-1", stamp, stamp, payload])
     }
 
     func makeOpenChamberDB(at url: URL, walMode: Bool) throws -> OpaquePointer {
@@ -335,11 +357,8 @@ private extension SQLiteFileSignatureGatingTests {
 
     func makeAntigravityDB(at url: URL, walMode: Bool) throws -> OpaquePointer {
         let database = try openSQLite(at: url, walMode: walMode)
-        execSQL(database, """
-        CREATE TABLE conversation_summaries (
-            status TEXT, not_fully_idle INTEGER, last_modified_time TEXT
-        );
-        """)
+        let sql = "CREATE TABLE conversation_summaries (status TEXT, not_fully_idle INTEGER, last_modified_time TEXT);"
+        execSQL(database, sql)
         return database
     }
 
@@ -353,6 +372,11 @@ private extension SQLiteFileSignatureGatingTests {
         sqlite3_bind_int(stmt, 2, notFullyIdle)
         sqlite3_bind_text(stmt, 3, modified, -1, transient)
         XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+    }
+
+    func fixedMiddayDate() -> Date {
+        let components = DateComponents(year: 2026, month: 12, day: 20, hour: 12, minute: 0, second: 0)
+        return Calendar.current.date(from: components) ?? Date(timeIntervalSince1970: 1_797_768_000)
     }
 
     func utcISOString(for date: Date) -> String {

@@ -50,6 +50,19 @@ private struct T3CachedHostedAgent: Codable, Equatable {
     }
 }
 
+private struct T3DailyQueryPlan {
+    let sql: String
+    let bind: ((OpaquePointer) -> Void)?
+    let finalizedDaily: DailyUsageTable
+}
+
+private struct T3DailyFoldAccumulator {
+    var finalizedDaily: DailyUsageTable
+    var pendingDaily: DailyUsageTable = [:]
+    var fullDaily: DailyUsageTable = [:]
+    var nextPendingRowIDs = Set<Int64>()
+}
+
 public final class T3Reader {
     public static let shared = T3Reader()
     public static let clientID = "t3"
@@ -98,6 +111,7 @@ public final class T3Reader {
     private static let tokscaleVisiblePrefixes = ["claudeagent", "opencode", "codebuddy"]
 
     private let queue = DispatchQueue(label: "zmeter.t3", qos: .utility)
+    private let lock = NSLock()
     private let customDBURL: URL?
     private let cacheName: String?
     private var dailyCache: CachedDaily?
@@ -127,6 +141,9 @@ public final class T3Reader {
     }
 
     public func summarySync() -> T3Summary {
+        lock.lock()
+        defer { lock.unlock() }
+
         loadCacheIfNeeded()
 
         let path = dbURL.path(percentEncoded: false)
@@ -154,11 +171,7 @@ public final class T3Reader {
             return T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
         }
 
-        commitSignature(
-            currentSignature,
-            hosted: refreshed.hosted,
-            persist: didDailyRecompute(since: previousDaily)
-        )
+        commitSignature(currentSignature, hosted: refreshed.hosted, previous: previousDaily)
         return refreshed
     }
 
@@ -308,55 +321,10 @@ public final class T3Reader {
         """
     }
 
-    private func queryDailyWatermark(using db: ReadOnlySQLite) throws -> DailyWatermark {
-        var watermark = DailyWatermark()
-        do {
-            try db.query("""
-            SELECT COUNT(*),
-                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
-                   COALESCE(MAX(t.rowid), 0),
-                   COUNT(NULLIF(t.completed_at, ''))
-            FROM orchestration_v2_projection_provider_turns t
-            JOIN orchestration_v2_projection_provider_threads pth
-              ON t.provider_thread_id = pth.provider_thread_id
-            WHERE \(Self.includedProviderSQL)
-            """) { stmt in
-                watermark = DailyWatermark(
-                    count: Int(sqlite3_column_int64(stmt, 0)),
-                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
-                    maxRowID: ReadOnlySQLite.int64(stmt, 2),
-                    completedCount: Int(sqlite3_column_int64(stmt, 3)),
-                    supportsRowID: true
-                )
-            }
-            return watermark
-        } catch ReadOnlySQLite.SQLiteError.prepareFailed {
-            // Fall back for WITHOUT ROWID tables where `t.rowid` is unavailable.
-            try db.query("""
-            SELECT COUNT(*),
-                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
-                   COUNT(NULLIF(t.completed_at, ''))
-            FROM orchestration_v2_projection_provider_turns t
-            JOIN orchestration_v2_projection_provider_threads pth
-              ON t.provider_thread_id = pth.provider_thread_id
-            WHERE \(Self.includedProviderSQL)
-            """) { stmt in
-                watermark = DailyWatermark(
-                    count: Int(sqlite3_column_int64(stmt, 0)),
-                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
-                    maxRowID: 0,
-                    completedCount: Int(sqlite3_column_int64(stmt, 2)),
-                    supportsRowID: false
-                )
-            }
-            return watermark
-        }
-    }
-
     /// Watermarked & incremental: idle databases skip row scans entirely, and
     /// active refreshes seek only new or previously pending `rowid`s.
-    private func queryDaily(using db: ReadOnlySQLite) throws -> DailyUsageTable {
-        let watermark = try queryDailyWatermark(using: db)
+    private func queryDaily(using database: ReadOnlySQLite) throws -> DailyUsageTable {
+        let watermark = try queryDailyWatermark(using: database)
         let timeZoneID = dates.timeZoneIdentifier
         if let cached = dailyCache,
            cached.timeZoneID == timeZoneID,
@@ -368,117 +336,15 @@ public final class T3Reader {
             return cached.daily
         }
 
-        let canIncremental = if let cached = dailyCache,
-                                watermark.supportsRowID,
-                                cached.timeZoneID == timeZoneID,
-                                watermark.count >= cached.count,
-                                watermark.maxRowID >= cached.finalizedUpToRowID,
-                                cached.pendingRowIDs.count <= Self.maxPendingBindParams,
-                                cached.finalizedUpToRowID > 0 || cached.count == 0,
-                                watermark.maxRowID > cached.finalizedUpToRowID || !cached.pendingRowIDs.isEmpty
-        {
-            true
-        } else {
-            false
+        let plan = prepareDailyQuery(watermark: watermark, timeZoneID: timeZoneID)
+        var accumulator = T3DailyFoldAccumulator(finalizedDaily: plan.finalizedDaily)
+        try database.query(plan.sql, bind: plan.bind) { stmt in
+            foldTurnRow(stmt, supportsRowID: watermark.supportsRowID, into: &accumulator)
         }
 
-        let sql: String
-        let bind: ((OpaquePointer) -> Void)?
-        var finalizedDaily: DailyUsageTable
-
-        if canIncremental, let cached = dailyCache {
-            finalizedDaily = cached.finalizedDaily
-            let pendingIDs = cached.pendingRowIDs
-            let rowFilter: String
-            if pendingIDs.isEmpty {
-                rowFilter = "t.rowid > ?1"
-            } else {
-                let placeholders = (0 ..< pendingIDs.count).map { "?\($0 + 2)" }.joined(separator: ", ")
-                rowFilter = "t.rowid > ?1 OR t.rowid IN (\(placeholders))"
-            }
-            sql = Self.turnSelectSQL(includeRowID: true, rowFilter: rowFilter)
-            let lastRowID = cached.finalizedUpToRowID
-            bind = { stmt in
-                sqlite3_bind_int64(stmt, 1, lastRowID)
-                for (index, rowID) in pendingIDs.enumerated() {
-                    sqlite3_bind_int64(stmt, Int32(index + 2), rowID)
-                }
-            }
-        } else {
-            finalizedDaily = [:]
-            sql = Self.turnSelectSQL(includeRowID: watermark.supportsRowID)
-            bind = nil
-        }
-
-        var pendingDaily: DailyUsageTable = [:]
-        var nextPendingRowIDs = Set<Int64>()
-        var fullDaily: DailyUsageTable = [:]
-
-        try db.query(sql, bind: bind) { stmt in
-            guard let provider = ReadOnlySQLite.text(stmt, 2),
-                  !Self.isTokscaleVisible(provider) else { return }
-            let rowID = ReadOnlySQLite.int64(stmt, 0)
-            let completedAt = ReadOnlySQLite.text(stmt, 1)
-            let isCompleted = completedAt.map { !$0.isEmpty } ?? false
-            if watermark.supportsRowID, !isCompleted {
-                nextPendingRowIDs.insert(rowID)
-            }
-            guard let date = date(stmt, 4) else { return }
-            // inputTokens is the gross input (cache hits included); the
-            // cache share moves to cacheRead like every other client's
-            let gross = SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 5))
-            let cachedTokens = SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 7))
-            let usage = DayModelUsage(
-                messages: 1,
-                input: gross.subtractingClampedToZero(cachedTokens),
-                output: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 6)),
-                cacheRead: cachedTokens,
-                cacheWrite: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 8)),
-                reasoning: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 9))
-            )
-            let day = dates.dayKey(for: date)
-            let model = (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown"
-            if watermark.supportsRowID {
-                if isCompleted {
-                    finalizedDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
-                } else {
-                    pendingDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
-                }
-            } else {
-                fullDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
-            }
-        }
-        let daily: DailyUsageTable
-        let updated: CachedDaily
-        if watermark.supportsRowID {
-            var merged = finalizedDaily
-            DayModelUsage.merge(pendingDaily, into: &merged)
-            daily = merged
-            updated = CachedDaily(
-                count: watermark.count,
-                maxWatermark: watermark.maxWatermark,
-                completedCount: watermark.completedCount,
-                finalizedUpToRowID: watermark.maxRowID,
-                pendingRowIDs: nextPendingRowIDs.sorted(),
-                finalizedDaily: finalizedDaily,
-                daily: daily,
-                timeZoneID: timeZoneID
-            )
-        } else {
-            daily = fullDaily
-            updated = CachedDaily(
-                count: watermark.count,
-                maxWatermark: watermark.maxWatermark,
-                completedCount: watermark.completedCount,
-                finalizedUpToRowID: 0,
-                pendingRowIDs: [],
-                finalizedDaily: [:],
-                daily: daily,
-                timeZoneID: timeZoneID
-            )
-        }
+        let updated = buildCachedDaily(watermark: watermark, timeZoneID: timeZoneID, accumulator: accumulator)
         dailyCache = updated
-        return daily
+        return updated.daily
     }
 
     private static func isTokscaleVisible(_ provider: String) -> Bool {
@@ -524,22 +390,184 @@ private extension T3Reader {
         )
     }
 
-    func didDailyRecompute(since previous: CachedDaily?) -> Bool {
-        guard let previous, let current = dailyCache else { return true }
-        return current.count != previous.count
-            || current.maxWatermark != previous.maxWatermark
-            || current.completedCount != previous.completedCount
-            || current.timeZoneID != previous.timeZoneID
-            || previous.fileSignature == nil
+    private func queryDailyWatermark(using database: ReadOnlySQLite) throws -> DailyWatermark {
+        var watermark = DailyWatermark()
+        do {
+            try database.query("""
+            SELECT COUNT(*),
+                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
+                   COALESCE(MAX(t.rowid), 0),
+                   COUNT(NULLIF(t.completed_at, ''))
+            FROM orchestration_v2_projection_provider_turns t
+            JOIN orchestration_v2_projection_provider_threads pth
+              ON t.provider_thread_id = pth.provider_thread_id
+            WHERE \(Self.includedProviderSQL)
+            """) { stmt in
+                watermark = DailyWatermark(
+                    count: Int(sqlite3_column_int64(stmt, 0)),
+                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
+                    maxRowID: ReadOnlySQLite.int64(stmt, 2),
+                    completedCount: Int(sqlite3_column_int64(stmt, 3)),
+                    supportsRowID: true
+                )
+            }
+            return watermark
+        } catch ReadOnlySQLite.SQLiteError.prepareFailed {
+            // Fall back for WITHOUT ROWID tables where `t.rowid` is unavailable.
+            try database.query("""
+            SELECT COUNT(*),
+                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
+                   COUNT(NULLIF(t.completed_at, ''))
+            FROM orchestration_v2_projection_provider_turns t
+            JOIN orchestration_v2_projection_provider_threads pth
+              ON t.provider_thread_id = pth.provider_thread_id
+            WHERE \(Self.includedProviderSQL)
+            """) { stmt in
+                watermark = DailyWatermark(
+                    count: Int(sqlite3_column_int64(stmt, 0)),
+                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
+                    maxRowID: 0,
+                    completedCount: Int(sqlite3_column_int64(stmt, 2)),
+                    supportsRowID: false
+                )
+            }
+            return watermark
+        }
     }
 
-    func commitSignature(_ signature: SQLiteFileSignature?, hosted: [HostedAgent], persist: Bool) {
+    private func canIncrementalDaily(
+        _ cached: CachedDaily,
+        watermark: DailyWatermark,
+        timeZoneID: String
+    ) -> Bool {
+        guard watermark.supportsRowID, cached.timeZoneID == timeZoneID else { return false }
+        guard watermark.count >= cached.count, watermark.maxRowID >= cached.finalizedUpToRowID else { return false }
+        guard cached.pendingRowIDs.count <= Self.maxPendingBindParams else { return false }
+        guard cached.finalizedUpToRowID > 0 || cached.count == 0 else { return false }
+        return watermark.maxRowID > cached.finalizedUpToRowID || !cached.pendingRowIDs.isEmpty
+    }
+
+    private func prepareDailyQuery(watermark: DailyWatermark, timeZoneID: String) -> T3DailyQueryPlan {
+        if let cached = dailyCache, canIncrementalDaily(cached, watermark: watermark, timeZoneID: timeZoneID) {
+            let pendingIDs = cached.pendingRowIDs
+            let rowFilter: String
+            if pendingIDs.isEmpty {
+                rowFilter = "t.rowid > ?1"
+            } else {
+                let placeholders = (0 ..< pendingIDs.count).map { "?\($0 + 2)" }.joined(separator: ", ")
+                rowFilter = "t.rowid > ?1 OR t.rowid IN (\(placeholders))"
+            }
+            let lastRowID = cached.finalizedUpToRowID
+            return T3DailyQueryPlan(
+                sql: Self.turnSelectSQL(includeRowID: true, rowFilter: rowFilter),
+                bind: { stmt in
+                    sqlite3_bind_int64(stmt, 1, lastRowID)
+                    for (index, rowID) in pendingIDs.enumerated() {
+                        sqlite3_bind_int64(stmt, Int32(index + 2), rowID)
+                    }
+                },
+                finalizedDaily: cached.finalizedDaily
+            )
+        }
+        return T3DailyQueryPlan(
+            sql: Self.turnSelectSQL(includeRowID: watermark.supportsRowID),
+            bind: nil,
+            finalizedDaily: [:]
+        )
+    }
+
+    func foldTurnRow(
+        _ stmt: OpaquePointer,
+        supportsRowID: Bool,
+        into accumulator: inout T3DailyFoldAccumulator
+    ) {
+        guard let provider = ReadOnlySQLite.text(stmt, 2),
+              !Self.isTokscaleVisible(provider) else { return }
+        let rowID = ReadOnlySQLite.int64(stmt, 0)
+        let completedAt = ReadOnlySQLite.text(stmt, 1)
+        let isCompleted = completedAt.map { !$0.isEmpty } ?? false
+        if supportsRowID, !isCompleted {
+            accumulator.nextPendingRowIDs.insert(rowID)
+        }
+        guard let date = date(stmt, 4) else { return }
+        // inputTokens is the gross input (cache hits included); the
+        // cache share moves to cacheRead like every other client's
+        let gross = SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 5))
+        let cachedTokens = SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 7))
+        let usage = DayModelUsage(
+            messages: 1,
+            input: gross.subtractingClampedToZero(cachedTokens),
+            output: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 6)),
+            cacheRead: cachedTokens,
+            cacheWrite: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 8)),
+            reasoning: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 9))
+        )
+        let day = dates.dayKey(for: date)
+        let model = (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown"
+        if supportsRowID {
+            if isCompleted {
+                accumulator.finalizedDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+            } else {
+                accumulator.pendingDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+            }
+        } else {
+            accumulator.fullDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+        }
+    }
+
+    private func buildCachedDaily(
+        watermark: DailyWatermark,
+        timeZoneID: String,
+        accumulator: T3DailyFoldAccumulator
+    ) -> CachedDaily {
+        if watermark.supportsRowID {
+            var merged = accumulator.finalizedDaily
+            DayModelUsage.merge(accumulator.pendingDaily, into: &merged)
+            return CachedDaily(
+                count: watermark.count,
+                maxWatermark: watermark.maxWatermark,
+                completedCount: watermark.completedCount,
+                finalizedUpToRowID: watermark.maxRowID,
+                pendingRowIDs: accumulator.nextPendingRowIDs.sorted(),
+                finalizedDaily: accumulator.finalizedDaily,
+                daily: merged,
+                timeZoneID: timeZoneID
+            )
+        }
+        return CachedDaily(
+            count: watermark.count,
+            maxWatermark: watermark.maxWatermark,
+            completedCount: watermark.completedCount,
+            finalizedUpToRowID: 0,
+            pendingRowIDs: [],
+            finalizedDaily: [:],
+            daily: accumulator.fullDaily,
+            timeZoneID: timeZoneID
+        )
+    }
+
+    private func shouldPersistCache(previous: CachedDaily?, updated: CachedDaily) -> Bool {
+        guard let previous else { return true }
+        return updated.count != previous.count
+            || updated.maxWatermark != previous.maxWatermark
+            || updated.completedCount != previous.completedCount
+            || updated.finalizedUpToRowID != previous.finalizedUpToRowID
+            || updated.pendingRowIDs != previous.pendingRowIDs
+            || updated.timeZoneID != previous.timeZoneID
+            || updated.fileSignature != previous.fileSignature
+            || updated.hosted != previous.hosted
+    }
+
+    private func commitSignature(
+        _ signature: SQLiteFileSignature?,
+        hosted: [HostedAgent],
+        previous: CachedDaily?
+    ) {
         guard var updated = dailyCache else { return }
-        let needsMigration = updated.fileSignature == nil || updated.hosted == nil
         updated.fileSignature = signature
         updated.hosted = hosted.map(T3CachedHostedAgent.init)
         dailyCache = updated
-        if persist || needsMigration, let cacheName {
+        if shouldPersistCache(previous: previous, updated: updated), let cacheName {
             ReaderDiskCache.save(updated, name: cacheName)
         }
     }
