@@ -3092,6 +3092,57 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(protectedTiles.last?.share ?? 0, 0.02, accuracy: 0.001)
     }
 
+    func testTreemapLayoutReadableMatchesPrepareItemsWithoutFolding() {
+        let wideBounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        let rawItems: [TreemapItem] = [
+            TreemapItem(id: "tie-b", label: "Beta", tokens: 200, color: .green),
+            TreemapItem(id: "tiny-one", label: "TinyOne", tokens: 10, color: .gray),
+            TreemapItem(id: "top", label: "Alpha", tokens: 500, color: .blue),
+            TreemapItem(id: "zero", label: "Zero", tokens: 0, color: .red),
+            TreemapItem(id: "negative", label: "Negative", tokens: -25, color: .pink),
+            TreemapItem(id: "tie-a", label: "Apex", tokens: 200, color: .cyan),
+            TreemapItem(id: "overflow", label: "Overflow", tokens: 80, color: .orange),
+            TreemapItem(id: "tiny-two", label: "TinyTwo", tokens: 10, color: .purple)
+        ]
+
+        let prepared = TreemapGrid.prepareItems(rawItems, maxNamed: 3, minShare: 0.02, otherLabel: "Other")
+        let tiles = TreemapGrid.layoutReadable(
+            rawItems,
+            in: wideBounds,
+            maxNamed: 3,
+            minShare: 0.02,
+            gap: 2.5,
+            otherLabel: "Other"
+        )
+
+        XCTAssertEqual(tiles.map(\.item.id), prepared.map(\.id))
+        XCTAssertEqual(tiles.map(\.item.tokens), prepared.map(\.tokens))
+        XCTAssertEqual(prepared.map(\.id), ["top", "tie-a", "tie-b", TreemapGrid.tailID])
+        XCTAssertEqual(tiles.reduce(0) { $0 + $1.item.tokens }, 1000)
+
+        // Edge cases: non-positive tokens, non-positive bounds, and first item below minShare
+        let nonPositive = [TreemapItem(id: "zero", label: "Zero", tokens: 0, color: .gray)]
+        XCTAssertTrue(TreemapGrid.prepareItems(nonPositive).isEmpty)
+        XCTAssertTrue(TreemapGrid.layoutReadable(nonPositive, in: wideBounds).isEmpty)
+        XCTAssertTrue(TreemapGrid.layoutReadable(rawItems, in: .zero).isEmpty)
+
+        let equalPair = [
+            TreemapItem(id: "first", label: "First", tokens: 500, color: .blue),
+            TreemapItem(id: "second", label: "Second", tokens: 500, color: .green)
+        ]
+        let highThresholdPrepared = TreemapGrid.prepareItems(equalPair, maxNamed: 2, minShare: 0.9, otherLabel: "Other")
+        let highThresholdTiles = TreemapGrid.layoutReadable(
+            equalPair,
+            in: wideBounds,
+            maxNamed: 2,
+            minShare: 0.9,
+            otherLabel: "Other"
+        )
+        XCTAssertEqual(highThresholdPrepared.map(\.id), ["first", TreemapGrid.tailID])
+        XCTAssertEqual(highThresholdTiles.map(\.item.id), highThresholdPrepared.map(\.id))
+        XCTAssertEqual(highThresholdTiles.map(\.item.tokens), highThresholdPrepared.map(\.tokens))
+    }
+
     func testTreemapTileAppearanceContrastAndSeparation() throws {
         let agentIDs = [
             "antigravity", "antigravity-cli", "claude", "omp", "hermes",

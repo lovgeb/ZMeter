@@ -2502,15 +2502,17 @@ struct TreemapGrid: View {
         )
     }
 
-    /// Sorts positive-token items descending and collapses long-tail slices
-    /// beyond `maxNamed` or below `minShare` into a single `Other` tile.
-    static func prepareItems(
+    private struct PartitionedItems {
+        var head: [TreemapItem]
+        var tailItems: [TreemapItem]
+        let total: Int
+    }
+
+    private static func partitionItems(
         _ rawItems: [TreemapItem],
-        maxNamed: Int = 10,
-        minShare: Double = 0.015,
-        otherLabel: String = L("Other"),
-        otherColor: Color = Color.secondary.opacity(0.32)
-    ) -> [TreemapItem] {
+        maxNamed: Int,
+        minShare: Double
+    ) -> PartitionedItems? {
         let sorted = rawItems
             .filter { $0.tokens > 0 }
             .sorted {
@@ -2518,7 +2520,7 @@ struct TreemapGrid: View {
                 return $0.label < $1.label
             }
         let total = sorted.reduce(0) { $0 + $1.tokens }
-        guard total > 0 else { return [] }
+        guard total > 0 else { return nil }
 
         var head: [TreemapItem] = []
         var tailItems: [TreemapItem] = []
@@ -2530,10 +2532,25 @@ struct TreemapGrid: View {
                 tailItems.append(item)
             }
         }
-        if let tail = makeTailItem(tailItems, otherLabel: otherLabel, otherColor: otherColor) {
-            head.append(tail)
+        return PartitionedItems(head: head, tailItems: tailItems, total: total)
+    }
+
+    /// Sorts positive-token items descending and collapses long-tail slices
+    /// beyond `maxNamed` or below `minShare` into a single `Other` tile.
+    static func prepareItems(
+        _ rawItems: [TreemapItem],
+        maxNamed: Int = 10,
+        minShare: Double = 0.015,
+        otherLabel: String = L("Other"),
+        otherColor: Color = Color.secondary.opacity(0.32)
+    ) -> [TreemapItem] {
+        guard var partitioned = partitionItems(rawItems, maxNamed: maxNamed, minShare: minShare) else {
+            return []
         }
-        return head
+        if let tail = makeTailItem(partitioned.tailItems, otherLabel: otherLabel, otherColor: otherColor) {
+            partitioned.head.append(tail)
+        }
+        return partitioned.head
     }
 
     private static func shouldFoldForReadability(
@@ -2572,26 +2589,17 @@ struct TreemapGrid: View {
         otherLabel: String = L("Other"),
         otherColor: Color = Color.secondary.opacity(0.32)
     ) -> [TreemapTile] {
-        guard bounds.width > 0, bounds.height > 0 else { return [] }
-        let sorted = rawItems
-            .filter { $0.tokens > 0 }
-            .sorted {
-                if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
-                return $0.label < $1.label
-            }
-        let total = sorted.reduce(0) { $0 + $1.tokens }
-        guard total > 0 else { return [] }
-
-        var head: [TreemapItem] = []
-        var tailItems: [TreemapItem] = []
-        for (index, item) in sorted.enumerated() {
-            let share = Double(item.tokens) / Double(total)
-            if index < maxNamed, index == 0 || share >= minShare {
-                head.append(item)
-            } else {
-                tailItems.append(item)
-            }
+        guard bounds.width > 0, bounds.height > 0, let partitioned = partitionItems(
+            rawItems,
+            maxNamed: maxNamed,
+            minShare: minShare
+        ) else {
+            return []
         }
+
+        var head = partitioned.head
+        var tailItems = partitioned.tailItems
+        let total = partitioned.total
 
         func buildTiles() -> [TreemapTile] {
             var list = head
