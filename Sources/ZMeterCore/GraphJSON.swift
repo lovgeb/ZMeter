@@ -429,57 +429,7 @@ public enum OmpUsageParser {
 
     private static func convert(_ report: UsageReport) -> ProviderQuota? {
         guard let limits = report.limits, !limits.isEmpty else { return nil }
-
-        var candidates: [QuotaCandidate] = []
-        for limit in limits {
-            let pct = remainingPercent(for: limit)
-            let remLabel = remainingLabel(for: limit)
-            guard pct != nil || remLabel != nil else { continue }
-
-            let kind = QuotaCandidateEngine.classifyWindow(
-                tokens: [
-                    limit.window?.id,
-                    limit.window?.label,
-                    limit.scope?.windowId,
-                    limit.id,
-                    limit.label
-                ],
-                durationMs: limit.window?.durationMs,
-                policy: .omp
-            )
-            let displayLabel = metricDisplayLabel(for: limit, kind: kind)
-            let resetsAt = limit.window?.resetsAt?.date
-            let windowTag = (limit.window?.label ?? limit.scope?.windowId ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let dedupKey = "\(displayLabel.lowercased())|\(windowTag)"
-            let windowDuration = QuotaCandidateEngine.resolveWindowDuration(
-                durationMs: limit.window?.durationMs,
-                kind: kind
-            )
-            let item = QuotaMetricItem(
-                label: displayLabel,
-                remainingPercent: pct,
-                remainingLabel: remLabel,
-                resetsAt: resetsAt,
-                windowDuration: windowDuration
-            )
-            let score = QuotaCandidateEngine.primaryScore(
-                input: QuotaScoringInput(
-                    id: limit.id ?? "",
-                    labelOrGroup: limit.label ?? "",
-                    modelFamily: limit.scope?.modelFamily ?? ""
-                ),
-                kind: kind,
-                policy: .omp
-            )
-            candidates.append(QuotaCandidate(
-                metric: item,
-                kind: kind,
-                primaryScore: score,
-                dedupKey: dedupKey
-            ))
-        }
-
+        let candidates = limits.compactMap(makeCandidate(from:))
         let planText = report.plan
             ?? report.tier
             ?? report.metadata?["planType"]?.stringValue
@@ -493,6 +443,50 @@ public enum OmpUsageParser {
             candidates: candidates,
             policy: .omp
         )
+    }
+
+    private static func makeCandidate(from limit: UsageLimit) -> QuotaCandidate? {
+        let pct = remainingPercent(for: limit)
+        let remLabel = remainingLabel(for: limit)
+        guard pct != nil || remLabel != nil else { return nil }
+
+        let kind = QuotaCandidateEngine.classifyWindow(
+            tokens: [
+                limit.window?.id,
+                limit.window?.label,
+                limit.scope?.windowId,
+                limit.id,
+                limit.label
+            ],
+            durationMs: limit.window?.durationMs,
+            policy: .omp
+        )
+        let displayLabel = metricDisplayLabel(for: limit, kind: kind)
+        let resetsAt = limit.window?.resetsAt?.date
+        let windowTag = (limit.window?.label ?? limit.scope?.windowId ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let dedupKey = "\(displayLabel.lowercased())|\(windowTag)"
+        let windowDuration = QuotaCandidateEngine.resolveWindowDuration(
+            durationMs: limit.window?.durationMs,
+            kind: kind
+        )
+        let item = QuotaMetricItem(
+            label: displayLabel,
+            remainingPercent: pct,
+            remainingLabel: remLabel,
+            resetsAt: resetsAt,
+            windowDuration: windowDuration
+        )
+        let score = QuotaCandidateEngine.primaryScore(
+            input: QuotaScoringInput(
+                id: limit.id ?? "",
+                labelOrGroup: limit.label ?? "",
+                modelFamily: limit.scope?.modelFamily ?? ""
+            ),
+            kind: kind,
+            policy: .omp
+        )
+        return QuotaCandidate(metric: item, kind: kind, primaryScore: score, dedupKey: dedupKey)
     }
 
     private static func remainingPercent(for limit: UsageLimit) -> Double? {
@@ -634,10 +628,7 @@ public enum AgyUsageParser {
                     windowDuration: windowDuration
                 )
                 candidates.append(QuotaCandidate(
-                    metric: item,
-                    kind: kind,
-                    primaryScore: score,
-                    dedupKey: label.lowercased()
+                    metric: item, kind: kind, primaryScore: score, dedupKey: label.lowercased()
                 ))
             }
         }
