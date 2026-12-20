@@ -1451,7 +1451,7 @@ final class Store: ObservableObject {
                 openchamber: openchamber
             ),
             now: currentTime,
-            isAgentInstalled: { isAgentInstalled($0) }
+            isAgentInstalled: { self.isAgentInstalled($0) }
         )
         if resolution.hasActiveAgents {
             lastActiveSeen = currentTime
