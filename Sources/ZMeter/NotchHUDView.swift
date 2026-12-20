@@ -70,14 +70,13 @@ struct NotchHUDView: View {
             leftWing(snapshot: snapshot, reduceMotion: reduceMotion)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            if layout.hasPhysicalNotch, !layout.isExpanded {
-                Spacer(minLength: layout.notchSpacerWidth)
-                    .frame(width: layout.notchSpacerWidth)
-            } else if !layout.hasPhysicalNotch {
+            if layout.hasPhysicalNotch {
+                let reservedWidth = min(layout.notchSpacerWidth, max(0, layout.width - 24))
+                Spacer(minLength: reservedWidth)
+                    .frame(width: reservedWidth)
+            } else {
                 virtualCameraDot()
                     .padding(.horizontal, 8)
-            } else {
-                Spacer(minLength: 12)
             }
 
             rightWing(snapshot: snapshot)
@@ -97,13 +96,13 @@ struct NotchHUDView: View {
     @ViewBuilder
     private func leftWing(snapshot: NotchHUDSnapshot, reduceMotion: Bool) -> some View {
         switch snapshot.priorityState {
-        case let .quotaLow(providerName, remainingPercent, isCritical):
+        case let .quotaLow(providerName, displayedPercent, isCritical):
             let tint = isCritical ? NotchHUDPalette.critical : NotchHUDPalette.amber
             HStack(spacing: 5) {
                 Circle()
                     .fill(tint)
                     .frame(width: 6, height: 6)
-                Text("\(providerName) \(remainingPercent)%")
+                Text("\(providerName) \(displayedPercent)%")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced).monospacedDigit())
                     .foregroundStyle(tint)
                     .lineLimit(1)

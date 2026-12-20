@@ -3,155 +3,104 @@ import Combine
 import SwiftUI
 import ZMeterCore
 
-/// Borderless, non-activating floating panel that hosts the Notch Live Activity
-/// HUD across Spaces and full-screen apps without ever stealing keyboard focus.
-final class NotchHUDPanel: NSPanel {
-    init(contentRect: NSRect) {
-        super.init(
-            contentRect: contentRect,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        isFloatingPanel = true
-        hidesOnDeactivate = false
-        backgroundColor = .clear
-        isOpaque = false
-        hasShadow = false
-        isReleasedWhenClosed = false
-        isMovable = false
-        isMovableByWindowBackground = false
-        acceptsMouseMovedEvents = true
-        ignoresMouseEvents = false
-    }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
-/// Container view that installs an `.activeAlways` tracking area so hover
-/// expansion works even while another full-screen application is active.
-final class NotchHoverContainerView: NSView {
-    var onHoverChanged: ((Bool) -> Void)?
-    private var trackingArea: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with _: NSEvent) {
-        onHoverChanged?(true)
-    }
-
-    override func mouseExited(with _: NSEvent) {
-        onHoverChanged?(false)
-    }
-}
-
 /// Owns the Notch Live Activity `NSPanel`, subscribes to `Store` telemetry
 /// (adding zero background timers), and repositions cleanly across screen and
 /// Space transitions.
 @MainActor
 final class NotchHUDController {
+    struct Dependencies {
+        let notificationCenter: NotificationCenter
+        let workspaceNotificationCenter: NotificationCenter
+        let screenProvider: @MainActor () -> ([NotchScreenDescriptor], NotchScreenDescriptor?)
+        let reduceMotionProvider: @MainActor () -> Bool
+        let collapseDebounceInterval: TimeInterval
+        let shrinkFrameDelay: TimeInterval
+
+        init(
+            notificationCenter: NotificationCenter = .default,
+            workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+            screenProvider: @escaping @MainActor () -> ([NotchScreenDescriptor], NotchScreenDescriptor?) = {
+                (
+                    NSScreen.screens.map(NotchScreenDescriptor.init(screen:)),
+                    NSScreen.main.map(NotchScreenDescriptor.init(screen:))
+                )
+            },
+            reduceMotionProvider: @escaping @MainActor () -> Bool = {
+                NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            },
+            collapseDebounceInterval: TimeInterval = NotchHUDController.defaultCollapseDebounceInterval,
+            shrinkFrameDelay: TimeInterval = NotchHUDController.defaultShrinkFrameDelay
+        ) {
+            self.notificationCenter = notificationCenter
+            self.workspaceNotificationCenter = workspaceNotificationCenter
+            self.screenProvider = screenProvider
+            self.reduceMotionProvider = reduceMotionProvider
+            self.collapseDebounceInterval = collapseDebounceInterval
+            self.shrinkFrameDelay = shrinkFrameDelay
+        }
+    }
+
+    static let defaultCollapseDebounceInterval: TimeInterval = 0.16
+    static let defaultShrinkFrameDelay: TimeInterval = 0.22
+
     private let store: Store
     private let viewModel = NotchHUDViewModel()
+    private let dependencies: Dependencies
     private var panel: NotchHUDPanel?
     private var hostingView: NSHostingView<NotchHUDView>?
     private var cancellables = Set<AnyCancellable>()
     private var screenObserver: NSObjectProtocol?
     private var spaceObserver: NSObjectProtocol?
-    private var collapseWorkItem: DispatchWorkItem?
-    private var shrinkFrameWorkItem: DispatchWorkItem?
+    private var collapseTask: Task<Void, Never>?
+    private var shrinkFrameTask: Task<Void, Never>?
+    private(set) var isHovered = false
+    private(set) var isCollapsing = false
 
-    private static let collapseDebounceInterval: TimeInterval = 0.16
-    private static let shrinkFrameDelay: TimeInterval = 0.22
-
-    var isPanelVisible: Bool {
-        panel?.isVisible ?? false
-    }
-
-    var hasActiveScreenObservers: Bool {
-        screenObserver != nil || spaceObserver != nil
-    }
+    var isPanelVisible: Bool { panel?.isVisible ?? false }
+    var isExpanded: Bool { viewModel.isExpanded }
+    var currentPanelFrame: CGRect? { panel?.frame }
+    var hasActiveScreenObservers: Bool { screenObserver != nil || spaceObserver != nil }
+    var screenObserverForTesting: AnyObject? { screenObserver }
+    var spaceObserverForTesting: AnyObject? { spaceObserver }
 
     init(
         store: Store,
         onOpenPopover: @escaping () -> Void,
-        onOpenSettings: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void,
+        dependencies: Dependencies = Dependencies()
     ) {
         self.store = store
+        self.dependencies = dependencies
         viewModel.onOpenPopover = onOpenPopover
         viewModel.onOpenSettings = onOpenSettings
         bindStore()
         syncAll()
     }
 
+    deinit {
+        collapseTask?.cancel()
+        shrinkFrameTask?.cancel()
+        if let screenObserver {
+            dependencies.notificationCenter.removeObserver(screenObserver)
+        }
+        if let spaceObserver {
+            dependencies.workspaceNotificationCenter.removeObserver(spaceObserver)
+        }
+    }
+
     func tearDown() {
-        cancelHoverWorkItems()
+        isHovered = false
+        cancelHoverTasks()
         removeScreenObservers()
         closePanel()
         cancellables.removeAll()
     }
 
-    private func bindStore() {
-        store.$quotaSettings
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncAll()
-            }
-            .store(in: &cancellables)
-
-        store.$liveAgents
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncAll()
-            }
-            .store(in: &cancellables)
-
-        store.$quotas
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncAll()
-            }
-            .store(in: &cancellables)
-
-        store.$quotaHealth
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncAll()
-            }
-            .store(in: &cancellables)
-
-        store.$subscriptions
-            .sink { [weak self] _ in
-                self?.syncAll()
-            }
-            .store(in: &cancellables)
-
-        store.$snapshot
-            .sink { [weak self] _ in
-                self?.syncAll()
-            }
-            .store(in: &cancellables)
-    }
-
     func syncAll() {
         let settings = store.quotaSettings
         guard settings.notchHUDEnabled else {
-            cancelHoverWorkItems()
+            isHovered = false
+            cancelHoverTasks()
             viewModel.isExpanded = false
             removeScreenObservers()
             closePanel()
@@ -169,28 +118,133 @@ final class NotchHUDController {
         )
         viewModel.snapshot = snapshot
 
-        if snapshot.shouldAutoHide, !viewModel.isExpanded {
+        if snapshot.shouldAutoHide, !viewModel.isExpanded, !isCollapsing {
             panel?.orderOut(nil)
             return
         }
 
-        let descriptors = NSScreen.screens.map(NotchScreenDescriptor.init(screen:))
-        let mainDescriptor = NSScreen.main.map(NotchScreenDescriptor.init(screen:))
+        let (descriptors, mainDescriptor) = dependencies.screenProvider()
         guard let target = NotchGeometry.targetDescriptor(
             from: descriptors,
             mainScreen: mainDescriptor,
             showOnExternalDisplays: settings.notchHUDShowOnExternalDisplays
         ) else {
+            isHovered = false
+            cancelHoverTasks()
+            viewModel.isExpanded = false
             panel?.orderOut(nil)
             return
         }
 
         let geometry = NotchGeometry.resolve(for: target)
         viewModel.geometry = geometry
-        showAndPositionPanel(geometry: geometry, expanded: viewModel.isExpanded)
+        showAndPositionPanel(geometry: geometry, expanded: viewModel.isExpanded || isCollapsing)
     }
 
-    private func ensurePanel(initialFrame: CGRect) -> NotchHUDPanel {
+    func handleHoverChanged(_ inside: Bool) {
+        guard store.quotaSettings.notchHUDEnabled else { return }
+        if inside {
+            isHovered = true
+            cancelHoverTasks()
+            guard !viewModel.isExpanded else { return }
+            if let geometry = viewModel.geometry {
+                showAndPositionPanel(geometry: geometry, expanded: true)
+            }
+            viewModel.isExpanded = true
+        } else {
+            isHovered = false
+            collapseTask?.cancel()
+            let debounceNanos = Self.nanoseconds(for: dependencies.collapseDebounceInterval)
+            collapseTask = Task { @MainActor [weak self] in
+                if debounceNanos > 0 {
+                    try? await Task.sleep(nanoseconds: debounceNanos)
+                }
+                guard let self, !Task.isCancelled, !isHovered else { return }
+                collapseTask = nil
+                collapsePanel()
+            }
+        }
+    }
+
+    private func collapsePanel() {
+        guard !isHovered, viewModel.isExpanded else { return }
+        viewModel.isExpanded = false
+        let delay = dependencies.reduceMotionProvider() ? 0 : dependencies.shrinkFrameDelay
+
+        shrinkFrameTask?.cancel()
+        shrinkFrameTask = nil
+
+        if delay <= 0 {
+            isCollapsing = false
+            finishCollapseFrameTransition()
+            return
+        }
+
+        isCollapsing = true
+        let delayNanos = Self.nanoseconds(for: delay)
+        shrinkFrameTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanos)
+            guard let self, !Task.isCancelled, !isHovered, !viewModel.isExpanded else { return }
+            shrinkFrameTask = nil
+            isCollapsing = false
+            finishCollapseFrameTransition()
+        }
+    }
+
+    private func finishCollapseFrameTransition() {
+        if viewModel.snapshot.shouldAutoHide {
+            panel?.orderOut(nil)
+        } else if let geometry = viewModel.geometry {
+            showAndPositionPanel(geometry: geometry, expanded: false)
+        }
+    }
+
+    private static func nanoseconds(for interval: TimeInterval) -> UInt64 {
+        guard interval > 0 else { return 0 }
+        return UInt64(interval * 1_000_000_000)
+    }
+
+    private func cancelHoverTasks() {
+        collapseTask?.cancel()
+        collapseTask = nil
+        shrinkFrameTask?.cancel()
+        shrinkFrameTask = nil
+        isCollapsing = false
+    }
+}
+
+private extension NotchHUDController {
+    func bindStore() {
+        store.$quotaSettings
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.syncAll() }
+            .store(in: &cancellables)
+
+        store.$liveAgents
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.syncAll() }
+            .store(in: &cancellables)
+
+        store.$quotas
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.syncAll() }
+            .store(in: &cancellables)
+
+        store.$quotaHealth
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.syncAll() }
+            .store(in: &cancellables)
+
+        store.$subscriptions
+            .sink { [weak self] _ in self?.syncAll() }
+            .store(in: &cancellables)
+
+        store.$snapshot
+            .sink { [weak self] _ in self?.syncAll() }
+            .store(in: &cancellables)
+    }
+
+    func ensurePanel(initialFrame: CGRect) -> NotchHUDPanel {
         if let existing = panel {
             return existing
         }
@@ -198,9 +252,7 @@ final class NotchHUDController {
         let container = NotchHoverContainerView(frame: NSRect(origin: .zero, size: initialFrame.size))
         container.autoresizingMask = [.width, .height]
         container.onHoverChanged = { [weak self] inside in
-            Task { @MainActor [weak self] in
-                self?.handleHoverChanged(inside)
-            }
+            self?.handleHoverChanged(inside)
         }
 
         let hosting = NSHostingView(rootView: NotchHUDView(viewModel: viewModel))
@@ -214,7 +266,7 @@ final class NotchHUDController {
         return created
     }
 
-    private func showAndPositionPanel(geometry: NotchGeometry, expanded: Bool) {
+    func showAndPositionPanel(geometry: NotchGeometry, expanded: Bool) {
         let expandedHeight = measuredExpandedHeight(geometry: geometry)
         let frame = geometry.panelFrame(isExpanded: expanded, expandedHeight: expandedHeight)
         let activePanel = ensurePanel(initialFrame: frame)
@@ -226,7 +278,7 @@ final class NotchHUDController {
         }
     }
 
-    private func measuredExpandedHeight(geometry: NotchGeometry) -> CGFloat {
+    func measuredExpandedHeight(geometry: NotchGeometry) -> CGFloat {
         let agentRows = max(viewModel.snapshot.agents.count, 1)
         let quotaRows = max(viewModel.snapshot.quotas.count, 1)
         let maxRows = max(agentRows, quotaRows)
@@ -234,72 +286,16 @@ final class NotchHUDController {
         return geometry.compactHeight + contentHeight
     }
 
-    private func handleHoverChanged(_ inside: Bool) {
-        guard store.quotaSettings.notchHUDEnabled else { return }
-        if inside {
-            cancelHoverWorkItems()
-            guard !viewModel.isExpanded else { return }
-            if let geometry = viewModel.geometry {
-                showAndPositionPanel(geometry: geometry, expanded: true)
-            }
-            viewModel.isExpanded = true
-        } else {
-            collapseWorkItem?.cancel()
-            let collapseItem = DispatchWorkItem { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.collapsePanel()
-                }
-            }
-            collapseWorkItem = collapseItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + Self.collapseDebounceInterval,
-                execute: collapseItem
-            )
-        }
-    }
-
-    private func collapsePanel() {
-        guard viewModel.isExpanded else { return }
-        viewModel.isExpanded = false
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let delay = reduceMotion ? 0 : Self.shrinkFrameDelay
-
-        shrinkFrameWorkItem?.cancel()
-        let shrinkItem = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, !self.viewModel.isExpanded else { return }
-                if viewModel.snapshot.shouldAutoHide {
-                    panel?.orderOut(nil)
-                } else if let geometry = viewModel.geometry {
-                    showAndPositionPanel(geometry: geometry, expanded: false)
-                }
-            }
-        }
-        shrinkFrameWorkItem = shrinkItem
-        if delay <= 0 {
-            shrinkItem.perform()
-        } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: shrinkItem)
-        }
-    }
-
-    private func closePanel() {
+    func closePanel() {
         panel?.orderOut(nil)
         panel?.close()
         panel = nil
         hostingView = nil
     }
 
-    private func cancelHoverWorkItems() {
-        collapseWorkItem?.cancel()
-        collapseWorkItem = nil
-        shrinkFrameWorkItem?.cancel()
-        shrinkFrameWorkItem = nil
-    }
-
-    private func installScreenObserversIfNeeded() {
+    func installScreenObserversIfNeeded() {
         if screenObserver == nil {
-            screenObserver = NotificationCenter.default.addObserver(
+            screenObserver = dependencies.notificationCenter.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil,
                 queue: .main
@@ -310,7 +306,7 @@ final class NotchHUDController {
             }
         }
         if spaceObserver == nil {
-            spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            spaceObserver = dependencies.workspaceNotificationCenter.addObserver(
                 forName: NSWorkspace.activeSpaceDidChangeNotification,
                 object: nil,
                 queue: .main
@@ -322,13 +318,13 @@ final class NotchHUDController {
         }
     }
 
-    private func removeScreenObservers() {
+    func removeScreenObservers() {
         if let observer = screenObserver {
-            NotificationCenter.default.removeObserver(observer)
+            dependencies.notificationCenter.removeObserver(observer)
             screenObserver = nil
         }
         if let observer = spaceObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            dependencies.workspaceNotificationCenter.removeObserver(observer)
             spaceObserver = nil
         }
     }

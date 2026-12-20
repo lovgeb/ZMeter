@@ -56,8 +56,12 @@ struct NotchGeometry: Equatable, Sendable {
     let notchHeight: CGFloat
     let notchCenterX: CGFloat
 
+    private var maxAvailableWidth: CGFloat {
+        max(0, screenFrame.width - Self.screenHorizontalMargin * 2)
+    }
+
     var compactWidth: CGFloat {
-        let maxWidth = screenFrame.width - Self.screenHorizontalMargin * 2
+        let maxWidth = maxAvailableWidth
         if hasPhysicalNotch {
             let flanked = notchWidth + Self.physicalWingWidth * 2
             return min(max(flanked, Self.virtualCompactWidth), maxWidth)
@@ -70,7 +74,7 @@ struct NotchGeometry: Equatable, Sendable {
     }
 
     var expandedPanelWidth: CGFloat {
-        min(Self.expandedWidth, max(compactWidth, screenFrame.width - Self.screenHorizontalMargin * 2))
+        min(Self.expandedWidth, max(compactWidth, maxAvailableWidth))
     }
 
     static func resolve(for descriptor: NotchScreenDescriptor) -> NotchGeometry {

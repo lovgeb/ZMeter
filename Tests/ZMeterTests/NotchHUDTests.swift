@@ -103,16 +103,7 @@ final class NotchHUDTests: XCTestCase {
     }
 
     func testSnapshotPrioritizesQuotaLowOverAgentsWorking() {
-        let lowQuota = ProviderQuota(
-            provider: "Claude",
-            canonicalKey: "claude",
-            plan: "Max",
-            sessionRemainingPercent: 12,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: 64,
-            weeklyResetsAt: nil,
-            metrics: []
-        )
+        let lowQuota = makeQuota(provider: "Claude", key: "claude", session: 12, weekly: 64)
         let agent = makeLiveAgent(id: "claude", model: "claude-sonnet-4", todayTokens: 48200)
         let settings = QuotaDisplaySettings(lowThresholdPercent: 15)
 
@@ -125,11 +116,77 @@ final class NotchHUDTests: XCTestCase {
 
         XCTAssertEqual(
             snapshot.priorityState,
-            .quotaLow(providerName: "Claude", remainingPercent: 12, isCritical: false)
+            .quotaLow(providerName: "Claude", displayedPercent: 12, isCritical: false)
         )
+        XCTAssertEqual(snapshot.primaryQuotaDisplayedPercent, 12)
         XCTAssertTrue(snapshot.primaryQuotaIsLow)
         XCTAssertFalse(snapshot.primaryQuotaIsCritical)
         XCTAssertFalse(snapshot.shouldAutoHide)
+    }
+
+    func testSnapshotQuotaLowRespectsUsedOrientationForBothWings() {
+        let lowQuota = makeQuota(provider: "Claude", key: "claude", session: 12, weekly: 64)
+        let settings = QuotaDisplaySettings(quotaOrientation: .used, lowThresholdPercent: 15)
+
+        let snapshot = NotchHUDSnapshot.build(
+            liveAgents: [],
+            statusBarQuotas: [lowQuota],
+            settings: settings,
+            chinese: false
+        )
+
+        XCTAssertEqual(
+            snapshot.priorityState,
+            .quotaLow(providerName: "Claude", displayedPercent: 88, isCritical: false)
+        )
+        XCTAssertEqual(snapshot.primaryQuotaDisplayedPercent, 88)
+        XCTAssertTrue(snapshot.primaryQuotaIsLow)
+        XCTAssertFalse(snapshot.primaryQuotaIsCritical)
+    }
+
+    func testSnapshotNonWindowQuotasDoNotDisplaceValidWindowQuotas() {
+        let quotas = [
+            makeQuota(provider: "BillingA", key: "billing-a", session: nil, weekly: nil),
+            makeQuota(provider: "BillingB", key: "billing-b", session: nil, weekly: nil),
+            makeQuota(provider: "BillingC", key: "billing-c", session: nil, weekly: nil),
+            makeQuota(provider: "Claude", key: "claude", session: 72, weekly: 64),
+            makeQuota(provider: "Codex", key: "codex", session: 84, weekly: nil)
+        ]
+
+        let snapshot = NotchHUDSnapshot.build(
+            liveAgents: [],
+            statusBarQuotas: quotas,
+            settings: .default,
+            chinese: false
+        )
+
+        XCTAssertEqual(snapshot.quotas.count, 3)
+        XCTAssertEqual(snapshot.quotas.map(\.id), ["claude-5h", "claude-weekly", "codex-5h"])
+        XCTAssertEqual(snapshot.quotas.map(\.displayedPercent), [72, 64, 84])
+    }
+
+    func testNotchGeometryClampsWidthToNonNegativeOnNarrowScreens() {
+        for width in [CGFloat(0), CGFloat(10), CGFloat(15)] {
+            let virtualNarrow = NotchScreenDescriptor(
+                frame: CGRect(x: 0, y: 0, width: width, height: 600),
+                safeAreaInsetsTop: 0
+            )
+            let virtualGeometry = NotchGeometry.resolve(for: virtualNarrow)
+            XCTAssertEqual(virtualGeometry.compactWidth, 0, accuracy: 0.001)
+            XCTAssertEqual(virtualGeometry.expandedPanelWidth, 0, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(virtualGeometry.panelFrame(isExpanded: false).width, 0)
+            XCTAssertGreaterThanOrEqual(virtualGeometry.panelFrame(isExpanded: true).width, 0)
+
+            let physicalNarrow = NotchScreenDescriptor(
+                frame: CGRect(x: 0, y: 0, width: width, height: 600),
+                safeAreaInsetsTop: 32
+            )
+            let physicalGeometry = NotchGeometry.resolve(for: physicalNarrow)
+            XCTAssertEqual(physicalGeometry.compactWidth, 0, accuracy: 0.001)
+            XCTAssertEqual(physicalGeometry.expandedPanelWidth, 0, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(physicalGeometry.panelFrame(isExpanded: false).width, 0)
+            XCTAssertGreaterThanOrEqual(physicalGeometry.panelFrame(isExpanded: true).width, 0)
+        }
     }
 
     func testSnapshotCapsAgentsAndQuotasToThreeAndFormatsHourOrTodayTokens() {
@@ -140,26 +197,8 @@ final class NotchHUDTests: XCTestCase {
             makeLiveAgent(id: "opencode", model: "gpt-5", todayTokens: 3200)
         ]
         let quotas = [
-            ProviderQuota(
-                provider: "Claude",
-                canonicalKey: "claude",
-                plan: "Max",
-                sessionRemainingPercent: 72,
-                sessionResetsAt: nil,
-                weeklyRemainingPercent: 64,
-                weeklyResetsAt: nil,
-                metrics: []
-            ),
-            ProviderQuota(
-                provider: "Codex",
-                canonicalKey: "codex",
-                plan: "Pro",
-                sessionRemainingPercent: 84,
-                sessionResetsAt: nil,
-                weeklyRemainingPercent: 90,
-                weeklyResetsAt: nil,
-                metrics: []
-            )
+            makeQuota(provider: "Claude", key: "claude", session: 72, weekly: 64),
+            makeQuota(provider: "Codex", key: "codex", session: 84, weekly: 90)
         ]
 
         let snapshot = NotchHUDSnapshot.build(
@@ -179,16 +218,7 @@ final class NotchHUDTests: XCTestCase {
     }
 
     func testSnapshotAutoHideWhenIdleBehavior() {
-        let healthyQuota = ProviderQuota(
-            provider: "Z.ai",
-            canonicalKey: "z.ai",
-            plan: "Coding",
-            sessionRemainingPercent: 78,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: 60,
-            weeklyResetsAt: nil,
-            metrics: []
-        )
+        let healthyQuota = makeQuota(provider: "Z.ai", key: "z.ai", session: 78, weekly: 60)
         let settings = QuotaDisplaySettings(
             lowThresholdPercent: 15,
             notchHUDEnabled: true,
@@ -201,7 +231,7 @@ final class NotchHUDTests: XCTestCase {
             settings: settings,
             chinese: false
         )
-        XCTAssertEqual(idleSnapshot.priorityState, .quotaGlance(providerName: "Z.ai", remainingPercent: 78))
+        XCTAssertEqual(idleSnapshot.priorityState, .quotaGlance(providerName: "Z.ai", displayedPercent: 78))
         XCTAssertTrue(idleSnapshot.shouldAutoHide)
 
         let workingSnapshot = NotchHUDSnapshot.build(
@@ -225,8 +255,28 @@ final class NotchHUDTests: XCTestCase {
         XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenAuxiliary))
         panel.close()
     }
+}
 
-    private func makeLiveAgent(
+private extension NotchHUDTests {
+    func makeQuota(
+        provider: String,
+        key: String,
+        session: Double?,
+        weekly: Double?
+    ) -> ProviderQuota {
+        ProviderQuota(
+            provider: provider,
+            canonicalKey: key,
+            plan: "Pro",
+            sessionRemainingPercent: session,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: weekly,
+            weeklyResetsAt: nil,
+            metrics: []
+        )
+    }
+
+    func makeLiveAgent(
         id: String,
         model: String,
         hourTokens: Int? = nil,

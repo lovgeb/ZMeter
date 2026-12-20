@@ -3,9 +3,9 @@ import ZMeterCore
 
 /// Prioritized compact display state for the Notch Live Activity HUD.
 enum NotchHUDPriorityState: Equatable, Sendable {
-    case quotaLow(providerName: String, remainingPercent: Int, isCritical: Bool)
+    case quotaLow(providerName: String, displayedPercent: Int, isCritical: Bool)
     case agentsWorking(count: Int)
-    case quotaGlance(providerName: String, remainingPercent: Int)
+    case quotaGlance(providerName: String, displayedPercent: Int)
     case idle
 }
 
@@ -84,7 +84,8 @@ struct NotchHUDSnapshot: Equatable, Sendable {
             liveAgentCount: liveAgents.count,
             lowestCandidate: lowestCandidate,
             primaryWindow: primaryWindow,
-            threshold: threshold
+            threshold: threshold,
+            orientation: orientation
         )
 
         let wingWindow: QuotaWindowCandidate? = if case .quotaLow = priorityState, let lowest = lowestCandidate {
@@ -143,21 +144,29 @@ struct NotchHUDSnapshot: Equatable, Sendable {
         liveAgentCount: Int,
         lowestCandidate: QuotaWindowCandidate?,
         primaryWindow: QuotaWindowCandidate?,
-        threshold: Double
+        threshold: Double,
+        orientation: StatusBarQuotaOrientation
     ) -> NotchHUDPriorityState {
         if let lowest = lowestCandidate, lowest.remaining < threshold {
-            let rounded = SafeNumerics.clampedRoundedPercent(lowest.remaining) ?? 0
+            let displayed = orientation
+                .displayedPercent(fromRemaining: lowest.remaining)
+                .flatMap(SafeNumerics.clampedRoundedPercent) ?? 0
             return .quotaLow(
                 providerName: lowest.providerName,
-                remainingPercent: rounded,
+                displayedPercent: displayed,
                 isCritical: lowest.remaining <= criticalThresholdPercent
             )
         }
         if liveAgentCount > 0 {
             return .agentsWorking(count: liveAgentCount)
         }
-        if let primary = primaryWindow, let rounded = SafeNumerics.clampedRoundedPercent(primary.remaining) {
-            return .quotaGlance(providerName: primary.providerName, remainingPercent: rounded)
+        if let primary = primaryWindow {
+            let displayed = orientation
+                .displayedPercent(fromRemaining: primary.remaining)
+                .flatMap(SafeNumerics.clampedRoundedPercent)
+            if let displayed {
+                return .quotaGlance(providerName: primary.providerName, displayedPercent: displayed)
+            }
         }
         return .idle
     }
@@ -210,7 +219,7 @@ struct NotchHUDSnapshot: Equatable, Sendable {
     }
 
     private static func selectQuotaEntries(from quotas: [ProviderQuota], chinese: Bool) -> [RawQuotaEntry] {
-        let grouped = quotas.prefix(maxQuotas).compactMap { quota -> [RawQuotaEntry]? in
+        let grouped = quotas.compactMap { quota -> [RawQuotaEntry]? in
             let entries = rawEntries(for: quota, chinese: chinese)
             return entries.isEmpty ? nil : entries
         }
