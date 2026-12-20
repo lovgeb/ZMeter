@@ -87,6 +87,7 @@ final class SubscriptionLedgerWindowController: NSObject, NSWindowDelegate {
 struct SubscriptionLedgerWindowView: View {
     static let heatmapCellSize: CGFloat = 9.0
     static let heatmapCellSpacing: CGFloat = 2.4
+    static let composerAnchorID = "ledger-entry-composer"
 
     @EnvironmentObject var store: Store
     @ObservedObject var state: SubscriptionLedgerWindowState
@@ -99,6 +100,7 @@ struct SubscriptionLedgerWindowView: View {
     @State private var pendingDeleteEntryID: UUID?
     @State private var hoveredDeleteEntryID: UUID?
     @State private var composerMode: SubscriptionEntryComposerMode?
+    @State private var composerScrollRequestID = 0
     @State private var composerInitialAgentID: String = "claude"
     @State private var composerInitialIsIncome: Bool = false
     @State private var composerInitialAmount: String = ""
@@ -127,63 +129,57 @@ struct SubscriptionLedgerWindowView: View {
         let expenseColor = SubscriptionHeatmapColor.expenseAccent(for: colorScheme)
         let rentalColor = SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if let notice = store.exportNotice {
-                    exportNoticeBanner(notice)
-                }
+        ScrollViewReader { scrollProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let notice = store.exportNotice {
+                        exportNoticeBanner(notice)
+                    }
 
-                toolbarRow(model: model, calendar: calendar, expenseColor: expenseColor, rentalColor: rentalColor)
+                    toolbarRow(model: model, calendar: calendar, expenseColor: expenseColor, rentalColor: rentalColor)
 
-                heatmapCard(
-                    model: model,
-                    inspectedDay: inspectedDay,
-                    expenseColor: expenseColor,
-                    rentalColor: rentalColor
-                )
-
-                totalsRow(
-                    model: model,
-                    zeroText: zeroText,
-                    expenseColor: expenseColor,
-                    rentalColor: rentalColor
-                )
-
-                dayDetailCard(
-                    model: model,
-                    activeDay: activeDay,
-                    calendar: calendar,
-                    expenseColor: expenseColor,
-                    rentalColor: rentalColor
-                )
-
-                if showAllLedgerRows {
-                    allRecordsCard(
+                    heatmapCard(
                         model: model,
+                        inspectedDay: inspectedDay,
                         expenseColor: expenseColor,
                         rentalColor: rentalColor
                     )
-                } else if !model.undatedEntries.isEmpty, activeDay == nil {
-                    HStack(spacing: 6) {
-                        Text(prefersChinese
-                            ? "另有 \(model.undatedEntries.count) 笔未设日期常驻订阅"
-                            : "\(model.undatedEntries.count) undated evergreen entries")
-                            .font(ZType.micro)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button(L("View")) {
-                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                                showAllLedgerRows = true
-                            }
-                        }
-                        .font(ZType.microMedium)
-                        .foregroundStyle(Color.accentColor)
-                        .buttonStyle(.plain)
+
+                    totalsRow(
+                        model: model,
+                        zeroText: zeroText,
+                        expenseColor: expenseColor,
+                        rentalColor: rentalColor
+                    )
+
+                    dayDetailCard(
+                        model: model,
+                        activeDay: activeDay,
+                        calendar: calendar,
+                        expenseColor: expenseColor,
+                        rentalColor: rentalColor
+                    )
+
+                    if showAllLedgerRows {
+                        allRecordsCard(
+                            model: model,
+                            expenseColor: expenseColor,
+                            rentalColor: rentalColor
+                        )
+                    } else if Self.shouldShowUndatedNotice(showAllLedgerRows: showAllLedgerRows, model: model) {
+                        undatedEvergreenNoticeRow(count: model.undatedEntries.count)
                     }
-                    .padding(.horizontal, 4)
+                }
+                .padding(16)
+            }
+            .onChange(of: composerScrollRequestID) { _ in
+                guard composerMode != nil else { return }
+                DispatchQueue.main.async {
+                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                        scrollProxy.scrollTo(Self.composerAnchorID, anchor: .top)
+                    }
                 }
             }
-            .padding(16)
         }
         .frame(
             minWidth: ZMetrics.ledgerWindowMinWidth,
@@ -281,6 +277,7 @@ struct SubscriptionLedgerWindowView: View {
 
             Spacer(minLength: 8)
 
+            let exportDisabled = !Self.canExport(model: model)
             HStack(spacing: 6) {
                 Button {
                     if let url = SubscriptionLedgerExporter.saveImage(
@@ -297,7 +294,7 @@ struct SubscriptionLedgerWindowView: View {
                         Text(L("Export PNG"))
                             .font(ZType.microMedium)
                     }
-                    .foregroundStyle(Color.primary.opacity(store.subscriptions.isEmpty ? 0.4 : 0.88))
+                    .foregroundStyle(Color.primary.opacity(exportDisabled ? 0.4 : 0.88))
                 }
                 .buttonStyle(HoverPillButtonStyle(
                     horizontalPadding: 9,
@@ -305,7 +302,7 @@ struct SubscriptionLedgerWindowView: View {
                     cornerRadius: 7,
                     baseOpacity: 0.07
                 ))
-                .disabled(store.subscriptions.isEmpty)
+                .disabled(exportDisabled)
 
                 Button {
                     if let url = SubscriptionLedgerExporter.saveCSV(
@@ -322,7 +319,7 @@ struct SubscriptionLedgerWindowView: View {
                         Text(L("Export CSV"))
                             .font(ZType.microMedium)
                     }
-                    .foregroundStyle(Color.primary.opacity(store.subscriptions.isEmpty ? 0.4 : 0.88))
+                    .foregroundStyle(Color.primary.opacity(exportDisabled ? 0.4 : 0.88))
                 }
                 .buttonStyle(HoverPillButtonStyle(
                     horizontalPadding: 9,
@@ -330,7 +327,7 @@ struct SubscriptionLedgerWindowView: View {
                     cornerRadius: 7,
                     baseOpacity: 0.07
                 ))
-                .disabled(store.subscriptions.isEmpty)
+                .disabled(exportDisabled)
             }
         }
     }
@@ -452,15 +449,13 @@ struct SubscriptionLedgerWindowView: View {
             totalMetricCard(
                 title: L("Subscription expense"),
                 value: model.expenseTotal ?? zeroText,
-                subtitle: prefersChinese ? "\(model.expenseCount) 笔" :
-                    "\(model.expenseCount) \(model.expenseCount == 1 ? "entry" : "entries")",
+                subtitle: model.expenseSubtitle(),
                 valueColor: model.expenseTotal == nil ? .secondary : expenseColor
             )
             totalMetricCard(
                 title: L("Rental income"),
                 value: model.rentalTotal ?? zeroText,
-                subtitle: prefersChinese ? "\(model.rentalCount) 笔" :
-                    "\(model.rentalCount) \(model.rentalCount == 1 ? "entry" : "entries")",
+                subtitle: model.rentalSubtitle(),
                 valueColor: model.rentalTotal == nil ? .secondary : rentalColor
             )
             totalMetricCard(
@@ -588,30 +583,28 @@ struct SubscriptionLedgerWindowView: View {
                 .buttonStyle(.plain)
             }
 
-            if let composerMode {
-                SubscriptionEntryComposerView(
-                    mode: composerMode,
-                    calendar: calendar,
-                    referenceDate: referenceDate,
-                    initialAgentID: composerInitialAgentID,
-                    initialIsIncome: composerInitialIsIncome,
-                    initialAmount: composerInitialAmount,
-                    initialCurrency: composerInitialCurrency,
-                    initialCycle: composerInitialCycle,
-                    initialDateKey: composerInitialDateKey,
-                    onCancel: { closeComposer() },
-                    onSaved: { resolvedDate in
-                        if let resolvedDate,
-                           let date = SubscriptionFmt.date(from: resolvedDate, calendar: calendar)
-                        {
-                            state.year = calendar.component(.year, from: date)
-                            selectedDayKey = resolvedDate
+            VStack(alignment: .leading, spacing: 0) {
+                if let composerMode {
+                    SubscriptionEntryComposerView(
+                        mode: composerMode,
+                        calendar: calendar,
+                        referenceDate: referenceDate,
+                        initialAgentID: composerInitialAgentID,
+                        initialIsIncome: composerInitialIsIncome,
+                        initialAmount: composerInitialAmount,
+                        initialCurrency: composerInitialCurrency,
+                        initialCycle: composerInitialCycle,
+                        initialDateKey: composerInitialDateKey,
+                        onCancel: { closeComposer() },
+                        onSaved: { resolvedDate in
+                            applySavedDate(resolvedDate, calendar: calendar)
+                            closeComposer()
                         }
-                        closeComposer()
-                    }
-                )
-                .id(composerMode)
+                    )
+                    .id(composerMode)
+                }
             }
+            .id(Self.composerAnchorID)
 
             if let activeDay {
                 if activeDay.entries.isEmpty {
@@ -860,6 +853,33 @@ struct SubscriptionLedgerWindowView: View {
         }
     }
 
+    private func undatedEvergreenNoticeRow(count: Int) -> some View {
+        let enText = "\(count) undated evergreen \(count == 1 ? "entry" : "entries") included in totals"
+        return HStack(spacing: 6) {
+            Text(prefersChinese ? "包含 \(count) 笔未设日期常驻订阅（已计入汇总）" : enText)
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button(L("View")) {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    showAllLedgerRows = true
+                }
+            }
+            .font(ZType.microMedium)
+            .foregroundStyle(Color.accentColor)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    static func canExport(model: SubscriptionHeatmapYear) -> Bool {
+        model.hasExportableEntries
+    }
+
+    static func shouldShowUndatedNotice(showAllLedgerRows: Bool, model: SubscriptionHeatmapYear) -> Bool {
+        !showAllLedgerRows && !model.undatedEntries.isEmpty
+    }
+
     // MARK: - Actions
 
     private func shiftYear(by delta: Int) {
@@ -902,6 +922,7 @@ struct SubscriptionLedgerWindowView: View {
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             composerMode = .ledgerAdd
         }
+        composerScrollRequestID += 1
     }
 
     private func openLedgerEdit(_ entry: SubscriptionLedgerEntry) {
@@ -915,6 +936,15 @@ struct SubscriptionLedgerWindowView: View {
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             composerMode = .ledgerEdit(originalAgentID: entry.agentID, originalID: entry.id)
         }
+        composerScrollRequestID += 1
+    }
+
+    private func applySavedDate(_ resolvedDate: String?, calendar: Calendar) {
+        guard let resolvedDate, let date = SubscriptionFmt.date(from: resolvedDate, calendar: calendar) else {
+            return
+        }
+        state.year = calendar.component(.year, from: date)
+        selectedDayKey = resolvedDate
     }
 
     private func closeComposer() {
