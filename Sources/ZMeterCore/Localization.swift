@@ -434,7 +434,17 @@ private let zhMap: [String: String] = [
     "Restore": "恢复",
     "Restore all": "全部恢复",
     "Show less": "收起更多",
-    "Collapse": "收起"
+    "Collapse": "收起",
+    "NOTCH HUD": "刘海悬浮窗",
+    "Notch Live Activity": "刘海实时活动",
+    "Show on external displays": "在外接显示器显示",
+    "Auto-hide when idle": "空闲时自动隐藏",
+    "Active Agents": "活跃 Agent",
+    "Quotas": "订阅配额",
+    "No quota data": "暂无配额数据",
+    "Idle": "空闲",
+    "Low quota": "配额偏低",
+    "Hover to expand agents and quotas": "悬停展开活跃 Agent 与配额"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

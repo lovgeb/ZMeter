@@ -171,6 +171,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
     public var notifyOnReset: Bool = true
     public var refreshInterval: RefreshInterval = .auto
+    public var notchHUDEnabled: Bool = false
+    public var notchHUDShowOnExternalDisplays: Bool = false
+    public var notchHUDAutoHideWhenIdle: Bool = false
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -187,7 +190,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
         notifyOnReset: Bool = true,
-        refreshInterval: RefreshInterval = .auto
+        refreshInterval: RefreshInterval = .auto,
+        notchHUDEnabled: Bool = false,
+        notchHUDShowOnExternalDisplays: Bool = false,
+        notchHUDAutoHideWhenIdle: Bool = false
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
@@ -210,6 +216,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
         self.notifyOnReset = notifyOnReset
         self.refreshInterval = refreshInterval
+        self.notchHUDEnabled = notchHUDEnabled
+        self.notchHUDShowOnExternalDisplays = notchHUDShowOnExternalDisplays
+        self.notchHUDAutoHideWhenIdle = notchHUDAutoHideWhenIdle
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -226,6 +235,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case lowThresholdPercent
         case notifyOnReset
         case refreshInterval
+        case notchHUDEnabled
+        case notchHUDShowOnExternalDisplays
+        case notchHUDAutoHideWhenIdle
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,6 +278,15 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             RefreshInterval.self,
             forKey: .refreshInterval
         ) ?? .auto
+        notchHUDEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchHUDEnabled) ?? false
+        notchHUDShowOnExternalDisplays = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .notchHUDShowOnExternalDisplays
+        ) ?? false
+        notchHUDAutoHideWhenIdle = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .notchHUDAutoHideWhenIdle
+        ) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -297,6 +318,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
         try container.encode(notifyOnReset, forKey: .notifyOnReset)
         try container.encode(refreshInterval, forKey: .refreshInterval)
+        try container.encode(notchHUDEnabled, forKey: .notchHUDEnabled)
+        try container.encode(notchHUDShowOnExternalDisplays, forKey: .notchHUDShowOnExternalDisplays)
+        try container.encode(notchHUDAutoHideWhenIdle, forKey: .notchHUDAutoHideWhenIdle)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -543,6 +567,18 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         refreshInterval = interval
     }
 
+    public mutating func setNotchHUDEnabled(_ enabled: Bool) {
+        notchHUDEnabled = enabled
+    }
+
+    public mutating func setNotchHUDShowOnExternalDisplays(_ enabled: Bool) {
+        notchHUDShowOnExternalDisplays = enabled
+    }
+
+    public mutating func setNotchHUDAutoHideWhenIdle(_ enabled: Bool) {
+        notchHUDAutoHideWhenIdle = enabled
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
@@ -557,7 +593,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,
             notifyOnReset: notifyOnReset,
-            refreshInterval: refreshInterval
+            refreshInterval: refreshInterval,
+            notchHUDEnabled: notchHUDEnabled,
+            notchHUDShowOnExternalDisplays: notchHUDShowOnExternalDisplays,
+            notchHUDAutoHideWhenIdle: notchHUDAutoHideWhenIdle
         )
     }
 

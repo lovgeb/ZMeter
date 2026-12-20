@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
+    private(set) var notchHUDController: NotchHUDController?
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
     private var popoverAnchorWindow: NSWindow?
@@ -67,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         setupStatusItem()
         setupPopover()
+        setupNotchHUD()
 
         store.startScheduler()
         checkFirstRunPrerequisites()
@@ -96,9 +98,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_: Notification) {
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
+        notchHUDController?.tearDown()
+        notchHUDController = nil
         ledgerWindowController.close()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
+    }
+
+    func setupNotchHUD() {
+        guard notchHUDController == nil else { return }
+        notchHUDController = NotchHUDController(
+            store: store,
+            onOpenPopover: { [weak self] in
+                guard let self else { return }
+                if !popover.isShown {
+                    showPopover()
+                }
+            },
+            onOpenSettings: { [weak self] in
+                self?.openQuotaSettings()
+            }
+        )
     }
 
     func application(_: NSApplication, open urls: [URL]) {
