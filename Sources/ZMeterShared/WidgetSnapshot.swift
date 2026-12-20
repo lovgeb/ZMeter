@@ -29,6 +29,24 @@ public struct WidgetTokenTotals: Codable, Equatable, Sendable {
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
 
+    /// Equatable fingerprint covering only the fields read and rendered by ZMeterWidget
+    /// (`statusBarQuotaMode`, `isQuotaStale`, and `tokenTotals`).
+    public struct RenderFingerprint: Equatable, Sendable {
+        public let statusBarQuotaMode: StatusBarQuotaMode
+        public let isQuotaStale: Bool
+        public let tokenTotals: WidgetTokenTotals?
+
+        public init(
+            statusBarQuotaMode: StatusBarQuotaMode,
+            isQuotaStale: Bool,
+            tokenTotals: WidgetTokenTotals?
+        ) {
+            self.statusBarQuotaMode = statusBarQuotaMode
+            self.isQuotaStale = isQuotaStale
+            self.tokenTotals = tokenTotals
+        }
+    }
+
     public let schemaVersion: Int
     public let generatedAt: Date
     public let tokenTotals: WidgetTokenTotals?
@@ -90,6 +108,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public var primaryQuota: ProviderQuota? {
         statusBarQuotaMode.displayedQuotas.first
+    }
+
+    public var renderFingerprint: RenderFingerprint {
+        RenderFingerprint(
+            statusBarQuotaMode: statusBarQuotaMode,
+            isQuotaStale: isQuotaStale,
+            tokenTotals: tokenTotals
+        )
     }
 
     /// Sample snapshot used for Widget Gallery previews and placeholders.

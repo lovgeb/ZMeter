@@ -270,6 +270,7 @@ final class Store: ObservableObject {
     private let snapshotBuilder: SnapshotBuildHandler
     private let widgetSnapshotStore: WidgetSnapshotStore
     private let widgetReloader: DebouncedWidgetReloader
+    private var lastSyncedWidgetFingerprint: WidgetSnapshot.RenderFingerprint?
     private let launchAtLoginManager: LaunchAtLoginManaging
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var alertEvaluator = QuotaAlertEvaluator()
@@ -715,7 +716,7 @@ final class Store: ObservableObject {
                     )
                 }
                 self.persistSnapshotCache()
-                self.syncWidgetSnapshot()
+                self.syncWidgetSnapshot(immediateReload: true)
                 self.onUpdate?()
             }
         }
@@ -978,11 +979,17 @@ final class Store: ObservableObject {
     private func applyQuotaSettings(_ next: QuotaDisplaySettings) {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
+        let previous = quotaSettings
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized)
         updateReadoutCountdownTimer()
         persistSnapshotCache()
-        syncWidgetSnapshot()
+        let context = quotaDefaultContext
+        let previousMode = StatusBarQuotaMode.resolve(from: quotas, settings: previous, context: context)
+        let nextMode = StatusBarQuotaMode.resolve(from: quotas, settings: sanitized, context: context)
+        if previousMode != nextMode {
+            syncWidgetSnapshot(immediateReload: true)
+        }
         onUpdate?()
     }
 
@@ -1009,10 +1016,21 @@ final class Store: ObservableObject {
         )
     }
 
-    func syncWidgetSnapshot(now: Date = Date()) {
+    func syncWidgetSnapshot(now: Date = Date(), immediateReload: Bool = false) {
         let widgetSnapshot = makeWidgetSnapshot(now: now)
-        if widgetSnapshotStore.save(widgetSnapshot) {
-            widgetReloader.scheduleReload()
+        let fingerprint = widgetSnapshot.renderFingerprint
+        guard fingerprint != lastSyncedWidgetFingerprint else { return }
+        lastSyncedWidgetFingerprint = fingerprint
+
+        widgetSnapshotStore.saveAsync(widgetSnapshot) { [weak self] saved in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if saved {
+                    self.widgetReloader.scheduleReload(immediate: immediateReload)
+                } else if self.lastSyncedWidgetFingerprint == fingerprint {
+                    self.lastSyncedWidgetFingerprint = nil
+                }
+            }
         }
     }
 
