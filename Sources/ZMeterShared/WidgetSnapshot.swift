@@ -92,29 +92,72 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         statusBarQuotaMode.displayedQuotas.first
     }
 
+    /// Returns all unique non-hidden provider quotas as styled items without applying
+    /// `QuotaDisplaySettings.maxStatusBarProviders`, ordering menu bar selections first.
+    public var allQuotaItems: [StatusBarQuotaItem] {
+        let hiddenSet = Set(displaySettings.hiddenProviderKeys)
+        var ordered: [ProviderQuota] = []
+        var seen: Set<String> = []
+
+        for quota in statusBarQuotaMode.displayedQuotas where !hiddenSet.contains(quota.canonicalKey) {
+            if seen.insert(quota.canonicalKey).inserted {
+                ordered.append(quota)
+            }
+        }
+        for quota in quotas where !hiddenSet.contains(quota.canonicalKey) {
+            if seen.insert(quota.canonicalKey).inserted {
+                ordered.append(quota)
+            }
+        }
+
+        return ordered.map { quota in
+            StatusBarQuotaItem(
+                quota: quota,
+                style: displaySettings.resolvedStyle(forProvider: quota.canonicalKey)
+            )
+        }
+    }
+
+    /// Resolves widget quota items for either a pinned canonical provider key or
+    /// the default menu bar selection ("Follow Menu Bar"). When `uncapped` is `true`,
+    /// Follow Menu Bar returns `allQuotaItems` beyond `QuotaDisplaySettings.maxStatusBarProviders`.
+    /// Falls back cleanly to the default selection if a pinned provider is no longer present.
+    public func resolvedQuotaItems(
+        forProviderKey rawKey: String?,
+        uncapped: Bool = false
+    ) -> [StatusBarQuotaItem] {
+        if let rawKey {
+            let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                let normalized = QuotaParser.canonicalKey(for: trimmed)
+                let lookupKey = normalized.isEmpty ? trimmed.lowercased() : normalized
+                if let matched = quotas.first(where: { $0.canonicalKey == lookupKey }) {
+                    return [
+                        StatusBarQuotaItem(
+                            quota: matched,
+                            style: displaySettings.resolvedStyle(forProvider: matched.canonicalKey)
+                        )
+                    ]
+                }
+            }
+        }
+        return uncapped ? allQuotaItems : statusBarQuotaMode.items
+    }
+
+    public func resolvedQuotas(
+        forProviderKey rawKey: String?,
+        uncapped: Bool = false
+    ) -> [ProviderQuota] {
+        resolvedQuotaItems(forProviderKey: rawKey, uncapped: uncapped).map(\.quota)
+    }
+
+    public func primaryQuotaItem(forProviderKey rawKey: String?) -> StatusBarQuotaItem? {
+        resolvedQuotaItems(forProviderKey: rawKey, uncapped: false).first
+    }
+
     /// Sample snapshot used for Widget Gallery previews and placeholders.
     public static func placeholder(now: Date = Date()) -> WidgetSnapshot {
-        let specs = [
-            PlaceholderQuotaSpec(
-                provider: "Z.ai",
-                canonicalKey: "z.ai",
-                plan: "GLM Coding Plan",
-                session: 76,
-                sessionOffset: 2 * 3600 + 25 * 60,
-                weekly: 54,
-                weeklyOffset: 3 * 86400
-            ),
-            PlaceholderQuotaSpec(
-                provider: "Google One",
-                canonicalKey: "google-one",
-                plan: "AI Pro",
-                session: 88,
-                sessionOffset: 3 * 3600,
-                weekly: 68,
-                weeklyOffset: 5 * 86400
-            )
-        ]
-        return WidgetSnapshot(
+        WidgetSnapshot(
             generatedAt: now,
             tokenTotals: WidgetTokenTotals(
                 todayTokens: 42_800_000,
@@ -123,7 +166,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
                 todayOutputTokens: 2_600_000,
                 todayCacheTokens: 31_000_000
             ),
-            quotas: specs.map { makePlaceholderQuota($0, now: now) },
+            quotas: placeholderSpecs.map { makePlaceholderQuota($0, now: now) },
             displaySettings: QuotaDisplaySettings(
                 statusBarStyle: .rings,
                 ringStyle: .rainbowSegments,
@@ -134,6 +177,45 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             lastSuccessfulQuotaFetch: now
         )
     }
+
+    private static let placeholderSpecs: [PlaceholderQuotaSpec] = [
+        PlaceholderQuotaSpec(
+            provider: "Z.ai",
+            canonicalKey: "z.ai",
+            plan: "GLM Coding Plan",
+            session: 76,
+            sessionOffset: 2 * 3600 + 25 * 60,
+            weekly: 54,
+            weeklyOffset: 3 * 86400
+        ),
+        PlaceholderQuotaSpec(
+            provider: "Google One",
+            canonicalKey: "google-one",
+            plan: "AI Pro",
+            session: 88,
+            sessionOffset: 3 * 3600,
+            weekly: 68,
+            weeklyOffset: 5 * 86400
+        ),
+        PlaceholderQuotaSpec(
+            provider: "Claude",
+            canonicalKey: "claude",
+            plan: "Max",
+            session: 82,
+            sessionOffset: 3 * 3600 + 15 * 60,
+            weekly: 61,
+            weeklyOffset: 4 * 86400
+        ),
+        PlaceholderQuotaSpec(
+            provider: "Codex",
+            canonicalKey: "codex",
+            plan: "Pro",
+            session: 45,
+            sessionOffset: 4 * 3600,
+            weekly: 39,
+            weeklyOffset: 6 * 86400
+        )
+    ]
 
     private struct PlaceholderQuotaSpec {
         let provider: String

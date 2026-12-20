@@ -214,27 +214,27 @@ final class DeepLinkThrottleTests: XCTestCase {
         }
 
         let refreshURL = try XCTUnwrap(URL(string: "zmeter://refresh"))
+        let dashboardURL = try XCTUnwrap(URL(string: "zmeter://dashboard"))
         let invalidURL = try XCTUnwrap(URL(string: "zmeter://unknown"))
 
         XCTAssertFalse(delegate.handleDeepLink(invalidURL))
         XCTAssertEqual(activationCount, 0)
 
-        // First deep link activates and presents the popover.
+        // Refresh deep link runs silently without activating the app or opening the popover.
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
-        XCTAssertEqual(activationCount, 1)
+        XCTAssertEqual(activationCount, 0)
+        XCTAssertFalse(delegate.popover.isShown)
 
-        // Close popover and send a throttled deep link: should not steal focus.
-        delegate.popover.performClose(nil)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        // Repeated throttled and post-cooldown refresh deep links remain silent.
         clock.advance(by: 3)
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
-        XCTAssertEqual(activationCount, 1)
-
-        // After cooldown elapses with popover closed, activation is permitted again.
-        delegate.popover.performClose(nil)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         clock.advance(by: 15)
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
-        XCTAssertEqual(activationCount, 2)
+        XCTAssertEqual(activationCount, 0)
+        XCTAssertFalse(delegate.popover.isShown)
+
+        // Dashboard deep link activates the app and opens the popover.
+        XCTAssertTrue(delegate.handleDeepLink(dashboardURL))
+        XCTAssertEqual(activationCount, 1)
     }
 }

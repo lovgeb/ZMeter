@@ -51,6 +51,8 @@ targets:
       - target: ZMeterShared
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
+      - sdk: AppIntents.framework
+        weak: true
     settings:
       base:
         PRODUCT_NAME: ZMeterWidget
