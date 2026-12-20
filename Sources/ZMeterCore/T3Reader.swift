@@ -441,10 +441,13 @@ private extension T3Reader {
         timeZoneID: String
     ) -> Bool {
         guard watermark.supportsRowID, cached.timeZoneID == timeZoneID else { return false }
-        guard watermark.count >= cached.count, watermark.maxRowID >= cached.finalizedUpToRowID else { return false }
-        guard cached.pendingRowIDs.count <= Self.maxPendingBindParams else { return false }
-        guard cached.finalizedUpToRowID > 0 || cached.count == 0 else { return false }
-        return watermark.maxRowID > cached.finalizedUpToRowID || !cached.pendingRowIDs.isEmpty
+        let withinBounds = watermark.count >= cached.count
+            && watermark.maxRowID >= cached.finalizedUpToRowID
+            && cached.pendingRowIDs.count <= Self.maxPendingBindParams
+        guard withinBounds else { return false }
+        let hasBaseline = cached.finalizedUpToRowID > 0 || cached.count == 0
+        let hasDelta = watermark.maxRowID > cached.finalizedUpToRowID || !cached.pendingRowIDs.isEmpty
+        return hasBaseline && hasDelta
     }
 
     func prepareDailyQuery(watermark: T3DailyWatermark, timeZoneID: String) -> T3DailyQueryPlan {
