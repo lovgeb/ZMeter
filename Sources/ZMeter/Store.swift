@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import ServiceManagement
+import UniformTypeIdentifiers
 import ZMeterCore
 
 /// Models `SMAppService.mainApp` registration outcomes independently from
@@ -111,8 +112,11 @@ final class Store: ObservableObject {
     @Published var showQuotaSettings: Bool = ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1"
     @Published var liveAgents: [LiveAgent] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
-    @Published var subscriptions: [String: [AgentSubscription]] = SubscriptionPersistence.load() {
-        didSet { syncStatusBarState() }
+    @Published var subscriptions: [String: [AgentSubscription]] {
+        didSet {
+            periodSubscriptionSummaryCache.invalidate()
+            syncStatusBarState()
+        }
     }
 
     @Published var isPopoverOpen = false {
@@ -168,12 +172,31 @@ final class Store: ObservableObject {
     @Published var quotaStatusNotice: QuotaStatusNotice?
     @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
     @Published var cliInstallNotice: QuotaStatusNotice?
+    @Published var portablePreferencesNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
 
     let statusBarState = StatusBarState()
+    let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
+
+    func periodSubscriptionSummary(
+        for period: PeriodSnapshot,
+        referenceDate: Date? = nil,
+        calendar: Calendar? = nil,
+        chinese: Bool = prefersChinese
+    ) -> PeriodSubscriptionSummary {
+        let resolvedCalendar = calendar ?? snapshot?.calendar ?? .current
+        let resolvedReferenceDate = referenceDate ?? snapshot?.generatedAt ?? Date()
+        return periodSubscriptionSummaryCache.summary(
+            subscriptions: subscriptions,
+            in: period,
+            referenceDate: resolvedReferenceDate,
+            calendar: resolvedCalendar,
+            chinese: chinese
+        )
+    }
 
     /// Convenience boolean reflecting whether Launch at Login is currently active.
     var launchAtLogin: Bool {
@@ -290,7 +313,7 @@ final class Store: ObservableObject {
     private var autoclaw: AutoClawSummary?
     private var omp: OmpSummary?
     private var deveco: DevecoSummary?
-    private var antigravity: AntigravitySummary?
+    var antigravity: AntigravitySummary?
     /// host tools that attach agents; they surface on the working card, and
     /// T3 additionally merges usage for the providers tokscale cannot see
     private var t3: T3Summary?
@@ -309,7 +332,7 @@ final class Store: ObservableObject {
     var hasPendingFlush: Bool { flushWorkItem != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
-    private var currentHourByClient: [String: HourlyJSON.Entry] = [:]
+    var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window.
     private let hourlyTTL: TimeInterval = 120
     /// Quota comes from a network call; don't hit the provider every token refresh.
@@ -321,7 +344,7 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults = ZMeterDefaults.shared,
         installedAgentDetector: InstalledAgentDetector = .shared,
         now: @escaping () -> Date = Date.init,
         snapshotCache: SnapshotCache = .shared,
@@ -333,6 +356,7 @@ final class Store: ObservableObject {
         self.service = service
         self.defaults = defaults
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+        subscriptions = SubscriptionPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.now = now
         self.snapshotCache = snapshotCache
@@ -815,7 +839,7 @@ final class Store: ObservableObject {
         var list = subscriptions[id, default: []].filter(\.isValid)
         list.append(item)
         subscriptions[id] = list
-        SubscriptionPersistence.save(subscriptions)
+        SubscriptionPersistence.save(subscriptions, to: defaults)
     }
 
     func updateSubscription(
@@ -848,7 +872,7 @@ final class Store: ObservableObject {
             targetList.append(item)
             subscriptions[newID] = targetList
         }
-        SubscriptionPersistence.save(subscriptions)
+        SubscriptionPersistence.save(subscriptions, to: defaults)
     }
 
     func removeSubscription(id entryID: UUID, for agentID: String) {
@@ -860,7 +884,7 @@ final class Store: ObservableObject {
         } else {
             subscriptions[id] = remaining
         }
-        SubscriptionPersistence.save(subscriptions)
+        SubscriptionPersistence.save(subscriptions, to: defaults)
     }
 
     func setStatusBarStyle(_ style: StatusBarQuotaStyle) {
@@ -1416,7 +1440,7 @@ final class Store: ObservableObject {
     /// AutoClaw run / DevEco activity within the active window. The set
     /// feeds both the working-now card and the energy backoff
     /// (lastActiveSeen).
-    private func recomputeWorking() {
+    func recomputeWorking() {
         var working = Set(currentHourByClient.keys)
         if let ac = autoclaw {
             // a run can outlast the window between model calls (long tool
@@ -1458,12 +1482,12 @@ final class Store: ObservableObject {
             let hourEntry = currentHourByClient[id].flatMap { $0.clients == [id] ? $0 : nil }
             var hour: LiveAgent.HourStat?
             if id == AntigravityReader.clientID {
-                let totalTokens = (hourEntry?.tokens ?? 0) + (antigravity?.currentHour?.tokens ?? 0)
+                let agHour = antigravity?.currentHour
+                let totalTokens = (hourEntry?.tokens ?? 0).addingSaturating(agHour?.tokens ?? 0)
                 if totalTokens > 0 {
-                    hour = LiveAgent.HourStat(
-                        tokens: totalTokens,
-                        messages: (hourEntry?.messageCount ?? 0) + (antigravity?.currentHour?.messages ?? 0)
-                    )
+                    let entryMessages = hourEntry?.messageCount ?? 0
+                    let totalMessages = entryMessages.addingSaturating(agHour?.messages ?? 0)
+                    hour = LiveAgent.HourStat(tokens: totalTokens, messages: totalMessages)
                 }
             } else if let entry = hourEntry {
                 hour = LiveAgent.HourStat(
@@ -1609,6 +1633,69 @@ final class Store: ObservableObject {
             cliInstallNotice = QuotaStatusNotice(
                 kind: .error,
                 message: error.localizedDescription
+            )
+            return .failure(error)
+        }
+    }
+
+    func exportPortablePreferences() {
+        guard let url = ExportPipeline.savePanel(
+            name: PortablePreferencesStore.defaultFileName,
+            type: .json
+        ) else { return }
+        _ = exportPortablePreferences(to: url)
+    }
+
+    @discardableResult
+    func exportPortablePreferences(to url: URL) -> Result<PortablePreferencesBundle, Error> {
+        do {
+            let bundle = try PortablePreferencesStore.exportToFile(at: url, from: defaults)
+            portablePreferencesNotice = QuotaStatusNotice(
+                kind: .success,
+                message: String(format: L("Exported to %@"), url.lastPathComponent)
+            )
+            return .success(bundle)
+        } catch {
+            portablePreferencesNotice = QuotaStatusNotice(
+                kind: .error,
+                message: ZMeterLogger.redact(error.localizedDescription)
+            )
+            return .failure(error)
+        }
+    }
+
+    func importPortablePreferences() {
+        let panel = NSOpenPanel()
+        panel.title = L("Import Portable Preferences")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        _ = importPortablePreferences(from: url)
+    }
+
+    @discardableResult
+    func importPortablePreferences(from url: URL) -> Result<PortablePreferencesBundle, Error> {
+        do {
+            let bundle = try PortablePreferencesStore.importFromFile(at: url, into: defaults)
+            quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+            subscriptions = SubscriptionPersistence.load(from: defaults)
+            scheduleNextRefresh()
+            updateReadoutCountdownTimer()
+            persistSnapshotCache()
+            syncWidgetSnapshot()
+            onUpdate?()
+            portablePreferencesNotice = QuotaStatusNotice(
+                kind: .success,
+                message: String(format: L("Imported from %@"), url.lastPathComponent)
+            )
+            return .success(bundle)
+        } catch {
+            portablePreferencesNotice = QuotaStatusNotice(
+                kind: .error,
+                message: ZMeterLogger.redact(error.localizedDescription)
             )
             return .failure(error)
         }

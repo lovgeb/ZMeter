@@ -664,19 +664,7 @@ public final class TokscaleService {
         case let .failure(error):
             tokQuotas = []
             tokError = error
-            let health = SourceHealth.failed(source: .tokscale, error: error, at: now)
-            sourceHealth.append(health)
-            logger.error(
-                health.summaryText(chinese: false),
-                category: "quota",
-                stage: "tokscale",
-                code: health.exitCode,
-                metadata: [
-                    "source": QuotaSource.tokscale.rawValue,
-                    "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                    "detail": health.message ?? ""
-                ]
-            )
+            recordQuotaSourceFailure(source: .tokscale, error: error, at: now, into: &sourceHealth, logger: logger)
         }
 
         let ompQuotas: [ProviderQuota]
@@ -689,19 +677,7 @@ public final class TokscaleService {
         case let .some(.failure(error)):
             ompQuotas = []
             ompUnavailable = []
-            let health = SourceHealth.failed(source: .omp, error: error, at: now)
-            sourceHealth.append(health)
-            logger.error(
-                health.summaryText(chinese: false),
-                category: "quota",
-                stage: "omp",
-                code: health.exitCode,
-                metadata: [
-                    "source": QuotaSource.omp.rawValue,
-                    "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                    "detail": health.message ?? ""
-                ]
-            )
+            recordQuotaSourceFailure(source: .omp, error: error, at: now, into: &sourceHealth, logger: logger)
         case .none:
             ompQuotas = []
             ompUnavailable = []
@@ -715,19 +691,7 @@ public final class TokscaleService {
             sourceHealth.append(.healthy(source: .agy, at: now))
         case let .some(.failure(error)):
             agyQuotas = []
-            let health = SourceHealth.failed(source: .agy, error: error, at: now)
-            sourceHealth.append(health)
-            logger.error(
-                health.summaryText(chinese: false),
-                category: "quota",
-                stage: "agy",
-                code: health.exitCode,
-                metadata: [
-                    "source": QuotaSource.agy.rawValue,
-                    "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                    "detail": health.message ?? ""
-                ]
-            )
+            recordQuotaSourceFailure(source: .agy, error: error, at: now, into: &sourceHealth, logger: logger)
         case .none:
             agyQuotas = []
             sourceHealth.append(.notInstalled(source: .agy, at: now))
@@ -735,13 +699,9 @@ public final class TokscaleService {
 
         if let tokError {
             if !ompQuotas.isEmpty || !agyQuotas.isEmpty || !ompUnavailable.isEmpty {
-                let merged = QuotaParser.merge(tokscale: [], omp: ompQuotas, agy: agyQuotas)
-                let liveKeys = Set(merged.map(\.canonicalKey))
-                let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
-                return .success(QuotaFetchResult(
-                    quotas: merged,
-                    unavailableProviders: unavailable,
-                    sourceHealth: sourceHealth
+                return .success(buildMergedQuotaResult(
+                    tokscale: [], omp: ompQuotas, agy: agyQuotas,
+                    ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
                 ))
             }
             if (tokError as? TokscaleError) == .binaryNotFound,
@@ -752,14 +712,58 @@ public final class TokscaleService {
             return .failure(QuotaFetchFailure(underlying: tokError, sourceHealth: sourceHealth))
         }
 
-        let merged = QuotaParser.merge(tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas)
+        return .success(buildMergedQuotaResult(
+            tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas,
+            ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
+        ))
+    }
+
+    private static func recordQuotaSourceFailure(
+        source: QuotaSource,
+        error: Error,
+        at now: Date,
+        into sourceHealth: inout [SourceHealth],
+        logger: ZMeterLogger
+    ) {
+        let health = SourceHealth.failed(source: source, error: error, at: now)
+        sourceHealth.append(health)
+        logger.error(
+            health.summaryText(chinese: false),
+            category: "quota",
+            stage: source.rawValue,
+            code: health.exitCode,
+            metadata: [
+                "source": source.rawValue,
+                "category": health.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
+                "detail": health.message ?? ""
+            ]
+        )
+    }
+
+    private static func buildMergedQuotaResult(
+        tokscale: [ProviderQuota],
+        omp: [ProviderQuota],
+        agy: [ProviderQuota],
+        ompUnavailable: [String],
+        sourceHealth: [SourceHealth]
+    ) -> QuotaFetchResult {
+        let merged = QuotaParser.merge(tokscale: tokscale, omp: omp, agy: agy)
         let liveKeys = Set(merged.map(\.canonicalKey))
         let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
-        return .success(QuotaFetchResult(
-            quotas: merged,
-            unavailableProviders: unavailable,
-            sourceHealth: sourceHealth
-        ))
+        return QuotaFetchResult(quotas: merged, unavailableProviders: unavailable, sourceHealth: sourceHealth)
+    }
+
+    private func runCLIQuotaCommand(tool: CLITool, binary: String) throws -> Data {
+        try runCommand(argv: [binary, "usage", "--json"], extraEnvironment: [:], timeout: 12, toolLabel: tool.command)
+    }
+
+    private func parseCLIQuotaOutput<T>(_ output: Data, parse: (Data) throws -> T) -> Result<T, TokscaleError> {
+        let trimmed = trimmingLeadingNoise(output)
+        do {
+            return try .success(parse(trimmed))
+        } catch {
+            return .failure(.invalidOutput)
+        }
     }
 
     private func fetchCLIQuota<T>(
@@ -769,42 +773,22 @@ public final class TokscaleService {
     ) -> Result<T, TokscaleError> {
         let output: Data
         do {
-            output = try runCommand(
-                argv: [binary, "usage", "--json"],
-                extraEnvironment: [:],
-                timeout: 12,
-                toolLabel: tool.command
-            )
+            output = try runCLIQuotaCommand(tool: tool, binary: binary)
         } catch let initialError {
             if let tokError = initialError as? TokscaleError, tokError.isOutputLimitExceeded {
                 return .failure(tokError)
             }
             if let retryBinary = refreshBinaryAfterFailure(for: tool) {
                 do {
-                    let retryOutput = try runCommand(
-                        argv: [retryBinary, "usage", "--json"],
-                        extraEnvironment: [:],
-                        timeout: 12,
-                        toolLabel: tool.command
-                    )
-                    let trimmed = trimmingLeadingNoise(retryOutput)
-                    do {
-                        return try .success(parse(trimmed))
-                    } catch {
-                        return .failure(.invalidOutput)
-                    }
+                    let retryOutput = try runCLIQuotaCommand(tool: tool, binary: retryBinary)
+                    return parseCLIQuotaOutput(retryOutput, parse: parse)
                 } catch let retryError {
                     return .failure(Self.asTokscaleError(retryError))
                 }
             }
             return .failure(Self.asTokscaleError(initialError))
         }
-        let trimmed = trimmingLeadingNoise(output)
-        do {
-            return try .success(parse(trimmed))
-        } catch {
-            return .failure(.invalidOutput)
-        }
+        return parseCLIQuotaOutput(output, parse: parse)
     }
 
     private static func asTokscaleError(_ error: Error) -> TokscaleError {

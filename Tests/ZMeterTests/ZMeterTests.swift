@@ -3092,6 +3092,57 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(protectedTiles.last?.share ?? 0, 0.02, accuracy: 0.001)
     }
 
+    func testTreemapLayoutReadableMatchesPrepareItemsWithoutFolding() {
+        let wideBounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        let rawItems: [TreemapItem] = [
+            TreemapItem(id: "tie-b", label: "Beta", tokens: 200, color: .green),
+            TreemapItem(id: "tiny-one", label: "TinyOne", tokens: 10, color: .gray),
+            TreemapItem(id: "top", label: "Alpha", tokens: 500, color: .blue),
+            TreemapItem(id: "zero", label: "Zero", tokens: 0, color: .red),
+            TreemapItem(id: "negative", label: "Negative", tokens: -25, color: .pink),
+            TreemapItem(id: "tie-a", label: "Apex", tokens: 200, color: .cyan),
+            TreemapItem(id: "overflow", label: "Overflow", tokens: 80, color: .orange),
+            TreemapItem(id: "tiny-two", label: "TinyTwo", tokens: 10, color: .purple)
+        ]
+
+        let prepared = TreemapGrid.prepareItems(rawItems, maxNamed: 3, minShare: 0.02, otherLabel: "Other")
+        let tiles = TreemapGrid.layoutReadable(
+            rawItems,
+            in: wideBounds,
+            maxNamed: 3,
+            minShare: 0.02,
+            gap: 2.5,
+            otherLabel: "Other"
+        )
+
+        XCTAssertEqual(tiles.map(\.item.id), prepared.map(\.id))
+        XCTAssertEqual(tiles.map(\.item.tokens), prepared.map(\.tokens))
+        XCTAssertEqual(prepared.map(\.id), ["top", "tie-a", "tie-b", TreemapGrid.tailID])
+        XCTAssertEqual(tiles.reduce(0) { $0 + $1.item.tokens }, 1000)
+
+        // Edge cases: non-positive tokens, non-positive bounds, and first item below minShare
+        let nonPositive = [TreemapItem(id: "zero", label: "Zero", tokens: 0, color: .gray)]
+        XCTAssertTrue(TreemapGrid.prepareItems(nonPositive).isEmpty)
+        XCTAssertTrue(TreemapGrid.layoutReadable(nonPositive, in: wideBounds).isEmpty)
+        XCTAssertTrue(TreemapGrid.layoutReadable(rawItems, in: .zero).isEmpty)
+
+        let equalPair = [
+            TreemapItem(id: "first", label: "First", tokens: 500, color: .blue),
+            TreemapItem(id: "second", label: "Second", tokens: 500, color: .green)
+        ]
+        let highThresholdPrepared = TreemapGrid.prepareItems(equalPair, maxNamed: 2, minShare: 0.9, otherLabel: "Other")
+        let highThresholdTiles = TreemapGrid.layoutReadable(
+            equalPair,
+            in: wideBounds,
+            maxNamed: 2,
+            minShare: 0.9,
+            otherLabel: "Other"
+        )
+        XCTAssertEqual(highThresholdPrepared.map(\.id), ["first", TreemapGrid.tailID])
+        XCTAssertEqual(highThresholdTiles.map(\.item.id), highThresholdPrepared.map(\.id))
+        XCTAssertEqual(highThresholdTiles.map(\.item.tokens), highThresholdPrepared.map(\.tokens))
+    }
+
     func testTreemapTileAppearanceContrastAndSeparation() throws {
         let agentIDs = [
             "antigravity", "antigravity-cli", "claude", "omp", "hermes",
@@ -6261,14 +6312,20 @@ final class ZMeterTests: XCTestCase {
         }
         XCTAssertEqual(model.dayByKey["2026-06-01"]?.kind, .empty)
 
-        // Totals must scope to 2026 dated entries (exclude 2025 & undated).
-        XCTAssertEqual(model.expenseCount, 2)
+        // Totals include 2026 dated entries plus undated evergreen entries (exclude 2025).
+        XCTAssertEqual(model.expenseCount, 3)
+        XCTAssertEqual(model.datedExpenseCount, 2)
+        XCTAssertEqual(model.evergreenExpenseCount, 1)
         XCTAssertEqual(model.rentalCount, 2)
+        XCTAssertEqual(model.datedRentalCount, 2)
+        XCTAssertEqual(model.evergreenRentalCount, 0)
         XCTAssertEqual(model.undatedEntries.count, 1)
-        XCTAssertTrue(model.expenseTotal?.contains("¥140") == true)
+        XCTAssertTrue(model.expenseTotal?.contains("¥190") == true)
         XCTAssertTrue(model.expenseTotal?.contains("$20") == true)
         XCTAssertEqual(model.rentalTotal, "¥320")
-        XCTAssertTrue(model.netTotal?.contains("-¥180") == true)
+        XCTAssertTrue(
+            model.netTotal?.contains("-¥130") == true || model.netTotal?.contains("- ¥130") == true
+        )
         XCTAssertTrue(model.netTotal?.contains("$20") == true)
         XCTAssertFalse(model.isNetIncome)
 
@@ -10298,6 +10355,102 @@ final class ZMeterTests: XCTestCase {
             return XCTFail("Expected QuotaFetchFailure when all sources fail")
         }
         XCTAssertEqual(quotaFailure.sourceHealth.filter { $0.status == .failed }.count, 2)
+    }
+
+    func testAssembleQuotaResultFiltersUnavailableProvidersInHealthyAndDegradedPaths() throws {
+        let dir = try makeTempDir()
+        let logger = ZMeterLogger(logURL: dir.appending(component: "quota-filter.log"))
+        let now = Date()
+        let claudeQuota = makeTestWindowQuota("Claude")
+        let googleQuota = makeTestWindowQuota("Google One")
+
+        let healthy = TokscaleService.assembleQuotaResult(
+            tokscaleResult: .success([claudeQuota]),
+            ompResult: .success(OmpUsageParser.ParsedResult(
+                quotas: [],
+                unavailableProviders: ["anthropic", "kimi"]
+            )),
+            agyResult: nil,
+            at: now,
+            logger: logger
+        )
+        guard case let .success(healthyPayload) = healthy else {
+            return XCTFail("Expected healthy assembly to succeed")
+        }
+        XCTAssertEqual(healthyPayload.quotas.map(\.canonicalKey), ["claude"])
+        XCTAssertEqual(healthyPayload.unavailableProviders, ["kimi"])
+        XCTAssertEqual(healthyPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy])
+
+        let degraded = TokscaleService.assembleQuotaResult(
+            tokscaleResult: .failure(TokscaleError.executionFailed(exitCode: 1, message: "tokscale failed")),
+            ompResult: .success(OmpUsageParser.ParsedResult(
+                quotas: [claudeQuota],
+                unavailableProviders: ["anthropic", "google-antigravity", "kimi"]
+            )),
+            agyResult: .success(googleQuota),
+            at: now,
+            logger: logger
+        )
+        guard case let .success(degradedPayload) = degraded else {
+            return XCTFail("Expected degraded assembly to succeed with omp and agy fallback")
+        }
+        XCTAssertEqual(Set(degradedPayload.quotas.map(\.canonicalKey)), ["claude", "google-one"])
+        XCTAssertEqual(degradedPayload.unavailableProviders, ["kimi"])
+        XCTAssertEqual(degradedPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy])
+        XCTAssertEqual(degradedPayload.sourceHealth.map(\.status), [.failed, .healthy, .healthy])
+    }
+
+    func testFetchCLIQuotaMapsRetryParseFailureToInvalidOutput() throws {
+        let defaults = try makeIsolatedUserDefaults()
+        let tempDir = try makeTempDir()
+        let stalePath = try makeExecutableScript(in: tempDir, name: "bin/stale-omp", contents: "#!/bin/sh\nexit 1\n")
+            .path(percentEncoded: false)
+        let freshPath = try makeExecutableScript(in: tempDir, name: "bin/fresh-omp", contents: "#!/bin/sh\nexit 0\n")
+            .path(percentEncoded: false)
+
+        let whichCount = LockedBox(0)
+        let invokedBinaries = LockedBox<[String]>([])
+        let service = TokscaleService(
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            shellWhichProvider: { command in
+                guard command == "omp" else { return nil }
+                let call = whichCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                return call == 1 ? stalePath : freshPath
+            },
+            isExecutableFile: { $0 == stalePath || $0 == freshPath },
+            commandRunner: { argv, _, _, _ in
+                let attempt = invokedBinaries.withLock { list -> Int in
+                    list.append(argv.first ?? "")
+                    return list.count
+                }
+                if attempt == 1 { throw TokscaleError.executionFailed(exitCode: 1, message: "stale omp binary") }
+                return Data("warning: noise {not-valid-json".utf8)
+            }
+        )
+
+        let done = expectation(description: "fetchQuota retry parse failure finishes")
+        var fetchedResult: Result<QuotaFetchResult, Error>?
+        service.fetchQuota { result in
+            fetchedResult = result
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        XCTAssertEqual(whichCount.withLock { $0 }, 2)
+        XCTAssertEqual(invokedBinaries.withLock { $0 }, [stalePath, freshPath])
+        guard case let .some(.failure(error)) = fetchedResult, let quotaFailure = error as? QuotaFetchFailure else {
+            return XCTFail("Expected QuotaFetchFailure when tokscale is missing and omp retry fails parsing")
+        }
+        let ompHealth = try XCTUnwrap(quotaFailure.sourceHealth.first { $0.source == .omp })
+        XCTAssertEqual(ompHealth.status, .failed)
+        XCTAssertEqual(ompHealth.errorCategory, .invalidOutput)
+        XCTAssertEqual(ompHealth.message, TokscaleError.invalidOutput.localizedDescription)
     }
 
     @MainActor

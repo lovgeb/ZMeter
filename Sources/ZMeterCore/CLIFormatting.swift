@@ -9,6 +9,8 @@ public enum ZMeterCLICommand: Equatable, Sendable {
     case statusline
     case usage
     case quota
+    case configPreferencesExport
+    case configPreferencesImport
     case help
     case version
 }
@@ -17,6 +19,7 @@ public enum ZMeterCLIParseError: Error, LocalizedError, Equatable, Sendable {
     case unknownCommand(String)
     case unknownFlag(String)
     case missingValue(String)
+    case missingRequiredOption(String)
     case invalidFormat(String)
     case invalidMaxAge(String)
 
@@ -28,6 +31,8 @@ public enum ZMeterCLIParseError: Error, LocalizedError, Equatable, Sendable {
             "Unknown option '\(flag)'. Run 'zmeter --help' for usage."
         case let .missingValue(flag):
             "Option '\(flag)' requires a value."
+        case let .missingRequiredOption(flag):
+            "Option '\(flag)' is required."
         case let .invalidFormat(value):
             "Invalid format '\(value)'. Expected 'text' or 'json'."
         case let .invalidMaxAge(value):
@@ -45,13 +50,17 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
     public let fresh: Bool
     public let maxAge: TimeInterval
     public let cacheURL: URL?
+    public let fileURL: URL?
+    public let defaultsDomain: String?
 
     public init(
         command: ZMeterCLICommand,
         format: CLIOutputFormat = .text,
         fresh: Bool = false,
         maxAge: TimeInterval? = nil,
-        cacheURL: URL? = nil
+        cacheURL: URL? = nil,
+        fileURL: URL? = nil,
+        defaultsDomain: String? = nil
     ) {
         self.command = command
         self.format = format
@@ -60,6 +69,8 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
             command == .statusline ? Self.defaultStatuslineMaxAge : Self.defaultQueryMaxAge
         )
         self.cacheURL = cacheURL
+        self.fileURL = fileURL
+        self.defaultsDomain = defaultsDomain
     }
 
     public static func parse(_ arguments: [String]) throws -> ZMeterCLIOptions {
@@ -71,6 +82,9 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         }
         if first == "-v" || first == "--version" || first == "version" {
             return ZMeterCLIOptions(command: .version)
+        }
+        if first == "config" {
+            return try parseConfigCommand(arguments)
         }
 
         let command: ZMeterCLICommand
@@ -155,6 +169,140 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
             cacheURL: cacheURL
         )
     }
+
+    private static func parseConfigCommand(_ arguments: [String]) throws -> ZMeterCLIOptions {
+        guard arguments.count >= 2 else {
+            return ZMeterCLIOptions(command: .help)
+        }
+        let subcommand = arguments[1]
+        if subcommand == "-h" || subcommand == "--help" {
+            return ZMeterCLIOptions(command: .help)
+        }
+        guard subcommand == "preferences" else {
+            throw ZMeterCLIParseError.unknownCommand("config \(subcommand)")
+        }
+        guard arguments.count >= 3 else {
+            return ZMeterCLIOptions(command: .help)
+        }
+        let action = arguments[2]
+        if action == "-h" || action == "--help" {
+            return ZMeterCLIOptions(command: .help)
+        }
+        let command: ZMeterCLICommand
+        switch action {
+        case "export":
+            command = .configPreferencesExport
+        case "import":
+            command = .configPreferencesImport
+        default:
+            throw ZMeterCLIParseError.unknownCommand("config preferences \(action)")
+        }
+        return try parseConfigPreferencesOptions(arguments, command: command)
+    }
+
+    private struct ConfigPreferencesFlags {
+        var format: CLIOutputFormat = .text
+        var fileURL: URL?
+        var defaultsDomain: String?
+        var showHelp = false
+    }
+
+    private static func parseConfigPreferencesOptions(
+        _ arguments: [String],
+        command: ZMeterCLICommand
+    ) throws -> ZMeterCLIOptions {
+        var flags = ConfigPreferencesFlags()
+        var index = 3
+        while index < arguments.count {
+            try applyConfigPreferencesFlag(arguments: arguments, index: &index, flags: &flags)
+            if flags.showHelp {
+                return ZMeterCLIOptions(command: .help)
+            }
+            index += 1
+        }
+        if command == .configPreferencesImport, flags.fileURL == nil {
+            throw ZMeterCLIParseError.missingRequiredOption("--file")
+        }
+        return ZMeterCLIOptions(
+            command: command,
+            format: flags.format,
+            fileURL: flags.fileURL,
+            defaultsDomain: flags.defaultsDomain
+        )
+    }
+
+    private static func applyConfigPreferencesFlag(
+        arguments: [String],
+        index: inout Int,
+        flags: inout ConfigPreferencesFlags
+    ) throws {
+        let arg = arguments[index]
+        switch arg {
+        case "-h", "--help":
+            flags.showHelp = true
+        case "--format", "-f":
+            let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+            flags.format = try parseFormatValue(raw)
+        case let flag where flag.hasPrefix("--format="):
+            let raw = String(flag.dropFirst("--format=".count))
+            flags.format = try parseFormatValue(raw)
+        case "--file":
+            let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+            flags.fileURL = try parseFileURLValue(raw, flag: arg)
+        case let flag where flag.hasPrefix("--file="):
+            let raw = String(flag.dropFirst("--file=".count))
+            flags.fileURL = try parseFileURLValue(raw, flag: "--file")
+        case "--defaults-domain":
+            let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+            flags.defaultsDomain = try parseNonEmptyOptionValue(raw, flag: arg)
+        case let flag where flag.hasPrefix("--defaults-domain="):
+            let raw = String(flag.dropFirst("--defaults-domain=".count))
+            flags.defaultsDomain = try parseNonEmptyOptionValue(raw, flag: "--defaults-domain")
+        default:
+            throw ZMeterCLIParseError.unknownFlag(arg)
+        }
+    }
+
+    private static func nextOptionValue(
+        arguments: [String],
+        index: inout Int,
+        flag: String
+    ) throws -> String {
+        index += 1
+        guard index < arguments.count else {
+            throw ZMeterCLIParseError.missingValue(flag)
+        }
+        return arguments[index]
+    }
+
+    private static func parseFormatValue(_ raw: String) throws -> CLIOutputFormat {
+        guard let parsed = CLIOutputFormat(rawValue: raw.lowercased()) else {
+            throw ZMeterCLIParseError.invalidFormat(raw)
+        }
+        return parsed
+    }
+
+    private static func parseNonEmptyOptionValue(_ raw: String, flag: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ZMeterCLIParseError.missingValue(flag)
+        }
+        return trimmed
+    }
+
+    private static func parseFileURLValue(_ raw: String, flag: String) throws -> URL {
+        let trimmed = try parseNonEmptyOptionValue(raw, flag: flag)
+        return URL(filePath: (trimmed as NSString).expandingTildeInPath)
+    }
+}
+
+public struct CLIPreferencesResultPayload: Codable, Equatable, Sendable {
+    public let action: String
+    public let schemaVersion: Int
+    public let filePath: String?
+    public let subscriptionAgentCount: Int
+    public let subscriptionCount: Int
+    public let defaultsDomain: String?
 }
 
 public struct CLIUsagePayload: Codable, Equatable, Sendable {
@@ -191,17 +339,21 @@ public enum CLIFormatter {
     Usage: zmeter <command> [options]
 
     Commands:
-      statusline   Print a compact one-line summary for shell prompts, tmux, or Claude Code
-      usage        Print merged token usage across tokscale and ZMeter local readers
-      quota        Print active provider quotas
+      statusline                 Print a compact one-line summary for shell prompts, tmux, or Claude Code
+      usage                      Print merged token usage across tokscale and ZMeter local readers
+      quota                      Print active provider quotas
+      config preferences export  Export portable preferences as versioned JSON (stdout or --file)
+      config preferences import  Validate and import portable preferences from --file
 
     Options:
-      --format text|json   Output format for 'usage' and 'quota' (default: text)
-      --fresh              Force a live fetch instead of reading the snapshot cache
-      --max-age <seconds>  Maximum cache age before marking stale or refreshing
-      --cache <path>       Override snapshot cache file path
-      -h, --help           Show this help message
-      -v, --version        Show CLI version
+      --format text|json         Output format for 'usage', 'quota', and 'config preferences' (default: text)
+      --file <path>              Destination or source JSON file for 'config preferences export|import'
+      --defaults-domain <domain> Override UserDefaults domain for 'config preferences export|import'
+      --fresh                    Force a live fetch instead of reading the snapshot cache
+      --max-age <seconds>        Maximum cache age before marking stale or refreshing
+      --cache <path>             Override snapshot cache file path
+      -h, --help                 Show this help message
+      -v, --version              Show CLI version
     """
 
     public static func orderedActiveQuotas(
@@ -467,6 +619,37 @@ public extension CLIFormatter {
             providerTokenUsage: usageByProvider
         )
     }
+
+    static func formatPreferencesResultText(
+        action: String,
+        bundle: PortablePreferencesBundle,
+        fileURL: URL
+    ) -> String {
+        let verb = action == "import" ? "Imported" : "Exported"
+        let prep = action == "import" ? "from" : "to"
+        let path = fileURL.path(percentEncoded: false)
+        return "\(verb) portable preferences (schema v\(bundle.schemaVersion)) \(prep) \(path)"
+    }
+
+    static func formatPreferencesResultJSON(
+        action: String,
+        bundle: PortablePreferencesBundle,
+        fileURL: URL?,
+        defaultsDomain: String?
+    ) throws -> String {
+        let totalSubscriptions = bundle.subscriptions.values.reduce(0) { $0 + $1.count }
+        let payload = CLIPreferencesResultPayload(
+            action: action,
+            schemaVersion: bundle.schemaVersion,
+            filePath: fileURL?.path(percentEncoded: false),
+            subscriptionAgentCount: bundle.subscriptions.count,
+            subscriptionCount: totalSubscriptions,
+            defaultsDomain: defaultsDomain
+        )
+        let encoder = PortablePreferencesStore.makeEncoder()
+        let data = try encoder.encode(payload)
+        return String(bytes: data, encoding: .utf8) ?? ""
+    }
 }
 
 public struct ZMeterCLIOutput: Equatable, Sendable {
@@ -509,7 +692,8 @@ public struct ZMeterCLIRunner {
         do {
             let options = try ZMeterCLIOptions.parse(arguments)
             let cache = options.cacheURL.map { SnapshotCache(cacheURL: $0) } ?? .shared
-            let runner = ZMeterCLIRunner(cache: cache, defaults: ZMeterDefaults.shared)
+            let defaults = try ZMeterDefaults.resolveUserDefaults(forDomain: options.defaultsDomain)
+            let runner = ZMeterCLIRunner(cache: cache, defaults: defaults)
             return runner.execute(options)
         } catch {
             return ZMeterCLIOutput(
@@ -534,16 +718,80 @@ public struct ZMeterCLIRunner {
             return runUsage(options: options, settings: settings, now: currentDate)
         case .quota:
             return runQuota(options: options, settings: settings, now: currentDate)
+        case .configPreferencesExport:
+            return runConfigPreferencesExport(options: options)
+        case .configPreferencesImport:
+            return runConfigPreferencesImport(options: options)
         }
     }
 
-    private func quotaDefaultContext(for snapshot: CachedSnapshot) -> QuotaDefaultContext {
-        let subscribedKeys = Set(
-            SubscriptionPersistence.load(from: defaults).keys.map {
-                SubscriptionAttribution.canonicalKey(for: $0)
+    private func runConfigPreferencesExport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
+        do {
+            let targetDefaults = try options.defaultsDomain.map {
+                try ZMeterDefaults.resolveUserDefaults(forDomain: $0)
+            } ?? defaults
+            return try runConfigPreferencesExport(options: options, targetDefaults: targetDefaults)
+        } catch {
+            return errorOutput(error)
+        }
+    }
+
+    private func runConfigPreferencesExport(
+        options: ZMeterCLIOptions,
+        targetDefaults: UserDefaults
+    ) throws -> ZMeterCLIOutput {
+        if let fileURL = options.fileURL {
+            let bundle = try PortablePreferencesStore.exportToFile(at: fileURL, from: targetDefaults)
+            let output: String = switch options.format {
+            case .text:
+                CLIFormatter.formatPreferencesResultText(
+                    action: "export",
+                    bundle: bundle,
+                    fileURL: fileURL
+                )
+            case .json:
+                try CLIFormatter.formatPreferencesResultJSON(
+                    action: "export",
+                    bundle: bundle,
+                    fileURL: fileURL,
+                    defaultsDomain: options.defaultsDomain
+                )
             }
-        )
-        return CLIFormatter.defaultContext(from: snapshot, subscribedProviderKeys: subscribedKeys)
+            return ZMeterCLIOutput(exitCode: 0, stdout: output)
+        }
+        let bundle = PortablePreferencesStore.exportBundle(from: targetDefaults)
+        let json = try PortablePreferencesStore.encodeString(bundle)
+        return ZMeterCLIOutput(exitCode: 0, stdout: json)
+    }
+
+    private func runConfigPreferencesImport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
+        guard let fileURL = options.fileURL else {
+            return errorOutput(ZMeterCLIParseError.missingRequiredOption("--file"))
+        }
+        do {
+            let targetDefaults = try options.defaultsDomain.map {
+                try ZMeterDefaults.resolveUserDefaults(forDomain: $0)
+            } ?? defaults
+            let bundle = try PortablePreferencesStore.importFromFile(at: fileURL, into: targetDefaults)
+            let output: String = switch options.format {
+            case .text:
+                CLIFormatter.formatPreferencesResultText(
+                    action: "import",
+                    bundle: bundle,
+                    fileURL: fileURL
+                )
+            case .json:
+                try CLIFormatter.formatPreferencesResultJSON(
+                    action: "import",
+                    bundle: bundle,
+                    fileURL: fileURL,
+                    defaultsDomain: options.defaultsDomain
+                )
+            }
+            return ZMeterCLIOutput(exitCode: 0, stdout: output)
+        } catch {
+            return errorOutput(error)
+        }
     }
 
     private func runStatusline(
@@ -667,8 +915,19 @@ public struct ZMeterCLIRunner {
             return errorOutput(error)
         }
     }
+}
 
-    private func errorOutput(_ error: Error) -> ZMeterCLIOutput {
+private extension ZMeterCLIRunner {
+    func quotaDefaultContext(for snapshot: CachedSnapshot) -> QuotaDefaultContext {
+        let subscribedKeys = Set(
+            SubscriptionPersistence.load(from: defaults).keys.map {
+                SubscriptionAttribution.canonicalKey(for: $0)
+            }
+        )
+        return CLIFormatter.defaultContext(from: snapshot, subscribedProviderKeys: subscribedKeys)
+    }
+
+    func errorOutput(_ error: Error) -> ZMeterCLIOutput {
         let rawMessage: String = switch error {
         case let tokError as TokscaleError:
             tokError.localizedDescription(chinese: false)

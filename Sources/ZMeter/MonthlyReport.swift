@@ -172,6 +172,52 @@ enum ReportSubscriptionScope {
     }
 }
 
+/// Bounds-checked date and month label formatting shared by `ReportCardView`
+/// and unit tests.
+enum ReportCardFormatting {
+    private static let enShortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    /// Formats a 1...12 month number as "10月" (Chinese) or "Oct" (English);
+    /// returns nil when `month` is outside 1...12 so callers fall back safely.
+    static func shortMonthLabel(for month: Int, chinese: Bool = prefersChinese) -> String? {
+        guard (1 ... 12).contains(month) else { return nil }
+        return chinese ? "\(month)月" : enShortMonths[month - 1]
+    }
+
+    /// Baseline period short name: "vs 10月" / "vs Oct" / "vs 2025".
+    /// Falls back to "vs \(key)" when the month is out of range or malformed.
+    static func prevLabel(for key: String?, chinese: Bool = prefersChinese) -> String {
+        guard let key else { return "" }
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        if parts.count == 2, Int(parts[0]) != nil, let month = Int(parts[1]) {
+            return shortMonthLabel(for: month, chinese: chinese).map { "vs \($0)" } ?? "vs \(key)"
+        }
+        return "vs \(key)"
+    }
+
+    /// "4" from a day key; "10月"/"Oct" from a valid month key; raw `date` otherwise.
+    static func axisLabel(for date: String, chinese: Bool = prefersChinese) -> String {
+        let parts = date.split(separator: "-", omittingEmptySubsequences: false)
+        if parts.count == 3, Int(parts[0]) != nil, Int(parts[1]) != nil, let day = Int(parts[2]) {
+            return "\(day)"
+        }
+        if parts.count == 2, Int(parts[0]) != nil, let month = Int(parts[1]) {
+            return shortMonthLabel(for: month, chinese: chinese) ?? date
+        }
+        return date
+    }
+
+    /// "11/4" from a day key; falls through to the month label.
+    static func shortDate(_ date: String, chinese: Bool = prefersChinese) -> String {
+        let parts = date.split(separator: "-", omittingEmptySubsequences: false)
+        if parts.count == 3, Int(parts[0]) != nil, let month = Int(parts[1]), let day = Int(parts[2]) {
+            return "\(month)/\(day)"
+        }
+        return axisLabel(for: date, chinese: chinese)
+    }
+}
+
 /// The shareable report card (monthly and yearly). Rendered through
 /// ImageRenderer in a fixed light scheme so the exported PNG looks identical
 /// regardless of the system theme.
@@ -192,8 +238,6 @@ struct ReportCardView<D: ReportData>: View {
     private let declineBg = Color(white: 0.93)
     private let shareFill = Color(red: 0.36, green: 0.45, blue: 0.58)
     private let shareTrack = Color(red: 0.91, green: 0.93, blue: 0.96)
-    private let enShortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     /// Brand-true per-agent colors shared with Dashboard By Agent view.
     private var agentColors: [String: Color] {
@@ -524,14 +568,8 @@ struct ReportCardView<D: ReportData>: View {
     }
 
     /// the baseline period's short name: "vs 10月" / "vs Oct" / "vs 2025"
-    private var prevLabel: String {
-        guard let key = data.prev?.key else { return "" }
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        if parts.count == 2 {
-            let month = parts[1]
-            return prefersChinese ? "vs \(month)月" : "vs \(enShortMonths[month - 1])"
-        }
-        return "vs \(key)"
+    var prevLabel: String {
+        ReportCardFormatting.prevLabel(for: data.prev?.key, chinese: prefersChinese)
     }
 
     // MARK: period span
@@ -612,7 +650,7 @@ struct ReportCardView<D: ReportData>: View {
 
     /// calendar-complete bars: inactive days keep their slot as honest gaps
     /// instead of compressing the timeline
-    private var paddedChart: [DayContribution] {
+    var paddedChart: [DayContribution] {
         guard !data.chart.isEmpty else { return [] }
         let existing = Dictionary(data.chart.map { ($0.date, $0) },
                                   uniquingKeysWith: { first, _ in first })
@@ -626,7 +664,7 @@ struct ReportCardView<D: ReportData>: View {
             }
         } else if parts.count == 1, let year = parts.first {
             let now = calendar.dateComponents([.year, .month], from: generatedAt)
-            let span = max(year == now.year ? (now.month ?? 12) : 12, existing.keys.count)
+            let span = min(max(year == now.year ? (now.month ?? 12) : 12, existing.keys.count), 12)
             for month in 1 ... span {
                 keys.append(String(format: "%04d-%02d", year, month))
             }
@@ -656,7 +694,7 @@ struct ReportCardView<D: ReportData>: View {
         }
     }
 
-    private var peakLabel: String? {
+    var peakLabel: String? {
         guard let day = data.chart.max(by: { $0.totalTokens < $1.totalTokens }),
               day.totalTokens > 0 else { return nil }
         return "\(L("peak")) \(shortDate(day.date)) · \(Fmt.tokens(day.totalTokens))"
@@ -664,23 +702,12 @@ struct ReportCardView<D: ReportData>: View {
 
     /// "4" from a day key; "10月"/"Oct" from a month key
     private func axisLabel(for date: String) -> String {
-        let parts = date.split(separator: "-").compactMap { Int($0) }
-        if parts.count == 3, let day = parts.last {
-            return "\(day)"
-        }
-        if parts.count == 2, let month = parts.last {
-            return prefersChinese ? "\(month)月" : enShortMonths[month - 1]
-        }
-        return date
+        ReportCardFormatting.axisLabel(for: date, chinese: prefersChinese)
     }
 
     /// "11/4" from a day key; falls through to the month label
     private func shortDate(_ date: String) -> String {
-        let parts = date.split(separator: "-").compactMap { Int($0) }
-        if parts.count == 3 {
-            return "\(parts[1])/\(parts[2])"
-        }
-        return axisLabel(for: date)
+        ReportCardFormatting.shortDate(date, chinese: prefersChinese)
     }
 
     /// "<1%" rather than a truncated "0%" for small-but-real agents

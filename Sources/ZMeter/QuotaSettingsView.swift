@@ -304,6 +304,13 @@ struct QuotaSettingsView: View {
             // Section 4: Command Line Tool
             commandLineSection()
 
+            CardHairline()
+
+            // Section 5: Portable Preferences
+            portablePreferencesSection()
+
+            CardHairline()
+
             // Discovery footer (non-PII)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 6) {
@@ -426,6 +433,105 @@ struct QuotaSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func portablePreferencesSection() -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(L("PORTABLE PREFERENCES"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text(L("Versioned JSON"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Display, alerts & subscriptions"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(L("Excludes Keychain keys and local paths"))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 6)
+                portablePreferencesButtons()
+            }
+            .hoverRowHighlight()
+
+            if let notice = store.portablePreferencesNotice {
+                portablePreferencesNoticeStrip(notice)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+        }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.portablePreferencesNotice)
+    }
+
+    private func portablePreferencesButtons() -> some View {
+        HStack(spacing: 6) {
+            Button {
+                store.exportPortablePreferences()
+            } label: {
+                Text(L("Export…"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 8,
+                    verticalPadding: 3,
+                    cornerRadius: 999,
+                    baseOpacity: 0.10
+                )
+            )
+
+            Button {
+                store.importPortablePreferences()
+            } label: {
+                Text(L("Import…"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 8,
+                    verticalPadding: 3,
+                    cornerRadius: 999,
+                    baseOpacity: 0.10
+                )
+            )
+        }
+        .fixedSize()
+    }
+
+    private func portablePreferencesNoticeStrip(_ notice: Store.QuotaStatusNotice) -> some View {
+        let tint: Color = switch notice.kind {
+        case .success:
+            ZColor.positive(for: colorScheme)
+        case .warning:
+            ZColor.warning(for: colorScheme)
+        case .error:
+            ZColor.critical(for: colorScheme)
+        }
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(alignment: .center, spacing: 6) {
+            Circle()
+                .fill(tint)
+                .frame(width: 5.5, height: 5.5)
+            Text(notice.message)
+                .font(ZType.micro)
+                .foregroundStyle(tint)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+        .overlay(shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
     }
 
     private func launchAtLoginSection() -> some View {

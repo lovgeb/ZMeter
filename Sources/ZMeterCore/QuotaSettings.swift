@@ -143,7 +143,7 @@ public struct QuotaDefaultContext: Equatable, Sendable {
         for (rawKey, tokens) in providerTokenUsage where tokens > 0 {
             let key = SubscriptionAttribution.canonicalKey(for: rawKey)
             guard !key.isEmpty else { continue }
-            normalizedUsage[key, default: 0] += tokens
+            normalizedUsage[key] = (normalizedUsage[key] ?? 0).addingSaturating(tokens)
         }
         self.providerTokenUsage = normalizedUsage
     }

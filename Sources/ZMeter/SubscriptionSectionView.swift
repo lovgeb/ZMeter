@@ -8,13 +8,13 @@ import ZMeterCore
 struct SubscriptionSectionView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let snapshot: UsageSnapshot
     let period: PeriodSnapshot
+    let periodSummary: PeriodSubscriptionSummary?
     var onOpenLedger: (() -> Void)?
 
-    @State private var showQuickAdd: Bool
-    @State private var quickAddInitialAgentID: String?
+    private let initialQuickAdd: Bool
+    private let initialDraftAgentID: String?
 
     init(
         snapshot: UsageSnapshot,
@@ -22,14 +22,16 @@ struct SubscriptionSectionView: View {
         initialEditing: Bool = false,
         initialQuickAdd: Bool = false,
         initialDraftAgentID: String? = nil,
+        periodSummary: PeriodSubscriptionSummary? = nil,
         onOpenLedger: (() -> Void)? = nil
     ) {
         self.snapshot = snapshot
         self.period = period
+        self.periodSummary = periodSummary
         self.onOpenLedger = onOpenLedger
         _ = initialEditing
-        _showQuickAdd = State(initialValue: initialQuickAdd)
-        _quickAddInitialAgentID = State(initialValue: initialDraftAgentID)
+        self.initialQuickAdd = initialQuickAdd
+        self.initialDraftAgentID = initialDraftAgentID
     }
 
     static let popularAgents = [
@@ -55,26 +57,15 @@ struct SubscriptionSectionView: View {
     }
 
     var body: some View {
+        let summary = periodSummary ?? store.periodSubscriptionSummary(
+            for: period,
+            referenceDate: snapshot.generatedAt,
+            calendar: snapshot.calendar,
+            chinese: prefersChinese
+        )
         VStack(alignment: .leading, spacing: 9) {
             cardHeader
-            let activeEntries = SubscriptionFmt.activeEntries(
-                store.subscriptions,
-                in: period,
-                calendar: snapshot.calendar
-            )
-            let allocatedItems = activeEntries.flatMap(\.items)
-            let periodTotal = SubscriptionFmt.periodTotal(for: allocatedItems)
-            let dailyAvg = SubscriptionFmt.periodDailyAverage(
-                for: allocatedItems,
-                in: period,
-                calendar: snapshot.calendar
-            )
-            displayModeContent(
-                activeEntries: activeEntries,
-                allocatedItems: allocatedItems,
-                periodTotal: periodTotal,
-                dailyAvg: dailyAvg
-            )
+            displayModeContent(summary: summary)
         }
         .cardSurface()
     }
@@ -132,11 +123,11 @@ struct SubscriptionSectionView: View {
 
     @ViewBuilder
     private func displayModeContent(
-        activeEntries: [(key: String, items: [AllocatedSubscription])],
-        allocatedItems: [AllocatedSubscription],
-        periodTotal: String?,
-        dailyAvg: String?
+        summary: PeriodSubscriptionSummary
     ) -> some View {
+        let activeEntries = summary.activeEntries
+        let periodTotal = summary.periodTotal
+        let dailyAvg = summary.dailyAvg
         let partialNote = Self.partialCoverageText(for: period, chinese: prefersChinese)
 
         if store.subscriptions.isEmpty {
@@ -174,30 +165,13 @@ struct SubscriptionSectionView: View {
                     }
                 }
 
-                if showQuickAdd {
-                    quickAddComposer
-                } else {
-                    Button {
-                        openQuickAdd()
-                    } label: {
-                        HStack(alignment: .center, spacing: 7) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Color.accentColor)
-                            Text(L("Set subscriptions per agent"))
-                                .font(ZType.rowTitle)
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(HoverPillButtonStyle(
-                        horizontalPadding: 9,
-                        verticalPadding: 7,
-                        cornerRadius: 8,
-                        baseOpacity: 0.05
-                    ))
-                }
+                SubscriptionQuickAddFooterView(
+                    snapshot: snapshot,
+                    period: period,
+                    isEmptyState: true,
+                    initialQuickAdd: initialQuickAdd,
+                    initialDraftAgentID: initialDraftAgentID
+                )
             }
         } else {
             if activeEntries.isEmpty {
@@ -247,11 +221,8 @@ struct SubscriptionSectionView: View {
                 }
             } else {
                 if let periodTotal {
-                    let isNetIncome = SubscriptionFmt.isNetIncome(for: allocatedItems)
-                    let roi = SubscriptionROI.evaluate(
-                        items: allocatedItems,
-                        estimatedAPIUSD: period.estimatedCostUSD
-                    )
+                    let isNetIncome = summary.isNetIncome
+                    let roi = summary.roi
                     let subscribedPeriodTokens = Self.deduplicatedAttributedTokens(
                         for: activeEntries.map(\.key),
                         in: period
@@ -424,51 +395,14 @@ struct SubscriptionSectionView: View {
 
             CardHairline()
 
-            if showQuickAdd {
-                quickAddComposer
-            } else {
-                bottomQuickAddButton
-            }
+            SubscriptionQuickAddFooterView(
+                snapshot: snapshot,
+                period: period,
+                isEmptyState: false,
+                initialQuickAdd: initialQuickAdd,
+                initialDraftAgentID: initialDraftAgentID
+            )
         }
-    }
-
-    private var quickAddComposer: some View {
-        SubscriptionEntryComposerView(
-            mode: .quickAdd,
-            calendar: snapshot.calendar,
-            referenceDate: snapshot.generatedAt,
-            initialAgentID: quickAddInitialAgentID ?? preferredDefaultAgent(),
-            initialDateKey: defaultStartDateKey,
-            onCancel: { closeQuickAdd() },
-            onSaved: { _ in closeQuickAdd() }
-        )
-    }
-
-    private var bottomQuickAddButton: some View {
-        Button {
-            openQuickAdd()
-        } label: {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                Text(L("Add subscription / rental"))
-                    .font(ZType.captionMedium)
-                    .foregroundStyle(Color.primary.opacity(0.88))
-                Spacer(minLength: 0)
-                Text(L("Quick record"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 9,
-            verticalPadding: 6,
-            cornerRadius: 8,
-            baseOpacity: 0.045
-        ))
     }
 
     struct ComposerValidation: Equatable {
@@ -546,40 +480,6 @@ struct SubscriptionSectionView: View {
         )
     }
 
-    private var defaultStartDateKey: String {
-        let cal = snapshot.calendar
-        let today = cal.startOfDay(for: snapshot.generatedAt)
-        let pStart = cal.startOfDay(for: period.calendarStartDate)
-        let pEnd = cal.startOfDay(for: period.calendarEndDate)
-        if today >= pStart, today <= pEnd {
-            return SubscriptionFmt.dateKey(from: today, calendar: cal)
-        }
-        return SubscriptionFmt.dateKey(from: pStart, calendar: cal)
-    }
-
-    private func preferredDefaultAgent() -> String {
-        if let firstActive = snapshot.agents.first(where: { store.isAgentInstalled($0.id) })?.id {
-            return firstActive
-        }
-        if let firstSub = store.subscriptions.keys.sorted().first {
-            return firstSub
-        }
-        return "claude"
-    }
-
-    private func openQuickAdd() {
-        quickAddInitialAgentID = preferredDefaultAgent()
-        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            showQuickAdd = true
-        }
-    }
-
-    private func closeQuickAdd() {
-        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            showQuickAdd = false
-        }
-    }
-
     // MARK: - Display Rows & Tooltips
 
     /// Sums attributed tokens across unique canonical provider keys so multiple
@@ -593,7 +493,7 @@ struct SubscriptionSectionView: View {
         for rawKey in subscriptionKeys {
             let canonical = SubscriptionAttribution.canonicalKey(for: rawKey)
             guard !canonical.isEmpty, seenCanonicalKeys.insert(canonical).inserted else { continue }
-            total += period.subscription(for: canonical).bucket.tokens
+            total = total.addingSaturating(period.subscription(for: canonical).bucket.tokens)
         }
         return total
     }
@@ -981,6 +881,128 @@ struct SubscriptionSectionView: View {
             lines.append(apiLine)
         }
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Isolated Quick-Add Footer
+
+private struct SubscriptionQuickAddFooterView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let snapshot: UsageSnapshot
+    let period: PeriodSnapshot
+    let isEmptyState: Bool
+
+    @State private var showQuickAdd: Bool
+    @State private var quickAddInitialAgentID: String?
+
+    init(
+        snapshot: UsageSnapshot,
+        period: PeriodSnapshot,
+        isEmptyState: Bool,
+        initialQuickAdd: Bool,
+        initialDraftAgentID: String?
+    ) {
+        self.snapshot = snapshot
+        self.period = period
+        self.isEmptyState = isEmptyState
+        _showQuickAdd = State(initialValue: initialQuickAdd)
+        _quickAddInitialAgentID = State(initialValue: initialDraftAgentID)
+    }
+
+    var body: some View {
+        if showQuickAdd {
+            SubscriptionEntryComposerView(
+                mode: .quickAdd,
+                calendar: snapshot.calendar,
+                referenceDate: snapshot.generatedAt,
+                initialAgentID: quickAddInitialAgentID ?? preferredDefaultAgent(),
+                initialDateKey: defaultStartDateKey,
+                onCancel: { closeQuickAdd() },
+                onSaved: { _ in closeQuickAdd() }
+            )
+        } else if isEmptyState {
+            Button {
+                openQuickAdd()
+            } label: {
+                HStack(alignment: .center, spacing: 7) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.accentColor)
+                    Text(L("Set subscriptions per agent"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 9,
+                verticalPadding: 7,
+                cornerRadius: 8,
+                baseOpacity: 0.05
+            ))
+        } else {
+            Button {
+                openQuickAdd()
+            } label: {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    Text(L("Add subscription / rental"))
+                        .font(ZType.captionMedium)
+                        .foregroundStyle(Color.primary.opacity(0.88))
+                    Spacer(minLength: 0)
+                    Text(L("Quick record"))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 9,
+                verticalPadding: 6,
+                cornerRadius: 8,
+                baseOpacity: 0.045
+            ))
+        }
+    }
+
+    private var defaultStartDateKey: String {
+        let cal = snapshot.calendar
+        let today = cal.startOfDay(for: snapshot.generatedAt)
+        let pStart = cal.startOfDay(for: period.calendarStartDate)
+        let pEnd = cal.startOfDay(for: period.calendarEndDate)
+        if today >= pStart, today <= pEnd {
+            return SubscriptionFmt.dateKey(from: today, calendar: cal)
+        }
+        return SubscriptionFmt.dateKey(from: pStart, calendar: cal)
+    }
+
+    private func preferredDefaultAgent() -> String {
+        if let firstActive = snapshot.agents.first(where: { store.isAgentInstalled($0.id) })?.id {
+            return firstActive
+        }
+        if let firstSub = store.subscriptions.keys.sorted().first {
+            return firstSub
+        }
+        return "claude"
+    }
+
+    private func openQuickAdd() {
+        quickAddInitialAgentID = preferredDefaultAgent()
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            showQuickAdd = true
+        }
+    }
+
+    private func closeQuickAdd() {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            showQuickAdd = false
+        }
     }
 }
 

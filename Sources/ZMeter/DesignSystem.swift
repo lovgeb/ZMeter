@@ -67,9 +67,7 @@ enum ZType {
 /// Cache's amber-orange hue.
 enum ZColor {
     static func positive(for colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color.green.opacity(0.95)
-            : Color(red: 0.08, green: 0.54, blue: 0.27)
+        SharedQuotaColors.positive(for: colorScheme)
     }
 
     static func positiveSubtle(for colorScheme: ColorScheme) -> Color {
@@ -79,15 +77,11 @@ enum ZColor {
     }
 
     static func warning(for colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color.orange
-            : Color(red: 0.78, green: 0.40, blue: 0.02)
+        SharedQuotaColors.warning(for: colorScheme)
     }
 
     static func critical(for colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color(red: 1.0, green: 0.38, blue: 0.34)
-            : Color(red: 0.80, green: 0.14, blue: 0.14)
+        SharedQuotaColors.critical(for: colorScheme)
     }
 
     static func declineForeground(for colorScheme: ColorScheme) -> Color {
@@ -633,32 +627,47 @@ struct CapsuleSegmentedPicker<Selection: Hashable & Identifiable>: View {
 /// Unified capsule pill button style for horizontal filter rails (All & Agents share identical active treatment).
 struct FilterPillButtonStyle: ButtonStyle {
     var isSelected: Bool
+    var isFocused: Bool = false
+    var horizontalPadding: CGFloat = 8
+    var verticalPadding: CGFloat = 3.5
+    var clipToCapsule: Bool = false
+    var onHoverChanged: ((Bool) -> Void)?
     @State private var hovering = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let isHighlighted = hovering || isFocused
         let restFill = colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045)
         let hoverFill = colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
         let fill: Color = isSelected
             ? Color.accentColor.opacity(configuration.isPressed ? 0.80 : 0.92)
-            : (configuration.isPressed ? hoverFill : (hovering ? hoverFill : restFill))
+            : (configuration.isPressed ? hoverFill : (isHighlighted ? hoverFill : restFill))
         let border: Color = isSelected
             ? Color.accentColor.opacity(0.55)
-            : Color.primary.opacity(hovering ? 0.16 : 0.08)
+            : (isFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(hovering ? 0.16 : 0.08))
 
-        configuration.label
-            .foregroundStyle(isSelected ? Color.white : (hovering ? Color.primary : Color.secondary))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
+        let pill = configuration.label
+            .foregroundStyle(isSelected ? Color.white : (isHighlighted ? Color.primary : Color.secondary))
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
             .background(fill, in: Capsule())
-            .overlay { Capsule().strokeBorder(border, lineWidth: 0.5) }
-            .contentShape(Capsule())
-            .onHover { inside in
-                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                    hovering = inside
-                }
+            .overlay { Capsule().strokeBorder(border, lineWidth: isFocused && !isSelected ? 1 : 0.5) }
+
+        Group {
+            if clipToCapsule {
+                pill.clipShape(Capsule())
+            } else {
+                pill
             }
+        }
+        .contentShape(Capsule())
+        .onHover { inside in
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                hovering = inside
+            }
+            onHoverChanged?(inside)
+        }
     }
 }
 
