@@ -392,7 +392,7 @@ public struct QuotaFetchFailure: Error, LocalizedError {
     }
 }
 
-public struct QuotaFetchResult: Equatable {
+public struct QuotaFetchResult: Equatable, Sendable {
     public let quotas: [ProviderQuota]
     /// Display names for OAuth accounts detected by `omp` with no live quota data (no PII).
     public let unavailableProviders: [String]
