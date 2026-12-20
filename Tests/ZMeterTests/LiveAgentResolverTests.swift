@@ -3,6 +3,12 @@ import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
 
+private struct SnapshotRow {
+    let client: String
+    let model: String
+    let tokens: Int
+}
+
 final class LiveAgentResolverTests: XCTestCase {
     private let baseNow = Date(timeIntervalSince1970: 1_760_000_000)
 
@@ -26,7 +32,7 @@ final class LiveAgentResolverTests: XCTestCase {
     }
 
     private func makeSnapshot(
-        rows: [(client: String, model: String, tokens: Int)],
+        rows: [SnapshotRow],
         now: Date
     ) -> UsageSnapshot {
         let formatter = DateFormatter()
@@ -211,13 +217,13 @@ final class LiveAgentResolverTests: XCTestCase {
     func testRunningModelRankingForOmpAntigravityHourAndFallback() {
         let snapshot = makeSnapshot(
             rows: [
-                (client: OmpReader.clientID, model: "claude-opus-4-6", tokens: 5000),
-                (client: OmpReader.clientID, model: "gpt-5.4", tokens: 3000),
-                (client: OmpReader.clientID, model: "brave", tokens: 0),
-                (client: AntigravityReader.clientID, model: "gemini-2.5-pro", tokens: 4000),
-                (client: "claude", model: "claude-opus-4-6", tokens: 6000),
-                (client: "claude", model: "claude-sonnet-4-5", tokens: 2000),
-                (client: "claude", model: "claude-haiku-4-5", tokens: 1000)
+                SnapshotRow(client: OmpReader.clientID, model: "claude-opus-4-6", tokens: 5000),
+                SnapshotRow(client: OmpReader.clientID, model: "gpt-5.4", tokens: 3000),
+                SnapshotRow(client: OmpReader.clientID, model: "brave", tokens: 0),
+                SnapshotRow(client: AntigravityReader.clientID, model: "gemini-2.5-pro", tokens: 4000),
+                SnapshotRow(client: "claude", model: "claude-opus-4-6", tokens: 6000),
+                SnapshotRow(client: "claude", model: "claude-sonnet-4-5", tokens: 2000),
+                SnapshotRow(client: "claude", model: "claude-haiku-4-5", tokens: 1000)
             ],
             now: baseNow
         )
@@ -260,9 +266,9 @@ final class LiveAgentResolverTests: XCTestCase {
     func testSortingByTodayTokensDescendingThenDisplayName() {
         let snapshot = makeSnapshot(
             rows: [
-                (client: "codex", model: "gpt-5.4", tokens: 2000),
-                (client: "claude", model: "claude-opus-4-6", tokens: 2000),
-                (client: "gemini", model: "gemini-2.5-pro", tokens: 5000)
+                SnapshotRow(client: "codex", model: "gpt-5.4", tokens: 2000),
+                SnapshotRow(client: "claude", model: "claude-opus-4-6", tokens: 2000),
+                SnapshotRow(client: "gemini", model: "gemini-2.5-pro", tokens: 5000)
             ],
             now: baseNow
         )
@@ -275,7 +281,9 @@ final class LiveAgentResolverTests: XCTestCase {
 
         XCTAssertEqual(result.liveAgents.map(\.id), ["gemini", "claude", "codex"])
     }
+}
 
+final class StoreRecomputeWorkingTests: XCTestCase {
     @MainActor
     func testStoreRecomputeWorkingUsesInjectableClockAndPreservesLastActiveSeen() throws {
         let suiteName = "com.zmeter.tests.recompute.\(UUID().uuidString)"
