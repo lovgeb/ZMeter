@@ -267,7 +267,7 @@ final class SafeNumericsViewOverflowBoundaryTests: XCTestCase {
 
         let collapsed = StackedBars.layoutSegments(
             segments,
-            totalBarHeight: 4,
+            totalBarHeight: 3,
             minSliceHeight: 1.5,
             gap: 1.0,
             maxNamedSlices: 1

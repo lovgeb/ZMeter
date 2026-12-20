@@ -145,6 +145,12 @@ final class PeriodSubscriptionSummaryCache {
         calendar: Calendar = .current,
         chinese: Bool = prefersChinese
     ) -> PeriodSubscriptionSummary {
+        let hasNonFiniteValue = !period.estimatedCostUSD.isFinite
+            || subscriptions.values.contains { entries in entries.contains { !$0.amount.isFinite } }
+        if hasNonFiniteValue {
+            missCount += 1
+            return computeHandler(subscriptions, period, referenceDate, calendar, chinese)
+        }
         let key = Key(
             subscriptions: subscriptions,
             period: period,

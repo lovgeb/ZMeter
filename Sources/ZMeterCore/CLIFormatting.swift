@@ -661,7 +661,7 @@ public struct ZMeterCLIRunner {
         do {
             let options = try ZMeterCLIOptions.parse(arguments)
             let cache = options.cacheURL.map { SnapshotCache(cacheURL: $0) } ?? .shared
-            let defaults = ZMeterDefaults.userDefaults(forDomain: options.defaultsDomain)
+            let defaults = try ZMeterDefaults.resolveUserDefaults(forDomain: options.defaultsDomain)
             let runner = ZMeterCLIRunner(cache: cache, defaults: defaults)
             return runner.execute(options)
         } catch {
@@ -695,41 +695,52 @@ public struct ZMeterCLIRunner {
     }
 
     private func runConfigPreferencesExport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
-        let targetDefaults = options.defaultsDomain.map { ZMeterDefaults.userDefaults(forDomain: $0) } ?? defaults
         do {
-            if let fileURL = options.fileURL {
-                let bundle = try PortablePreferencesStore.exportToFile(at: fileURL, from: targetDefaults)
-                let output: String = switch options.format {
-                case .text:
-                    CLIFormatter.formatPreferencesResultText(
-                        action: "export",
-                        bundle: bundle,
-                        fileURL: fileURL
-                    )
-                case .json:
-                    try CLIFormatter.formatPreferencesResultJSON(
-                        action: "export",
-                        bundle: bundle,
-                        fileURL: fileURL,
-                        defaultsDomain: options.defaultsDomain
-                    )
-                }
-                return ZMeterCLIOutput(exitCode: 0, stdout: output)
-            }
-            let bundle = PortablePreferencesStore.exportBundle(from: targetDefaults)
-            let json = try PortablePreferencesStore.encodeString(bundle)
-            return ZMeterCLIOutput(exitCode: 0, stdout: json)
+            let targetDefaults = try options.defaultsDomain.map {
+                try ZMeterDefaults.resolveUserDefaults(forDomain: $0)
+            } ?? defaults
+            return try runConfigPreferencesExport(options: options, targetDefaults: targetDefaults)
         } catch {
             return errorOutput(error)
         }
+    }
+
+    private func runConfigPreferencesExport(
+        options: ZMeterCLIOptions,
+        targetDefaults: UserDefaults
+    ) throws -> ZMeterCLIOutput {
+        if let fileURL = options.fileURL {
+            let bundle = try PortablePreferencesStore.exportToFile(at: fileURL, from: targetDefaults)
+            let output: String = switch options.format {
+            case .text:
+                CLIFormatter.formatPreferencesResultText(
+                    action: "export",
+                    bundle: bundle,
+                    fileURL: fileURL
+                )
+            case .json:
+                try CLIFormatter.formatPreferencesResultJSON(
+                    action: "export",
+                    bundle: bundle,
+                    fileURL: fileURL,
+                    defaultsDomain: options.defaultsDomain
+                )
+            }
+            return ZMeterCLIOutput(exitCode: 0, stdout: output)
+        }
+        let bundle = PortablePreferencesStore.exportBundle(from: targetDefaults)
+        let json = try PortablePreferencesStore.encodeString(bundle)
+        return ZMeterCLIOutput(exitCode: 0, stdout: json)
     }
 
     private func runConfigPreferencesImport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
         guard let fileURL = options.fileURL else {
             return errorOutput(ZMeterCLIParseError.missingRequiredOption("--file"))
         }
-        let targetDefaults = options.defaultsDomain.map { ZMeterDefaults.userDefaults(forDomain: $0) } ?? defaults
         do {
+            let targetDefaults = try options.defaultsDomain.map {
+                try ZMeterDefaults.resolveUserDefaults(forDomain: $0)
+            } ?? defaults
             let bundle = try PortablePreferencesStore.importFromFile(at: fileURL, into: targetDefaults)
             let output: String = switch options.format {
             case .text:

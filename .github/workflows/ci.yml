@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build-and-test:
     name: Build and test (macOS)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -29,14 +29,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          swift --version
-          SWIFT_VERSION="$(swift --version | head -n 1 | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//; s/-$//')"
+          SWIFT_LINE="$(swift --version)"
+          echo "${SWIFT_LINE}"
+          SWIFT_VERSION="$(printf '%s\n' "${SWIFT_LINE}" | head -n 1 | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//; s/-$//')"
           echo "version=${SWIFT_VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: Cache SwiftPM build artifacts
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: .build
+          path: |
+            .build
+            !.build/ZMeter.app
+            !.build/ZMeter.app.zip
+            !.build/SHA256SUMS.txt
+            !.build/xcode
           key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift') }}-
