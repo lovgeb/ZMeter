@@ -1,6 +1,6 @@
 import Foundation
 
-public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable {
+public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable, Hashable {
     case cny
     case usd
 
@@ -20,7 +20,7 @@ public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable {
     }
 }
 
-public enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable {
+public enum BillingCycle: String, Codable, CaseIterable, Equatable, Hashable, Identifiable {
     case daily
     case weekly
     case monthly
@@ -56,7 +56,7 @@ public enum BillingCycle: String, Codable, CaseIterable, Equatable, Identifiable
     }
 }
 
-public struct AgentSubscription: Codable, Equatable, Identifiable {
+public struct AgentSubscription: Codable, Equatable, Hashable, Identifiable {
     public let id: UUID
     public var amount: Double
     public var currency: SubscriptionCurrency
@@ -265,7 +265,7 @@ public struct AgentSubscription: Codable, Equatable, Identifiable {
     }
 }
 
-public struct AllocatedSubscription: Identifiable {
+public struct AllocatedSubscription: Equatable, Identifiable {
     public var id: UUID { subscription.id }
     public let subscription: AgentSubscription
     public let allocatedAmount: Double
