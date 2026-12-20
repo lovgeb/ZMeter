@@ -2589,8 +2589,11 @@ struct TreemapGrid: View {
         otherLabel: String = L("Other"),
         otherColor: Color = Color.secondary.opacity(0.32)
     ) -> [TreemapTile] {
-        guard bounds.width > 0, bounds.height > 0 else { return [] }
-        guard let partitioned = partitionItems(rawItems, maxNamed: maxNamed, minShare: minShare) else {
+        guard bounds.width > 0, bounds.height > 0, let partitioned = partitionItems(
+            rawItems,
+            maxNamed: maxNamed,
+            minShare: minShare
+        ) else {
             return []
         }
 
