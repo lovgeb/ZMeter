@@ -93,4 +93,69 @@ final class HiddenQuotaCLITests: XCTestCase {
         XCTAssertEqual(decoded.statusBarProviderKeys, ["claude"])
         XCTAssertEqual(decoded.quotas.map(\.canonicalKey), ["claude"])
     }
+
+    func testUsageFormattingExcludesHiddenProvidersAndBackfills() throws {
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let snapshot = makeSnapshotWithCopilot(baseDate: baseDate)
+        let settings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["claude"],
+            hiddenProviderKeys: ["claude", "copilot"],
+            hasCustomized: true
+        )
+
+        let usageText = CLIFormatter.formatUsageText(snapshot, settings: settings, stale: false, ageSeconds: 10)
+        XCTAssertFalse(usageText.contains("Claude"))
+        XCTAssertFalse(usageText.contains("Copilot"))
+        XCTAssertTrue(usageText.contains("Codex"))
+
+        let usageJSON = try CLIFormatter.formatUsageJSON(snapshot, settings: settings, stale: false, ageSeconds: 10)
+        let decoded = try SnapshotCache.makeDecoder().decode(CLIUsagePayload.self, from: Data(usageJSON.utf8))
+        XCTAssertEqual(decoded.statusBarProviderKeys, ["codex"])
+        XCTAssertEqual(decoded.quotas.map(\.canonicalKey), ["codex"])
+
+        let allHidden = QuotaDisplaySettings(hiddenProviderKeys: ["claude", "codex", "copilot"], hasCustomized: true)
+        let emptyText = CLIFormatter.formatUsageText(snapshot, settings: allHidden, stale: false, ageSeconds: 10)
+        XCTAssertFalse(emptyText.contains("Quotas:"))
+        let emptyJSON = try CLIFormatter.formatUsageJSON(snapshot, settings: allHidden, stale: false, ageSeconds: 10)
+        let emptyDecoded = try SnapshotCache.makeDecoder().decode(CLIUsagePayload.self, from: Data(emptyJSON.utf8))
+        XCTAssertTrue(emptyDecoded.statusBarProviderKeys.isEmpty)
+        XCTAssertTrue(emptyDecoded.quotas.isEmpty)
+    }
+
+    func testCLIRunnerUsageRespectsHiddenProviders() throws {
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let snapshot = makeSnapshotWithCopilot(baseDate: baseDate)
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "HiddenQuotaCLITests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "snapshot.json"))
+        try cache.write(snapshot)
+
+        let suiteName = "com.zmeter.tests.hiddenusage.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        QuotaDisplayPersistence.save(
+            QuotaDisplaySettings(
+                statusBarProviderKeys: ["claude"],
+                hiddenProviderKeys: ["claude", "copilot"],
+                hasCustomized: true
+            ),
+            to: defaults
+        )
+
+        let runner = ZMeterCLIRunner(cache: cache, defaults: defaults, now: { baseDate.addingTimeInterval(20) })
+        let textOut = runner.execute(ZMeterCLIOptions(command: .usage, format: .text))
+        XCTAssertEqual(textOut.exitCode, 0)
+        XCTAssertFalse(textOut.stdout.contains("Claude"))
+        XCTAssertFalse(textOut.stdout.contains("Copilot"))
+        XCTAssertTrue(textOut.stdout.contains("Codex"))
+
+        let jsonOut = runner.execute(ZMeterCLIOptions(command: .usage, format: .json))
+        XCTAssertEqual(jsonOut.exitCode, 0)
+        let decoded = try SnapshotCache.makeDecoder().decode(CLIUsagePayload.self, from: Data(jsonOut.stdout.utf8))
+        XCTAssertEqual(decoded.statusBarProviderKeys, ["codex"])
+        XCTAssertEqual(decoded.quotas.map(\.canonicalKey), ["codex"])
+    }
 }

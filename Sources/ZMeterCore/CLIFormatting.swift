@@ -260,6 +260,7 @@ public enum CLIFormatter {
 
     public static func formatUsageText(
         _ snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings = .default,
         stale: Bool,
         ageSeconds: Int
     ) -> String {
@@ -297,10 +298,11 @@ public enum CLIFormatter {
             lines.append("Working now: \(activeList)")
         }
 
-        if !snapshot.quotas.isEmpty {
+        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings)
+        if !visibleQuotas.isEmpty {
             lines.append("")
             lines.append("Quotas:")
-            for quota in snapshot.quotas {
+            for quota in visibleQuotas {
                 lines.append("  \(formatQuotaLine(quota))")
             }
         }
@@ -310,9 +312,12 @@ public enum CLIFormatter {
 
     public static func formatUsageJSON(
         _ snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings = .default,
         stale: Bool,
         ageSeconds: Int
     ) throws -> String {
+        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings)
+        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings).map(\.canonicalKey)
         let payload = CLIUsagePayload(
             schemaVersion: snapshot.schemaVersion,
             generatedAt: snapshot.generatedAt,
@@ -327,8 +332,8 @@ public enum CLIFormatter {
             all: snapshot.all,
             agents: snapshot.agents,
             liveAgents: snapshot.liveAgents,
-            quotas: snapshot.quotas,
-            statusBarProviderKeys: snapshot.statusBarProviderKeys
+            quotas: visibleQuotas,
+            statusBarProviderKeys: activeKeys
         )
         let encoder = SnapshotCache.makeEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -498,7 +503,7 @@ public struct ZMeterCLIRunner {
         case .statusline:
             return runStatusline(options: options, settings: settings, now: currentDate)
         case .usage:
-            return runUsage(options: options, now: currentDate)
+            return runUsage(options: options, settings: settings, now: currentDate)
         case .quota:
             return runQuota(options: options, settings: settings, now: currentDate)
         }
@@ -536,7 +541,11 @@ public struct ZMeterCLIRunner {
         return ZMeterCLIOutput(exitCode: 0, stdout: line)
     }
 
-    private func runUsage(options: ZMeterCLIOptions, now: Date) -> ZMeterCLIOutput {
+    private func runUsage(
+        options: ZMeterCLIOptions,
+        settings: QuotaDisplaySettings,
+        now: Date
+    ) -> ZMeterCLIOutput {
         let snapshot: CachedSnapshot
         if !options.fresh, let cached = cache.read(), !cached.isStale(maxAge: options.maxAge, now: now) {
             snapshot = cached
@@ -553,9 +562,19 @@ public struct ZMeterCLIRunner {
         do {
             let output: String = switch options.format {
             case .text:
-                CLIFormatter.formatUsageText(snapshot, stale: stale, ageSeconds: age)
+                CLIFormatter.formatUsageText(
+                    snapshot,
+                    settings: settings,
+                    stale: stale,
+                    ageSeconds: age
+                )
             case .json:
-                try CLIFormatter.formatUsageJSON(snapshot, stale: stale, ageSeconds: age)
+                try CLIFormatter.formatUsageJSON(
+                    snapshot,
+                    settings: settings,
+                    stale: stale,
+                    ageSeconds: age
+                )
             }
             return ZMeterCLIOutput(exitCode: 0, stdout: output)
         } catch {
