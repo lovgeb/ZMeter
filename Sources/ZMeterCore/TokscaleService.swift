@@ -351,10 +351,6 @@ public struct QuotaHealthState: Equatable, Sendable {
         isStale || hasFailure
     }
 
-    public var primaryFailure: SourceHealth? {
-        failedSources.first
-    }
-
     public func failureSummary(chinese: Bool = prefersChinese) -> String {
         let parts = failedSources.map { $0.summaryText(chinese: chinese) }
         if !parts.isEmpty {
@@ -453,7 +449,6 @@ public struct PrerequisiteStatus: Equatable {
     public var hasTokscale: Bool { tokscalePath != nil }
     public var hasTokscaleOrNpx: Bool { hasTokscale || hasNpx }
     public var hasOmp: Bool { ompPath != nil }
-    public var hasAPIKey: Bool { apiKeySource != .none }
     public var needsTokscaleSetup: Bool { !hasTokscaleOrNpx }
 }
 

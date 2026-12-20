@@ -12058,12 +12058,10 @@ final class ZMeterTests: XCTestCase {
 
     @MainActor
     func testSaveImageReportsLocalizedErrorOnRenderAndEncodingFailure() {
-        let report = MonthReport(key: "2026-12")
         let dummyURL = URL(filePath: "/tmp/zmeter-test-output.png")
 
         var capturedRenderError: Error?
-        let renderResult = ReportExporter.saveImage(
-            report,
+        let renderResult = ExportPipeline.saveImage(
             chooseURL: { dummyURL },
             renderPNG: { .failure(.imageRenderFailed) },
             onError: { capturedRenderError = $0 }
@@ -12075,8 +12073,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse((capturedRenderError?.localizedDescription ?? "").isEmpty)
 
         var capturedEncodeError: Error?
-        let encodeResult = ReportExporter.saveImage(
-            report,
+        let encodeResult = ExportPipeline.saveImage(
             chooseURL: { dummyURL },
             renderPNG: { .failure(.pngEncodingFailed) },
             onError: { capturedEncodeError = $0 }
@@ -12085,17 +12082,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(capturedEncodeError as? ReportExportError, .pngEncodingFailed)
         XCTAssertFalse(ReportExportError.pngEncodingFailed.localizedDescription(chinese: false).isEmpty)
         XCTAssertFalse(ReportExportError.pngEncodingFailed.localizedDescription(chinese: true).isEmpty)
-
-        var capturedLedgerError: Error?
-        let ledgerResult = SubscriptionLedgerExporter.saveImage(
-            year: 2026,
-            subscriptions: [:],
-            chooseURL: { dummyURL },
-            renderPNG: { .failure(.imageRenderFailed) },
-            onError: { capturedLedgerError = $0 }
-        )
-        XCTAssertNil(ledgerResult)
-        XCTAssertEqual(capturedLedgerError as? ReportExportError, .imageRenderFailed)
 
         XCTAssertEqual(L("Tokens", chinese: false), "Tokens")
         XCTAssertEqual(L("Tokens", chinese: true), "Token")
