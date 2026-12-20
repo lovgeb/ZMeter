@@ -18,12 +18,15 @@ ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
 CLI_INSTALL_DIR ?= /usr/local/bin
 
-.PHONY: all build bundle install-cli xcodeproj bundle-widget dist checksum run clean lint format format-check install-hooks
+.PHONY: all build test bundle install-cli xcodeproj bundle-widget dist checksum run clean lint format format-check install-hooks
 
 all: bundle
 
 build:
 	swift build -c $(CONFIG)
+
+test:
+	swift test
 
 bundle: build
 	@rm -rf "$(APP)"

@@ -23,3 +23,9 @@
   1. 运行 `make format`（`swiftformat Sources Tests`）按 `.swiftformat` 规则自动格式化 Swift 代码。
   2. 运行 `make format-check`（`swiftformat --lint -- Sources Tests`）确认无未格式化代码。
   3. 运行 `make lint`（`swiftlint lint --strict --baseline .swiftlint-baseline.json`）确认无新增 SwiftLint 违规（包括 force unwrap、行内/行尾分号与超长行等）。
+
+## 提交前构建与测试校验
+
+- 提交或发起 Pull Request 前，**必须运行以下与 `.github/workflows/ci.yml` 一致的本地构建与测试命令并全部通过**：
+  1. 运行 `make test`（`swift test`）执行全部单元测试。
+  2. 运行 `make bundle` 构建 Release 二进制并打包验证 `.build/ZMeter.app`。
