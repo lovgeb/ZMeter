@@ -313,10 +313,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         customStyle(forProvider: rawKey) ?? defaultProviderStyle
     }
 
-    public func hasCustomStyles(for keys: [String]) -> Bool {
-        keys.contains { customStyle(forProvider: $0) != nil }
-    }
-
     public func isProviderHidden(_ rawKey: String) -> Bool {
         let key = QuotaParser.canonicalKey(for: rawKey)
         return !key.isEmpty && hiddenProviderKeys.contains(key)
@@ -431,14 +427,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hasCustomized = true
     }
 
-    public mutating func setStyle(_ style: StatusBarQuotaStyle) {
-        statusBarStyle = style
-    }
-
-    public mutating func setRingStyle(_ style: StatusBarRingStyle) {
-        ringStyle = style
-    }
-
     public mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
         readoutMode = mode
     }
@@ -455,10 +443,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         } else {
             providerStyles.removeValue(forKey: key)
         }
-    }
-
-    public mutating func clearProviderStyles() {
-        providerStyles.removeAll()
     }
 
     public mutating func toggleStatusBarProvider(
