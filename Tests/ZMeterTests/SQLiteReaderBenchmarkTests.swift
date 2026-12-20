@@ -7,43 +7,8 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
     func testT3ReaderIdleLatencyBenchmark() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "statev2-bench.sqlite")
-        let database = try openSQLite(at: dbURL)
+        let database = try makeT3BenchDB(at: dbURL, turns: 1500)
         defer { sqlite3_close(database) }
-
-        execSQL(database, """
-        CREATE TABLE orchestration_v2_projection_provider_sessions (
-            provider_session_id TEXT, provider TEXT, updated_at TEXT, payload_json TEXT
-        );
-        CREATE TABLE orchestration_v2_projection_provider_threads (
-            provider_thread_id TEXT, provider_session_id TEXT, provider TEXT
-        );
-        CREATE TABLE orchestration_v2_projection_provider_turns (
-            provider_thread_id TEXT, started_at TEXT, completed_at TEXT, payload_json TEXT
-        );
-        """)
-
-        let now = Date()
-        let stamp = utcISOString(for: now.addingTimeInterval(-30))
-        execSQL(database, "BEGIN TRANSACTION;")
-        execBound(
-            database,
-            "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
-            ["ps-0", "antigravity", stamp, #"{"model":"gemini-4-neon"}"#]
-        )
-        execBound(
-            database,
-            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
-            ["pt-0", "ps-0", "antigravity"]
-        )
-        let payload = #"{"turnTokenUsage":{"inputTokens":10,"outputTokens":5}}"#
-        for _ in 0 ..< 1500 {
-            execBound(
-                database,
-                "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
-                ["pt-0", stamp, stamp, payload]
-            )
-        }
-        execSQL(database, "COMMIT;")
 
         let reader = T3Reader(dbURL: dbURL, cacheName: nil)
         let coldStart = CFAbsoluteTimeGetCurrent()
@@ -188,5 +153,42 @@ private extension SQLiteReaderBenchmarkTests {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: date)
+    }
+
+    func makeT3BenchDB(at url: URL, turns: Int) throws -> OpaquePointer {
+        let database = try openSQLite(at: url)
+        execSQL(database, """
+        CREATE TABLE orchestration_v2_projection_provider_sessions (
+            provider_session_id TEXT, provider TEXT, updated_at TEXT, payload_json TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_threads (
+            provider_thread_id TEXT, provider_session_id TEXT, provider TEXT
+        );
+        CREATE TABLE orchestration_v2_projection_provider_turns (
+            provider_thread_id TEXT, started_at TEXT, completed_at TEXT, payload_json TEXT
+        );
+        """)
+        let stamp = utcISOString(for: Date().addingTimeInterval(-30))
+        execSQL(database, "BEGIN TRANSACTION;")
+        execBound(
+            database,
+            "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+            ["ps-0", "antigravity", stamp, #"{"model":"gemini-4-neon"}"#]
+        )
+        execBound(
+            database,
+            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+            ["pt-0", "ps-0", "antigravity"]
+        )
+        let payload = #"{"turnTokenUsage":{"inputTokens":10,"outputTokens":5}}"#
+        for _ in 0 ..< turns {
+            execBound(
+                database,
+                "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+                ["pt-0", stamp, stamp, payload]
+            )
+        }
+        execSQL(database, "COMMIT;")
+        return database
     }
 }

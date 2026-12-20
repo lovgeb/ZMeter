@@ -1,5 +1,10 @@
 import Foundation
 
+private struct AntigravitySummariesState {
+    var signature: SQLiteFileSignature
+    var latestActiveModified: Date?
+}
+
 public struct AntigravitySummary {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
     public var daily: DailyUsageTable = [:]
@@ -54,11 +59,6 @@ public final class AntigravityReader {
         var hourStamp: String
     }
 
-    private struct CachedSummariesState {
-        var signature: SQLiteFileSignature
-        var latestActiveModified: Date?
-    }
-
     private static let inputNeedle = Data("\"input_tokens\"".utf8)
     private static let outputNeedle = Data("\"output_tokens\"".utf8)
 
@@ -71,7 +71,7 @@ public final class AntigravityReader {
     private var cache: [String: CachedSession] = [:]
     private var cacheLoaded = false
     private var manifestCache: (mtime: Date, size: Int, watermarks: [String: Date])?
-    private var summariesCache: CachedSummariesState?
+    private var summariesCache: AntigravitySummariesState?
 
     private let dates = ReaderDateParsers()
     private let sqliteDateFormatter: DateFormatter = {
@@ -148,11 +148,7 @@ public final class AntigravityReader {
             )
         } catch {
             if !fm.fileExists(atPath: brainRoot.path(percentEncoded: false)) {
-                summariesCache = nil
-                if !cache.isEmpty {
-                    cache.removeAll()
-                    if let cacheName { ReaderDiskCache.save(cache, name: cacheName) }
-                }
+                clearMissingBrainRootState()
                 return AntigravitySummary()
             }
             return mergedFromCache(now: now, nowHourStamp: nowHourStamp)
@@ -416,10 +412,20 @@ public final class AntigravityReader {
             hourStamp: nowHourStamp
         )
     }
+}
+
+private extension AntigravityReader {
+    func clearMissingBrainRootState() {
+        summariesCache = nil
+        if !cache.isEmpty {
+            cache.removeAll()
+            if let cacheName { ReaderDiskCache.save(cache, name: cacheName) }
+        }
+    }
 
     /// Lightweight read-only check on `conversation_summaries.db` so long tool
     /// executions or thinking phases keep Antigravity lit on the working card.
-    private func hasActiveRunningSession(now: Date) -> Bool {
+    func hasActiveRunningSession(now: Date) -> Bool {
         let dbPath = summariesDBURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: dbPath) else {
             summariesCache = nil
@@ -450,7 +456,7 @@ public final class AntigravityReader {
         }
 
         if let currentSignature {
-            summariesCache = CachedSummariesState(
+            summariesCache = AntigravitySummariesState(
                 signature: currentSignature,
                 latestActiveModified: latestModified
             )
@@ -458,7 +464,7 @@ public final class AntigravityReader {
         return isWithinActiveWindow(latestModified, now: now)
     }
 
-    private func isWithinActiveWindow(_ modified: Date?, now: Date) -> Bool {
+    func isWithinActiveWindow(_ modified: Date?, now: Date) -> Bool {
         guard let modified else { return false }
         return modified >= now.addingTimeInterval(-Self.activeWindow)
     }

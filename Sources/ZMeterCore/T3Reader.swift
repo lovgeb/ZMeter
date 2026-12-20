@@ -38,23 +38,23 @@ public struct T3Summary {
     public var lastActivity: Date? { hosted.map(\.lastActivity).max() }
 }
 
+private struct T3CachedHostedAgent: Codable, Equatable {
+    var agentID: String
+    var model: String?
+    var lastActivity: Double
+
+    init(_ agent: HostedAgent) {
+        agentID = agent.agentID
+        model = agent.model
+        lastActivity = agent.lastActivity.timeIntervalSince1970
+    }
+}
+
 public final class T3Reader {
     public static let shared = T3Reader()
     public static let clientID = "t3"
     /// Activity within this window counts the host as "working now".
     public static let activeWindow: TimeInterval = 15 * 60
-
-    private struct CachedHostedAgent: Codable, Equatable {
-        var agentID: String
-        var model: String?
-        var lastActivity: Double
-
-        init(_ agent: HostedAgent) {
-            agentID = agent.agentID
-            model = agent.model
-            lastActivity = agent.lastActivity.timeIntervalSince1970
-        }
-    }
 
     private struct CachedDaily: Codable {
         var count: Int
@@ -66,7 +66,7 @@ public final class T3Reader {
         var daily: DailyUsageTable
         var timeZoneID: String
         var fileSignature: SQLiteFileSignature?
-        var hosted: [CachedHostedAgent]?
+        var hosted: [T3CachedHostedAgent]?
     }
 
     private struct DailyWatermark {
@@ -143,19 +143,10 @@ public final class T3Reader {
         }
 
         let previousDaily = dailyCache
-        var dailyRecomputed = false
         databaseOpenCount += 1
         let refreshed: T3Summary? = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { database in
             let hosted = try queryHosted(using: database)
-            let beforeSignature = dailyCache?.fileSignature
-            let beforeWatermark = dailyCache?.maxWatermark
-            let beforeCount = dailyCache?.count
             let daily = try queryDaily(using: database)
-            dailyRecomputed = dailyCache?.count != beforeCount
-                || dailyCache?.maxWatermark != beforeWatermark
-                || previousDaily == nil
-                || previousDaily?.timeZoneID != dates.timeZoneIdentifier
-                || beforeSignature == nil
             return T3Summary(hosted: hosted, daily: daily)
         }
 
@@ -163,7 +154,11 @@ public final class T3Reader {
             return T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
         }
 
-        commitSignature(currentSignature, hosted: refreshed.hosted, persist: dailyRecomputed)
+        commitSignature(
+            currentSignature,
+            hosted: refreshed.hosted,
+            persist: didDailyRecompute(since: previousDaily)
+        )
         return refreshed
     }
 
@@ -529,18 +524,27 @@ private extension T3Reader {
         )
     }
 
+    func didDailyRecompute(since previous: CachedDaily?) -> Bool {
+        guard let previous, let current = dailyCache else { return true }
+        return current.count != previous.count
+            || current.maxWatermark != previous.maxWatermark
+            || current.completedCount != previous.completedCount
+            || current.timeZoneID != previous.timeZoneID
+            || previous.fileSignature == nil
+    }
+
     func commitSignature(_ signature: SQLiteFileSignature?, hosted: [HostedAgent], persist: Bool) {
         guard var updated = dailyCache else { return }
         let needsMigration = updated.fileSignature == nil || updated.hosted == nil
         updated.fileSignature = signature
-        updated.hosted = hosted.map(CachedHostedAgent.init)
+        updated.hosted = hosted.map(T3CachedHostedAgent.init)
         dailyCache = updated
         if persist || needsMigration, let cacheName {
             ReaderDiskCache.save(updated, name: cacheName)
         }
     }
 
-    static func filterHosted(_ cached: [CachedHostedAgent], now: Date) -> [HostedAgent] {
+    static func filterHosted(_ cached: [T3CachedHostedAgent], now: Date) -> [HostedAgent] {
         cached.compactMap { entry in
             let last = Date(timeIntervalSince1970: entry.lastActivity)
             guard now.timeIntervalSince(last) < activeWindow else { return nil }
