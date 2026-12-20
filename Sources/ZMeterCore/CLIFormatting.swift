@@ -206,9 +206,11 @@ public enum CLIFormatter {
 
     public static func orderedActiveQuotas(
         from snapshot: CachedSnapshot,
-        settings: QuotaDisplaySettings
+        settings: QuotaDisplaySettings,
+        context: QuotaDefaultContext? = nil
     ) -> [ProviderQuota] {
-        let resolved = settings.resolvedStatusBarQuotas(from: snapshot.quotas)
+        let resolvedContext = context ?? defaultContext(from: snapshot)
+        let resolved = settings.resolvedStatusBarQuotas(from: snapshot.quotas, context: resolvedContext)
         if settings.hasCustomized || snapshot.statusBarProviderKeys.isEmpty {
             return resolved
         }
@@ -225,10 +227,11 @@ public enum CLIFormatter {
     public static func formatStatusline(
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
+        context: QuotaDefaultContext? = nil,
         maxAge: TimeInterval = ZMeterCLIOptions.defaultStatuslineMaxAge,
         now: Date = Date()
     ) -> String {
-        let activeQuotas = orderedActiveQuotas(from: snapshot, settings: settings)
+        let activeQuotas = orderedActiveQuotas(from: snapshot, settings: settings, context: context)
         var parts: [String] = []
 
         for quota in activeQuotas {
@@ -261,6 +264,7 @@ public enum CLIFormatter {
     public static func formatUsageText(
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
+        context: QuotaDefaultContext? = nil,
         stale: Bool,
         ageSeconds: Int
     ) -> String {
@@ -298,7 +302,7 @@ public enum CLIFormatter {
             lines.append("Working now: \(activeList)")
         }
 
-        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings)
+        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings, context: context)
         if !visibleQuotas.isEmpty {
             lines.append("")
             lines.append("Quotas:")
@@ -313,11 +317,12 @@ public enum CLIFormatter {
     public static func formatUsageJSON(
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
+        context: QuotaDefaultContext? = nil,
         stale: Bool,
         ageSeconds: Int
     ) throws -> String {
-        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings)
-        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings).map(\.canonicalKey)
+        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings, context: context)
+        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings, context: context).map(\.canonicalKey)
         let payload = CLIUsagePayload(
             schemaVersion: snapshot.schemaVersion,
             generatedAt: snapshot.generatedAt,
@@ -344,6 +349,7 @@ public enum CLIFormatter {
     public static func formatQuotaText(
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
+        context: QuotaDefaultContext? = nil,
         stale: Bool,
         ageSeconds: Int
     ) -> String {
@@ -352,7 +358,7 @@ public enum CLIFormatter {
             : "fresh (\(formatCompactAge(ageSeconds)))"
         var lines = ["ZMeter Quotas [\(freshness)]"]
 
-        let ordered = prioritizedQuotas(from: snapshot, settings: settings)
+        let ordered = prioritizedQuotas(from: snapshot, settings: settings, context: context)
         if ordered.isEmpty {
             lines.append("No provider quotas detected.")
             return lines.joined(separator: "\n")
@@ -367,11 +373,12 @@ public enum CLIFormatter {
     public static func formatQuotaJSON(
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
+        context: QuotaDefaultContext? = nil,
         stale: Bool,
         ageSeconds: Int
     ) throws -> String {
-        let ordered = prioritizedQuotas(from: snapshot, settings: settings)
-        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings).map(\.canonicalKey)
+        let ordered = prioritizedQuotas(from: snapshot, settings: settings, context: context)
+        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings, context: context).map(\.canonicalKey)
         let payload = CLIQuotaPayload(
             schemaVersion: snapshot.schemaVersion,
             generatedAt: snapshot.generatedAt,
@@ -390,9 +397,10 @@ public enum CLIFormatter {
 
     private static func prioritizedQuotas(
         from snapshot: CachedSnapshot,
-        settings: QuotaDisplaySettings
+        settings: QuotaDisplaySettings,
+        context: QuotaDefaultContext? = nil
     ) -> [ProviderQuota] {
-        let active = orderedActiveQuotas(from: snapshot, settings: settings)
+        let active = orderedActiveQuotas(from: snapshot, settings: settings, context: context)
         let activeKeys = Set(active.map(\.canonicalKey))
         let remaining = snapshot.quotas.filter {
             !activeKeys.contains($0.canonicalKey) && !settings.isProviderHidden($0.canonicalKey)
@@ -438,6 +446,26 @@ public enum CLIFormatter {
             return "\(hours)h"
         }
         return "\(hours / 24)d"
+    }
+}
+
+public extension CLIFormatter {
+    static func defaultContext(
+        from snapshot: CachedSnapshot,
+        subscribedProviderKeys: Set<String> = []
+    ) -> QuotaDefaultContext {
+        var usageByProvider: [String: Int] = [:]
+        for agent in snapshot.agents {
+            let tokens = agent.month.tokens > 0 ? agent.month.tokens : agent.today.tokens
+            guard tokens > 0 else { continue }
+            let key = SubscriptionAttribution.canonicalKey(for: agent.id)
+            guard !key.isEmpty else { continue }
+            usageByProvider[key, default: 0] += tokens
+        }
+        return QuotaDefaultContext(
+            subscribedProviderKeys: subscribedProviderKeys,
+            providerTokenUsage: usageByProvider
+        )
     }
 }
 
@@ -509,6 +537,15 @@ public struct ZMeterCLIRunner {
         }
     }
 
+    private func quotaDefaultContext(for snapshot: CachedSnapshot) -> QuotaDefaultContext {
+        let subscribedKeys = Set(
+            SubscriptionPersistence.load(from: defaults).keys.map {
+                SubscriptionAttribution.canonicalKey(for: $0)
+            }
+        )
+        return CLIFormatter.defaultContext(from: snapshot, subscribedProviderKeys: subscribedKeys)
+    }
+
     private func runStatusline(
         options: ZMeterCLIOptions,
         settings: QuotaDisplaySettings,
@@ -520,6 +557,7 @@ public struct ZMeterCLIRunner {
                 let line = CLIFormatter.formatStatusline(
                     snapshot,
                     settings: settings,
+                    context: quotaDefaultContext(for: snapshot),
                     maxAge: options.maxAge,
                     now: now
                 )
@@ -535,6 +573,7 @@ public struct ZMeterCLIRunner {
         let line = CLIFormatter.formatStatusline(
             snapshot,
             settings: settings,
+            context: quotaDefaultContext(for: snapshot),
             maxAge: options.maxAge,
             now: now
         )
@@ -559,12 +598,14 @@ public struct ZMeterCLIRunner {
 
         let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
+        let context = quotaDefaultContext(for: snapshot)
         do {
             let output: String = switch options.format {
             case .text:
                 CLIFormatter.formatUsageText(
                     snapshot,
                     settings: settings,
+                    context: context,
                     stale: stale,
                     ageSeconds: age
                 )
@@ -572,6 +613,7 @@ public struct ZMeterCLIRunner {
                 try CLIFormatter.formatUsageJSON(
                     snapshot,
                     settings: settings,
+                    context: context,
                     stale: stale,
                     ageSeconds: age
                 )
@@ -600,12 +642,14 @@ public struct ZMeterCLIRunner {
 
         let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
+        let context = quotaDefaultContext(for: snapshot)
         do {
             let output: String = switch options.format {
             case .text:
                 CLIFormatter.formatQuotaText(
                     snapshot,
                     settings: settings,
+                    context: context,
                     stale: stale,
                     ageSeconds: age
                 )
@@ -613,6 +657,7 @@ public struct ZMeterCLIRunner {
                 try CLIFormatter.formatQuotaJSON(
                     snapshot,
                     settings: settings,
+                    context: context,
                     stale: stale,
                     ageSeconds: age
                 )

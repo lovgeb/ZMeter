@@ -342,20 +342,13 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let wasInStatusBar = statusBarProviderKeys.contains(key)
         hideProvider(key)
 
-        guard hasCustomized, wasInStatusBar else { return }
+        guard hasCustomized, wasInStatusBar, statusBarProviderKeys.isEmpty else { return }
         let hiddenSet = Set(hiddenProviderKeys)
         let visibleWindow = Self.uniqueWindowQuotas(from: detected, hiddenSet: hiddenSet)
-        let visibleWindowKeys = Set(visibleWindow.map(\.canonicalKey))
-        let hasRemainingActive = statusBarProviderKeys.contains { visibleWindowKeys.contains($0) }
-        let replacement = hasRemainingActive ? nil : Self.rankWindowQuotas(visibleWindow, context: context).first
-        guard let replacement else { return }
+        guard let replacement = Self.rankWindowQuotas(visibleWindow, context: context).first else { return }
         let replacementKey = replacement.canonicalKey
-        let canInsert = statusBarProviderKeys.count < Self.maxStatusBarProviders
-            && !statusBarProviderKeys.contains(replacementKey)
-        if canInsert {
-            statusBarProviderKeys.append(replacementKey)
-            todayCardProviderKeys.removeAll { $0 == replacementKey }
-        }
+        statusBarProviderKeys.append(replacementKey)
+        todayCardProviderKeys.removeAll { $0 == replacementKey }
     }
 
     public mutating func unhideProvider(_ rawKey: String) {

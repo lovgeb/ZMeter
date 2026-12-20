@@ -158,4 +158,84 @@ final class HiddenQuotaCLITests: XCTestCase {
         XCTAssertEqual(decoded.statusBarProviderKeys, ["codex"])
         XCTAssertEqual(decoded.quotas.map(\.canonicalKey), ["codex"])
     }
+
+    private func makePrioritySnapshot(baseDate: Date, agents: [AgentUsage]) -> CachedSnapshot {
+        let base = makeSnapshotWithCopilot(baseDate: baseDate)
+        let zai = ProviderQuota(
+            provider: "Z.ai", canonicalKey: "z.ai", plan: "Pro",
+            sessionRemainingPercent: 72.0, sessionResetsAt: baseDate.addingTimeInterval(3600),
+            weeklyRemainingPercent: 80.0, weeklyResetsAt: baseDate.addingTimeInterval(86400),
+            metrics: [QuotaMetricItem(label: "5h", remainingPercent: 72.0, remainingLabel: nil, resetsAt: nil)]
+        )
+        return CachedSnapshot(
+            generatedAt: baseDate, quotaUpdatedAt: baseDate, isQuotaStale: false, activeDays: 1,
+            today: base.today, week: base.week, month: base.month, all: base.all,
+            agents: agents, liveAgents: [],
+            quotas: base.quotas + [zai],
+            statusBarProviderKeys: ["claude"]
+        )
+    }
+
+    private func makeAgentUsage(id: String, monthTokens: Int) -> AgentUsage {
+        let bucket = Bucket(tokens: monthTokens, messages: 10, input: monthTokens, output: 0, cacheRead: 0)
+        return AgentUsage(id: id, today: bucket, week: bucket, month: bucket, all: bucket, models: [])
+    }
+
+    func testCLIBackfillUsesTokenUsagePriority() throws {
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let snapshot = makePrioritySnapshot(
+            baseDate: baseDate,
+            agents: [makeAgentUsage(id: "zcode", monthTokens: 50000), makeAgentUsage(id: "codex", monthTokens: 5000)]
+        )
+        let settings = QuotaDisplaySettings(
+            statusBarProviderKeys: [],
+            hiddenProviderKeys: ["claude", "copilot"],
+            hasCustomized: true
+        )
+
+        XCTAssertEqual(
+            CLIFormatter.orderedActiveQuotas(from: snapshot, settings: settings).map(\.canonicalKey),
+            ["z.ai"]
+        )
+        let usageJSON = try CLIFormatter.formatUsageJSON(snapshot, settings: settings, stale: false, ageSeconds: 10)
+        let decoded = try SnapshotCache.makeDecoder().decode(CLIUsagePayload.self, from: Data(usageJSON.utf8))
+        XCTAssertEqual(decoded.statusBarProviderKeys, ["z.ai"])
+        XCTAssertEqual(decoded.quotas.first?.canonicalKey, "z.ai")
+    }
+
+    func testCLIRunnerBackfillUsesSubscriptionPriority() throws {
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let snapshot = makePrioritySnapshot(
+            baseDate: baseDate,
+            agents: [makeAgentUsage(id: "codex", monthTokens: 50000)]
+        )
+        let settings = QuotaDisplaySettings(
+            statusBarProviderKeys: [],
+            hiddenProviderKeys: ["claude", "copilot"],
+            hasCustomized: true
+        )
+
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "HiddenQuotaCLITests-ctx-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let cache = SnapshotCache(cacheURL: dir.appending(component: "snapshot.json"))
+        try cache.write(snapshot)
+
+        let suiteName = "com.zmeter.tests.clictx.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        QuotaDisplayPersistence.save(settings, to: defaults)
+        SubscriptionPersistence.save(
+            ["z.ai": [AgentSubscription(amount: 20, currency: .usd, cycle: .monthly)]],
+            to: defaults
+        )
+
+        let runner = ZMeterCLIRunner(cache: cache, defaults: defaults, now: { baseDate.addingTimeInterval(15) })
+        let usageOut = runner.execute(ZMeterCLIOptions(command: .usage, format: .json))
+        XCTAssertEqual(usageOut.exitCode, 0)
+        let decoded = try SnapshotCache.makeDecoder().decode(CLIUsagePayload.self, from: Data(usageOut.stdout.utf8))
+        XCTAssertEqual(decoded.statusBarProviderKeys, ["z.ai"])
+        XCTAssertEqual(decoded.quotas.first?.canonicalKey, "z.ai")
+    }
 }

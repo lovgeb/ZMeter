@@ -100,7 +100,7 @@ final class Store: ObservableObject {
         didSet { syncStatusBarState() }
     }
 
-    @Published var quotaSettings: QuotaDisplaySettings = QuotaDisplayPersistence.load() {
+    @Published var quotaSettings: QuotaDisplaySettings {
         didSet { syncStatusBarState() }
     }
 
@@ -263,6 +263,7 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
+    private let defaults: UserDefaults
     private let installedAgentDetector: InstalledAgentDetector
     private let now: () -> Date
     private let snapshotCache: SnapshotCache
@@ -320,6 +321,7 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
+        defaults: UserDefaults = .standard,
         installedAgentDetector: InstalledAgentDetector = .shared,
         now: @escaping () -> Date = Date.init,
         snapshotCache: SnapshotCache = .shared,
@@ -329,6 +331,8 @@ final class Store: ObservableObject {
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager()
     ) {
         self.service = service
+        self.defaults = defaults
+        quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.now = now
         self.snapshotCache = snapshotCache
@@ -979,7 +983,7 @@ final class Store: ObservableObject {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
         quotaSettings = sanitized
-        QuotaDisplayPersistence.save(sanitized)
+        QuotaDisplayPersistence.save(sanitized, to: defaults)
         updateReadoutCountdownTimer()
         persistSnapshotCache()
         syncWidgetSnapshot()

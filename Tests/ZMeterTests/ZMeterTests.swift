@@ -14561,12 +14561,37 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(preview.isSample)
     }
 
-    @MainActor
-    func testStoreHideLastCustomizedProviderBackfillsAndEmptyState() {
-        let savedQuotaSettings = QuotaDisplayPersistence.load()
-        defer { QuotaDisplayPersistence.save(savedQuotaSettings) }
+    func testHideProviderWithOfflinePinnedProviderDoesNotBackfillExtra() {
+        let codex = makeTestWindowQuota("Codex")
+        let zai = makeTestWindowQuota("Z.ai")
+        let detected = [codex, zai]
 
-        let store = Store()
+        // "claude" is pinned but temporarily offline (not in detected).
+        // Hiding "codex" must keep ["claude"] rather than appending an unselected "z.ai".
+        var settings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["claude", "codex"],
+            hasCustomized: true
+        )
+        settings.hideProvider("codex", detected: detected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["claude"])
+        XCTAssertEqual(settings.hiddenProviderKeys, ["codex"])
+        XCTAssertTrue(settings.resolvedStatusBarQuotas(from: detected).isEmpty)
+
+        // When "claude" comes back online, only the user's pinned provider is shown.
+        let claude = makeTestWindowQuota("Claude")
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: [claude, codex, zai]).map(\.canonicalKey),
+            ["claude"]
+        )
+    }
+
+    @MainActor
+    func testStoreHideLastCustomizedProviderBackfillsAndEmptyState() throws {
+        let suiteName = "com.zmeter.tests.storehidebackfill.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = Store(defaults: defaults)
         let claude = makeTestWindowQuota("Claude")
         let codex = makeTestWindowQuota("Codex")
         let copilot = makeTestNonWindowQuota("Copilot")
