@@ -47,7 +47,8 @@ final class LiveAgentResolverTests: XCTestCase {
                     input: row.tokens,
                     output: 0,
                     cacheRead: 0,
-                    cacheWrite: 0
+                    cacheWrite: 0,
+                    reasoning: 0
                 )
             )
         }
