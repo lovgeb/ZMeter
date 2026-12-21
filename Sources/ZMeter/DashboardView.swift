@@ -693,21 +693,9 @@ struct DashboardView: View {
                 cornerRadius: 4,
                 baseOpacity: 0.08
             ))
-            Button {
+            BannerDismissButton {
                 store.dismissExportNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
             }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 0,
-                verticalPadding: 0,
-                cornerRadius: 4,
-                baseOpacity: 0
-            ))
-            .accessibleIconButton(L("Dismiss"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -760,19 +748,7 @@ struct DashboardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 0,
-                    verticalPadding: 0,
-                    cornerRadius: 4,
-                    baseOpacity: 0
-                ))
-                .accessibleIconButton(L("Dismiss"))
+                BannerDismissButton(action: onDismiss)
             }
 
             HStack(spacing: 6) {
@@ -905,6 +881,26 @@ struct DashboardView: View {
         }
     }
 
+    private struct BannerDismissButton: View {
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                cornerRadius: 4,
+                baseOpacity: 0
+            ))
+            .accessibleIconButton(L("Dismiss"))
+        }
+    }
+
     private struct CopyPillButton: View {
         let copied: Bool
         let action: () -> Void
@@ -930,14 +926,42 @@ struct DashboardView: View {
         }
     }
 
+    private struct TimedCopyPillButton<ResetToken: Equatable>: View {
+        let text: String
+        let resetToken: ResetToken
+        @State private var copied = false
+        @State private var resetWorkItem: DispatchWorkItem?
+
+        var body: some View {
+            CopyPillButton(copied: copied) {
+                DashboardView.copyToPasteboard(text)
+                copied = true
+                resetWorkItem?.cancel()
+                let item = DispatchWorkItem {
+                    copied = false
+                    resetWorkItem = nil
+                }
+                resetWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
+            }
+            .onChange(of: resetToken) { _ in
+                resetWorkItem?.cancel()
+                resetWorkItem = nil
+                copied = false
+            }
+            .onDisappear {
+                resetWorkItem?.cancel()
+                resetWorkItem = nil
+            }
+        }
+    }
+
     private struct InitialLoadRecoveryCard: View {
         let error: ScanError
         let loading: Bool
         let onRetry: () -> Void
 
         @State private var detailsExpanded: Bool
-        @State private var copiedDetails = false
-        @State private var copiedCommand = false
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -992,13 +1016,7 @@ struct DashboardView: View {
                                 .font(ZType.captionMedium)
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 4)
-                            CopyPillButton(copied: copiedCommand) {
-                                DashboardView.copyToPasteboard(command)
-                                copiedCommand = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                    copiedCommand = false
-                                }
-                            }
+                            TimedCopyPillButton(text: command, resetToken: error)
                         }
 
                         Text(command)
@@ -1044,13 +1062,7 @@ struct DashboardView: View {
 
                             Spacer(minLength: 4)
 
-                            CopyPillButton(copied: copiedDetails) {
-                                DashboardView.copyToPasteboard(details)
-                                copiedDetails = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                    copiedDetails = false
-                                }
-                            }
+                            TimedCopyPillButton(text: details, resetToken: error)
                         }
 
                         if detailsExpanded {
@@ -1089,10 +1101,6 @@ struct DashboardView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardSurface()
-            .onChange(of: error) { _ in
-                copiedDetails = false
-                copiedCommand = false
-            }
         }
     }
 
@@ -1103,8 +1111,6 @@ struct DashboardView: View {
         let onDismiss: () -> Void
 
         @State private var detailsExpanded = false
-        @State private var copiedDetails = false
-        @State private var copiedCommand = false
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1173,19 +1179,7 @@ struct DashboardView: View {
                     ))
                     .disabled(loading)
 
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(
-                        horizontalPadding: 0,
-                        verticalPadding: 0,
-                        cornerRadius: 4,
-                        baseOpacity: 0
-                    ))
-                    .accessibleIconButton(L("Dismiss"))
+                    BannerDismissButton(action: onDismiss)
                 }
 
                 if detailsExpanded {
@@ -1202,13 +1196,7 @@ struct DashboardView: View {
                                     colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.045),
                                     in: commandShape
                                 )
-                            CopyPillButton(copied: copiedCommand) {
-                                DashboardView.copyToPasteboard(command)
-                                copiedCommand = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                    copiedCommand = false
-                                }
-                            }
+                            TimedCopyPillButton(text: command, resetToken: error)
                         }
                     }
 
@@ -1219,13 +1207,7 @@ struct DashboardView: View {
                                     .font(ZType.microMedium)
                                     .foregroundStyle(.secondary)
                                 Spacer(minLength: 4)
-                                CopyPillButton(copied: copiedDetails) {
-                                    DashboardView.copyToPasteboard(details)
-                                    copiedDetails = true
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                        copiedDetails = false
-                                    }
-                                }
+                                TimedCopyPillButton(text: details, resetToken: error)
                             }
                             ErrorLogWell(text: details, maxHeight: 120)
                         }
@@ -1239,10 +1221,6 @@ struct DashboardView: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.24), lineWidth: 0.5)
-            }
-            .onChange(of: error) { _ in
-                copiedDetails = false
-                copiedCommand = false
             }
         }
     }
