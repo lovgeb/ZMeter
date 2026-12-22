@@ -3,7 +3,7 @@ import XCTest
 @testable import ZMeterCore
 
 final class ReaderPlumbingTests: XCTestCase {
-    private struct StubEntry: CachedTranscriptEntry, Equatable {
+    private struct StubEntry: Codable, CachedTranscriptEntry, Equatable {
         var mtime: Double
         var size: Int
         var offset: UInt64
@@ -144,6 +144,94 @@ final class ReaderPlumbingTests: XCTestCase {
             parse: { _ in nil }
         )
         XCTAssertNil(uncachedError)
+    }
+
+    func testCacheStoreLazyLoadPruningDirtySavesAndClear() {
+        let hourStart = Date(timeIntervalSince1970: 1_700_003_600)
+        let mtime = hourStart.addingTimeInterval(60)
+        let window = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: "2023-11-14 23")
+        let seeded = makeStub(mtime: mtime, tag: "seeded")
+        var loadCalls = 0
+        var saved: [[String: StubEntry]] = []
+
+        var store = ReaderTranscriptCacheStore<StubEntry>(
+            cacheName: "stub.json",
+            load: { _ in
+                loadCalls += 1
+                return ["keep": seeded, "stale": seeded]
+            },
+            save: { entries, _ in saved.append(entries) }
+        )
+        store.loadIfNeeded()
+        store.loadIfNeeded()
+        XCTAssertEqual(loadCalls, 1)
+
+        let hit = store.resolve(key: "keep", stat: TranscriptFileStat(mtime: mtime, size: 100), window: window) { _ in
+            XCTFail("Cache hit should not parse")
+            return nil
+        }
+        XCTAssertEqual(hit, seeded)
+        store.saveIfDirty()
+        XCTAssertTrue(saved.isEmpty)
+
+        let updated = makeStub(mtime: mtime, size: 140, offset: 140, tag: "updated")
+        let stat = TranscriptFileStat(mtime: mtime, size: 140)
+        _ = store.resolve(key: "keep", stat: stat, window: window) { _ in updated }
+        store.prune(keeping: ["keep"])
+        store.saveIfDirty()
+        store.saveIfDirty()
+        XCTAssertEqual(saved, [["keep": updated]])
+
+        store.clearAndSaveIfNeeded()
+        store.clearAndSaveIfNeeded()
+        XCTAssertEqual(saved, [["keep": updated], [:]])
+    }
+
+    func testWindowBootstrapAndTailParseHourResetMalformedRetryAndSaturation() throws {
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_700_050_500) // 2023-11-15 12:15:00 UTC
+        let dates = ReaderDateParsers()
+        let window = TranscriptCacheWindow.current(using: dates, now: now, calendar: utcCalendar)
+        XCTAssertEqual(window.nowHourStamp, "2023-11-15 12")
+        XCTAssertEqual(window.hourStart, Date(timeIntervalSince1970: 1_700_049_600))
+        XCTAssertEqual(dates.timeZoneIdentifier, utcCalendar.timeZone.identifier)
+
+        let file = FileManager.default.temporaryDirectory.appending(component: "tail-\(UUID().uuidString).jsonl")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let line1 = "{\"m\":\"ModelA\",\"t\":\"2023-11-15T12:05:00Z\",\"n\":10}\n"
+        let partial = "{\"m\":\"ModelA\",\"t\":\"2023-11-15T12:10:00Z\",\"n\":5"
+        try (line1 + partial).write(to: file, atomically: true, encoding: .utf8)
+
+        let parser = TranscriptTailParser(dates: dates)
+        let extract: ([String: Any]) -> TranscriptTailRecord? = { entry in
+            guard let model = entry["m"] as? String, let count = (entry["n"] as? NSNumber)?.intValue else { return nil }
+            let date = (entry["t"] as? String).flatMap(dates.parseISO8601)
+            guard let date else { return nil }
+            return TranscriptTailRecord(date: date, rawModel: model, usage: DayModelUsage(messages: 1, input: count))
+        }
+
+        let stale = makeStub(
+            mtime: now, size: 1, offset: 0, hourTokens: 999, hourMessages: 9, hourStamp: "2023-11-15 11"
+        )
+        let first = try XCTUnwrap(parser.parse(file, existing: stale, window: window, extract: extract))
+        XCTAssertEqual(first.offset, UInt64(line1.utf8.count))
+        XCTAssertEqual(first.hourTokens, 10)
+        XCTAssertEqual(first.hourMessages, 1)
+        XCTAssertEqual(first.daily["2023-11-15"]?["modela"]?.tokens, 10)
+
+        try (line1 + partial + "}\n").write(to: file, atomically: true, encoding: .utf8)
+        let saturated = StubEntry(
+            mtime: now.timeIntervalSince1970, size: Int(first.offset), offset: first.offset, daily: first.daily,
+            last: first.last, hourTokens: Int.max - 2, hourMessages: Int.max, hourStamp: window.nowHourStamp
+        )
+        let second = try XCTUnwrap(parser.parse(file, existing: saturated, window: window, extract: extract))
+        XCTAssertEqual(second.hourTokens, Int.max)
+        XCTAssertEqual(second.hourMessages, Int.max)
+        XCTAssertEqual(second.daily["2023-11-15"]?["modela"]?.tokens, 15)
+
+        let missing = file.deletingLastPathComponent().appending(component: "missing-\(UUID().uuidString).jsonl")
+        XCTAssertNil(parser.parse(missing, existing: nil, window: window, extract: extract))
     }
 }
 
