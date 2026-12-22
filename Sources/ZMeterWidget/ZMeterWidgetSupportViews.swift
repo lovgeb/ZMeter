@@ -25,8 +25,8 @@ struct ZMeterWidgetStaleBadge: View {
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Capsule().fill(fillColor))
-            .overlay(Capsule().stroke(borderColor, lineWidth: 0.75))
+            .background { Capsule().fill(fillColor) }
+            .overlay { Capsule().stroke(borderColor, lineWidth: 0.75) }
             .zmeterWidgetAccentable()
             .accessibilityLabel(WidgetFreshnessFormatter.staleAccessibilityLabel(for: snapshot, now: now))
     }
@@ -82,7 +82,8 @@ extension StatusBarQuotaMode {
         guard !isFullColor else { return self }
         return StatusBarQuotaMode(
             items: items.map { StatusBarQuotaItem(quota: $0.quota, style: $0.style.desktopMonochromeVariant) },
-            placeholderStyle: placeholderStyle.desktopMonochromeVariant
+            placeholderStyle: placeholderStyle.desktopMonochromeVariant,
+            quotaOrientation: quotaOrientation
         )
     }
 }

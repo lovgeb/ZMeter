@@ -42,11 +42,71 @@ public struct CLIInstallResult: Equatable, Sendable {
 /// `/usr/local/bin` is not writable.
 public enum CLIInstaller {
     public static let binaryName = "zmeter"
+    public static let quickStartCommand = "zmeter statusline"
     public static let primaryInstallDirectory = URL(filePath: "/usr/local/bin", directoryHint: .isDirectory)
 
     public static var fallbackInstallDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".local/bin", directoryHint: .isDirectory)
+    }
+
+    public static func isDirectoryOnPATH(
+        _ directory: URL,
+        pathEnvironment: String? = ProcessInfo.processInfo.environment["PATH"],
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        guard let pathEnvironment, !pathEnvironment.isEmpty else {
+            return false
+        }
+        let targetPath = normalizeDirectoryPath(directory.standardizedFileURL.path(percentEncoded: false))
+        let homePath = normalizeDirectoryPath(homeDirectory.standardizedFileURL.path(percentEncoded: false))
+
+        for rawEntry in pathEnvironment.split(separator: ":", omittingEmptySubsequences: true) {
+            let expanded = expandHomePrefix(String(rawEntry), homePath: homePath)
+            guard expanded.hasPrefix("/") else { continue }
+            let normalized = normalizeDirectoryPath(
+                URL(filePath: expanded, directoryHint: .isDirectory)
+                    .standardizedFileURL
+                    .path(percentEncoded: false)
+            )
+            if normalized == targetPath {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func pathExportSnippet(
+        for directory: URL = fallbackInstallDirectory,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> String {
+        let dirPath = normalizeDirectoryPath(directory.standardizedFileURL.path(percentEncoded: false))
+        let homePath = normalizeDirectoryPath(homeDirectory.standardizedFileURL.path(percentEncoded: false))
+        if dirPath == homePath {
+            return "export PATH=\"$HOME:$PATH\""
+        }
+        if homePath != "/", dirPath.hasPrefix(homePath + "/") {
+            let suffix = String(dirPath.dropFirst(homePath.count))
+            return "export PATH=\"$HOME\(suffix):$PATH\""
+        }
+        return "export PATH=\"\(dirPath):$PATH\""
+    }
+
+    public static func isFallbackInstallPath(
+        _ installPath: String?,
+        fallbackDir: URL = fallbackInstallDirectory
+    ) -> Bool {
+        guard let installPath, !installPath.isEmpty else {
+            return false
+        }
+        let parentPath = normalizeDirectoryPath(
+            URL(filePath: installPath, directoryHint: .notDirectory)
+                .deletingLastPathComponent()
+                .standardizedFileURL
+                .path(percentEncoded: false)
+        )
+        let fallbackPath = normalizeDirectoryPath(fallbackDir.standardizedFileURL.path(percentEncoded: false))
+        return parentPath == fallbackPath
     }
 
     public static func bundledBinaryURL(
@@ -167,5 +227,25 @@ public enum CLIInstaller {
             return false
         }
         return fileType == .typeSymbolicLink
+    }
+
+    private static func normalizeDirectoryPath(_ path: String) -> String {
+        var result = path
+        while result.count > 1, result.hasSuffix("/") {
+            result.removeLast()
+        }
+        return result
+    }
+
+    private static func expandHomePrefix(_ entry: String, homePath: String) -> String {
+        if entry == "~" || entry == "$HOME" || entry == "${HOME}" {
+            return homePath
+        }
+        let prefixes = ["~/", "$HOME/", "${HOME}/"]
+        for prefix in prefixes where entry.hasPrefix(prefix) {
+            let remainder = entry.dropFirst(prefix.count)
+            return homePath == "/" ? "/\(remainder)" : "\(homePath)/\(remainder)"
+        }
+        return entry
     }
 }

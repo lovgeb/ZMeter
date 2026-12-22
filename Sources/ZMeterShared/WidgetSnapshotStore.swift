@@ -14,7 +14,7 @@ public enum WidgetSnapshotSaveFailure: Equatable, Sendable {
 /// (`<TeamID>.com.zmeter.menubar`, with `group.com.zmeter.menubar` fallback)
 /// for sharing quota and token snapshots between the main ZMeter menu bar app
 /// and the WidgetKit extension.
-public final class WidgetSnapshotStore: Sendable {
+public final class WidgetSnapshotStore: @unchecked Sendable {
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.zmeter.menubar",
         category: "WidgetSnapshotStore"
@@ -31,15 +31,25 @@ public final class WidgetSnapshotStore: Sendable {
     private let fileName: String
     private let explicitFileURL: URL?
     private let onSaveFailure: (@Sendable (WidgetSnapshotSaveFailure) -> Void)?
+    private let containerURLProvider: @Sendable (String) -> URL?
+    let writeQueue = DispatchQueue(label: "zmeter.widget.snapshot", qos: .utility)
+    private let stateLock = NSLock()
+    private var cachedContainerURL: URL?
+    private var pendingSnapshot: WidgetSnapshot?
+    private var pendingCompletions: [@Sendable (Bool) -> Void] = []
+    private var isDrainScheduled = false
+    private var completedWriteAttempts = 0
 
     public init(
         appGroupIdentifier: String = WidgetSnapshotStore.appGroupIdentifier,
         fileName: String = WidgetSnapshotStore.defaultFileName,
+        containerURLProvider: (@Sendable (String) -> URL?)? = nil,
         onSaveFailure: (@Sendable (WidgetSnapshotSaveFailure) -> Void)? = nil
     ) {
         self.appGroupIdentifier = appGroupIdentifier
         self.fileName = fileName
         explicitFileURL = nil
+        self.containerURLProvider = containerURLProvider ?? WidgetSnapshotStore.defaultContainerURL(for:)
         self.onSaveFailure = onSaveFailure
     }
 
@@ -50,7 +60,18 @@ public final class WidgetSnapshotStore: Sendable {
         appGroupIdentifier = nil
         fileName = fileURL.lastPathComponent
         explicitFileURL = fileURL
+        containerURLProvider = { _ in nil }
         self.onSaveFailure = onSaveFailure
+    }
+
+    private static func defaultContainerURL(for appGroupIdentifier: String) -> URL? {
+        #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+            FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: appGroupIdentifier
+            )
+        #else
+            nil
+        #endif
     }
 
     public static func resolveAppGroupIdentifier(entitledGroups: [String]? = nil) -> String {
@@ -87,17 +108,27 @@ public final class WidgetSnapshotStore: Sendable {
         if let explicitFileURL {
             return explicitFileURL
         }
-        guard let appGroupIdentifier else { return nil }
-        #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
-            guard let container = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: appGroupIdentifier
-            ) else {
-                return nil
-            }
-            return container.appending(component: fileName, directoryHint: .notDirectory)
-        #else
+        guard let appGroupIdentifier, let container = resolvedContainerURL(for: appGroupIdentifier) else {
             return nil
-        #endif
+        }
+        return container.appending(component: fileName, directoryHint: .notDirectory)
+    }
+
+    private func resolvedContainerURL(for appGroupIdentifier: String) -> URL? {
+        stateLock.lock()
+        if let cached = cachedContainerURL {
+            stateLock.unlock()
+            return cached
+        }
+        stateLock.unlock()
+
+        let resolved = containerURLProvider(appGroupIdentifier)
+        if let resolved {
+            stateLock.lock()
+            cachedContainerURL = resolved
+            stateLock.unlock()
+        }
+        return resolved
     }
 
     public static func makeEncoder() -> JSONEncoder {
@@ -118,6 +149,10 @@ public final class WidgetSnapshotStore: Sendable {
     /// is unavailable — for example, in unsigned local ad-hoc builds.
     @discardableResult
     public func save(_ snapshot: WidgetSnapshot) -> Bool {
+        stateLock.lock()
+        completedWriteAttempts += 1
+        stateLock.unlock()
+
         guard let targetURL = snapshotFileURL else {
             let group = appGroupIdentifier ?? "none"
             Self.logger.warning(
@@ -153,6 +188,60 @@ public final class WidgetSnapshotStore: Sendable {
             """
         )
         onSaveFailure?(.writeFailed(stage: stage, errorDomain: domain, errorCode: code))
+    }
+
+    /// Atomically writes `snapshot` on a dedicated serial `.utility` queue.
+    /// Rapid bursts coalesce so only the latest pending payload is encoded and written,
+    /// while all queued completion handlers receive the final write outcome.
+    public func saveAsync(
+        _ snapshot: WidgetSnapshot,
+        completion: (@Sendable (Bool) -> Void)? = nil
+    ) {
+        stateLock.lock()
+        pendingSnapshot = snapshot
+        if let completion {
+            pendingCompletions.append(completion)
+        }
+        let shouldSchedule = !isDrainScheduled
+        if shouldSchedule {
+            isDrainScheduled = true
+        }
+        stateLock.unlock()
+
+        guard shouldSchedule else { return }
+        writeQueue.async { [self] in
+            drainPendingWrites()
+        }
+    }
+
+    private func drainPendingWrites() {
+        while true {
+            stateLock.lock()
+            guard let snapshot = pendingSnapshot else {
+                isDrainScheduled = false
+                stateLock.unlock()
+                return
+            }
+            let completions = pendingCompletions
+            pendingSnapshot = nil
+            pendingCompletions.removeAll(keepingCapacity: true)
+            stateLock.unlock()
+
+            let saved = save(snapshot)
+            for completion in completions {
+                completion(saved)
+            }
+        }
+    }
+
+    var writeAttemptCount: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return completedWriteAttempts
+    }
+
+    func waitForPendingWrites() {
+        writeQueue.sync {}
     }
 
     /// Reads and validates the latest snapshot from disk.
