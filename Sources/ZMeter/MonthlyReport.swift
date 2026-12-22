@@ -1298,8 +1298,7 @@ enum ReportExporter {
             modelClients: [:],
             agentTotals: [],
             modelsByAgent: [:],
-            subscriptionUsage: [:],
-            trackedSubscriptionTokens: 0
+            subscriptionUsage: [:]
         )
     }
 
