@@ -2741,3 +2741,392 @@ struct TreemapGrid: View {
         }
     }
 }
+
+/// Pure normalized coordinate geometry for the inline quota burndown sparkline,
+/// matching the window duration math in `QuotaPaceCalculator`.
+struct QuotaBurndownGeometry: Equatable, Sendable {
+    struct NormalizedPoint: Equatable, Sendable {
+        let normalizedX: Double
+        let normalizedY: Double
+        let sample: QuotaHistorySample
+    }
+
+    let windowStart: Date?
+    let windowEnd: Date?
+    let hasEvenUseGuide: Bool
+    let points: [NormalizedPoint]
+
+    static func make(
+        samples: [QuotaHistorySample],
+        resetsAt: Date?,
+        windowDuration: TimeInterval?
+    ) -> QuotaBurndownGeometry {
+        if let resetsAt, let duration = QuotaWindowDuration.sanitized(windowDuration) {
+            let start = resetsAt.addingTimeInterval(-duration)
+            return QuotaBurndownGeometry(
+                windowStart: start,
+                windowEnd: resetsAt,
+                hasEvenUseGuide: true,
+                points: mapSamples(samples, start: start, span: duration)
+            )
+        }
+        if samples.count >= 2, let first = samples.first, let last = samples.last {
+            let span = max(1, last.capturedAt.timeIntervalSince(first.capturedAt))
+            return QuotaBurndownGeometry(
+                windowStart: first.capturedAt,
+                windowEnd: last.capturedAt,
+                hasEvenUseGuide: false,
+                points: mapSamples(samples, start: first.capturedAt, span: span)
+            )
+        }
+        if let only = samples.first {
+            let clampedY = min(max(only.remainingPercent / 100.0, 0), 1)
+            return QuotaBurndownGeometry(
+                windowStart: only.capturedAt,
+                windowEnd: only.capturedAt,
+                hasEvenUseGuide: false,
+                points: [NormalizedPoint(normalizedX: 0.5, normalizedY: clampedY, sample: only)]
+            )
+        }
+        return QuotaBurndownGeometry(windowStart: nil, windowEnd: nil, hasEvenUseGuide: false, points: [])
+    }
+
+    private static func mapSamples(
+        _ samples: [QuotaHistorySample],
+        start: Date,
+        span: TimeInterval
+    ) -> [NormalizedPoint] {
+        samples.map { sample in
+            let rawX = sample.capturedAt.timeIntervalSince(start) / span
+            return NormalizedPoint(
+                normalizedX: min(max(rawX, 0), 1),
+                normalizedY: min(max(sample.remainingPercent / 100.0, 0), 1),
+                sample: sample
+            )
+        }
+    }
+
+    static func nearestSampleIndex(atNormalizedX targetX: Double, points: [NormalizedPoint]) -> Int? {
+        guard !points.isEmpty, targetX.isFinite else { return nil }
+        let clampedX = min(max(targetX, 0), 1)
+        var bestIndex = 0
+        var bestDistance = abs(points[0].normalizedX - clampedX)
+        for index in points.indices.dropFirst() {
+            let distance = abs(points[index].normalizedX - clampedX)
+            if distance <= bestDistance {
+                bestDistance = distance
+                bestIndex = index
+            }
+        }
+        return bestIndex
+    }
+}
+
+/// Compact inline burndown sparkline plotting recorded remaining quota over the
+/// active window against a dashed diagonal even-use reference line.
+struct QuotaBurndownSparkline: View {
+    let series: QuotaWindowSeries?
+    let resetsAt: Date?
+    let windowDuration: TimeInterval?
+    let accentColor: Color
+    var now: Date = .init()
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredIndex: Int?
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private static let dayTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M/d HH:mm"
+        return formatter
+    }()
+
+    static func formatTimestamp(
+        _ date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return timeFormatter.string(from: date)
+        }
+        return dayTimeFormatter.string(from: date)
+    }
+
+    var body: some View {
+        let activeSamples = series?.activeSamples ?? []
+        let effectiveResetsAt = resetsAt ?? series?.activeCycle?.resetsAt
+        let effectiveDuration = windowDuration ?? series?.activeCycle?.windowDuration
+        let geometry = QuotaBurndownGeometry.make(
+            samples: activeSamples,
+            resetsAt: effectiveResetsAt,
+            windowDuration: effectiveDuration
+        )
+        let activeHoveredPoint: QuotaBurndownGeometry.NormalizedPoint? = hoveredIndex.flatMap { idx in
+            geometry.points.indices.contains(idx) ? geometry.points[idx] : nil
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+            headerRow(
+                geometry: geometry,
+                hoveredPoint: activeHoveredPoint,
+                lastCapturedAt: series?.lastCapturedAt
+            )
+            plotArea(geometry: geometry, hoveredPoint: activeHoveredPoint)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 0.5)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary(geometry: geometry, lastCapturedAt: series?.lastCapturedAt))
+    }
+
+    private func headerRow(
+        geometry: QuotaBurndownGeometry,
+        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?,
+        lastCapturedAt: Date?
+    ) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            if let hoveredPoint {
+                let stamp = Self.formatTimestamp(hoveredPoint.sample.capturedAt, now: now)
+                let pct = SafeNumerics.clampedRoundedPercent(hoveredPoint.sample.remainingPercent) ?? 0
+                let label = prefersChinese ? "\(stamp) · 剩 \(pct)%" : "\(stamp) · \(pct)% \(L("left"))"
+                Text(label)
+                    .font(ZType.microSemibold.monospacedDigit())
+                    .foregroundStyle(accentColor)
+                    .lineLimit(1)
+            } else if let lastCapturedAt {
+                let stamp = Self.formatTimestamp(lastCapturedAt, now: now)
+                Text("\(L("Captured")) \(stamp)")
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text(L("Waiting for samples"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if geometry.points.count >= 2, geometry.hasEvenUseGuide {
+                HStack(alignment: .center, spacing: 3) {
+                    Path { path in
+                        path.move(to: CGPoint(x: 0, y: 2))
+                        path.addLine(to: CGPoint(x: 10, y: 2))
+                    }
+                    .stroke(
+                        Color.secondary.opacity(colorScheme == .dark ? 0.65 : 0.55),
+                        style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])
+                    )
+                    .frame(width: 10, height: 4)
+                    Text(L("Even pace"))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else if geometry.points.count < 2 {
+                Text(L("Collecting samples…"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func plotArea(
+        geometry: QuotaBurndownGeometry,
+        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?
+    ) -> some View {
+        GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let height = max(1, geo.size.height)
+            let insetY: CGFloat = 3
+            let plotHeight = max(1, height - insetY * 2)
+            let screenPoints = geometry.points.map { point in
+                CGPoint(
+                    x: CGFloat(point.normalizedX) * width,
+                    y: insetY + CGFloat(1.0 - point.normalizedY) * plotHeight
+                )
+            }
+
+            ZStack {
+                referenceGuidesLayer(
+                    width: width,
+                    insetY: insetY,
+                    plotHeight: plotHeight,
+                    hasEvenUseGuide: geometry.hasEvenUseGuide
+                )
+                burndownCurveLayer(screenPoints: screenPoints, insetY: insetY, plotHeight: plotHeight)
+                sampleMarkersLayer(
+                    screenPoints: screenPoints,
+                    hoveredPoint: hoveredPoint,
+                    insetY: insetY,
+                    plotHeight: plotHeight
+                )
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                handleHover(phase: phase, width: width, points: geometry.points)
+            }
+        }
+        .frame(height: 36)
+    }
+}
+
+private extension QuotaBurndownSparkline {
+    func referenceGuidesLayer(
+        width: CGFloat,
+        insetY: CGFloat,
+        plotHeight: CGFloat,
+        hasEvenUseGuide: Bool
+    ) -> some View {
+        let guideColor = Color.secondary.opacity(colorScheme == .dark ? 0.42 : 0.36)
+        let gridColor = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
+        return ZStack {
+            Path { path in
+                let midY = insetY + plotHeight * 0.5
+                path.move(to: CGPoint(x: 0, y: midY))
+                path.addLine(to: CGPoint(x: width, y: midY))
+            }
+            .stroke(gridColor, lineWidth: 0.5)
+
+            if hasEvenUseGuide {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: insetY))
+                    path.addLine(to: CGPoint(x: width, y: insetY + plotHeight))
+                }
+                .stroke(guideColor, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+        }
+    }
+
+    @ViewBuilder
+    func burndownCurveLayer(
+        screenPoints: [CGPoint],
+        insetY: CGFloat,
+        plotHeight: CGFloat
+    ) -> some View {
+        if screenPoints.count >= 2, let firstPt = screenPoints.first, let lastPt = screenPoints.last {
+            let fillTopOpacity = colorScheme == .dark ? 0.24 : 0.18
+            Path { path in
+                path.move(to: CGPoint(x: firstPt.x, y: insetY + plotHeight))
+                for point in screenPoints {
+                    path.addLine(to: point)
+                }
+                path.addLine(to: CGPoint(x: lastPt.x, y: insetY + plotHeight))
+                path.closeSubpath()
+            }
+            .fill(
+                LinearGradient(
+                    colors: [accentColor.opacity(fillTopOpacity), accentColor.opacity(0.01)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+
+            Path { path in
+                path.move(to: firstPt)
+                for point in screenPoints.dropFirst() {
+                    path.addLine(to: point)
+                }
+            }
+            .stroke(
+                accentColor,
+                style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+            )
+        }
+    }
+
+    @ViewBuilder
+    func sampleMarkersLayer(
+        screenPoints: [CGPoint],
+        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?,
+        insetY: CGFloat,
+        plotHeight: CGFloat
+    ) -> some View {
+        if let lastPt = screenPoints.last, hoveredPoint == nil {
+            Circle()
+                .fill(accentColor)
+                .frame(width: 4.5, height: 4.5)
+                .position(lastPt)
+        }
+
+        if let hoveredIndex, screenPoints.indices.contains(hoveredIndex) {
+            let point = screenPoints[hoveredIndex]
+            let hoverLineColor = Color.primary.opacity(colorScheme == .dark ? 0.32 : 0.24)
+            Path { path in
+                path.move(to: CGPoint(x: point.x, y: insetY))
+                path.addLine(to: CGPoint(x: point.x, y: insetY + plotHeight))
+            }
+            .stroke(hoverLineColor, lineWidth: 0.75)
+
+            Circle()
+                .fill(accentColor)
+                .frame(width: 6, height: 6)
+                .overlay {
+                    Circle()
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.black.opacity(0.65) : Color.white,
+                            lineWidth: 1
+                        )
+                }
+                .position(point)
+        }
+    }
+
+    func handleHover(
+        phase: HoverPhase,
+        width: CGFloat,
+        points: [QuotaBurndownGeometry.NormalizedPoint]
+    ) {
+        guard !points.isEmpty else { return }
+        let anim = ZMotion.micro(reduceMotion: reduceMotion)
+        switch phase {
+        case let .active(location):
+            let nearest = QuotaBurndownGeometry.nearestSampleIndex(
+                atNormalizedX: Double(location.x / width),
+                points: points
+            )
+            if nearest != hoveredIndex {
+                withAnimation(anim) {
+                    hoveredIndex = nearest
+                }
+            }
+        case .ended:
+            if hoveredIndex != nil {
+                withAnimation(anim) {
+                    hoveredIndex = nil
+                }
+            }
+        }
+    }
+
+    func accessibilitySummary(
+        geometry: QuotaBurndownGeometry,
+        lastCapturedAt: Date?
+    ) -> String {
+        guard let last = geometry.points.last else {
+            return L("Collecting samples…")
+        }
+        let pct = SafeNumerics.clampedRoundedPercent(last.sample.remainingPercent) ?? 0
+        let stamp = Self.formatTimestamp(lastCapturedAt ?? last.sample.capturedAt, now: now)
+        if geometry.points.count < 2 {
+            return "\(pct)% \(L("left")), \(L("Captured")) \(stamp), \(L("Collecting samples…"))"
+        }
+        return "\(pct)% \(L("left")), \(L("Captured")) \(stamp), \(geometry.points.count) samples"
+    }
+}

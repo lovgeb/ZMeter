@@ -443,7 +443,13 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "Captured": "采集于",
+    "Even pace": "均匀消耗",
+    "Collecting samples…": "正在采集样本…",
+    "Waiting for samples": "等待样本",
+    "Show burndown chart": "展开消耗趋势图",
+    "Hide burndown chart": "收起消耗趋势图"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

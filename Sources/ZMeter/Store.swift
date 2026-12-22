@@ -101,6 +101,8 @@ final class Store: ObservableObject {
         didSet { syncStatusBarState() }
     }
 
+    @Published private(set) var quotaHistory: QuotaHistorySnapshot
+
     @Published var quotaSettings: QuotaDisplaySettings {
         didSet { syncStatusBarState() }
     }
@@ -290,6 +292,7 @@ final class Store: ObservableObject {
     private let installedAgentDetector: InstalledAgentDetector
     private let now: () -> Date
     private let snapshotCache: SnapshotCache
+    private let quotaHistoryStore: QuotaHistoryStore
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
     private let widgetSnapshotStore: WidgetSnapshotStore
@@ -348,6 +351,7 @@ final class Store: ObservableObject {
         installedAgentDetector: InstalledAgentDetector = .shared,
         now: @escaping () -> Date = Date.init,
         snapshotCache: SnapshotCache = .shared,
+        quotaHistoryStore: QuotaHistoryStore = .shared,
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
         widgetReloader: DebouncedWidgetReloader? = nil,
@@ -360,6 +364,8 @@ final class Store: ObservableObject {
         self.installedAgentDetector = installedAgentDetector
         self.now = now
         self.snapshotCache = snapshotCache
+        self.quotaHistoryStore = quotaHistoryStore
+        quotaHistory = quotaHistoryStore.load()
         self.snapshotBuilder = snapshotBuilder
         lastActiveSeen = now()
         self.widgetSnapshotStore = widgetSnapshotStore
@@ -1727,6 +1733,7 @@ final class Store: ObservableObject {
                     isDismissed: false
                 )
             }
+            recordQuotaHistory(for: payload.quotas, at: now)
             evaluateAndDeliverAlerts(now: now)
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                 if payload.quotas.isEmpty {
@@ -1779,6 +1786,16 @@ final class Store: ObservableObject {
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                 print("[ZMeter] quota fetch failed: \(ZMeterLogger.redact(String(describing: error)))")
             }
+        }
+    }
+
+    func quotaHistorySeries(providerKey: String, window: QuotaHistoryWindow) -> QuotaWindowSeries? {
+        quotaHistory.series(for: providerKey, window: window)
+    }
+
+    private func recordQuotaHistory(for fetchedQuotas: [ProviderQuota], at now: Date) {
+        if quotaHistory.record(quotas: fetchedQuotas, at: now) {
+            quotaHistoryStore.writeAsync(quotaHistory)
         }
     }
 
