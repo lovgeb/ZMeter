@@ -123,6 +123,9 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         let snapshotCache = SnapshotCache(
             cacheURL: dir.appending(component: "snapshot.json", directoryHint: .notDirectory)
         )
+        let quotaHistoryStore = QuotaHistoryStore(
+            historyURL: dir.appending(component: "quota-history.json", directoryHint: .notDirectory)
+        )
         let widgetSnapshotStore = WidgetSnapshotStore(
             fileURL: dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
         )
@@ -131,6 +134,7 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
             service: service,
             defaults: defaults,
             snapshotCache: snapshotCache,
+            quotaHistoryStore: quotaHistoryStore,
             widgetSnapshotStore: widgetSnapshotStore,
             widgetReloader: widgetReloader,
             notificationManager: notificationManager
@@ -146,7 +150,7 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
     }
 
     @MainActor
-    func testSaveAndTestAPIKeyReturnsFalseOnKeychainFailureAndTrueOnSuccess() throws {
+    func testSaveAndTestAPIKeyReportsFalseOnKeychainFailureAndTrueOnSuccess() throws {
         let keychain = MockAPIKeyStore(saveResult: false)
         let store = try makeStore(keychain: keychain) { argv, _, _, _ in
             if argv.contains("usage") {
@@ -155,16 +159,25 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
             return Data()
         }
 
-        XCTAssertFalse(store.saveAndTestAPIKey("sk-failed-key"))
+        var failedSaveResult: Bool?
+        store.saveAndTestAPIKey("sk-failed-key") { saved in
+            failedSaveResult = saved
+        }
+        waitUntil { failedSaveResult != nil && !store.isTestingAPIKey }
+        XCTAssertEqual(failedSaveResult, false)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .error)
         XCTAssertEqual(store.quotaStatusNotice?.message, L("Failed to save API key to Keychain"))
         XCTAssertFalse(store.isTestingAPIKey)
 
         keychain.setSaveResult(true)
-        XCTAssertTrue(store.saveAndTestAPIKey("sk-good-key"))
+        var succeededSaveResult: Bool?
+        store.saveAndTestAPIKey("sk-good-key") { saved in
+            succeededSaveResult = saved
+        }
         XCTAssertTrue(store.isTestingAPIKey)
 
-        waitUntil { !store.isTestingAPIKey }
+        waitUntil { succeededSaveResult != nil && !store.isTestingAPIKey }
+        XCTAssertEqual(succeededSaveResult, true)
         XCTAssertFalse(store.isTestingAPIKey)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .success)
         XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 88.0)
@@ -192,8 +205,12 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         store.maybeFetchQuota(force: true)
         XCTAssertEqual(firstStarted.wait(timeout: .now() + 2), .success)
 
-        XCTAssertTrue(store.saveAndTestAPIKey("sk-fresh-key"))
-        waitUntil { !store.isTestingAPIKey }
+        var savedResult: Bool?
+        store.saveAndTestAPIKey("sk-fresh-key") { saved in
+            savedResult = saved
+        }
+        waitUntil { savedResult == true && !store.isTestingAPIKey }
+        XCTAssertEqual(savedResult, true)
         XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 94.0)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .success)
 
@@ -208,19 +225,22 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
     @MainActor
     func testMaybeFetchQuotaSkipsWhileTestingAPIKey() throws {
         let callCounter = AtomicCounter()
-        let testStarted = DispatchSemaphore(value: 0)
         let releaseTest = DispatchSemaphore(value: 0)
 
         let store = try makeStore { argv, _, _, _ in
             guard argv.contains("usage") else { return Data() }
             _ = callCounter.increment()
-            testStarted.signal()
             _ = releaseTest.wait(timeout: .now() + 5)
             return Self.zaiUsageJSON(sessionRemaining: 77.0)
         }
 
-        XCTAssertTrue(store.saveAndTestAPIKey("sk-active-test"))
-        XCTAssertEqual(testStarted.wait(timeout: .now() + 2), .success)
+        var savedResult: Bool?
+        store.saveAndTestAPIKey("sk-active-test") { saved in
+            savedResult = saved
+        }
+        waitUntil { callCounter.current() == 1 && savedResult == true }
+        XCTAssertEqual(callCounter.current(), 1)
+        XCTAssertEqual(savedResult, true)
 
         store.maybeFetchQuota(force: true)
         XCTAssertEqual(callCounter.current(), 1)
@@ -246,7 +266,12 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         store.maybeFetchQuota(force: true)
         XCTAssertEqual(pollStarted.wait(timeout: .now() + 2), .success)
 
-        XCTAssertFalse(store.saveAndTestAPIKey("sk-keychain-denied"))
+        var savedResult: Bool?
+        store.saveAndTestAPIKey("sk-keychain-denied") { saved in
+            savedResult = saved
+        }
+        waitUntil { savedResult != nil && !store.isTestingAPIKey }
+        XCTAssertEqual(savedResult, false)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .error)
         XCTAssertEqual(store.quotaStatusNotice?.message, L("Failed to save API key to Keychain"))
 
@@ -256,8 +281,10 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         XCTAssertEqual(store.quotaStatusNotice?.kind, .error)
         XCTAssertEqual(store.quotaStatusNotice?.message, L("Failed to save API key to Keychain"))
     }
+}
 
-    @MainActor
+@MainActor
+extension QuotaFetchAndNotificationSyncTests {
     func testPopoverWillShowAndDidBecomeActiveRefreshNotificationAuthStatus() throws {
         let authBox = MutableAuthStatusBox(.denied)
         let manager = QuotaNotificationManager(
@@ -283,7 +310,6 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         XCTAssertEqual(store.notificationAuthStatus, .denied)
     }
 
-    @MainActor
     func testDeliverSkipsUnauthorizedStatusesAndEnqueuesWhenAuthorized() {
         let event = QuotaAlertEvent(
             providerKey: "z.ai",
@@ -319,7 +345,6 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         XCTAssertEqual(enqueued.current(), 1)
     }
 
-    @MainActor
     func testPostNotificationLogsDeliveryErrorsWithoutDebugFlag() throws {
         let dir = try makeTempDir()
         let logURL = dir.appending(component: "zmeter.log", directoryHint: .notDirectory)

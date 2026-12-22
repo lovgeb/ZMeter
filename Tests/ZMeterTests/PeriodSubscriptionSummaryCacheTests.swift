@@ -182,7 +182,7 @@ final class PeriodSubscriptionSummaryCacheTests: XCTestCase {
         _ = store.periodSubscriptionSummary(for: month, chinese: false)
         store.loading = true
         _ = store.periodSubscriptionSummary(for: month, chinese: false)
-        store.showQuotaSettings.toggle()
+        store.isCheckingPrerequisites.toggle()
         _ = store.periodSubscriptionSummary(for: month, chinese: false)
         XCTAssertEqual(store.periodSubscriptionSummaryCache.missCount, 1)
         XCTAssertEqual(store.periodSubscriptionSummaryCache.hitCount, 4)
