@@ -774,10 +774,9 @@ public final class TokscaleService {
         let output: Data
         do {
             output = try runCLIQuotaCommand(tool: tool, binary: binary)
+        } catch let error as TokscaleError {
+            return .failure(error)
         } catch let initialError {
-            if let tokError = initialError as? TokscaleError, tokError.isOutputLimitExceeded {
-                return .failure(tokError)
-            }
             if let retryBinary = refreshBinaryAfterFailure(for: tool) {
                 do {
                     let retryOutput = try runCLIQuotaCommand(tool: tool, binary: retryBinary)

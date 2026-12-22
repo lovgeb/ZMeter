@@ -8383,12 +8383,12 @@ final class ZMeterTests: XCTestCase {
         let failingOmp = try makeExecutableScript(
             in: tempDir,
             name: "bin/omp",
-            contents: "#!/bin/sh\nexit 1\n"
+            contents: "#!/nonexistent/zmeter-missing-interpreter\n"
         )
         let failingAgy = try makeExecutableScript(
             in: tempDir,
             name: "bin/agy",
-            contents: "#!/bin/sh\nexit 1\n"
+            contents: "#!/nonexistent/zmeter-missing-interpreter\n"
         )
 
         let lock = NSLock()
