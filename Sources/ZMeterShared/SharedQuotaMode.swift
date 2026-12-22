@@ -14,10 +14,16 @@ public struct StatusBarQuotaItem: Equatable, Identifiable, Sendable {
 public struct StatusBarQuotaMode: Equatable, Sendable {
     public let items: [StatusBarQuotaItem]
     public let placeholderStyle: StatusBarProviderStyle
+    public let quotaOrientation: StatusBarQuotaOrientation
 
-    public init(items: [StatusBarQuotaItem], placeholderStyle: StatusBarProviderStyle = .rainbowRings) {
+    public init(
+        items: [StatusBarQuotaItem],
+        placeholderStyle: StatusBarProviderStyle = .rainbowRings,
+        quotaOrientation: StatusBarQuotaOrientation = .remaining
+    ) {
         self.items = Array(items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
         self.placeholderStyle = placeholderStyle
+        self.quotaOrientation = quotaOrientation
     }
 
     public var displayedQuotas: [ProviderQuota] {
@@ -36,24 +42,31 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
 
     public static func rings(
         _ quotas: [ProviderQuota],
-        style: StatusBarRingStyle = .rainbowSegments
+        style: StatusBarRingStyle = .rainbowSegments,
+        quotaOrientation: StatusBarQuotaOrientation = .remaining
     ) -> StatusBarQuotaMode {
         let itemStyle = StatusBarProviderStyle(quotaStyle: .rings, ringStyle: style)
         return StatusBarQuotaMode(
             items: quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders).map {
                 StatusBarQuotaItem(quota: $0, style: itemStyle)
             },
-            placeholderStyle: itemStyle
+            placeholderStyle: itemStyle,
+            quotaOrientation: quotaOrientation
         )
     }
 
-    public static func bars(_ quotas: [ProviderQuota], monochrome: Bool = false) -> StatusBarQuotaMode {
+    public static func bars(
+        _ quotas: [ProviderQuota],
+        monochrome: Bool = false,
+        quotaOrientation: StatusBarQuotaOrientation = .remaining
+    ) -> StatusBarQuotaMode {
         let style: StatusBarProviderStyle = monochrome ? .monochromeBars : .bars
         return StatusBarQuotaMode(
             items: quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders).map {
                 StatusBarQuotaItem(quota: $0, style: style)
             },
-            placeholderStyle: style
+            placeholderStyle: style,
+            quotaOrientation: quotaOrientation
         )
     }
 
@@ -74,7 +87,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         }
         return StatusBarQuotaMode(
             items: items,
-            placeholderStyle: settings.defaultProviderStyle
+            placeholderStyle: settings.defaultProviderStyle,
+            quotaOrientation: settings.quotaOrientation
         )
     }
 }
@@ -155,12 +169,12 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         public init(
             mode: StatusBarQuotaMode,
             isStale: Bool = false,
-            quotaOrientation: StatusBarQuotaOrientation = .remaining,
+            quotaOrientation: StatusBarQuotaOrientation? = nil,
             now: Date = Date()
         ) {
             self.mode = mode
             self.isStale = isStale
-            self.quotaOrientation = quotaOrientation
+            self.quotaOrientation = quotaOrientation ?? mode.quotaOrientation
             self.now = now
         }
 

@@ -1701,7 +1701,7 @@ struct QuotaSettingsView: View {
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(metricsSummary(for: quota))
+                Text(Self.metricsSummary(for: quota, orientation: store.quotaSettings.quotaOrientation))
                     .font(ZType.micro.monospacedDigit())
                     .foregroundStyle(Color.secondary.opacity(0.9))
                     .lineLimit(1)
@@ -1730,26 +1730,36 @@ struct QuotaSettingsView: View {
     ) -> String {
         guard let quota else { return L("Unavailable") }
         var parts: [String] = []
-        if let sessionPct = orientation.displayedPercent(fromRemaining: quota.sessionRemainingPercent)
-            .flatMap(SafeNumerics.clampedRoundedPercent)
-        {
+        if let sessionPct = QuotaOrientationFormatter.roundedPercent(
+            fromRemaining: quota.sessionRemainingPercent,
+            orientation: orientation
+        ) {
             parts.append("5h \(sessionPct)%")
         }
-        if let weeklyPct = orientation.displayedPercent(fromRemaining: quota.weeklyRemainingPercent)
-            .flatMap(SafeNumerics.clampedRoundedPercent)
-        {
+        if let weeklyPct = QuotaOrientationFormatter.roundedPercent(
+            fromRemaining: quota.weeklyRemainingPercent,
+            orientation: orientation
+        ) {
             parts.append((prefersChinese ? "周 " : "weekly ") + "\(weeklyPct)%")
         }
         return parts.joined(separator: " · ")
     }
 
-    private func metricsSummary(for quota: ProviderQuota) -> String {
-        quota.metrics.prefix(3).compactMap { m in
-            if let pct = m.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                return "\(m.label) \(pct)%"
+    static func metricsSummary(
+        for quota: ProviderQuota,
+        orientation: StatusBarQuotaOrientation,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        quota.metrics.prefix(3).compactMap { metric in
+            if let labeled = QuotaOrientationFormatter.labeledPercent(
+                fromRemaining: metric.remainingPercent,
+                orientation: orientation,
+                chinese: chinese
+            ) {
+                return "\(metric.label) \(labeled)"
             }
-            if let label = m.remainingLabel, !label.isEmpty {
-                return "\(m.label) \(label)"
+            if let label = metric.remainingLabel, !label.isEmpty {
+                return "\(metric.label) \(label)"
             }
             return nil
         }.joined(separator: " · ")
