@@ -1,5 +1,10 @@
 import Foundation
 
+private struct AntigravitySummariesState {
+    var signature: SQLiteFileSignature
+    var latestActiveModified: Date?
+}
+
 public struct AntigravitySummary: Sendable {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
     public var daily: DailyUsageTable = [:]
@@ -58,13 +63,27 @@ public final class AntigravityReader {
     private static let outputNeedle = Data("\"output_tokens\"".utf8)
 
     private let queue = DispatchQueue(label: "zmeter.antigravity", qos: .utility)
+    private let lock = NSLock()
     private let customBrainRoot: URL?
     private let customManifestURL: URL?
     private let customSummariesDBURL: URL?
     private var cacheStore: ReaderTranscriptCacheStore<CachedSession>
     private var manifestCache: (mtime: Date, size: Int, watermarks: [String: Date])?
+    private var summariesCache: AntigravitySummariesState?
 
     private let dates = ReaderDateParsers()
+    private let sqliteDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
+
+    /// Test hooks for verifying idle skips and active-window expiration on `conversation_summaries.db`.
+    var nowProvider: () -> Date = Date.init
+    private(set) var databaseOpenCount = 0
 
     public init(
         brainRoot: URL? = nil,
@@ -100,8 +119,11 @@ public final class AntigravityReader {
     }
 
     public func summarySync() -> AntigravitySummary {
+        lock.lock()
+        defer { lock.unlock() }
+
         cacheStore.loadIfNeeded()
-        let cacheWindow = TranscriptCacheWindow.current(using: dates)
+        let cacheWindow = TranscriptCacheWindow.current(using: dates, now: nowProvider())
 
         let fm = FileManager.default
         let sessionDirs: [URL]
@@ -113,7 +135,7 @@ public final class AntigravityReader {
             )
         } catch {
             if !fm.fileExists(atPath: brainRoot.path(percentEncoded: false)) {
-                cacheStore.clearAndSaveIfNeeded()
+                clearMissingBrainRootState()
                 return AntigravitySummary()
             }
             return mergedFromCache(now: cacheWindow.now, nowHourStamp: cacheWindow.nowHourStamp)
@@ -229,7 +251,7 @@ public final class AntigravityReader {
                 .map(\.model)
                 .filter { seen.insert($0).inserted }
         }
-        if hasActiveRunningSession() {
+        if hasActiveRunningSession(now: now) {
             summary.lastWrite = max(summary.lastWrite ?? .distantPast, now)
         }
     }
@@ -309,19 +331,59 @@ public final class AntigravityReader {
             hourTokens: result.hourTokens, hourMessages: result.hourMessages, hourStamp: result.hourStamp
         )
     }
+}
+
+private extension AntigravityReader {
+    func clearMissingBrainRootState() {
+        summariesCache = nil
+        cacheStore.clearAndSaveIfNeeded()
+    }
 
     /// Lightweight read-only check on `conversation_summaries.db` so long tool
     /// executions or thinking phases keep Antigravity lit on the working card.
-    private func hasActiveRunningSession() -> Bool {
-        let sql = """
-        SELECT 1 FROM conversation_summaries
-        WHERE (status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle = 1)
-          AND datetime(last_modified_time) >= datetime('now', '-15 minutes')
-        LIMIT 1
-        """
+    func hasActiveRunningSession(now: Date) -> Bool {
         let dbPath = summariesDBURL.path(percentEncoded: false)
-        return (try? ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "agy-sum") { db in
-            try db.exists(sql)
-        }) ?? false
+        guard FileManager.default.fileExists(atPath: dbPath) else {
+            summariesCache = nil
+            return false
+        }
+
+        let currentSignature = ReadOnlySQLite.fileSignature(at: dbPath)
+        if let currentSignature, let cached = summariesCache, cached.signature == currentSignature {
+            return isWithinActiveWindow(cached.latestActiveModified, now: now)
+        }
+
+        let sql = """
+        SELECT MAX(datetime(last_modified_time))
+        FROM conversation_summaries
+        WHERE (status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle = 1)
+          AND datetime(last_modified_time) IS NOT NULL
+        """
+        databaseOpenCount += 1
+        let latestModified: Date?
+        do {
+            latestModified = try ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "agy-sum") { database in
+                var normalized: String?
+                try database.query(sql) { stmt in
+                    normalized = ReadOnlySQLite.text(stmt, 0)
+                }
+                return normalized.flatMap { sqliteDateFormatter.date(from: $0) }
+            }
+        } catch {
+            return false
+        }
+
+        if let currentSignature {
+            summariesCache = AntigravitySummariesState(
+                signature: currentSignature,
+                latestActiveModified: latestModified
+            )
+        }
+        return isWithinActiveWindow(latestModified, now: now)
+    }
+
+    func isWithinActiveWindow(_ modified: Date?, now: Date) -> Bool {
+        guard let modified else { return false }
+        return modified >= now.addingTimeInterval(-Self.activeWindow)
     }
 }

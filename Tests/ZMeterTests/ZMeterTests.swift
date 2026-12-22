@@ -1146,13 +1146,7 @@ final class ZMeterTests: XCTestCase {
 
         let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
         XCTAssertEqual(reader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
-
-        // Backdate the cache file mtime to verify excluded turns do not rewrite it
-        let sentinelDate = Date(timeIntervalSinceNow: -120)
-        try FileManager.default.setAttributes(
-            [.modificationDate: sentinelDate],
-            ofItemAtPath: cacheURL.path(percentEncoded: false)
-        )
+        XCTAssertEqual(reader.dailyRecomputeCount, 1)
 
         // Insert excluded provider turns (claudeAgent, opencode, codebuddy-code)
         for (idx, provider) in ["claudeAgent", "opencode", "codebuddy-code", "ClaudeAgent_work"].enumerated() {
@@ -1172,13 +1166,19 @@ final class ZMeterTests: XCTestCase {
         let after = reader.summarySync()
         XCTAssertEqual(after.daily[dayKey]?.count, 1)
         XCTAssertEqual(after.daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
+        XCTAssertEqual(reader.dailyRecomputeCount, 1)
 
-        let attrs = try FileManager.default.attributesOfItem(atPath: cacheURL.path(percentEncoded: false))
-        let mtime = attrs[.modificationDate] as? Date
-        XCTAssertNotNil(mtime)
-        if let mtime {
-            XCTAssertEqual(mtime.timeIntervalSince1970, sentinelDate.timeIntervalSince1970, accuracy: 2.0)
-        }
+        // Backdate the cache file mtime to verify subsequent idle refresh skips rewriting it
+        let sentinelDate = Date(timeIntervalSinceNow: -120)
+        let cachePath = cacheURL.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.modificationDate: sentinelDate], ofItemAtPath: cachePath)
+        _ = reader.summarySync()
+        XCTAssertEqual(reader.databaseOpenCount, 2)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: cachePath)
+        let mtime = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        XCTAssertEqual(mtime.timeIntervalSince1970, sentinelDate.timeIntervalSince1970, accuracy: 2.0)
+        XCTAssertEqual(reader.dailyRecomputeCount, 1)
     }
 
     func testT3ReaderShrinkAndWithoutRowIDFallback() throws {

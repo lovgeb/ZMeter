@@ -1,6 +1,28 @@
 import Foundation
 import SQLite3
 
+/// File-metadata fingerprint for a SQLite database and its optional `-wal`
+/// sidecar, used to skip SQLite opens on idle refreshes without missing
+/// WAL-only writes.
+public struct SQLiteFileSignature: Codable, Equatable {
+    public var dbMtime: Double
+    public var dbSize: Int64
+    public var walMtime: Double?
+    public var walSize: Int64?
+
+    public init(
+        dbMtime: Double,
+        dbSize: Int64,
+        walMtime: Double? = nil,
+        walSize: Int64? = nil
+    ) {
+        self.dbMtime = dbMtime
+        self.dbSize = dbSize
+        self.walMtime = walMtime
+        self.walSize = walSize
+    }
+}
+
 /// Lightweight read-only SQLite wrapper with busy-timeout handling and an
 /// automatic WAL-safe scratch-copy fallback when live read-only access fails.
 public final class ReadOnlySQLite {
@@ -44,6 +66,26 @@ public final class ReadOnlySQLite {
             sqlite3_close_v2(db)
             self.db = nil
         }
+    }
+
+    /// Captures modification time and byte size for `dbPath` and its optional
+    /// `-wal` sidecar so readers can skip SQLite opens when both are unchanged.
+    public static func fileSignature(at dbPath: String) -> SQLiteFileSignature? {
+        guard let dbMeta = fileMetadata(at: dbPath) else { return nil }
+        let walMeta = fileMetadata(at: dbPath + "-wal")
+        return SQLiteFileSignature(
+            dbMtime: dbMeta.mtime,
+            dbSize: dbMeta.size,
+            walMtime: walMeta?.mtime,
+            walSize: walMeta?.size
+        )
+    }
+
+    private static func fileMetadata(at path: String) -> (mtime: Double, size: Int64)? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let modified = attrs[.modificationDate] as? Date,
+              let size = attrs[.size] as? NSNumber else { return nil }
+        return (modified.timeIntervalSince1970, size.int64Value)
     }
 
     /// Opens `path` read-only directly first; if opening fails or `body` throws
