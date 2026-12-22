@@ -330,8 +330,8 @@ public enum WidgetDeepLink: Equatable, Sendable {
             components.host = "dashboard"
         case let .refresh(silent):
             components.host = "refresh"
-            if silent {
-                components.queryItems = [URLQueryItem(name: "silent", value: "1")]
+            if !silent {
+                components.queryItems = [URLQueryItem(name: "silent", value: "0")]
             }
         case .settings:
             components.host = "settings"
@@ -346,7 +346,7 @@ public enum WidgetDeepLink: Equatable, Sendable {
 
     public static var dashboardURL: URL? { WidgetDeepLink.dashboard.url }
     public static var refreshURL: URL? { WidgetDeepLink.refresh().url }
-    public static var silentRefreshURL: URL? { WidgetDeepLink.refresh(silent: true).url }
+    public static var silentRefreshURL: URL? { URL(string: "\(scheme)://refresh?silent=1") }
     public static var settingsURL: URL? { WidgetDeepLink.settings.url }
 
     public static func subscriptionsURL(year: Int? = nil) -> URL? {
