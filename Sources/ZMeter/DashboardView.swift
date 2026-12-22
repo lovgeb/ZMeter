@@ -1694,6 +1694,22 @@ struct DashboardView: View {
         return lines.joined(separator: "\n")
     }
 
+    static func agentTileTooltip(
+        _ segment: ModelSegment,
+        topModels: [ModelSegment],
+        totalTokens: Int,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let shareText = shareText(segment.tokens, of: totalTokens)
+        var lines = ["\(AgentStyle.displayName(for: segment.model)) · \(shareText)"]
+        let topNames = topModels.prefix(4).map { "\($0.model) \(Fmt.tokens($0.tokens))" }
+        if !topNames.isEmpty {
+            lines.append(topNames.joined(separator: " · "))
+        }
+        lines.append(formatModelTooltip(segment, clients: [], chinese: chinese))
+        return lines.joined(separator: "\n")
+    }
+
     static func formatModelTooltip(_ segment: ModelSegment, clients: [String], chinese: Bool) -> String {
         var lines: [String] = []
         if !clients.isEmpty {
@@ -1755,12 +1771,9 @@ struct ModelUsageCardView: View {
     var selectedModelAgent: String?
     let onJumpToCurrentPeriod: () -> Void
 
-    @State private var timeTileSelection = TreemapSelectionState<TreemapTile>()
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let modelColors = ModelColor.assign(period.modelTotals.map(\.model))
-
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 6) {
                 Text(L("BY MODEL"))
@@ -1827,67 +1840,15 @@ struct ModelUsageCardView: View {
                     subtitle: periodRangeLabel(period)
                 )
             } else {
-                let items = period.modelTotals.map { seg in
-                    TreemapItem(
-                        id: seg.model,
-                        label: seg.model,
-                        tokens: seg.tokens,
-                        color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                        iconClientID: ModelColor.iconClientID(for: seg.model),
-                        detail: DashboardView.modelClientDetail(
-                            clients: period.modelClients[seg.model] ?? [],
-                            chinese: prefersChinese
-                        ),
-                        tooltip: DashboardView.modelTileTooltip(
-                            seg,
-                            clients: period.modelClients[seg.model] ?? [],
-                            totalTokens: period.bucket.tokens
-                        ),
-                        breakdown: TreemapTokenBreakdown(segment: seg)
-                    )
-                }
-                let previewTile: TreemapTile? = previewHoveredTimeModel.flatMap { modelID -> TreemapTile? in
-                    guard period.bucket.tokens > 0,
-                          let item = items.first(where: { $0.id == modelID }) else { return nil }
-                    return TreemapTile(
-                        item: item,
-                        rect: .zero,
-                        share: Double(item.tokens) / Double(period.bucket.tokens)
-                    )
-                }
-                let effectiveHoveredTile: TreemapTile? = timeTileSelection.hovered ?? previewTile
-                let activeTimeTile: TreemapTile? = effectiveHoveredTile ?? timeTileSelection.pinned
-                let showingPinnedTimeTile = timeTileSelection.isShowingPinned(activeTimeTile)
-                TreemapGrid(
-                    items: items,
-                    highlightedID: effectiveHoveredTile?.id,
-                    pinnedID: timeTileSelection.pinned?.id,
-                    tapHint: L("Pin token breakdown"),
-                    pinnedHint: L("Unpin token breakdown"),
-                    allowsTailTap: true,
-                    onHoverTile: { timeTileSelection.hover($0) },
-                    onTapTile: { timeTileSelection.togglePin($0) }
-                )
-                .frame(height: 140)
-                timeTreemapFooter(
-                    period: period,
+                ModelTreemapSectionView(
                     snapshot: snapshot,
-                    hovered: activeTimeTile,
-                    isPinned: showingPinnedTimeTile,
-                    onUnpin: { timeTileSelection.unpin() }
+                    period: period,
+                    previewHoveredTimeModel: previewHoveredTimeModel,
+                    selectedModelAgent: selectedModelAgent
                 )
             }
         }
         .cardSurface()
-        .onChange(of: period.period) { _ in
-            timeTileSelection.clear()
-        }
-        .onChange(of: period.offset) { _ in
-            timeTileSelection.clear()
-        }
-        .onChange(of: selectedModelAgent) { _ in
-            timeTileSelection.unpin()
-        }
     }
 
     private func periodRangeLabel(_ period: PeriodSnapshot) -> String {
@@ -1997,10 +1958,91 @@ struct ModelUsageCardView: View {
         let prefix = key.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).first
         return prefix.flatMap { Int($0) }
     }
+}
+
+struct ModelTreemapSectionView: View {
+    let snapshot: UsageSnapshot
+    let period: PeriodSnapshot
+    let previewHoveredTimeModel: String?
+    var selectedModelAgent: String?
+    var chinese: Bool = prefersChinese
+    private let layoutCache: TreemapLayoutCache?
+
+    @State private var timeTileSelection: TreemapSelectionState<TreemapTile>
+    @StateObject private var itemCache: TreemapItemCache
+
+    init(
+        snapshot: UsageSnapshot,
+        period: PeriodSnapshot,
+        previewHoveredTimeModel: String?,
+        selectedModelAgent: String? = nil,
+        chinese: Bool = prefersChinese,
+        initialSelection: TreemapSelectionState<TreemapTile> = TreemapSelectionState(),
+        itemCache: TreemapItemCache? = nil,
+        layoutCache: TreemapLayoutCache? = nil
+    ) {
+        self.snapshot = snapshot
+        self.period = period
+        self.previewHoveredTimeModel = previewHoveredTimeModel
+        self.selectedModelAgent = selectedModelAgent
+        self.chinese = chinese
+        self.layoutCache = layoutCache
+        _timeTileSelection = State(initialValue: initialSelection)
+        _itemCache = StateObject(wrappedValue: itemCache ?? TreemapItemCache())
+    }
+
+    var body: some View {
+        let memoized = itemCache.modelItems(
+            snapshotGeneratedAt: snapshot.generatedAt,
+            period: period,
+            chinese: chinese
+        )
+        let previewTile: TreemapTile? = previewHoveredTimeModel.flatMap { modelID -> TreemapTile? in
+            guard period.bucket.tokens > 0,
+                  let item = memoized.items.first(where: { $0.id == modelID }) else { return nil }
+            return TreemapTile(
+                item: item,
+                rect: .zero,
+                share: Double(item.tokens) / Double(period.bucket.tokens)
+            )
+        }
+        let effectiveHoveredTile: TreemapTile? = timeTileSelection.hovered ?? previewTile
+        let activeTimeTile: TreemapTile? = effectiveHoveredTile ?? timeTileSelection.pinned
+        let showingPinnedTimeTile = timeTileSelection.isShowingPinned(activeTimeTile)
+
+        VStack(alignment: .leading, spacing: 9) {
+            TreemapGrid(
+                items: memoized.items,
+                itemsRevision: memoized.revision,
+                highlightedID: effectiveHoveredTile?.id,
+                pinnedID: timeTileSelection.pinned?.id,
+                tapHint: L("Pin token breakdown", chinese: chinese),
+                pinnedHint: L("Unpin token breakdown", chinese: chinese),
+                allowsTailTap: true,
+                onHoverTile: { timeTileSelection.hover($0) },
+                onTapTile: { timeTileSelection.togglePin($0) },
+                cache: layoutCache
+            )
+            .frame(height: 140)
+
+            timeTreemapFooter(
+                hovered: activeTimeTile,
+                isPinned: showingPinnedTimeTile,
+                onUnpin: { timeTileSelection.unpin() }
+            )
+        }
+        .onChange(of: period.period) { _ in
+            timeTileSelection.clear()
+        }
+        .onChange(of: period.offset) { _ in
+            timeTileSelection.clear()
+        }
+        .onChange(of: selectedModelAgent) { _ in
+            timeTileSelection.unpin()
+        }
+    }
 
     private func timeTreemapFooter(
-        period: PeriodSnapshot,
-        snapshot: UsageSnapshot,
         hovered: TreemapTile?,
         isPinned: Bool = false,
         onUnpin: (() -> Void)? = nil
@@ -2009,89 +2051,101 @@ struct ModelUsageCardView: View {
             CardHairline()
             Group {
                 if let tile = hovered {
-                    let breakdown = DashboardView.resolvedBreakdown(for: tile, in: period)
-                    let effectiveOther = TokenCompositionBar.effectiveOther(
-                        total: tile.item.tokens,
-                        input: breakdown.input,
-                        output: breakdown.output,
-                        cacheRead: breakdown.cacheRead,
-                        reasoning: breakdown.reasoning
-                    )
-                    VStack(alignment: .leading, spacing: 5) {
-                        TreemapHoverHeaderRow(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
-                            .frame(height: 15)
-
-                        TokenCompositionBar(
-                            input: breakdown.input,
-                            output: breakdown.output,
-                            cacheRead: breakdown.cacheRead,
-                            reasoning: breakdown.reasoning,
-                            other: effectiveOther,
-                            height: 4
-                        )
-
-                        TokenBreakdownStripView(
-                            total: tile.item.tokens,
-                            input: breakdown.input,
-                            output: breakdown.output,
-                            cacheRead: breakdown.cacheRead,
-                            reasoning: breakdown.reasoning,
-                            other: effectiveOther
-                        )
-                        .frame(height: 15)
-                    }
-                    .help(DashboardView.formatTokenBreakdownTooltip(
-                        total: tile.item.tokens,
-                        input: breakdown.input,
-                        output: breakdown.output,
-                        cacheRead: breakdown.cacheRead,
-                        cacheWrite: breakdown.cacheWrite,
-                        reasoning: breakdown.reasoning,
-                        chinese: prefersChinese
-                    ))
-                    .transaction { $0.animation = nil }
+                    hoveredTimeFooter(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
                 } else {
-                    let metrics = DashboardView.timeIdleFooterMetrics(
-                        period: period,
-                        snapshot: snapshot,
-                        shortDay: DashboardView.shortDay,
-                        chinese: prefersChinese
-                    )
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 6) {
-                            timeFooterStat(metrics.leading)
-                            Spacer(minLength: 6)
-                            if let trailing = metrics.trailing {
-                                timeFooterStat(trailing)
-                            }
-                        }
-                        .frame(height: 15)
-
-                        HStack(alignment: .center, spacing: 5) {
-                            HStack(spacing: 2.5) {
-                                Circle().fill(ModelColor.cacheRead.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                                Circle().fill(ModelColor.input.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                                Circle().fill(ModelColor.output.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                            }
-                            Text(metrics.secondaryHint)
-                                .font(ZType.micro)
-                                .foregroundStyle(Color.secondary.opacity(0.88))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
-                            if let secondaryTrailing = metrics.secondaryTrailing {
-                                Text(secondaryTrailing)
-                                    .font(ZType.micro.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-                        .frame(height: 15)
-                    }
+                    idleTimeFooter()
                 }
             }
             .frame(height: 44, alignment: .center)
+        }
+    }
+
+    private func hoveredTimeFooter(
+        tile: TreemapTile,
+        isPinned: Bool,
+        onUnpin: (() -> Void)?
+    ) -> some View {
+        let breakdown = DashboardView.resolvedBreakdown(for: tile, in: period)
+        let effectiveOther = TokenCompositionBar.effectiveOther(
+            total: tile.item.tokens,
+            input: breakdown.input,
+            output: breakdown.output,
+            cacheRead: breakdown.cacheRead,
+            reasoning: breakdown.reasoning
+        )
+        return VStack(alignment: .leading, spacing: 5) {
+            TreemapHoverHeaderRow(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
+                .frame(height: 15)
+
+            TokenCompositionBar(
+                input: breakdown.input,
+                output: breakdown.output,
+                cacheRead: breakdown.cacheRead,
+                reasoning: breakdown.reasoning,
+                other: effectiveOther,
+                height: 4
+            )
+
+            TokenBreakdownStripView(
+                total: tile.item.tokens,
+                input: breakdown.input,
+                output: breakdown.output,
+                cacheRead: breakdown.cacheRead,
+                reasoning: breakdown.reasoning,
+                other: effectiveOther
+            )
+            .frame(height: 15)
+        }
+        .help(DashboardView.formatTokenBreakdownTooltip(
+            total: tile.item.tokens,
+            input: breakdown.input,
+            output: breakdown.output,
+            cacheRead: breakdown.cacheRead,
+            cacheWrite: breakdown.cacheWrite,
+            reasoning: breakdown.reasoning,
+            chinese: chinese
+        ))
+        .transaction { $0.animation = nil }
+    }
+
+    private func idleTimeFooter() -> some View {
+        let metrics = DashboardView.timeIdleFooterMetrics(
+            period: period,
+            snapshot: snapshot,
+            shortDay: DashboardView.shortDay,
+            chinese: chinese
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                timeFooterStat(metrics.leading)
+                Spacer(minLength: 6)
+                if let trailing = metrics.trailing {
+                    timeFooterStat(trailing)
+                }
+            }
+            .frame(height: 15)
+
+            HStack(alignment: .center, spacing: 5) {
+                HStack(spacing: 2.5) {
+                    Circle().fill(ModelColor.cacheRead.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                    Circle().fill(ModelColor.input.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                    Circle().fill(ModelColor.output.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                }
+                Text(metrics.secondaryHint)
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let secondaryTrailing = metrics.secondaryTrailing {
+                    Text(secondaryTrailing)
+                        .font(ZType.micro.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .frame(height: 15)
         }
     }
 
@@ -2118,7 +2172,6 @@ struct AgentUsageCardView: View {
     let installedAgentInventory: InstalledAgentInventory?
     @Binding var selectedModelAgent: String?
 
-    @State private var agentTileSelection = TreemapSelectionState<TreemapTile>()
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2295,24 +2348,18 @@ struct AgentUsageCardView: View {
                     subtitle: activeAgent.map { AgentStyle.displayName(for: $0) } ?? periodRangeLabel(period)
                 )
             } else {
-                agentCompositionChart(
+                AgentTreemapSectionView(
+                    snapshot: snapshot,
                     period: period,
                     agentTotals: visibleAgentTotals,
                     activeAgent: activeAgent,
-                    models: models
+                    selectedModelAgent: selectedModelAgent,
+                    models: models,
+                    onSelectAgent: { selectAgentFilter($0) }
                 )
             }
         }
         .cardSurface()
-        .onChange(of: period.period) { _ in
-            agentTileSelection.clear()
-        }
-        .onChange(of: period.offset) { _ in
-            agentTileSelection.clear()
-        }
-        .onChange(of: selectedModelAgent) { _ in
-            agentTileSelection.clear()
-        }
     }
 
     private func periodRangeLabel(_ period: PeriodSnapshot) -> String {
@@ -2324,100 +2371,139 @@ struct AgentUsageCardView: View {
         )
     }
 
-    @ViewBuilder
-    private func agentCompositionChart(
+    private func selectAgentFilter(_ id: String?) {
+        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+            selectedModelAgent = id
+        }
+    }
+}
+
+struct AgentTreemapSectionView: View {
+    let snapshot: UsageSnapshot
+    let period: PeriodSnapshot
+    let agentTotals: [ModelSegment]
+    let activeAgent: String?
+    let selectedModelAgent: String?
+    let models: [ModelSegment]
+    let onSelectAgent: (String?) -> Void
+    var chinese: Bool = prefersChinese
+    private let layoutCache: TreemapLayoutCache?
+
+    @State private var agentTileSelection: TreemapSelectionState<TreemapTile>
+    @StateObject private var itemCache: TreemapItemCache
+
+    init(
+        snapshot: UsageSnapshot,
         period: PeriodSnapshot,
         agentTotals: [ModelSegment],
         activeAgent: String?,
-        models: [ModelSegment]
-    ) -> some View {
-        if let agent = activeAgent {
-            let modelColors = ModelColor.assign(models.map(\.model))
-            let total = models.reduce(0) { $0 + $1.tokens }
-            let items = models.map { seg in
-                let detail = seg.cacheRead > 0
-                    ? "\(L("cache")) \(DashboardView.shareText(seg.cacheRead, of: seg.tokens))"
-                    : (seg.output > 0 ? "\(L("out")) \(DashboardView.shareText(seg.output, of: seg.tokens))" : nil)
-                return TreemapItem(
-                    id: seg.model,
-                    label: seg.model,
-                    tokens: seg.tokens,
-                    color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                    iconClientID: ModelColor.iconClientID(for: seg.model),
-                    detail: detail,
-                    tooltip: DashboardView.modelTileTooltip(seg, clients: [agent], totalTokens: total)
-                )
+        selectedModelAgent: String?,
+        models: [ModelSegment],
+        onSelectAgent: @escaping (String?) -> Void,
+        chinese: Bool = prefersChinese,
+        initialSelection: TreemapSelectionState<TreemapTile> = TreemapSelectionState(),
+        itemCache: TreemapItemCache? = nil,
+        layoutCache: TreemapLayoutCache? = nil
+    ) {
+        self.snapshot = snapshot
+        self.period = period
+        self.agentTotals = agentTotals
+        self.activeAgent = activeAgent
+        self.selectedModelAgent = selectedModelAgent
+        self.models = models
+        self.onSelectAgent = onSelectAgent
+        self.chinese = chinese
+        self.layoutCache = layoutCache
+        _agentTileSelection = State(initialValue: initialSelection)
+        _itemCache = StateObject(wrappedValue: itemCache ?? TreemapItemCache())
+    }
+
+    var body: some View {
+        let memoized = itemCache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt,
+            period: period,
+            agentTotals: agentTotals,
+            activeAgent: activeAgent,
+            chinese: chinese
+        )
+
+        VStack(alignment: .leading, spacing: 9) {
+            if let agent = activeAgent {
+                filteredAgentContent(agent: agent, memoized: memoized)
+            } else {
+                unfilteredAgentContent(memoized: memoized)
             }
-            let activeAgentTile = agentTileSelection.active
-            let showingPinnedAgentTile = agentTileSelection.isShowingPinned(activeAgentTile)
-            TreemapGrid(
-                items: items,
-                highlightedID: agentTileSelection.hovered?.id,
-                pinnedID: agentTileSelection.pinned?.id,
-                tapHint: L("Pin model details"),
-                pinnedHint: L("Unpin model details"),
-                allowsTailTap: true,
-                onHoverTile: { agentTileSelection.hover($0) },
-                onTapTile: { agentTileSelection.togglePin($0) }
-            )
-            .frame(height: 126)
-            let idleLeading: String = period.period == .day
-                ? L("Model detail")
-                : "\(L("Daily avg")) \(Fmt.tokens(period.dailyAverageTokens(forAgent: agent)))"
-            let idleTrailing: String? = period.period == .day
-                ? "\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models"))"
-                : period.peakDay(forAgent: agent)
-                .map { "\(L("Peak")) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
-            treemapFooterStrip(
-                hovered: activeAgentTile,
-                idleLeading: idleLeading,
-                idleTrailing: idleTrailing,
-                isPinned: showingPinnedAgentTile,
-                onUnpin: { agentTileSelection.unpin() }
-            )
-        } else {
-            let total = agentTotals.reduce(0) { $0 + $1.tokens }
-            let items = agentTotals.map { seg in
-                let topModels = period.modelsByAgent[seg.model] ?? []
-                let detail: String? = {
-                    guard let first = topModels.first else { return nil }
-                    if topModels.count == 1 { return first.model }
-                    return "\(first.model) · +\(topModels.count - 1)"
-                }()
-                return TreemapItem(
-                    id: seg.model,
-                    label: AgentStyle.displayName(for: seg.model),
-                    shortLabel: AgentStyle.shortName(for: seg.model),
-                    tokens: seg.tokens,
-                    color: AgentStyle.color(for: seg.model),
-                    iconClientID: seg.model,
-                    detail: detail,
-                    tooltip: agentTileTooltip(
-                        seg,
-                        topModels: topModels,
-                        totalTokens: total
-                    )
-                )
-            }
-            TreemapGrid(
-                items: items,
-                highlightedID: agentTileSelection.hovered?.id,
-                tapHint: L("Filter by agent"),
-                onHoverTile: { agentTileSelection.hover($0) },
-                onTapTile: { tile in
-                    if !tile.item.isTail {
-                        selectAgentFilter(tile.id)
-                    }
-                }
-            )
-            .frame(height: 126)
-            let modelCount = period.modelTotals.count
-            treemapFooterStrip(
-                hovered: agentTileSelection.hovered,
-                idleLeading: L("Click tile to filter"),
-                idleTrailing: "\(Fmt.tokens(total)) · \(modelCount) \(prefersChinese ? "模型" : (modelCount == 1 ? "model" : "models"))"
-            )
         }
+        .onChange(of: period.period) { _ in
+            agentTileSelection.clear()
+        }
+        .onChange(of: period.offset) { _ in
+            agentTileSelection.clear()
+        }
+        .onChange(of: selectedModelAgent) { _ in
+            agentTileSelection.clear()
+        }
+    }
+
+    @ViewBuilder
+    private func filteredAgentContent(agent: String, memoized: MemoizedTreemapItems) -> some View {
+        let activeAgentTile = agentTileSelection.active
+        let showingPinnedAgentTile = agentTileSelection.isShowingPinned(activeAgentTile)
+        TreemapGrid(
+            items: memoized.items,
+            itemsRevision: memoized.revision,
+            highlightedID: agentTileSelection.hovered?.id,
+            pinnedID: agentTileSelection.pinned?.id,
+            tapHint: L("Pin model details", chinese: chinese),
+            pinnedHint: L("Unpin model details", chinese: chinese),
+            allowsTailTap: true,
+            onHoverTile: { agentTileSelection.hover($0) },
+            onTapTile: { agentTileSelection.togglePin($0) },
+            cache: layoutCache
+        )
+        .frame(height: 126)
+
+        let idleLeading: String = period.period == .day
+            ? L("Model detail", chinese: chinese)
+            : "\(L("Daily avg", chinese: chinese)) \(Fmt.tokens(period.dailyAverageTokens(forAgent: agent)))"
+        let modelUnit = chinese ? "个模型" : (models.count == 1 ? "model" : "models")
+        let idleTrailing: String? = period.period == .day
+            ? "\(models.count) \(modelUnit)"
+            : period.peakDay(forAgent: agent)
+            .map { "\(L("Peak", chinese: chinese)) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
+        treemapFooterStrip(
+            hovered: activeAgentTile,
+            idleLeading: idleLeading,
+            idleTrailing: idleTrailing,
+            isPinned: showingPinnedAgentTile,
+            onUnpin: { agentTileSelection.unpin() }
+        )
+    }
+
+    @ViewBuilder
+    private func unfilteredAgentContent(memoized: MemoizedTreemapItems) -> some View {
+        TreemapGrid(
+            items: memoized.items,
+            itemsRevision: memoized.revision,
+            highlightedID: agentTileSelection.hovered?.id,
+            tapHint: L("Filter by agent", chinese: chinese),
+            onHoverTile: { agentTileSelection.hover($0) },
+            onTapTile: { tile in
+                if !tile.item.isTail {
+                    onSelectAgent(tile.id)
+                }
+            },
+            cache: layoutCache
+        )
+        .frame(height: 126)
+
+        let modelCount = period.modelTotals.count
+        let modelUnit = chinese ? "模型" : (modelCount == 1 ? "model" : "models")
+        treemapFooterStrip(
+            hovered: agentTileSelection.hovered,
+            idleLeading: L("Click tile to filter", chinese: chinese),
+            idleTrailing: "\(Fmt.tokens(memoized.totalTokens)) · \(modelCount) \(modelUnit)"
+        )
     }
 
     private func treemapFooterStrip(
@@ -2451,23 +2537,6 @@ struct AgentUsageCardView: View {
                 }
             }
             .frame(height: 15)
-        }
-    }
-
-    private func agentTileTooltip(_ segment: ModelSegment, topModels: [ModelSegment], totalTokens: Int) -> String {
-        let shareText = DashboardView.shareText(segment.tokens, of: totalTokens)
-        var lines = ["\(AgentStyle.displayName(for: segment.model)) · \(shareText)"]
-        let topNames = topModels.prefix(4).map { "\($0.model) \(Fmt.tokens($0.tokens))" }
-        if !topNames.isEmpty {
-            lines.append(topNames.joined(separator: " · "))
-        }
-        lines.append(DashboardView.formatModelTooltip(segment, clients: [], chinese: prefersChinese))
-        return lines.joined(separator: "\n")
-    }
-
-    private func selectAgentFilter(_ id: String?) {
-        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-            selectedModelAgent = id
         }
     }
 }

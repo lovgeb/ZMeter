@@ -1859,16 +1859,60 @@ struct TreemapTileAppearance {
     }
 }
 
+/// Opaque revision token identifying a memoized `[TreemapItem]` snapshot so
+/// `TreemapCacheKey` can short-circuit equality in O(1) without element-wise string comparisons.
+struct TreemapItemsRevision: Equatable {
+    let cacheID: UUID
+    let generation: Int
+}
+
 /// Cache key for hover-invariant `TreemapGrid` layout, text measurement, and appearance.
 /// Deliberately excludes `highlightedID` so hover transitions reuse cached tiles.
 struct TreemapCacheKey: Equatable {
     let items: [TreemapItem]
+    let itemsRevision: TreemapItemsRevision?
     let size: CGSize
     let colorScheme: ColorScheme
     let contrast: ColorSchemeContrast
     let maxNamedTiles: Int
     let minShare: Double
     let gap: CGFloat
+
+    init(
+        items: [TreemapItem],
+        itemsRevision: TreemapItemsRevision? = nil,
+        size: CGSize,
+        colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast,
+        maxNamedTiles: Int,
+        minShare: Double,
+        gap: CGFloat
+    ) {
+        self.items = items
+        self.itemsRevision = itemsRevision
+        self.size = size
+        self.colorScheme = colorScheme
+        self.contrast = contrast
+        self.maxNamedTiles = maxNamedTiles
+        self.minShare = minShare
+        self.gap = gap
+    }
+
+    static func == (lhs: TreemapCacheKey, rhs: TreemapCacheKey) -> Bool {
+        guard lhs.size == rhs.size,
+              lhs.colorScheme == rhs.colorScheme,
+              lhs.contrast == rhs.contrast,
+              lhs.maxNamedTiles == rhs.maxNamedTiles,
+              lhs.minShare == rhs.minShare,
+              lhs.gap == rhs.gap else { return false }
+        if let lhsRevision = lhs.itemsRevision, let rhsRevision = rhs.itemsRevision {
+            return lhsRevision == rhsRevision
+        }
+        if lhs.itemsRevision != nil || rhs.itemsRevision != nil {
+            return false
+        }
+        return lhs.items == rhs.items
+    }
 }
 
 /// Precomputed hover-invariant render state for a single laid-out treemap tile.
@@ -1956,6 +2000,7 @@ struct TreemapGrid: View {
     }
 
     let items: [TreemapItem]
+    var itemsRevision: TreemapItemsRevision?
     var highlightedID: String?
     var pinnedID: String?
     var maxNamedTiles: Int = 10
@@ -1975,6 +2020,7 @@ struct TreemapGrid: View {
 
     init(
         items: [TreemapItem],
+        itemsRevision: TreemapItemsRevision? = nil,
         highlightedID: String? = nil,
         pinnedID: String? = nil,
         maxNamedTiles: Int = 10,
@@ -1988,6 +2034,7 @@ struct TreemapGrid: View {
         cache: TreemapLayoutCache? = nil
     ) {
         self.items = items
+        self.itemsRevision = itemsRevision
         self.highlightedID = highlightedID
         self.pinnedID = pinnedID
         self.maxNamedTiles = maxNamedTiles
@@ -2085,6 +2132,7 @@ struct TreemapGrid: View {
         GeometryReader { geo in
             let cacheKey = TreemapCacheKey(
                 items: items,
+                itemsRevision: itemsRevision,
                 size: geo.size,
                 colorScheme: colorScheme,
                 contrast: contrast,

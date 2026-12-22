@@ -14992,4 +14992,340 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(agyQuota.metrics[1].remainingPercent), 70.0, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(agyQuota.weeklyRemainingPercent), 70.0, accuracy: 0.01)
     }
+
+    private func makeTreemapCacheTestDate() throws -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        return try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
+    }
+
+    private func makeTreemapCacheTestSnapshot(now: Date) throws -> UsageSnapshot {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let opusTokens = GraphJSON.TokenBreakdown(
+            input: 500_000, output: 300_000, cacheRead: 1_200_000, cacheWrite: 0, reasoning: 0
+        )
+        let sonnetTokens = GraphJSON.TokenBreakdown(
+            input: 200_000, output: 300_000, cacheRead: 0, cacheWrite: 0, reasoning: 0
+        )
+        let gptTokens = GraphJSON.TokenBreakdown(
+            input: 400_000, output: 200_000, cacheRead: 600_000, cacheWrite: 0, reasoning: 0
+        )
+        let geminiTokens = GraphJSON.TokenBreakdown(
+            input: 600_000, output: 400_000, cacheRead: 500_000, cacheWrite: 0, reasoning: 0
+        )
+        let graph = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 5_200_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-09",
+                    totals: GraphJSON.Totals(tokens: 3_700_000, messages: 42),
+                    clients: [
+                        GraphJSON.ClientRow(client: "claude", modelId: "claude-opus-4-6", tokens: opusTokens),
+                        GraphJSON.ClientRow(client: "claude", modelId: "claude-sonnet-4", tokens: sonnetTokens),
+                        GraphJSON.ClientRow(client: "codex", modelId: "gpt-5.4", tokens: gptTokens)
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-08",
+                    totals: GraphJSON.Totals(tokens: 1_500_000, messages: 18),
+                    clients: [
+                        GraphJSON.ClientRow(client: "antigravity", modelId: "gemini-3-pro", tokens: geminiTokens)
+                    ]
+                )
+            ]
+        )
+        return SnapshotBuilder.build(from: graph, now: now, calendar: calendar)
+    }
+
+    func testTreemapItemCacheModelItemsParityAndCacheHits() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let first = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod, chinese: false)
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(first.totalTokens, dayPeriod.bucket.tokens)
+
+        let expectedColors = ModelColor.assign(dayPeriod.modelTotals.map(\.model))
+        let expectedItems = dayPeriod.modelTotals.map { seg in
+            let clients = dayPeriod.modelClients[seg.model] ?? []
+            return TreemapItem(
+                id: seg.model,
+                label: seg.model,
+                tokens: seg.tokens,
+                color: expectedColors[seg.model] ?? ModelColor.color(for: seg.model),
+                iconClientID: ModelColor.iconClientID(for: seg.model),
+                detail: DashboardView.modelClientDetail(clients: clients, chinese: false),
+                tooltip: DashboardView.modelTileTooltip(
+                    seg, clients: clients, totalTokens: dayPeriod.bucket.tokens, chinese: false
+                ),
+                breakdown: TreemapTokenBreakdown(segment: seg)
+            )
+        }
+        XCTAssertEqual(first.items, expectedItems)
+
+        for _ in 0 ..< 15 {
+            let repeated = cache.modelItems(
+                snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod, chinese: false
+            )
+            XCTAssertEqual(repeated.revision, first.revision)
+            XCTAssertEqual(repeated.items, first.items)
+        }
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+    }
+
+    func testTreemapItemCacheModelItemsInvalidatesOnKeyChange() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let initial = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod, chinese: false)
+        let weekResult = cache.modelItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: snapshot.period(.week, offset: 0), chinese: false
+        )
+        XCTAssertNotEqual(weekResult.revision, initial.revision)
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        let prevDay = snapshot.period(.day, offset: -1)
+        _ = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: prevDay, chinese: false)
+        XCTAssertEqual(cache.recomputationCount, 3)
+
+        _ = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: prevDay, chinese: true)
+        XCTAssertEqual(cache.recomputationCount, 4)
+
+        _ = cache.modelItems(
+            snapshotGeneratedAt: snapshot.generatedAt.addingTimeInterval(60), period: prevDay, chinese: true
+        )
+        XCTAssertEqual(cache.recomputationCount, 5)
+        XCTAssertEqual(colorAssignCalls, 5)
+    }
+
+    func testTreemapItemCacheAgentItemsUnfilteredParityAndHits() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let unfiltered = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: dayPeriod.agentTotals, activeAgent: nil, chinese: false
+        )
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 0)
+        let totalTokens = dayPeriod.agentTotals.reduce(0) { $0 + $1.tokens }
+        XCTAssertEqual(unfiltered.totalTokens, totalTokens)
+        XCTAssertEqual(unfiltered.items.map(\.id), dayPeriod.agentTotals.map(\.model))
+        for (item, seg) in zip(unfiltered.items, dayPeriod.agentTotals) {
+            XCTAssertEqual(item.label, AgentStyle.displayName(for: seg.model))
+            XCTAssertEqual(item.shortLabel, AgentStyle.shortName(for: seg.model))
+            XCTAssertEqual(item.iconClientID, seg.model)
+            XCTAssertEqual(
+                item.tooltip,
+                DashboardView.agentTileTooltip(
+                    seg, topModels: dayPeriod.modelsByAgent[seg.model] ?? [], totalTokens: totalTokens, chinese: false
+                )
+            )
+        }
+
+        for _ in 0 ..< 10 {
+            let repeated = cache.agentItems(
+                snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+                agentTotals: dayPeriod.agentTotals, activeAgent: nil, chinese: false
+            )
+            XCTAssertEqual(repeated.revision, unfiltered.revision)
+        }
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 0)
+    }
+
+    func testTreemapItemCacheAgentItemsFilteredHitsAndInvalidation() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        let claudeModels = try XCTUnwrap(dayPeriod.modelsByAgent["claude"])
+
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let filtered = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: dayPeriod.agentTotals, activeAgent: "claude", chinese: false
+        )
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(filtered.items.map(\.id), claudeModels.map(\.model))
+
+        for _ in 0 ..< 10 {
+            let repeated = cache.agentItems(
+                snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+                agentTotals: dayPeriod.agentTotals, activeAgent: "claude", chinese: false
+            )
+            XCTAssertEqual(repeated.revision, filtered.revision)
+        }
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+
+        let subsetAgents = Array(dayPeriod.agentTotals.prefix(1))
+        _ = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: subsetAgents, activeAgent: "claude", chinese: false
+        )
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        _ = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: subsetAgents, activeAgent: "claude", chinese: true
+        )
+        XCTAssertEqual(cache.recomputationCount, 3)
+    }
+
+    func testTreemapLayoutCacheRevisionShortCircuitsAndInvalidates() {
+        let itemsA = [
+            TreemapItem(id: "m1", label: "claude-opus-4-6", tokens: 2_000_000, color: .orange),
+            TreemapItem(id: "m2", label: "gpt-5.4", tokens: 1_000_000, color: .cyan)
+        ]
+        let itemsB = [TreemapItem(id: "m1", label: "claude-opus-4-6", tokens: 3_500_000, color: .orange)]
+        let cacheID = UUID()
+        let rev1 = TreemapItemsRevision(cacheID: cacheID, generation: 1)
+        let rev2 = TreemapItemsRevision(cacheID: cacheID, generation: 2)
+        let size = CGSize(width: 316, height: 140)
+        let cache = TreemapLayoutCache()
+
+        let key1 = TreemapCacheKey(
+            items: itemsA, itemsRevision: rev1, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        let sameRevKey = TreemapCacheKey(
+            items: itemsB, itemsRevision: rev1, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        XCTAssertEqual(key1, sameRevKey)
+        _ = cache.resolvedTiles(for: key1)
+        _ = cache.resolvedTiles(for: sameRevKey)
+        XCTAssertEqual(cache.recomputationCount, 1)
+
+        let revChangedKey = TreemapCacheKey(
+            items: itemsB, itemsRevision: rev2, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        XCTAssertNotEqual(key1, revChangedKey)
+        _ = cache.resolvedTiles(for: revChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        let nilRevKey = TreemapCacheKey(
+            items: itemsB, itemsRevision: nil, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        XCTAssertNotEqual(revChangedKey, nilRevKey)
+    }
+
+    @MainActor
+    func testModelTreemapSectionHoverReusesItemsAndColors() throws {
+        let snapshot = try makeTreemapCacheTestSnapshot(now: makeTreemapCacheTestDate())
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        var colorAssignCalls = 0
+        let itemCache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+        let layoutCache = TreemapLayoutCache()
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 220)
+        let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.frame = frame
+
+        let hoverSequence: [String?] = [nil] + dayPeriod.modelTotals.map { Optional($0.model) } + [nil]
+        for modelID in hoverSequence {
+            hosting.rootView = AnyView(
+                ModelTreemapSectionView(
+                    snapshot: snapshot,
+                    period: dayPeriod,
+                    previewHoveredTimeModel: modelID,
+                    chinese: false,
+                    itemCache: itemCache,
+                    layoutCache: layoutCache
+                )
+                .frame(width: frame.width, height: frame.height)
+                .environment(\.colorScheme, .dark)
+            )
+            window.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertEqual(itemCache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(layoutCache.recomputationCount, 1)
+        window.close()
+    }
+
+    @MainActor
+    func testAgentTreemapSectionHoverReusesItemsAndColors() throws {
+        let snapshot = try makeTreemapCacheTestSnapshot(now: makeTreemapCacheTestDate())
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        let claudeModels = try XCTUnwrap(dayPeriod.modelsByAgent["claude"])
+        var colorAssignCalls = 0
+        let itemCache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+        let layoutCache = TreemapLayoutCache()
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 220)
+        let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.frame = frame
+
+        for _ in 0 ..< 4 {
+            hosting.rootView = AnyView(
+                AgentTreemapSectionView(
+                    snapshot: snapshot,
+                    period: dayPeriod,
+                    agentTotals: dayPeriod.agentTotals,
+                    activeAgent: "claude",
+                    selectedModelAgent: "claude",
+                    models: claudeModels,
+                    onSelectAgent: { _ in },
+                    chinese: false,
+                    itemCache: itemCache,
+                    layoutCache: layoutCache
+                )
+                .frame(width: frame.width, height: frame.height)
+                .environment(\.colorScheme, .dark)
+            )
+            window.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertEqual(itemCache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(layoutCache.recomputationCount, 1)
+        window.close()
+    }
 }
