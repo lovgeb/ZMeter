@@ -110,11 +110,10 @@ struct QuotaSettingsView: View {
             )
         }
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
-        let previewNow = store.statusBarNow
         let previewMode: StatusBarQuotaMode = {
             if shownStatusBar.isEmpty {
                 return StatusBarQuotaMode(
-                    items: Self.samplePreviewQuotas(now: previewNow).map {
+                    items: Self.samplePreviewQuotas(now: Date()).map {
                         StatusBarQuotaItem(quota: $0, style: settings.defaultProviderStyle)
                     },
                     placeholderStyle: settings.defaultProviderStyle
@@ -218,13 +217,17 @@ struct QuotaSettingsView: View {
                             }
                         )
                     )
-                    previewWell(
-                        mode: previewMode,
+                    QuotaSettingsPreviewWell(
+                        statusBarState: store.statusBarState,
+                        shownStatusBar: shownStatusBar,
+                        settings: settings,
                         tokens: previewTokens,
-                        readoutMode: settings.readoutMode,
-                        quotaOrientation: settings.quotaOrientation,
-                        isSample: shownStatusBar.isEmpty,
-                        now: previewNow
+                        reduceMotion: reduceMotion,
+                        tooltip: styleTooltip(
+                            mode: previewMode,
+                            orientation: settings.quotaOrientation,
+                            isSample: shownStatusBar.isEmpty
+                        )
                     )
                 }
 
@@ -988,46 +991,6 @@ struct QuotaSettingsView: View {
         store.saveAndTestAPIKey(key)
     }
 
-    private func previewWell(
-        mode: StatusBarQuotaMode,
-        tokens: String,
-        readoutMode: StatusBarReadoutMode,
-        quotaOrientation: StatusBarQuotaOrientation,
-        isSample: Bool,
-        now: Date
-    ) -> some View {
-        let readout = StatusBarView.readoutText(
-            mode: mode,
-            tokens: tokens,
-            readoutMode: readoutMode,
-            quotaOrientation: quotaOrientation,
-            now: now
-        )
-        return MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
-            HStack(alignment: .center, spacing: 4) {
-                StatusBarQuotaGauge(
-                    mode: mode,
-                    quotaOrientation: quotaOrientation,
-                    now: now
-                )
-                if let readout {
-                    Text(readout)
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-            }
-            .frame(minWidth: 56, minHeight: 18, maxHeight: 18, alignment: .center)
-            .opacity(isSample ? 0.5 : 1.0)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: readoutMode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: quotaOrientation)
-        }
-        .fixedSize()
-        .help(styleTooltip(mode: mode, orientation: quotaOrientation, isSample: isSample))
-    }
-
     private func styleLegendStrip(
         mode: StatusBarQuotaMode,
         orientation: StatusBarQuotaOrientation,
@@ -1755,7 +1718,7 @@ struct QuotaSettingsView: View {
         }.joined(separator: " · ")
     }
 
-    private static func samplePreviewQuotas(now: Date) -> [ProviderQuota] {
+    fileprivate static func samplePreviewQuotas(now: Date) -> [ProviderQuota] {
         [
             ProviderQuota(
                 provider: "Sample",
@@ -1767,6 +1730,61 @@ struct QuotaSettingsView: View {
                 metrics: []
             )
         ]
+    }
+}
+
+private struct QuotaSettingsPreviewWell: View {
+    @ObservedObject var statusBarState: StatusBarState
+    let shownStatusBar: [ProviderQuota]
+    let settings: QuotaDisplaySettings
+    let tokens: String
+    let reduceMotion: Bool
+    let tooltip: String
+
+    var body: some View {
+        let referenceDate = statusBarState.content.paceReferenceDate
+        let previewNow = referenceDate == .distantPast ? Date() : referenceDate
+        let isSample = shownStatusBar.isEmpty
+        let mode = if isSample {
+            StatusBarQuotaMode(
+                items: QuotaSettingsView.samplePreviewQuotas(now: previewNow).map {
+                    StatusBarQuotaItem(quota: $0, style: settings.defaultProviderStyle)
+                },
+                placeholderStyle: settings.defaultProviderStyle
+            )
+        } else {
+            StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings)
+        }
+        let readout = StatusBarView.readoutText(
+            mode: mode,
+            tokens: tokens,
+            readoutMode: settings.readoutMode,
+            quotaOrientation: settings.quotaOrientation,
+            now: previewNow
+        )
+        MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
+            HStack(alignment: .center, spacing: 4) {
+                StatusBarQuotaGauge(
+                    mode: mode,
+                    quotaOrientation: settings.quotaOrientation,
+                    now: previewNow
+                )
+                if let readout {
+                    Text(readout)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            .frame(minWidth: 56, minHeight: 18, maxHeight: 18, alignment: .center)
+            .opacity(isSample ? 0.5 : 1.0)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
+        }
+        .fixedSize()
+        .help(tooltip)
     }
 }
 

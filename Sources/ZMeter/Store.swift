@@ -89,24 +89,41 @@ final class Store: ObservableObject {
     }
 
     @Published var quotas: [ProviderQuota] = [] {
-        didSet { syncStatusBarState() }
+        didSet {
+            if quotaSettings.readoutMode.showsResetCountdown {
+                _statusBarNow = now()
+            }
+            _ = syncStatusBarState()
+            scheduleReadoutCountdownTimer(at: _statusBarNow)
+        }
     }
 
     @Published var unavailableQuotaProviders: [String] = []
     @Published var quotaHealth = QuotaHealthState() {
-        didSet { syncStatusBarState() }
+        didSet { _ = syncStatusBarState() }
     }
 
     @Published var lastSuccessfulQuotaFetch: Date? {
-        didSet { syncStatusBarState() }
+        didSet { _ = syncStatusBarState() }
     }
 
     @Published var quotaSettings: QuotaDisplaySettings {
-        didSet { syncStatusBarState() }
+        didSet {
+            if quotaSettings.readoutMode.showsResetCountdown {
+                _statusBarNow = now()
+            }
+            _ = syncStatusBarState()
+            scheduleReadoutCountdownTimer(at: _statusBarNow)
+        }
     }
 
-    @Published var statusBarNow = Date() {
-        didSet { syncStatusBarState() }
+    private var _statusBarNow: Date
+    var statusBarNow: Date {
+        get { _statusBarNow }
+        set {
+            _statusBarNow = newValue
+            _ = syncStatusBarState()
+        }
     }
 
     @Published var showQuotaSettings: Bool = ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1"
@@ -115,7 +132,10 @@ final class Store: ObservableObject {
     @Published var subscriptions: [String: [AgentSubscription]] {
         didSet {
             periodSubscriptionSummaryCache.invalidate()
-            syncStatusBarState()
+            _ = syncStatusBarState()
+            if quotaSettings.readoutMode.showsResetCountdown {
+                scheduleReadoutCountdownTimer(at: now())
+            }
         }
     }
 
@@ -214,7 +234,8 @@ final class Store: ObservableObject {
 
     private var isSyncingError = false
 
-    private func syncStatusBarState() {
+    @discardableResult
+    private func syncStatusBarState() -> Bool {
         statusBarState.update(
             snapshot: snapshot,
             quotas: quotas,
@@ -222,7 +243,7 @@ final class Store: ObservableObject {
             context: quotaDefaultContext,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            statusBarNow: statusBarNow
+            statusBarNow: _statusBarNow
         )
     }
 
@@ -359,9 +380,11 @@ final class Store: ObservableObject {
         subscriptions = SubscriptionPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.now = now
+        let initialNow = now()
+        _statusBarNow = initialNow
         self.snapshotCache = snapshotCache
         self.snapshotBuilder = snapshotBuilder
-        lastActiveSeen = now()
+        lastActiveSeen = initialNow
         self.widgetSnapshotStore = widgetSnapshotStore
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
@@ -408,6 +431,17 @@ final class Store: ObservableObject {
 
     private var refreshTimer: Timer?
     private var readoutCountdownTimer: Timer?
+    private(set) var scheduledCountdownDelay: TimeInterval?
+
+    var hasScheduledReadoutCountdownTimer: Bool {
+        readoutCountdownTimer != nil
+    }
+
+    var primaryResetCountdownDate: Date? {
+        let primary = quota
+        return primary?.sessionResetsAt ?? primary?.weeklyResetsAt
+    }
+
     /// While agents were active recently, refresh at the fast cadence;
     /// once the panel has been idle a while, back off 3×.
     private(set) var lastActiveSeen: Date
@@ -423,20 +457,75 @@ final class Store: ObservableObject {
         refresh(force: true)
     }
 
-    private func updateReadoutCountdownTimer() {
+    func updateReadoutCountdownTimer() {
+        let currentNow = now()
+        if quotaSettings.readoutMode.showsResetCountdown {
+            _statusBarNow = currentNow
+            _ = syncStatusBarState()
+        }
+        scheduleReadoutCountdownTimer(at: currentNow)
+    }
+
+    func handleReadoutCountdownTick() {
         readoutCountdownTimer?.invalidate()
         readoutCountdownTimer = nil
+        scheduledCountdownDelay = nil
         guard quotaSettings.readoutMode.showsResetCountdown else { return }
-        statusBarNow = Date()
-        let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        let currentNow = now()
+        _statusBarNow = currentNow
+        let changed = syncStatusBarState()
+        scheduleReadoutCountdownTimer(at: currentNow)
+        if changed {
+            onUpdate?()
+        }
+    }
+
+    private func scheduleReadoutCountdownTimer(at currentNow: Date) {
+        readoutCountdownTimer?.invalidate()
+        readoutCountdownTimer = nil
+        scheduledCountdownDelay = nil
+        guard quotaSettings.readoutMode.showsResetCountdown else { return }
+        let nextDelay = Fmt.nextResetCountdownBoundaryDelay(until: primaryResetCountdownDate, now: currentNow)
+        guard let delay = nextDelay else { return }
+        scheduledCountdownDelay = delay
+        let interval = max(0.05, delay)
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                statusBarNow = Date()
-                onUpdate?()
+                self?.handleReadoutCountdownTick()
             }
         }
-        timer.tolerance = 5
+        timer.tolerance = min(5.0, max(0.0, interval * 0.1))
         readoutCountdownTimer = timer
+    }
+
+    private func refreshReadoutCountdownAfterLifecycleEvent() {
+        guard quotaSettings.readoutMode.showsResetCountdown else {
+            scheduleReadoutCountdownTimer(at: now())
+            return
+        }
+        let currentNow = now()
+        _statusBarNow = currentNow
+        let changed = syncStatusBarState()
+        scheduleReadoutCountdownTimer(at: currentNow)
+        if changed {
+            onUpdate?()
+        }
+    }
+
+    func handleSystemWake() {
+        refreshReadoutCountdownAfterLifecycleEvent()
+        guard quotaSettings.refreshInterval != .manual else { return }
+        lastActiveSeen = now()
+        scheduleNextRefresh()
+        refresh(force: true)
+    }
+
+    func handleCalendarDayChanged() {
+        refreshReadoutCountdownAfterLifecycleEvent()
+        guard quotaSettings.refreshInterval != .manual else { return }
+        lastActiveSeen = now()
+        scheduleNextRefresh()
+        refresh(force: true)
     }
 
     private func installLifecycleObservers() {
@@ -447,10 +536,7 @@ final class Store: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, quotaSettings.refreshInterval != .manual else { return }
-                    lastActiveSeen = now()
-                    scheduleNextRefresh()
-                    refresh(force: true)
+                    self?.handleSystemWake()
                 }
             }
         }
@@ -461,10 +547,7 @@ final class Store: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, quotaSettings.refreshInterval != .manual else { return }
-                    lastActiveSeen = now()
-                    scheduleNextRefresh()
-                    refresh(force: true)
+                    self?.handleCalendarDayChanged()
                 }
             }
         }
@@ -1008,7 +1091,6 @@ final class Store: ObservableObject {
         guard sanitized != quotaSettings else { return }
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized, to: defaults)
-        updateReadoutCountdownTimer()
         persistSnapshotCache()
         syncWidgetSnapshot()
         onUpdate?()
