@@ -10,11 +10,13 @@
 
 ## 本地发布打包
 
-- 使用以下命令在本地打包发布归档并生成 SHA-256 校验文件（与 `.github/workflows/release.yml` 一致）：
-  1. `make dist`：基于 `make bundle` 构建 `.build/ZMeter.app` 并通过 `ditto` 打包为 `.build/ZMeter.app.zip`。
-  2. `make checksum`：对 `.build/ZMeter.app.zip` 计算 SHA-256 摘要并写入 `.build/SHA256SUMS.txt`。
-  3. 校验生成的摘要：`cd .build && shasum -a 256 -c SHA256SUMS.txt`。
-- 推送 `v*` 标签触发发布前，确保 `Resources/Info.plist` 中的 `CFBundleShortVersionString` 与标签版本号（去掉前缀 `v`）一致，且 `CFBundleVersion` 为非空整数。
+- 使用以下命令在本地完成发布前测试、打包发布归档并生成 SHA-256 校验文件（与 `.github/workflows/release.yml` 一致）：
+  1. `make test`：运行 `swift test` 执行全部单元测试。
+  2. `make dist`：基于 `make bundle` 构建 `.build/ZMeter.app` 并通过 `ditto` 打包为 `.build/ZMeter.app.zip`。
+  3. `make checksum`：对 `.build/ZMeter.app.zip` 计算 SHA-256 摘要并写入 `.build/SHA256SUMS.txt`。
+  4. 校验生成的摘要：`cd .build && shasum -a 256 -c SHA256SUMS.txt`。
+- 推送 `v*` 标签触发发布前，确保 `Resources/Info.plist` 中的 `CFBundleShortVersionString` 与标签的基础版本号 `MAJOR.MINOR.PATCH`（去掉前缀 `v` 和预发布后缀）一致，且 `CFBundleVersion` 为非空整数。
+- 推送带预发布后缀的 `v*` 标签（例如 `v0.2.0-rc.1`）会自动以 GitHub prerelease（`--prerelease`）形式发布，不会覆盖 Latest release。
 
 ## 提交前代码格式与静态检查
 

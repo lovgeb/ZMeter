@@ -19,28 +19,39 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      is_prerelease: ${{ steps.validate-tag.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Validate release tag and Info.plist metadata
+        id: validate-tag
         shell: bash
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
-          if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
-            echo "::error::Tag '$RELEASE_TAG' is not a valid semantic version tag (expected vMAJOR.MINOR.PATCH)."
+          SEMVER_REGEX='^v([0-9]+\.[0-9]+\.[0-9]+)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
+          if [[ ! "$RELEASE_TAG" =~ $SEMVER_REGEX ]]; then
+            echo "::error::Tag '$RELEASE_TAG' is not a valid semantic version tag (expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease)."
             exit 1
           fi
 
           TAG_VERSION="${BASH_REMATCH[1]}"
+          PRERELEASE_SUFFIX="${BASH_REMATCH[2]:-}"
+          if [[ -n "$PRERELEASE_SUFFIX" ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+
           PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
           BUNDLE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
 
           if [[ "$TAG_VERSION" != "$PLIST_VERSION" ]]; then
-            echo "::error::Tag version '$TAG_VERSION' does not match CFBundleShortVersionString '$PLIST_VERSION' in Resources/Info.plist."
+            echo "::error::Tag base version '$TAG_VERSION' does not match CFBundleShortVersionString '$PLIST_VERSION' in Resources/Info.plist."
             exit 1
           fi
 
@@ -49,7 +60,14 @@ jobs:
             exit 1
           fi
 
-          echo "Verified tag $RELEASE_TAG matches Resources/Info.plist (version $PLIST_VERSION, build $BUNDLE_VERSION)."
+          echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "Verified tag $RELEASE_TAG matches Resources/Info.plist (version $PLIST_VERSION, build $BUNDLE_VERSION, prerelease: $IS_PRERELEASE)."
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          make test
 
       - name: Build release archive and checksums
         shell: bash
@@ -132,12 +150,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" \
-            dist/ZMeter.app.zip \
-            dist/SHA256SUMS.txt \
-            --repo "$GH_REPO" \
-            --title "$RELEASE_TAG" \
-            --verify-tag \
+          gh_args=(
+            "$RELEASE_TAG"
+            dist/ZMeter.app.zip
+            dist/SHA256SUMS.txt
+            --repo "$GH_REPO"
+            --title "$RELEASE_TAG"
+            --verify-tag
             --generate-notes
+          )
+          case "$IS_PRERELEASE" in
+            true)
+              gh_args+=(--prerelease)
+              ;;
+            false)
+              ;;
+            *)
+              echo "::error::Invalid is_prerelease value '$IS_PRERELEASE' (expected 'true' or 'false')."
+              exit 1
+              ;;
+          esac
+          gh release create "${gh_args[@]}"
