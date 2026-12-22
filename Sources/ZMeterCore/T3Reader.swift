@@ -123,6 +123,7 @@ public final class T3Reader {
     var nowProvider: () -> Date = Date.init
     var timeZoneProvider: () -> TimeZone = { Calendar.current.timeZone }
     private(set) var databaseOpenCount = 0
+    private(set) var dailyRecomputeCount = 0
 
     public init(dbURL: URL? = nil, cacheName: String? = "t3-v2.json") {
         customDBURL = dbURL
@@ -336,6 +337,7 @@ public final class T3Reader {
             return cached.daily
         }
 
+        dailyRecomputeCount += 1
         let plan = prepareDailyQuery(watermark: watermark, timeZoneID: timeZoneID)
         var accumulator = T3DailyFoldAccumulator(finalizedDaily: plan.finalizedDaily)
         try database.query(plan.sql, bind: plan.bind) { stmt in

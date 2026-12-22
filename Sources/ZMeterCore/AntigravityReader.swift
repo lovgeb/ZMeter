@@ -448,14 +448,16 @@ private extension AntigravityReader {
           AND datetime(last_modified_time) IS NOT NULL
         """
         databaseOpenCount += 1
-        let queried: Date?? = try? ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "agy-sum") { database in
-            var normalized: String?
-            try database.query(sql) { stmt in
-                normalized = ReadOnlySQLite.text(stmt, 0)
+        let latestModified: Date?
+        do {
+            latestModified = try ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: "agy-sum") { database in
+                var normalized: String?
+                try database.query(sql) { stmt in
+                    normalized = ReadOnlySQLite.text(stmt, 0)
+                }
+                return normalized.flatMap { sqliteDateFormatter.date(from: $0) }
             }
-            return normalized.flatMap { sqliteDateFormatter.date(from: $0) }
-        }
-        guard let latestModified = queried else {
+        } catch {
             return false
         }
 
