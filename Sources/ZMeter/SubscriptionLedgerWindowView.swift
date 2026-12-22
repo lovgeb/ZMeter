@@ -6,34 +6,55 @@ import ZMeterCore
 @MainActor
 final class SubscriptionLedgerWindowState: ObservableObject {
     @Published var year: Int
+    let heatmapCache: SubscriptionLedgerHeatmapCache
 
-    init(year: Int = Calendar.current.component(.year, from: Date())) {
+    init(
+        year: Int = Calendar.current.component(.year, from: Date()),
+        heatmapCache: SubscriptionLedgerHeatmapCache = SubscriptionLedgerHeatmapCache()
+    ) {
         self.year = year
+        self.heatmapCache = heatmapCache
+    }
+
+    func heatmapYear(
+        for subscriptions: [String: [AgentSubscription]],
+        calendar: Calendar
+    ) -> SubscriptionHeatmapYear {
+        heatmapCache.yearModel(
+            year: year,
+            subscriptions: subscriptions,
+            calendar: calendar
+        )
     }
 }
 
 /// Reusable `NSWindow` + `NSHostingController` manager for the detached
 /// 720pt-minimum annual subscription ledger window. Keeps the window alive
-/// across close/reopen (`isReleasedWhenClosed = false`) so live `Store`
-/// publications never touch a deallocated window or leak hosting views.
+/// across close/reopen (`isReleasedWhenClosed = false`) while detaching the
+/// root SwiftUI view on close so background `Store` updates stop when closed.
 @MainActor
 final class SubscriptionLedgerWindowController: NSObject, NSWindowDelegate {
     private let store: Store
-    private let state: SubscriptionLedgerWindowState
+    let state: SubscriptionLedgerWindowState
     private(set) var window: NSWindow?
     private var hostingController: NSHostingController<AnyView>?
+    private(set) var isRootViewAttached = false
 
-    init(store: Store) {
+    init(
+        store: Store,
+        heatmapCache: SubscriptionLedgerHeatmapCache = SubscriptionLedgerHeatmapCache()
+    ) {
         self.store = store
         let initialYear = store.snapshot.map { $0.calendar.component(.year, from: $0.generatedAt) }
             ?? Calendar.current.component(.year, from: Date())
-        state = SubscriptionLedgerWindowState(year: initialYear)
+        state = SubscriptionLedgerWindowState(year: initialYear, heatmapCache: heatmapCache)
         super.init()
     }
 
     func show(year: Int) {
         state.year = year
         let ledgerWindow = ensureWindow()
+        attachRootViewIfNeeded()
         ledgerWindow.title = L("ZMeter · Subscription Ledger")
         ledgerWindow.animationBehavior = ZMotion.shouldReduce(false) ? .none : .documentWindow
         if ledgerWindow.isMiniaturized {
@@ -44,7 +65,31 @@ final class SubscriptionLedgerWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        detachRootView()
         window?.orderOut(nil)
+    }
+
+    func windowWillClose(_: Notification) {
+        detachRootView()
+    }
+
+    private func makeRootView() -> AnyView {
+        AnyView(
+            SubscriptionLedgerWindowView(state: state)
+                .environmentObject(store)
+        )
+    }
+
+    private func attachRootViewIfNeeded() {
+        guard !isRootViewAttached else { return }
+        hostingController?.rootView = makeRootView()
+        isRootViewAttached = true
+    }
+
+    private func detachRootView() {
+        guard isRootViewAttached else { return }
+        hostingController?.rootView = AnyView(EmptyView())
+        isRootViewAttached = false
     }
 
     private func ensureWindow() -> NSWindow {
@@ -70,13 +115,12 @@ final class SubscriptionLedgerWindowController: NSObject, NSWindowDelegate {
         newWindow.isReleasedWhenClosed = false
         newWindow.delegate = self
 
-        let root = SubscriptionLedgerWindowView(state: state)
-            .environmentObject(store)
-        let hosting = NSHostingController(rootView: AnyView(root))
+        let hosting = NSHostingController(rootView: makeRootView())
         newWindow.contentViewController = hosting
         newWindow.center()
 
         hostingController = hosting
+        isRootViewAttached = true
         window = newWindow
         return newWindow
     }
@@ -95,10 +139,8 @@ struct SubscriptionLedgerWindowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedDayKey: String?
-    @State private var hoveredDay: SubscriptionHeatmapDay?
     @State private var showAllLedgerRows = false
     @State private var pendingDeleteEntryID: UUID?
-    @State private var hoveredDeleteEntryID: UUID?
     @State private var composerMode: SubscriptionEntryComposerMode?
     @State private var composerScrollRequestID = 0
     @State private var composerInitialAgentID: String = "claude"
@@ -118,13 +160,8 @@ struct SubscriptionLedgerWindowView: View {
 
     var body: some View {
         let calendar = activeCalendar
-        let model = SubscriptionLedgerBuilder.buildYear(
-            state.year,
-            from: store.subscriptions,
-            calendar: calendar
-        )
+        let model = state.heatmapYear(for: store.subscriptions, calendar: calendar)
         let activeDay = selectedDayKey.flatMap { model.dayByKey[$0] }
-        let inspectedDay = hoveredDay ?? activeDay
         let zeroText = SubscriptionFmt.amount(0, currency: .defaultForLocale)
         let expenseColor = SubscriptionHeatmapColor.expenseAccent(for: colorScheme)
         let rentalColor = SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
@@ -140,9 +177,9 @@ struct SubscriptionLedgerWindowView: View {
 
                     toolbarRow(model: model, calendar: calendar, expenseColor: expenseColor, rentalColor: rentalColor)
 
-                    heatmapCard(
+                    SubscriptionLedgerHeatmapCardView(
                         model: model,
-                        inspectedDay: inspectedDay,
+                        selectedDayKey: $selectedDayKey,
                         expenseColor: expenseColor,
                         rentalColor: rentalColor
                     )
@@ -189,7 +226,6 @@ struct SubscriptionLedgerWindowView: View {
         )
         .onChange(of: state.year) { _ in
             selectedDayKey = nil
-            hoveredDay = nil
             clearPendingDeleteState()
         }
         .onChange(of: selectedDayKey) { _ in
@@ -352,96 +388,6 @@ struct SubscriptionLedgerWindowView: View {
         .padding(.vertical, 4)
         .background(color.opacity(colorScheme == .dark ? 0.14 : 0.10), in: Capsule())
         .overlay { Capsule().strokeBorder(color.opacity(colorScheme == .dark ? 0.28 : 0.20), lineWidth: 0.5) }
-    }
-
-    // MARK: - Unclipped Annual Heatmap Card
-
-    private func heatmapCard(
-        model: SubscriptionHeatmapYear,
-        inspectedDay: SubscriptionHeatmapDay?,
-        expenseColor: Color,
-        rentalColor: Color
-    ) -> some View {
-        let weekCount = model.weeks.count
-        let dayCount = model.dayByKey.count
-        let spanLabel = prefersChinese
-            ? "\(weekCount) 周 · \(dayCount) 天"
-            : "\(weekCount) weeks · \(dayCount) days"
-
-        return VStack(alignment: .leading, spacing: 10) {
-            SubscriptionHeatmapGridView(
-                model: model,
-                selectedDateKey: selectedDayKey,
-                scrollable: false,
-                cellSize: Self.heatmapCellSize,
-                cellSpacing: Self.heatmapCellSpacing,
-                onHoverDay: { day in
-                    hoveredDay = day
-                },
-                onSelectDay: { day in
-                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                        if selectedDayKey == day.dateKey {
-                            selectedDayKey = nil
-                        } else {
-                            selectedDayKey = day.dateKey
-                        }
-                    }
-                }
-            )
-            .frame(maxWidth: .infinity, alignment: .center)
-
-            CardHairline()
-
-            HStack(spacing: 8) {
-                readoutSummary(day: inspectedDay, expenseColor: expenseColor, rentalColor: rentalColor)
-                Spacer(minLength: 8)
-                Text(spanLabel)
-                    .font(ZType.micro.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(height: 16)
-        }
-        .cardSurface()
-    }
-
-    private func readoutSummary(
-        day: SubscriptionHeatmapDay?,
-        expenseColor: Color,
-        rentalColor: Color
-    ) -> some View {
-        HStack(spacing: 6) {
-            if let day {
-                if day.hasEntries {
-                    Circle()
-                        .fill(day.expenseCount > 0 ? expenseColor : rentalColor)
-                        .frame(width: 6.5, height: 6.5)
-                }
-                Text(day.dateKey)
-                    .font(ZType.captionSemibold.monospacedDigit())
-                    .foregroundStyle(.primary)
-                if let exp = day.expenseTotal {
-                    Text("· \(L("Subscription")) \(exp)")
-                        .font(ZType.captionMedium.monospacedDigit())
-                        .foregroundStyle(expenseColor)
-                }
-                if let rent = day.rentalTotal {
-                    Text("· \(L("Rental")) \(rent)")
-                        .font(ZType.captionMedium.monospacedDigit())
-                        .foregroundStyle(rentalColor)
-                }
-                if !day.hasEntries {
-                    Text("· \(L("No entries"))")
-                        .font(ZType.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text(L("Click a cell to view or record"))
-                    .font(ZType.caption)
-                    .foregroundStyle(Color.secondary.opacity(0.85))
-            }
-        }
-        .lineLimit(1)
     }
 
     // MARK: - Three-Column Annual Totals Bar
@@ -681,7 +627,6 @@ struct SubscriptionLedgerWindowView: View {
         let sub = entry.subscription
         let badgeColor = sub.isIncome ? rentalColor : expenseColor
         let isPendingDelete = pendingDeleteEntryID == entry.id
-        let isDeleteHovered = hoveredDeleteEntryID == entry.id
         let criticalColor = ZColor.critical(for: colorScheme)
         let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
@@ -765,31 +710,8 @@ struct SubscriptionLedgerWindowView: View {
                     .buttonStyle(.plain)
                     .accessibleIconButton(L("Edit"))
 
-                    Button {
+                    SubscriptionLedgerDeleteButton(criticalColor: criticalColor) {
                         armPendingDelete(entry.id)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(isDeleteHovered ? criticalColor : Color.secondary.opacity(0.78))
-                            .frame(width: 22, height: 22)
-                            .background(
-                                isDeleteHovered
-                                    ? criticalColor.opacity(colorScheme == .dark ? 0.20 : 0.12)
-                                    : .clear,
-                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibleIconButton(L("Remove"))
-                    .onHover { inside in
-                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                            if inside {
-                                hoveredDeleteEntryID = entry.id
-                            } else if hoveredDeleteEntryID == entry.id {
-                                hoveredDeleteEntryID = nil
-                            }
-                        }
                     }
                 }
                 .padding(.leading, 2)
@@ -848,7 +770,6 @@ struct SubscriptionLedgerWindowView: View {
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             state.year = next
             selectedDayKey = nil
-            hoveredDay = nil
             clearPendingDeleteState()
         }
     }
@@ -937,28 +858,22 @@ struct SubscriptionLedgerWindowView: View {
     private func armPendingDelete(_ entryID: UUID) {
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             Self.armPendingDelete(entryID, pendingID: &pendingDeleteEntryID)
-            hoveredDeleteEntryID = nil
         }
     }
 
     private func cancelPendingDelete() {
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             Self.cancelPendingDelete(pendingID: &pendingDeleteEntryID)
-            hoveredDeleteEntryID = nil
         }
     }
 
     private func clearPendingDeleteState() {
         Self.cancelPendingDelete(pendingID: &pendingDeleteEntryID)
-        hoveredDeleteEntryID = nil
     }
 
     private func deleteLedgerEntry(_ entry: SubscriptionLedgerEntry) {
         if case let .ledgerEdit(_, editingID) = composerMode, editingID == entry.id {
             closeComposer()
-        }
-        if hoveredDeleteEntryID == entry.id {
-            hoveredDeleteEntryID = nil
         }
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             _ = Self.confirmPendingDelete(entry, pendingID: &pendingDeleteEntryID, in: store)

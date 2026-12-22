@@ -3650,9 +3650,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 87
+        "line": 131
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 805 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 683 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3665,7 +3665,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 219
+        "line": 255
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 104 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3680,7 +3680,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 499
+        "line": 445
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 122 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3695,9 +3695,9 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 670
+        "line": 616
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 126 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 102 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -3710,9 +3710,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 962
+        "line": 877
       },
-      "reason": "File should contain 400 lines or less: currently contains 962",
+      "reason": "File should contain 400 lines or less: currently contains 877",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
