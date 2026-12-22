@@ -2896,6 +2896,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("7-Day", chinese: true), "彩虹七段")
         XCTAssertEqual(L("7-Fill", chinese: true), "七色累加")
         XCTAssertEqual(L("Classic", chinese: true), "单色")
+        XCTAssertEqual(L("Unpin", chinese: false), "Unpin")
+        XCTAssertEqual(L("Pinned", chinese: false), "Pinned")
+        XCTAssertEqual(L("Unpin", chinese: true), "取消固定")
+        XCTAssertEqual(L("Pinned", chinese: true), "已固定")
     }
 
     @MainActor
@@ -3989,8 +3993,8 @@ final class ZMeterTests: XCTestCase {
         // Changing style, ringStyle, readoutMode, or quotaOrientation alone does not freeze the provider list
         XCTAssertEqual(settings.readoutMode, .tokens)
         XCTAssertEqual(settings.quotaOrientation, .remaining)
-        settings.setStyle(.bars)
-        settings.setRingStyle(.progressiveRainbow)
+        settings.statusBarStyle = .bars
+        settings.ringStyle = .progressiveRainbow
         settings.setReadoutMode(.percentAndReset)
         settings.setQuotaOrientation(.used)
         XCTAssertFalse(settings.hasCustomized)
@@ -4058,8 +4062,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai"])
 
         // 6. Persistence round-trip + legacy v1 JSON compatibility without ringStyle/readoutMode/quotaOrientation
-        settings.setStyle(.bars)
-        settings.setRingStyle(.progressiveRainbow)
+        settings.statusBarStyle = .bars
+        settings.ringStyle = .progressiveRainbow
         settings.setReadoutMode(.iconOnly)
         settings.setQuotaOrientation(.used)
         let suiteName = "ZMeterQuotaTests.\(UUID().uuidString)"
@@ -4534,7 +4538,10 @@ final class ZMeterTests: XCTestCase {
             let otherStyle: StatusBarQuotaStyle = (initialStyle == .bars) ? .rings : .bars
 
             for style in [otherStyle, initialStyle, otherStyle] {
-                delegate.store.setStatusBarStyle(style)
+                delegate.store.setStatusBarProviderStyle(
+                    style == .bars ? .bars : .rainbowRings,
+                    forProvider: "z.ai"
+                )
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
 
                 XCTAssertTrue(delegate.popover.isShown)
@@ -4548,7 +4555,7 @@ final class ZMeterTests: XCTestCase {
             let ringsWidth = try XCTUnwrap(widthByStyle[.rings])
             XCTAssertLessThan(barsWidth, ringsWidth)
 
-            delegate.store.setStatusBarStyle(.rings)
+            delegate.store.setStatusBarProviderStyle(.rainbowRings, forProvider: "z.ai")
             delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
             XCTAssertTrue(delegate.popover.isShown)
@@ -7600,7 +7607,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.defaultProviderStyle, .rainbowRings)
         XCTAssertNil(settings.customStyle(forProvider: "z.ai"))
         XCTAssertEqual(settings.resolvedStyle(forProvider: "z.ai"), .rainbowRings)
-        XCTAssertFalse(settings.hasCustomStyles(for: ["z.ai", "google-one"]))
 
         // Canonicalizes aliases and does not freeze `hasCustomized`
         settings.setProviderStyle(.bars, forProvider: "Zhipu GLM")
@@ -7608,16 +7614,15 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.customStyle(forProvider: "z.ai"), .bars)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "z.ai"), .bars)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .rainbowRings)
-        XCTAssertTrue(settings.hasCustomStyles(for: ["z.ai", "google-one"]))
 
         // Explicit pin matching the old default survives global default changes, while nil follows default
         settings.setProviderStyle(.rainbowRings, forProvider: "Google One")
-        settings.setStyle(.bars)
+        settings.statusBarStyle = .bars
         XCTAssertEqual(settings.defaultProviderStyle, .bars)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .rainbowRings)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "claude"), .bars)
 
-        // Revert single provider and clear all
+        // Revert single provider
         settings.setProviderStyle(nil, forProvider: "google-one")
         XCTAssertNil(settings.customStyle(forProvider: "google-one"))
         XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .bars)
@@ -7632,10 +7637,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(loaded.resolvedStyle(forProvider: "z.ai"), .bars)
         XCTAssertEqual(loaded.resolvedStyle(forProvider: "claude"), .progressiveRings)
         XCTAssertNil(loaded.customStyle(forProvider: "google-one"))
-
-        settings.clearProviderStyles()
-        XCTAssertTrue(settings.providerStyles.isEmpty)
-        XCTAssertFalse(settings.hasCustomStyles(for: ["z.ai", "google-one", "claude"]))
 
         // Legacy v1 JSON without `providerStyles` decodes cleanly
         let legacyJSON = """
@@ -10126,7 +10127,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(initial.tokscalePath)
         XCTAssertFalse(initial.hasTokscale)
         XCTAssertFalse(initial.hasNpx)
-        XCTAssertFalse(initial.hasOmp)
+        XCTAssertNil(initial.ompPath)
         XCTAssertEqual(initial.apiKeySource, .none)
         XCTAssertTrue(initial.needsTokscaleSetup)
 
@@ -12058,12 +12059,10 @@ final class ZMeterTests: XCTestCase {
 
     @MainActor
     func testSaveImageReportsLocalizedErrorOnRenderAndEncodingFailure() {
-        let report = MonthReport(key: "2026-12")
         let dummyURL = URL(filePath: "/tmp/zmeter-test-output.png")
 
         var capturedRenderError: Error?
-        let renderResult = ReportExporter.saveImage(
-            report,
+        let renderResult = ExportPipeline.saveImage(
             chooseURL: { dummyURL },
             renderPNG: { .failure(.imageRenderFailed) },
             onError: { capturedRenderError = $0 }
@@ -12075,8 +12074,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse((capturedRenderError?.localizedDescription ?? "").isEmpty)
 
         var capturedEncodeError: Error?
-        let encodeResult = ReportExporter.saveImage(
-            report,
+        let encodeResult = ExportPipeline.saveImage(
             chooseURL: { dummyURL },
             renderPNG: { .failure(.pngEncodingFailed) },
             onError: { capturedEncodeError = $0 }
@@ -12085,17 +12083,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(capturedEncodeError as? ReportExportError, .pngEncodingFailed)
         XCTAssertFalse(ReportExportError.pngEncodingFailed.localizedDescription(chinese: false).isEmpty)
         XCTAssertFalse(ReportExportError.pngEncodingFailed.localizedDescription(chinese: true).isEmpty)
-
-        var capturedLedgerError: Error?
-        let ledgerResult = SubscriptionLedgerExporter.saveImage(
-            year: 2026,
-            subscriptions: [:],
-            chooseURL: { dummyURL },
-            renderPNG: { .failure(.imageRenderFailed) },
-            onError: { capturedLedgerError = $0 }
-        )
-        XCTAssertNil(ledgerResult)
-        XCTAssertEqual(capturedLedgerError as? ReportExportError, .imageRenderFailed)
 
         XCTAssertEqual(L("Tokens", chinese: false), "Tokens")
         XCTAssertEqual(L("Tokens", chinese: true), "Token")
@@ -13265,7 +13252,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(stateEmissions, 1)
         XCTAssertEqual(store.statusBarState.content.formattedTodayTokens, Fmt.tokens(25000))
 
-        store.setStatusBarStyle(.bars)
+        store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
         XCTAssertEqual(stateEmissions, 2)
         XCTAssertEqual(store.statusBarState.content.mode.uniformStyle, .bars)
 
@@ -13337,7 +13324,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(onUpdateCount, 1)
 
         onUpdateCount = 0
-        store.setStatusBarStyle(.bars)
+        store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(onUpdateCount, 1)
     }
@@ -13383,14 +13370,14 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue((button.toolTip ?? "").contains("Google One"))
 
         // Single style switch runs exactly one deferred fitStatusItem pass
-        delegate.store.setStatusBarStyle(.bars)
+        delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertEqual(delegate.fitStatusItemCount, 2)
 
         // Multiple style changes in the same run-loop turn coalesce into one fitStatusItem pass
-        delegate.store.setStatusBarStyle(.rings)
-        delegate.store.setStatusBarRingStyle(.monochrome)
-        delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
+        delegate.store.setStatusBarProviderStyle(.monochromeRings, forProvider: "z.ai")
+        delegate.store.setStatusBarReadoutMode(.percent)
+        delegate.store.setStatusBarProviderStyle(.progressiveRings, forProvider: "z.ai")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertEqual(delegate.fitStatusItemCount, 3)
     }
@@ -14364,12 +14351,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(genericScan.summary.contains("/Users/alice"))
         XCTAssertFalse(genericScan.technicalDetails?.contains("GenericSecret88") == true)
         XCTAssertFalse(genericScan.technicalDetails?.contains("/Users/alice") == true)
-
-        let loginScan = ScanError.launchAtLoginFailed(genericNSError, chinese: false)
-        XCTAssertFalse(loginScan.summary.contains("GenericSecret88"))
-        XCTAssertFalse(loginScan.summary.contains("/Users/alice"))
-        XCTAssertFalse(loginScan.technicalDetails?.contains("GenericSecret88") == true)
-        XCTAssertFalse(loginScan.technicalDetails?.contains("/Users/alice") == true)
     }
 
     private func makeTestWindowQuota(_ name: String) -> ProviderQuota {
@@ -14665,6 +14646,351 @@ final class ZMeterTests: XCTestCase {
             hasCustomized: true
         )
         XCTAssertLessThan(measureHeight(store: smallStore), copilotEnabledHeight)
+    }
+
+    func testHideLastCustomizedProviderBackfillsByPriority() {
+        let zai = makeTestWindowQuota("Z.ai")
+        let codex = makeTestWindowQuota("Codex")
+        let claude = makeTestWindowQuota("Claude")
+        let copilot = makeTestNonWindowQuota("Copilot")
+        let detected = [zai, codex, claude, copilot]
+
+        // Subscription priority wins over usage and alphabetical
+        var bySub = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        let subContext = QuotaDefaultContext(
+            subscribedProviderKeys: ["z.ai"],
+            providerTokenUsage: ["codex": 90000]
+        )
+        bySub.hideProvider("claude", detected: detected, context: subContext)
+        XCTAssertEqual(bySub.statusBarProviderKeys, ["z.ai"])
+        XCTAssertEqual(bySub.resolvedStatusBarQuotas(from: detected, context: subContext).map(\.canonicalKey), ["z.ai"])
+
+        // Token usage priority wins when no remaining window provider is subscribed
+        var byUsage = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        let usageContext = QuotaDefaultContext(providerTokenUsage: ["z.ai": 50000, "codex": 10000])
+        byUsage.hideProvider("claude", detected: detected, context: usageContext)
+        XCTAssertEqual(byUsage.statusBarProviderKeys, ["z.ai"])
+
+        // Alphabetical fallback when neither subscription nor usage applies, including 1-arg hideProvider
+        var byAlpha = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        byAlpha.hideProvider("claude")
+        XCTAssertEqual(byAlpha.statusBarProviderKeys, [])
+        XCTAssertEqual(byAlpha.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["codex"])
+        let widgetSnapshot = WidgetSnapshot(tokenTotals: nil, quotas: detected, displaySettings: byAlpha)
+        XCTAssertEqual(widgetSnapshot.statusBarQuotaMode.displayedQuotas.map(\.canonicalKey), ["codex"])
+
+        // Hiding the final visible window provider leaves status bar empty without sample preview fallback
+        var allHidden = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        allHidden.hideProvider("claude", detected: [claude, copilot])
+        XCTAssertTrue(allHidden.statusBarProviderKeys.isEmpty)
+        XCTAssertTrue(allHidden.resolvedStatusBarQuotas(from: [claude, copilot]).isEmpty)
+        let preview = QuotaSettingsView.previewQuotaMode(
+            shownStatusBar: [],
+            hasAnyDetectedWindowQuota: true,
+            hasVisibleWindowQuota: false,
+            settings: allHidden,
+            now: Date(timeIntervalSince1970: 1_760_000_000)
+        )
+        XCTAssertTrue(preview.mode.items.isEmpty)
+        XCTAssertFalse(preview.isSample)
+    }
+
+    func testHideProviderWithOfflinePinnedProviderDoesNotBackfillExtra() {
+        let codex = makeTestWindowQuota("Codex")
+        let zai = makeTestWindowQuota("Z.ai")
+        let detected = [codex, zai]
+
+        // "claude" is pinned but temporarily offline (not in detected).
+        // Hiding "codex" must keep ["claude"] rather than appending an unselected "z.ai".
+        var settings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["claude", "codex"],
+            hasCustomized: true
+        )
+        settings.hideProvider("codex", detected: detected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["claude"])
+        XCTAssertEqual(settings.hiddenProviderKeys, ["codex"])
+        XCTAssertTrue(settings.resolvedStatusBarQuotas(from: detected).isEmpty)
+
+        // When "claude" comes back online, only the user's pinned provider is shown.
+        let claude = makeTestWindowQuota("Claude")
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: [claude, codex, zai]).map(\.canonicalKey),
+            ["claude"]
+        )
+    }
+
+    @MainActor
+    func testStoreHideLastCustomizedProviderBackfillsAndEmptyState() throws {
+        let suiteName = "com.zmeter.tests.storehidebackfill.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = Store(defaults: defaults)
+        let claude = makeTestWindowQuota("Claude")
+        let codex = makeTestWindowQuota("Codex")
+        let copilot = makeTestNonWindowQuota("Copilot")
+        store.quotas = [claude, codex, copilot]
+        store.quotaSettings = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+
+        store.hideQuotaProvider("claude")
+        XCTAssertEqual(store.quotaSettings.statusBarProviderKeys, ["codex"])
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["codex"])
+        XCTAssertEqual(
+            store.makeWidgetSnapshot().statusBarQuotaMode.displayedQuotas.map(\.canonicalKey),
+            ["codex"]
+        )
+
+        store.hideQuotaProvider("codex")
+        XCTAssertTrue(store.quotaSettings.statusBarProviderKeys.isEmpty)
+        XCTAssertTrue(store.statusBarQuotas.isEmpty)
+        XCTAssertTrue(store.makeWidgetSnapshot().statusBarQuotaMode.items.isEmpty)
+    }
+
+    func testQuotaSettingsViewRestoreSectionExpansion() {
+        let detectedByKey: [String: ProviderQuota] = [
+            "codex": makeTestWindowQuota("Codex"),
+            "google-one": makeTestWindowQuota("Google One"),
+            "copilot": makeTestNonWindowQuota("Copilot")
+        ]
+
+        // Restoring a hidden window provider not in menu bar expands Menu Bar only
+        let windowOnly = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["google-one"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertTrue(windowOnly.expandMenuBarCandidates)
+        XCTAssertFalse(windowOnly.expandAvailableTopBarProviders)
+
+        // Restoring a window provider that is already promoted into menu bar expands neither section
+        let alreadyInMenuBar = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["codex"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertFalse(alreadyInMenuBar.expandMenuBarCandidates)
+        XCTAssertFalse(alreadyInMenuBar.expandAvailableTopBarProviders)
+
+        // Restoring a non-window supplementary provider expands Top Bar only
+        let topBarOnly = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["copilot"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertFalse(topBarOnly.expandMenuBarCandidates)
+        XCTAssertTrue(topBarOnly.expandAvailableTopBarProviders)
+
+        // Restore all with both window and supplementary providers expands both sections
+        let both = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["google-one", "copilot"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertTrue(both.expandMenuBarCandidates)
+        XCTAssertTrue(both.expandAvailableTopBarProviders)
+    }
+
+    func testQuotaParsersFiveHourWindowParity() throws {
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "zhipu-coding-plan", "plan": "GLM Max",
+            "limits": [{
+              "id": "zhipu:window", "label": "Custom",
+              "window": { "id": "custom", "label": "Five Hour" },
+              "amount": { "remainingFraction": 0.80, "unit": "percent" }
+            }]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertNil(ompQuota.sessionRemainingPercent)
+        XCTAssertEqual(ompQuota.metrics.count, 1)
+        XCTAssertNil(ompQuota.metrics[0].windowDuration)
+
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [{
+            "name": "Gemini Models",
+            "buckets": [{ "id": "gemini-custom", "name": "Limit", "window": "Five Hour", "remaining_fraction": 0.80 }]
+          }] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(try XCTUnwrap(agyQuota.sessionRemainingPercent), 80.0, accuracy: 0.01)
+        XCTAssertEqual(agyQuota.sessionWindowDuration, QuotaWindowDuration.session)
+    }
+
+    func testQuotaParsersSevenDayWindowParity() throws {
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "zhipu-coding-plan", "plan": "GLM Max",
+            "limits": [{
+              "id": "zhipu:custom", "label": "Custom",
+              "window": { "id": "custom", "label": "7 Day" },
+              "amount": { "remainingFraction": 0.65, "unit": "percent" }
+            }]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.weeklyRemainingPercent), 65.0, accuracy: 0.01)
+        XCTAssertEqual(ompQuota.weeklyWindowDuration, QuotaWindowDuration.weekly)
+
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [{
+            "name": "Gemini Models",
+            "buckets": [{ "id": "gemini-custom", "name": "Limit", "window": "7 Day", "remaining_fraction": 0.65 }]
+          }] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertNil(agyQuota.weeklyRemainingPercent)
+        XCTAssertEqual(agyQuota.metrics.count, 1)
+        XCTAssertNil(agyQuota.metrics[0].windowDuration)
+    }
+
+    func testQuotaParsersSecondaryPenaltyStackingVsSingle() throws {
+        let input = QuotaScoringInput(id: "provider:claude-shared-3p-5h", labelOrGroup: "Claude Shared")
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: input, kind: .session, policy: .omp), -40)
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: input, kind: .session, policy: .agy), 60)
+
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "google-antigravity", "plan": "AI Ultra",
+            "limits": [
+              {
+                "id": "provider:claude-shared-3p-5h", "label": "Claude Shared",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.20, "unit": "percent" }
+              },
+              {
+                "id": "provider:argon-5h", "label": "Argon",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.85, "unit": "percent" }
+              }
+            ]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.sessionRemainingPercent), 85.0, accuracy: 0.01)
+
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [
+            {
+              "name": "Claude & GPT Shared",
+              "buckets": [{ "id": "3p-claude-gpt-shared-5h", "name": "5h", "window": "5h", "remaining_fraction": 0.20 }]
+            },
+            {
+              "name": "Argon",
+              "buckets": [{ "id": "argon-5h", "name": "5h", "window": "5h", "remaining_fraction": 0.85 }]
+            }
+          ] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(try XCTUnwrap(agyQuota.sessionRemainingPercent), 20.0, accuracy: 0.01)
+    }
+
+    func testOmpUsageParserDefaultIDBonus() throws {
+        let defaultInput = QuotaScoringInput(id: "provider:default:5h", labelOrGroup: "Default")
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: defaultInput, kind: .session, policy: .omp), 125)
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: defaultInput, kind: .session, policy: .agy), 110)
+
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "zhipu-coding-plan", "plan": "GLM Max",
+            "limits": [
+              {
+                "id": "provider:alt:5h", "label": "Standard",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.30, "unit": "percent" }
+              },
+              {
+                "id": "provider:default:5h", "label": "Default",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.90, "unit": "percent" }
+              }
+            ]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.sessionRemainingPercent), 90.0, accuracy: 0.01)
+    }
+
+    func testOmpUsageParserDeduplicationPreservesInputOrder() throws {
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "google-antigravity", "plan": "AI Ultra",
+            "limits": [
+              {
+                "id": "prov:argon-weekly", "label": "Argon",
+                "window": { "id": "weekly", "label": "Weekly" },
+                "amount": { "remainingFraction": 0.10, "unit": "percent" }
+              },
+              {
+                "id": "prov:argon-weekly-dup", "label": "Argon",
+                "window": { "id": "weekly", "label": "Weekly" },
+                "amount": { "remainingFraction": 0.50, "unit": "percent" }
+              },
+              {
+                "id": "prov:argon-5h", "label": "Argon",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.40, "unit": "percent" }
+              },
+              {
+                "id": "prov:default:gemini-5h", "label": "Gemini",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.90, "unit": "percent" }
+              }
+            ]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(ompQuota.metrics.map(\.label), ["Argon", "Argon", "5h"])
+        XCTAssertEqual(try XCTUnwrap(ompQuota.metrics[0].remainingPercent), 10.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.sessionRemainingPercent), 90.0, accuracy: 0.01)
+    }
+
+    func testAgyUsageParserDeduplicationSortsByScoreAndKind() throws {
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [
+            {
+              "name": "",
+              "buckets": [{ "id": "custom-weekly", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.15 }]
+            },
+            {
+              "name": "Claude and GPT models",
+              "buckets": [{ "id": "3p-weekly", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.30 }]
+            },
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                { "id": "gemini-weekly", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.70 },
+                { "id": "gemini-5h", "name": "Five Hour", "window": "5h", "remaining_fraction": 0.80 }
+              ]
+            }
+          ] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(agyQuota.metrics.map(\.label), ["5h", "Weekly", "Claude & GPT · Weekly"])
+        XCTAssertEqual(try XCTUnwrap(agyQuota.metrics[1].remainingPercent), 70.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(agyQuota.weeklyRemainingPercent), 70.0, accuracy: 0.01)
     }
 
     func testFmtTimeHHMMAndResetStampStyles() throws {
