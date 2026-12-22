@@ -317,7 +317,9 @@ struct DashboardView: View {
     ) -> some View {
         VStack(spacing: ZMetrics.sectionSpacing) {
             if let notice = store.exportNotice {
-                exportSuccessBanner(notice)
+                ExportNoticeBanner(notice: notice) {
+                    store.dismissExportNotice()
+                }
             }
             if store.isBinaryMissing {
                 SetupCardView()
@@ -671,54 +673,6 @@ struct DashboardView: View {
         return store.todayCardQuotas
     }
 
-    private func exportSuccessBanner(_ notice: Store.ExportNotice) -> some View {
-        let positiveColor = ZColor.positive(for: colorScheme)
-        return HStack(alignment: .center, spacing: 6) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(positiveColor)
-            Text("\(L("Saved")) \(notice.url.lastPathComponent)")
-                .font(ZType.captionMedium)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            Button(L("Reveal in Finder")) {
-                NSWorkspace.shared.activateFileViewerSelecting([notice.url])
-            }
-            .font(ZType.microSemibold)
-            .foregroundStyle(Color.accentColor)
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 6,
-                verticalPadding: 2,
-                cornerRadius: 4,
-                baseOpacity: 0.08
-            ))
-            Button {
-                store.dismissExportNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 0,
-                verticalPadding: 0,
-                cornerRadius: 4,
-                baseOpacity: 0
-            ))
-            .accessibleIconButton(L("Dismiss"))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(positiveColor.opacity(colorScheme == .dark ? 0.12 : 0.09), in: RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(positiveColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
-        }
-    }
-
     static func quotaStaleTitle(
         lastSuccessfulQuotaFetch: Date?,
         now: Date = Date(),
@@ -783,52 +737,15 @@ struct DashboardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 0,
-                    verticalPadding: 0,
-                    cornerRadius: 4,
-                    baseOpacity: 0
-                ))
-                .accessibleIconButton(L("Dismiss"))
+                BannerDismissButton(action: onDismiss)
             }
 
             HStack(spacing: 6) {
-                Button(action: onRetry) {
-                    Group {
-                        if isRetrying {
-                            HStack(spacing: 4) {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                Text(L("Refreshing…"))
-                            }
-                        } else {
-                            Text(L("Retry"))
-                        }
-                    }
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(warningColor)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(
-                        warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
-                        in: Capsule()
-                    )
-                    .overlay {
-                        Capsule().strokeBorder(
-                            warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30),
-                            lineWidth: 0.5
-                        )
-                    }
-                    .opacity(isRetrying ? 0.72 : 1.0)
-                }
-                .buttonStyle(.plain)
-                .disabled(isRetrying)
+                healthBannerRetryButton(
+                    warningColor: warningColor,
+                    isRetrying: isRetrying,
+                    onRetry: onRetry
+                )
 
                 Button {
                     store.openLogs()
@@ -889,80 +806,41 @@ struct DashboardView: View {
         }
     }
 
-    private struct ErrorLogHeightKey: PreferenceKey {
-        static var defaultValue: CGFloat = 0
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-            value = max(value, nextValue())
-        }
-    }
-
-    private struct ErrorLogWell: View {
-        let text: String
-        var maxHeight: CGFloat = 160
-        @State private var measuredHeight: CGFloat = 0
-        @Environment(\.colorScheme) private var colorScheme
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-            let resolvedHeight: CGFloat? = measuredHeight > 0 ? min(measuredHeight, maxHeight) : nil
-            ScrollView(.vertical, showsIndicators: true) {
-                Text(text)
-                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                    .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.88 : 0.84))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background {
-                        GeometryReader { geo in
-                            Color.clear.preference(key: ErrorLogHeightKey.self, value: geo.size.height)
-                        }
+    private func healthBannerRetryButton(
+        warningColor: Color,
+        isRetrying: Bool,
+        onRetry: @escaping () -> Void
+    ) -> some View {
+        Button(action: onRetry) {
+            Group {
+                if isRetrying {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(L("Refreshing…"))
                     }
-            }
-            .frame(height: resolvedHeight)
-            .frame(maxHeight: maxHeight)
-            .onPreferenceChange(ErrorLogHeightKey.self) { height in
-                if abs(measuredHeight - height) > 0.5 {
-                    measuredHeight = height
+                } else {
+                    Text(L("Retry"))
                 }
             }
+            .font(ZType.microSemibold)
+            .foregroundStyle(warningColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
             .background(
-                colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045),
-                in: shape
+                warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
+                in: Capsule()
             )
             .overlay {
-                shape.strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                Capsule().strokeBorder(
+                    warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30),
                     lineWidth: 0.5
                 )
             }
+            .opacity(isRetrying ? 0.72 : 1.0)
         }
-    }
-
-    private struct CopyPillButton: View {
-        let copied: Bool
-        let action: () -> Void
-        @Environment(\.colorScheme) private var colorScheme
-
-        var body: some View {
-            Button(action: action) {
-                HStack(spacing: 3.5) {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text(copied ? L("Copied") : L("Copy"))
-                        .font(ZType.microSemibold)
-                }
-                .foregroundStyle(copied ? ZColor.positive(for: colorScheme) : Color.primary)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 7,
-                verticalPadding: 3,
-                cornerRadius: 999,
-                baseOpacity: 0.10
-            ))
-            .accessibilityLabel(copied ? L("Copied") : L("Copy"))
-        }
+        .buttonStyle(.plain)
+        .disabled(isRetrying)
     }
 
     private struct InitialLoadRecoveryCard: View {
@@ -971,8 +849,6 @@ struct DashboardView: View {
         let onRetry: () -> Void
 
         @State private var detailsExpanded: Bool
-        @State private var copiedDetails = false
-        @State private var copiedCommand = false
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -992,7 +868,6 @@ struct DashboardView: View {
             let warningColor = ZColor.warning(for: colorScheme)
             let badgeShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
             let buttonShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-            let commandShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
@@ -1021,39 +896,7 @@ struct DashboardView: View {
                 }
 
                 if let command = error.remediationCommand, !command.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 6) {
-                            Text(L("Install command"))
-                                .font(ZType.captionMedium)
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 4)
-                            CopyPillButton(copied: copiedCommand) {
-                                DashboardView.copyToPasteboard(command)
-                                copiedCommand = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                    copiedCommand = false
-                                }
-                            }
-                        }
-
-                        Text(command)
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.92 : 0.88))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(
-                                colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045),
-                                in: commandShape
-                            )
-                            .overlay {
-                                commandShape.strokeBorder(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
-                                    lineWidth: 0.5
-                                )
-                            }
-                    }
+                    RemediationCommandView(command: command, error: error, style: .card)
                 }
 
                 if let details = error.technicalDetails, !details.isEmpty {
@@ -1079,13 +922,7 @@ struct DashboardView: View {
 
                             Spacer(minLength: 4)
 
-                            CopyPillButton(copied: copiedDetails) {
-                                DashboardView.copyToPasteboard(details)
-                                copiedDetails = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                    copiedDetails = false
-                                }
-                            }
+                            TimedCopyPillButton(text: details, resetKey: error)
                         }
 
                         if detailsExpanded {
@@ -1124,10 +961,6 @@ struct DashboardView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardSurface()
-            .onChange(of: error) { _ in
-                copiedDetails = false
-                copiedCommand = false
-            }
         }
     }
 
@@ -1138,8 +971,6 @@ struct DashboardView: View {
         let onDismiss: () -> Void
 
         @State private var detailsExpanded = false
-        @State private var copiedDetails = false
-        @State private var copiedCommand = false
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1151,7 +982,6 @@ struct DashboardView: View {
 
         var body: some View {
             let warningColor = ZColor.warning(for: colorScheme)
-            let commandShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 6) {
@@ -1208,43 +1038,12 @@ struct DashboardView: View {
                     ))
                     .disabled(loading)
 
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(
-                        horizontalPadding: 0,
-                        verticalPadding: 0,
-                        cornerRadius: 4,
-                        baseOpacity: 0
-                    ))
-                    .accessibleIconButton(L("Dismiss"))
+                    BannerDismissButton(action: onDismiss)
                 }
 
                 if detailsExpanded {
                     if let command = error.remediationCommand, !command.isEmpty {
-                        HStack(alignment: .center, spacing: 6) {
-                            Text(command)
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.90 : 0.85))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(
-                                    colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.045),
-                                    in: commandShape
-                                )
-                            CopyPillButton(copied: copiedCommand) {
-                                DashboardView.copyToPasteboard(command)
-                                copiedCommand = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                    copiedCommand = false
-                                }
-                            }
-                        }
+                        RemediationCommandView(command: command, error: error, style: .compact)
                     }
 
                     if let details = error.technicalDetails, !details.isEmpty {
@@ -1254,13 +1053,7 @@ struct DashboardView: View {
                                     .font(ZType.microMedium)
                                     .foregroundStyle(.secondary)
                                 Spacer(minLength: 4)
-                                CopyPillButton(copied: copiedDetails) {
-                                    DashboardView.copyToPasteboard(details)
-                                    copiedDetails = true
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                        copiedDetails = false
-                                    }
-                                }
+                                TimedCopyPillButton(text: details, resetKey: error)
                             }
                             ErrorLogWell(text: details, maxHeight: 120)
                         }
@@ -1274,10 +1067,6 @@ struct DashboardView: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.24), lineWidth: 0.5)
-            }
-            .onChange(of: error) { _ in
-                copiedDetails = false
-                copiedCommand = false
             }
         }
     }
@@ -1320,11 +1109,6 @@ struct DashboardView: View {
             .padding(.vertical, 16)
             .cardSurface()
         }
-    }
-
-    private static func copyToPasteboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ZMeterLogger.redact(text), forType: .string)
     }
 
     private struct QuotaRowMetricItem {
