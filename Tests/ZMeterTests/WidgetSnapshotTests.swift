@@ -169,7 +169,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(subsYearURL.absoluteString, "zmeter://subscriptions?year=2026")
 
         XCTAssertEqual(WidgetDeepLink.parse(dashboardURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: false))
+        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: true))
         XCTAssertEqual(WidgetDeepLink.parse(silentRefreshURL), .refresh(silent: true))
         XCTAssertEqual(WidgetDeepLink.parse(settingsURL), .settings)
         XCTAssertEqual(WidgetDeepLink.parse(subsURL), .subscriptions(year: nil))
@@ -178,7 +178,7 @@ final class WidgetSnapshotTests: XCTestCase {
         let cases: [(String, WidgetDeepLink?)] = [
             ("zmeter://open", .dashboard),
             ("zmeter://", .dashboard),
-            ("zmeter://reload", .refresh(silent: false)),
+            ("zmeter://reload", .refresh(silent: true)),
             ("zmeter://refresh?silent=0", .refresh(silent: false)),
             ("zmeter://refresh?background=false", .refresh(silent: false)),
             ("zmeter://refresh?background=true", .refresh(silent: true)),

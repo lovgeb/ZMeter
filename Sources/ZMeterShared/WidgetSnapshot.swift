@@ -315,7 +315,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 /// Deep-link routes handled by the host ZMeter app from widgets and external automation.
 public enum WidgetDeepLink: Equatable, Sendable {
     case dashboard
-    case refresh(silent: Bool = false)
+    case refresh(silent: Bool = true)
     case settings
     case subscriptions(year: Int? = nil)
 
@@ -375,13 +375,19 @@ public enum WidgetDeepLink: Equatable, Sendable {
     }
 
     private static func parseSilentFlag(from queryItems: [URLQueryItem]) -> Bool {
-        queryItems.contains { item in
+        for item in queryItems {
             let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard name == "silent" || name == "background" else { return false }
+            guard name == "silent" || name == "background" else { continue }
             guard let rawValue = item.value else { return true }
             let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return normalized == "1" || normalized == "true" || normalized == "yes" || normalized == "on"
+            if normalized == "0" || normalized == "false" || normalized == "no" || normalized == "off" {
+                return false
+            }
+            if normalized == "1" || normalized == "true" || normalized == "yes" || normalized == "on" {
+                return true
+            }
         }
+        return true
     }
 
     private static func parseSubscriptionYear(from queryItems: [URLQueryItem]) -> Int? {

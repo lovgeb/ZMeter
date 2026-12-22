@@ -74,7 +74,7 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
             statusBarStyle: base.displaySettings.statusBarStyle,
             ringStyle: base.displaySettings.ringStyle,
             readoutMode: .percent,
-            quotaOrientation: .used,
+            quotaOrientation: base.displaySettings.quotaOrientation,
             providerStyles: base.displaySettings.providerStyles,
             statusBarProviderKeys: base.displaySettings.statusBarProviderKeys,
             todayCardProviderKeys: ["anthropic"],
@@ -93,6 +93,31 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
             lastSuccessfulQuotaFetch: baseDate.addingTimeInterval(120)
         )
         XCTAssertEqual(base.renderFingerprint, sameVisible.renderFingerprint)
+
+        // Orientation IS rendered by widgets after #113, so changing it must invalidate the fingerprint.
+        let usedSettings = QuotaDisplaySettings(
+            statusBarStyle: base.displaySettings.statusBarStyle,
+            ringStyle: base.displaySettings.ringStyle,
+            readoutMode: base.displaySettings.readoutMode,
+            quotaOrientation: .used,
+            providerStyles: base.displaySettings.providerStyles,
+            statusBarProviderKeys: base.displaySettings.statusBarProviderKeys,
+            todayCardProviderKeys: base.displaySettings.todayCardProviderKeys,
+            hasCustomized: base.displaySettings.hasCustomized,
+            alertsEnabled: base.displaySettings.alertsEnabled,
+            lowThresholdPercent: base.displaySettings.lowThresholdPercent,
+            notifyOnReset: base.displaySettings.notifyOnReset,
+            refreshInterval: base.displaySettings.refreshInterval
+        )
+        let orientationVariant = WidgetSnapshot(
+            generatedAt: baseDate,
+            tokenTotals: base.tokenTotals,
+            quotas: base.quotas,
+            displaySettings: usedSettings,
+            isQuotaStale: base.isQuotaStale,
+            lastSuccessfulQuotaFetch: base.lastSuccessfulQuotaFetch
+        )
+        XCTAssertNotEqual(base.renderFingerprint, orientationVariant.renderFingerprint)
     }
 
     func testRenderFingerprintChangesOnVisibleWidgetFieldMutations() {
