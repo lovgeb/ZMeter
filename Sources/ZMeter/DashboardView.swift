@@ -318,8 +318,11 @@ struct DashboardView: View {
         VStack(spacing: ZMetrics.sectionSpacing) {
             if let notice = store.exportNotice {
                 ExportNoticeBanner(notice: notice) {
-                    store.dismissExportNotice()
+                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                        store.dismissExportNotice()
+                    }
                 }
+                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
             if store.isBinaryMissing {
                 SetupCardView()
