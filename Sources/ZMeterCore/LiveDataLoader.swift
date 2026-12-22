@@ -74,8 +74,9 @@ public final class LiveDataLoader: @unchecked Sendable {
             group.leave()
         }
 
+        let profiles = AccountProfilePersistence.load(from: defaults)
         group.enter()
-        service.fetchQuota { result in
+        service.fetchQuota(profiles: profiles) { result in
             lock.lock()
             quotaResult = result
             lock.unlock()
@@ -176,8 +177,8 @@ public final class LiveDataLoader: @unchecked Sendable {
         case let .some(.success(payload)):
             let hasFailures = payload.sourceHealth.contains { $0.status == .failed }
             if hasFailures, !payload.quotas.isEmpty, let existing {
-                let liveKeys = Set(payload.quotas.map(\.canonicalKey))
-                let retained = existing.quotas.filter { !liveKeys.contains($0.canonicalKey) }
+                let liveKeys = Set(payload.quotas.map(\.accountKey))
+                let retained = existing.quotas.filter { !liveKeys.contains($0.accountKey) }
                 quotas = payload.quotas + retained
                 quotaUpdatedAt = existing.quotaUpdatedAt
                 isQuotaStale = true
@@ -229,9 +230,10 @@ public final class LiveDataLoader: @unchecked Sendable {
 
     /// Fetches live provider quotas only, updating the cached snapshot atomically.
     public func loadQuotaOnly(now: Date = Date()) throws -> CachedSnapshot {
+        let profiles = AccountProfilePersistence.load(from: defaults)
         let semaphore = DispatchSemaphore(value: 0)
         var quotaResult: Result<QuotaFetchResult, Error> = .failure(TokscaleError.binaryNotFound)
-        service.fetchQuota { result in
+        service.fetchQuota(profiles: profiles) { result in
             quotaResult = result
             semaphore.signal()
         }
@@ -249,8 +251,8 @@ public final class LiveDataLoader: @unchecked Sendable {
         let hasFailures = payload.sourceHealth.contains { $0.status == .failed }
         let mergedQuotas: [ProviderQuota]
         if hasFailures, !payload.quotas.isEmpty, let existing {
-            let liveKeys = Set(payload.quotas.map(\.canonicalKey))
-            let retained = existing.quotas.filter { !liveKeys.contains($0.canonicalKey) }
+            let liveKeys = Set(payload.quotas.map(\.accountKey))
+            let retained = existing.quotas.filter { !liveKeys.contains($0.accountKey) }
             mergedQuotas = payload.quotas + retained
         } else {
             mergedQuotas = payload.quotas
@@ -265,7 +267,7 @@ public final class LiveDataLoader: @unchecked Sendable {
         let context = QuotaDefaultContext(subscribedProviderKeys: subscribedKeys)
         let statusBarKeys = settings
             .resolvedStatusBarQuotas(from: mergedQuotas, context: context)
-            .map(\.canonicalKey)
+            .map(\.accountKey)
 
         let cached = CachedSnapshot(
             schemaVersion: CachedSnapshot.currentSchemaVersion,
@@ -305,7 +307,7 @@ public final class LiveDataLoader: @unchecked Sendable {
         )
         return settings
             .resolvedStatusBarQuotas(from: quotas, context: context)
-            .map(\.canonicalKey)
+            .map(\.accountKey)
     }
 
     static func buildLiveAgents(

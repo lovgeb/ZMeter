@@ -394,7 +394,7 @@ struct StatusBarView: View {
                 qParts.append(text)
             }
             if !qParts.isEmpty {
-                parts.append("\(quota.provider) " + qParts.joined(separator: ", "))
+                parts.append("\(quota.displayTitle) " + qParts.joined(separator: ", "))
             }
         }
         if quotaHealth.isDegraded {

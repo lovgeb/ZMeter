@@ -170,6 +170,9 @@ final class Store: ObservableObject {
     @Published var hasKeychainAPIKey = false
     @Published var isTestingAPIKey = false
     @Published var quotaStatusNotice: QuotaStatusNotice?
+    @Published var accountProfiles: [AccountProfile] = []
+    @Published var testingProfileID: String?
+    @Published var profileStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
     @Published var cliInstallNotice: QuotaStatusNotice?
     @Published var portablePreferencesNotice: QuotaStatusNotice?
@@ -285,10 +288,10 @@ final class Store: ObservableObject {
         onOpenSubscriptionLedger?(resolvedYear)
     }
 
-    private let service: TokscaleService
-    private let defaults: UserDefaults
+    let service: TokscaleService
+    let defaults: UserDefaults
     private let installedAgentDetector: InstalledAgentDetector
-    private let now: () -> Date
+    let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
@@ -296,7 +299,7 @@ final class Store: ObservableObject {
     private let widgetReloader: DebouncedWidgetReloader
     private let launchAtLoginManager: LaunchAtLoginManaging
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
-    private var alertEvaluator = QuotaAlertEvaluator()
+    var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
     private(set) var hourlyInflight = false
@@ -357,6 +360,7 @@ final class Store: ObservableObject {
         self.defaults = defaults
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
+        accountProfiles = AccountProfilePersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.now = now
         self.snapshotCache = snapshotCache
@@ -716,7 +720,7 @@ final class Store: ObservableObject {
         refreshAPIKeyState()
         isTestingAPIKey = true
         quotaStatusNotice = nil
-        service.fetchQuota { [weak self] result in
+        service.fetchQuota(profiles: accountProfiles) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isTestingAPIKey = false
@@ -724,7 +728,7 @@ final class Store: ObservableObject {
                 switch result {
                 case let .success(payload):
                     self.applyQuotaFetchResult(.success(payload))
-                    if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
+                    if payload.quotas.contains(where: { $0.accountKey == "z.ai" }) {
                         self.quotaStatusNotice = QuotaStatusNotice(
                             kind: .success,
                             message: L("Connected — live quota updated")
@@ -1003,7 +1007,7 @@ final class Store: ObservableObject {
         notificationManager.openSystemNotificationSettings()
     }
 
-    private func applyQuotaSettings(_ next: QuotaDisplaySettings) {
+    func applyQuotaSettings(_ next: QuotaDisplaySettings) {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
         quotaSettings = sanitized
@@ -1568,11 +1572,11 @@ final class Store: ObservableObject {
         return Array((current.isEmpty ? ranked : current).prefix(2))
     }
 
-    private func maybeFetchQuota(force: Bool) {
+    func maybeFetchQuota(force: Bool) {
         if quotaInflight { return }
         if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
         quotaInflight = true
-        service.fetchQuota { [weak self] result in
+        service.fetchQuota(profiles: accountProfiles) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.quotaInflight = false
@@ -1609,7 +1613,7 @@ final class Store: ObservableObject {
             quotaUpdatedAt: lastSuccessfulQuotaFetch,
             isQuotaStale: quotaHealth.isDegraded,
             liveAgents: liveAgents,
-            statusBarProviderKeys: statusBarQuotas.map(\.canonicalKey),
+            statusBarProviderKeys: statusBarQuotas.map(\.accountKey),
             generatedAt: now
         )
         snapshotCache.writeAsync(cached)
@@ -1704,12 +1708,16 @@ final class Store: ObservableObject {
     func applyQuotaFetchResult(_ result: Result<QuotaFetchResult, Error>, at now: Date = Date()) {
         switch result {
         case let .success(payload):
+            let pausedKeys = Set(accountProfiles.filter(\.isPaused).map(\.accountKey))
+            let activePayloadQuotas = payload.quotas.filter { !pausedKeys.contains($0.accountKey) }
             let hasFailures = payload.sourceHealth.contains { $0.status == .failed }
             if hasFailures {
-                if !payload.quotas.isEmpty {
-                    let liveKeys = Set(payload.quotas.map(\.canonicalKey))
-                    let retained = quotas.filter { !liveKeys.contains($0.canonicalKey) }
-                    quotas = payload.quotas + retained
+                if !activePayloadQuotas.isEmpty {
+                    let liveKeys = Set(activePayloadQuotas.map(\.accountKey))
+                    let retained = quotas.filter {
+                        !liveKeys.contains($0.accountKey) && !pausedKeys.contains($0.accountKey)
+                    }
+                    quotas = activePayloadQuotas + retained
                 }
                 unavailableQuotaProviders = payload.unavailableProviders
                 quotaHealth = QuotaHealthState(
@@ -1718,7 +1726,7 @@ final class Store: ObservableObject {
                     isDismissed: false
                 )
             } else {
-                quotas = payload.quotas
+                quotas = activePayloadQuotas
                 unavailableQuotaProviders = payload.unavailableProviders
                 lastSuccessfulQuotaFetch = now
                 quotaHealth = QuotaHealthState(
@@ -1782,7 +1790,7 @@ final class Store: ObservableObject {
         }
     }
 
-    private func evaluateAndDeliverAlerts(now: Date) {
+    func evaluateAndDeliverAlerts(now: Date) {
         let events = alertEvaluator.evaluate(
             quotas: activeQuotas,
             settings: quotaSettings,

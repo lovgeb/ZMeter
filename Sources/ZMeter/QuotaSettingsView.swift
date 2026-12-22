@@ -39,21 +39,21 @@ struct QuotaSettingsView: View {
         let detected = store.quotas
         let settings = store.quotaSettings
         let shownStatusBar = store.statusBarQuotas
-        let shownStatusBarKeys = Set(shownStatusBar.map(\.canonicalKey))
+        let shownStatusBarKeys = Set(shownStatusBar.map(\.accountKey))
 
         let detectedByKey = Dictionary(
-            detected.map { ($0.canonicalKey, $0) },
+            detected.map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let visibleDetected = detected.filter { !settings.isProviderHidden($0.canonicalKey) }
+        let visibleDetected = detected.filter { !settings.isProviderHidden($0.accountKey) }
         let effectiveSelectedKeys: [String] = settings.hasCustomized
             ? settings.statusBarProviderKeys.filter { !settings.isProviderHidden($0) }
-            : shownStatusBar.map(\.canonicalKey)
+            : shownStatusBar.map(\.accountKey)
 
         let windowDetected = visibleDetected.filter(\.hasWindowQuota)
         let hasAnyDetectedWindowQuota = detected.contains(where: \.hasWindowQuota)
         let windowByKey = Dictionary(
-            windowDetected.map { ($0.canonicalKey, $0) },
+            windowDetected.map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
 
@@ -64,15 +64,16 @@ struct QuotaSettingsView: View {
                 let q = windowByKey[key]
                 rows.append(MenuBarCandidate(
                     key: key,
-                    displayName: q?.provider ?? QuotaParser.displayName(forProvider: key),
+                    displayName: q?.displayTitle
+                        ?? QuotaParser.displayName(forAccountKey: key, profiles: store.accountProfiles),
                     quota: q,
                     isSelected: true
                 ))
             }
-            for q in windowDetected where seen.insert(q.canonicalKey).inserted {
+            for q in windowDetected where seen.insert(q.accountKey).inserted {
                 rows.append(MenuBarCandidate(
-                    key: q.canonicalKey,
-                    displayName: q.provider,
+                    key: q.accountKey,
+                    displayName: q.displayTitle,
                     quota: q,
                     isSelected: false
                 ))
@@ -92,21 +93,22 @@ struct QuotaSettingsView: View {
             : Array(unselectedCandidates.prefix(inlineUnselectedLimit))
 
         let supplementaryCandidates = visibleDetected.filter {
-            !$0.metrics.isEmpty && !shownStatusBarKeys.contains($0.canonicalKey)
+            !$0.metrics.isEmpty && !shownStatusBarKeys.contains($0.accountKey)
         }
         let supplementaryByKey = Dictionary(
-            supplementaryCandidates.map { ($0.canonicalKey, $0) },
+            supplementaryCandidates.map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         let enabledSupplementary: [ProviderQuota] = settings.hasCustomized
             ? settings.todayCardProviderKeys.compactMap { supplementaryByKey[$0] }
             : []
-        let enabledKeySet = Set(enabledSupplementary.map(\.canonicalKey))
-        let availableSupplementary = supplementaryCandidates.filter { !enabledKeySet.contains($0.canonicalKey) }
+        let enabledKeySet = Set(enabledSupplementary.map(\.accountKey))
+        let availableSupplementary = supplementaryCandidates.filter { !enabledKeySet.contains($0.accountKey) }
         let hiddenProviderItems = settings.hiddenProviderKeys.map { key in
             HiddenProviderItem(
                 key: key,
-                name: detectedByKey[key]?.provider ?? QuotaParser.displayName(forProvider: key)
+                name: detectedByKey[key]?.displayTitle
+                    ?? QuotaParser.displayName(forAccountKey: key, profiles: store.accountProfiles)
             )
         }
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
@@ -181,6 +183,11 @@ struct QuotaSettingsView: View {
 
             // Section 0: Providers & Keys (Keychain-backed API key)
             providersAndKeysSection()
+
+            CardHairline()
+
+            // Section 0b: Named Account Profiles (CLI folders & per-profile Keychain keys)
+            AccountProfilesSectionView()
 
             CardHairline()
 
@@ -1100,22 +1107,24 @@ struct QuotaSettingsView: View {
         if let uniform = mode.uniformStyle {
             let legend = uniform.legend(orientation: orientation)
             guard mode.items.count > 1 else { return legend }
-            let names = mode.items.map(\.quota.provider).joined(separator: " → ")
+            let names = mode.items.map(\.quota.displayTitle).joined(separator: " → ")
             let orderLabel = prefersChinese ? "从左到右：\(names)" : "Left to right: \(names)"
             return "\(legend)\n\(orderLabel)"
         }
         let labeledNames = mode.items.map { item in
             let styleName = item.style.shortTitle
-            return prefersChinese ? "\(item.quota.provider)（\(styleName)）" : "\(item.quota.provider) (\(styleName))"
+            return prefersChinese
+                ? "\(item.quota.displayTitle)（\(styleName)）"
+                : "\(item.quota.displayTitle) (\(styleName))"
         }.joined(separator: " → ")
         let orderLine = prefersChinese ? "从左到右：\(labeledNames)" : "Left to right: \(labeledNames)"
 
         var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
         for item in mode.items {
             if let idx = groups.firstIndex(where: { $0.style == item.style }) {
-                groups[idx].providers.append(item.quota.provider)
+                groups[idx].providers.append(item.quota.displayTitle)
             } else {
-                groups.append((style: item.style, providers: [item.quota.provider]))
+                groups.append((style: item.style, providers: [item.quota.displayTitle]))
             }
         }
         let sep = prefersChinese ? "：" : ": "
@@ -1613,7 +1622,7 @@ struct QuotaSettingsView: View {
             performMicroAction {
                 let keysToCheck = items.map(\.key)
                 store.unhideAllQuotaProviders()
-                let shownKeys = Set(store.statusBarQuotas.map(\.canonicalKey))
+                let shownKeys = Set(store.statusBarQuotas.map(\.accountKey))
                 if keysToCheck.contains(where: { key in
                     guard let quota = detectedByKey[key], !quota.metrics.isEmpty else { return false }
                     return !shownKeys.contains(key)
@@ -1644,7 +1653,7 @@ struct QuotaSettingsView: View {
             Button {
                 performMicroAction {
                     store.unhideQuotaProvider(item.key)
-                    let isNowInMenuBar = store.statusBarQuotas.contains { $0.canonicalKey == item.key }
+                    let isNowInMenuBar = store.statusBarQuotas.contains { $0.accountKey == item.key }
                     if let quota = detectedByKey[item.key], !quota.metrics.isEmpty, !isNowInMenuBar {
                         showAvailableTopBarProviders = true
                     }
@@ -1697,7 +1706,7 @@ struct QuotaSettingsView: View {
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(quota.provider)
+                Text(quota.displayTitle)
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -1708,19 +1717,19 @@ struct QuotaSettingsView: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
-            hideProviderButton(key: quota.canonicalKey, displayName: quota.provider)
-            Toggle(quota.provider, isOn: Binding(
+            hideProviderButton(key: quota.accountKey, displayName: quota.displayTitle)
+            Toggle(quota.displayTitle, isOn: Binding(
                 get: { isOptedIn },
-                set: { _ in store.toggleTodayCardProvider(quota.canonicalKey) }
+                set: { _ in store.toggleTodayCardProvider(quota.accountKey) }
             ))
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
             .fixedSize()
-            .accessibilityLabel(quota.provider)
+            .accessibilityLabel(quota.displayTitle)
         }
         .hoverRowHighlight()
         .contextMenu {
-            hideProviderContextMenuItem(key: quota.canonicalKey)
+            hideProviderContextMenuItem(key: quota.accountKey)
         }
     }
 

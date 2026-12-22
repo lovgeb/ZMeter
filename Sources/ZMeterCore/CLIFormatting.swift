@@ -366,8 +366,8 @@ public enum CLIFormatter {
         }
         let byKey = Dictionary(
             snapshot.quotas
-                .filter { $0.hasWindowQuota && !settings.isProviderHidden($0.canonicalKey) }
-                .map { ($0.canonicalKey, $0) },
+                .filter { $0.hasWindowQuota && !settings.isProviderHidden($0.accountKey) }
+                .map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         let cachedOrder = snapshot.statusBarProviderKeys.compactMap { byKey[$0] }
@@ -392,7 +392,7 @@ public enum CLIFormatter {
                 metricParts.append("7d \(weekly)%")
             }
             if !metricParts.isEmpty {
-                parts.append("\(quota.provider) \(metricParts.joined(separator: " · "))")
+                parts.append("\(quota.displayTitle) \(metricParts.joined(separator: " · "))")
             }
         }
 
@@ -518,7 +518,7 @@ public enum CLIFormatter {
         ageSeconds: Int
     ) throws -> String {
         let ordered = prioritizedQuotas(from: snapshot, settings: settings)
-        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings).map(\.canonicalKey)
+        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings).map(\.accountKey)
         let payload = CLIQuotaPayload(
             schemaVersion: snapshot.schemaVersion,
             generatedAt: snapshot.generatedAt,
@@ -540,9 +540,9 @@ public enum CLIFormatter {
         settings: QuotaDisplaySettings
     ) -> [ProviderQuota] {
         let active = orderedActiveQuotas(from: snapshot, settings: settings)
-        let activeKeys = Set(active.map(\.canonicalKey))
+        let activeKeys = Set(active.map(\.accountKey))
         let remaining = snapshot.quotas.filter {
-            !activeKeys.contains($0.canonicalKey) && !settings.isProviderHidden($0.canonicalKey)
+            !activeKeys.contains($0.accountKey) && !settings.isProviderHidden($0.accountKey)
         }
         return active + remaining
     }
@@ -568,7 +568,7 @@ public enum CLIFormatter {
         }
         let planSuffix = quota.plan.isEmpty ? "" : " (\(quota.plan))"
         let summary = segments.isEmpty ? "no metrics" : segments.joined(separator: " · ")
-        return "\(quota.provider)\(planSuffix): \(summary)"
+        return "\(quota.displayTitle)\(planSuffix): \(summary)"
     }
 
     private static func formatCompactAge(_ seconds: Int) -> String {

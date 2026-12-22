@@ -661,10 +661,10 @@ struct DashboardView: View {
 
     private var resolvedExtraQuotas: [ProviderQuota] {
         if let overrideQuotas {
-            let shownKeys = Set(store.statusBarQuotas.map(\.canonicalKey))
+            let shownKeys = Set(store.statusBarQuotas.map(\.accountKey))
             return overrideQuotas.filter {
-                !shownKeys.contains($0.canonicalKey)
-                    && !store.quotaSettings.isProviderHidden($0.canonicalKey)
+                !shownKeys.contains($0.accountKey)
+                    && !store.quotaSettings.isProviderHidden($0.accountKey)
                     && !$0.metrics.isEmpty
             }
         }
@@ -1348,7 +1348,7 @@ struct DashboardView: View {
         return VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(quota.provider)
+                    Text(quota.displayTitle)
                         .font(ZType.rowTitleBold)
                         .foregroundStyle(.primary)
                         .fixedSize()
@@ -1359,7 +1359,7 @@ struct DashboardView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(quota.provider)
+                    Text(quota.displayTitle)
                         .font(ZType.rowTitleBold)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -1499,8 +1499,8 @@ struct DashboardView: View {
     private func compactQuotaRow(quota: ProviderQuota, items: [QuotaRowMetricItem]) -> some View {
         let hasPct = items.contains { $0.percent != nil }
         let providerTitle = hasPct
-            ? "\(quota.provider) · \(prefersChinese ? "剩余" : "left")"
-            : quota.provider
+            ? "\(quota.displayTitle) · \(prefersChinese ? "剩余" : "left")"
+            : quota.displayTitle
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 8) {
                 Text(providerTitle)
@@ -1621,7 +1621,7 @@ struct DashboardView: View {
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
     ) -> String {
-        var lines = [quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)"]
+        var lines = [quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)"]
         for metric in quota.metrics {
             var pieces: [String] = [metric.label]
             if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {

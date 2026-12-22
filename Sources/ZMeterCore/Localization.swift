@@ -443,7 +443,31 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "ACCOUNT PROFILES": "多账号配置",
+    "Add Profile": "添加账号",
+    "Add another Claude, Codex, or Z.ai account to monitor side by side.": "添加额外的 Claude、Codex 或 Z.ai 账号并排监控。",
+    "Provider": "提供商",
+    "Profile label (e.g. Work)": "账号标签（如：工作）",
+    "Profile label": "账号标签",
+    "Enter Z.ai API key": "输入 Z.ai API 密钥",
+    "No folder selected": "未选择目录",
+    "Choose Folder…": "选择目录…",
+    "Choose Account Config Folder": "选择账号配置目录",
+    "Add": "添加",
+    "Cancel": "取消",
+    "Save": "保存",
+    "Paused": "已暂停",
+    "Rename": "重命名",
+    "Save Key": "保存密钥",
+    "Test": "测试",
+    "Pause": "暂停",
+    "Resume": "恢复",
+    "Enter replacement API key": "输入新的 API 密钥",
+    "Default environment": "默认环境",
+    "Saved in Keychain": "已保存至钥匙串",
+    "No key saved": "未保存密钥",
+    "No quota returned for this profile": "该账号暂未返回配额数据"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

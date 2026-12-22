@@ -89,7 +89,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         case .low: "low"
         case .reset: "reset"
         }
-        let identifier = "zmeter.quota.\(event.providerKey).\(event.window.rawValue).\(kindTag)"
+        let identifier = "zmeter.quota.\(event.accountKey).\(event.window.rawValue).\(kindTag)"
         postNotification(identifier: identifier, title: copy.title, body: copy.body)
     }
 

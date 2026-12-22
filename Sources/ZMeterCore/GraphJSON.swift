@@ -75,8 +75,10 @@ public struct QuotaMetricItem: Codable, Equatable, Sendable {
 }
 
 public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
-    public var id: String { canonicalKey }
+    public var id: String { accountKey }
     public let canonicalKey: String
+    public let accountKey: String
+    public let accountLabel: String?
     public let provider: String
     public let plan: String
     public let sessionRemainingPercent: Double?
@@ -89,6 +91,8 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case canonicalKey
+        case accountKey
+        case accountLabel
         case provider
         case plan
         case sessionRemainingPercent
@@ -103,6 +107,8 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
     public init(
         provider: String,
         canonicalKey: String? = nil,
+        accountKey: String? = nil,
+        accountLabel: String? = nil,
         plan: String,
         sessionRemainingPercent: Double?,
         sessionResetsAt: Date?,
@@ -112,7 +118,12 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         weeklyWindowDuration: TimeInterval? = nil,
         metrics: [QuotaMetricItem]
     ) {
-        self.canonicalKey = canonicalKey ?? QuotaParser.canonicalKey(for: provider)
+        let resolvedCanonical = canonicalKey ?? QuotaParser.canonicalKey(for: provider)
+        self.canonicalKey = resolvedCanonical
+        let normalizedAccount = accountKey.map { QuotaParser.accountKey(for: $0) } ?? ""
+        self.accountKey = normalizedAccount.isEmpty ? resolvedCanonical : normalizedAccount
+        let trimmedLabel = accountLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.accountLabel = (trimmedLabel?.isEmpty == false) ? trimmedLabel : nil
         self.provider = provider
         self.plan = plan
         self.sessionRemainingPercent = sessionRemainingPercent
@@ -127,6 +138,12 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         canonicalKey = try container.decode(String.self, forKey: .canonicalKey)
+        let decodedAccount = try container.decodeIfPresent(String.self, forKey: .accountKey)
+            .map { QuotaParser.accountKey(for: $0) } ?? ""
+        accountKey = decodedAccount.isEmpty ? canonicalKey : decodedAccount
+        let decodedLabel = try container.decodeIfPresent(String.self, forKey: .accountLabel)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        accountLabel = (decodedLabel?.isEmpty == false) ? decodedLabel : nil
         provider = try container.decode(String.self, forKey: .provider)
         plan = try container.decode(String.self, forKey: .plan)
         sessionRemainingPercent = try container
@@ -148,6 +165,37 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
 
     public var hasWindowQuota: Bool {
         sessionRemainingPercent != nil || weeklyRemainingPercent != nil
+    }
+
+    /// Provider display name qualified with the account label when present.
+    public var displayTitle: String {
+        if let accountLabel, !accountLabel.isEmpty {
+            return "\(provider) (\(accountLabel))"
+        }
+        return provider
+    }
+
+    /// Returns a copy tagged with a specific `accountKey` and optional `accountLabel`.
+    public func withAccount(accountKey: String, accountLabel: String?) -> ProviderQuota {
+        ProviderQuota(
+            provider: provider,
+            canonicalKey: canonicalKey,
+            accountKey: accountKey,
+            accountLabel: accountLabel,
+            plan: plan,
+            sessionRemainingPercent: sessionRemainingPercent,
+            sessionResetsAt: sessionResetsAt,
+            sessionWindowDuration: sessionWindowDuration,
+            weeklyRemainingPercent: weeklyRemainingPercent,
+            weeklyResetsAt: weeklyResetsAt,
+            weeklyWindowDuration: weeklyWindowDuration,
+            metrics: metrics
+        )
+    }
+
+    /// Returns a copy tagged with the identity and label of `profile`.
+    public func withAccount(profile: AccountProfile) -> ProviderQuota {
+        withAccount(accountKey: profile.accountKey, accountLabel: profile.label)
     }
 }
 
@@ -188,6 +236,67 @@ public enum QuotaParser {
             return "opencode-go"
         }
         return key
+    }
+
+    /// Normalizes a provider or account key (`<canonicalKey>` or `<canonicalKey>:<profileId>`),
+    /// canonicalizing the provider prefix while preserving any non-empty `:<profileId>` suffix.
+    public static func accountKey(for raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if let colonIndex = trimmed.firstIndex(of: ":") {
+            let prefix = String(trimmed[..<colonIndex])
+            let suffix = String(trimmed[trimmed.index(after: colonIndex)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let canonicalPrefix = canonicalKey(for: prefix)
+            guard !canonicalPrefix.isEmpty else { return "" }
+            return suffix.isEmpty ? canonicalPrefix : "\(canonicalPrefix):\(suffix)"
+        }
+        return canonicalKey(for: trimmed)
+    }
+
+    /// Builds a canonical account key from a provider key and optional profile identifier.
+    public static func accountKey(providerKey: String, profileID: String?) -> String {
+        let canonical = canonicalKey(for: providerKey)
+        guard !canonical.isEmpty else { return "" }
+        guard let profileID else { return canonical }
+        let trimmed = profileID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return canonical }
+        return "\(canonical):\(trimmed)"
+    }
+
+    /// Extracts the canonical provider key prefix from an account key.
+    public static func providerKey(fromAccountKey raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let colonIndex = trimmed.firstIndex(of: ":") {
+            return canonicalKey(for: String(trimmed[..<colonIndex]))
+        }
+        return canonicalKey(for: trimmed)
+    }
+
+    /// Extracts the optional profile identifier suffix from an account key.
+    public static func profileID(fromAccountKey raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let colonIndex = trimmed.firstIndex(of: ":") else { return nil }
+        let suffix = String(trimmed[trimmed.index(after: colonIndex)...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return suffix.isEmpty ? nil : suffix
+    }
+
+    /// Formats a human-readable display name for an account key, consulting saved profiles
+    /// to resolve the user's label when available.
+    public static func displayName(forAccountKey raw: String, profiles: [AccountProfile] = []) -> String {
+        let normalized = accountKey(for: raw)
+        let provider = providerKey(fromAccountKey: normalized)
+        let baseName = displayName(forProvider: provider)
+        if let profile = profiles.first(where: { $0.accountKey == normalized }),
+           !profile.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return "\(baseName) (\(profile.label))"
+        }
+        if let suffix = profileID(fromAccountKey: normalized) {
+            return "\(baseName) (\(suffix))"
+        }
+        return baseName
     }
 
     public static func displayName(forProvider raw: String) -> String {
@@ -261,7 +370,7 @@ public enum QuotaParser {
         return sortQuotas(mapped)
     }
 
-    /// Merges live quotas from `agy`, `tokscale`, and `omp` by canonical provider key.
+    /// Merges live quotas from `agy`, `tokscale`, and `omp` by `accountKey`.
     /// Official first-party `agy` takes precedence over `tokscale` and `omp` on key collision,
     /// while still allowing a later source carrying 5h/weekly window metrics to replace one without.
     public static func merge(
@@ -274,7 +383,7 @@ public enum QuotaParser {
 
         for source in [agy, tokscale, omp] {
             for item in source {
-                let key = item.canonicalKey
+                let key = item.accountKey
                 if let existing = byKey[key] {
                     if !existing.hasWindowQuota, item.hasWindowQuota {
                         byKey[key] = item
@@ -297,6 +406,12 @@ public enum QuotaParser {
             let lk = lhs.element.canonicalKey
             let rk = rhs.element.canonicalKey
             if lk != rk { return lk < rk }
+            let lDefault = lhs.element.accountKey == lhs.element.canonicalKey
+            let rDefault = rhs.element.accountKey == rhs.element.canonicalKey
+            if lDefault != rDefault { return lDefault }
+            if lhs.element.accountKey != rhs.element.accountKey {
+                return lhs.element.accountKey < rhs.element.accountKey
+            }
             return lhs.offset < rhs.offset
         }.map(\.element)
     }
@@ -418,19 +533,20 @@ public enum OmpUsageParser {
     public static func parse(data: Data) throws -> ParsedResult {
         let output = try JSONDecoder().decode(UsageOutput.self, from: data)
         var quotas: [ProviderQuota] = []
-        var liveKeys = Set<String>()
+        var liveAccountKeys = Set<String>()
+        var liveProviderKeys = Set<String>()
 
         for report in output.reports ?? [] {
-            guard let quota = convert(report) else { continue }
+            guard let quota = convert(report), liveAccountKeys.insert(quota.accountKey).inserted else { continue }
             quotas.append(quota)
-            liveKeys.insert(quota.canonicalKey)
+            liveProviderKeys.insert(quota.canonicalKey)
         }
 
         var unavailable: [String] = []
         var seenUnavailable = Set<String>()
         for account in output.accountsWithoutUsage ?? [] {
             let key = QuotaParser.canonicalKey(for: account.provider)
-            guard !key.isEmpty, !liveKeys.contains(key), seenUnavailable.insert(key).inserted else {
+            guard !key.isEmpty, !liveProviderKeys.contains(key), seenUnavailable.insert(key).inserted else {
                 continue
             }
             unavailable.append(QuotaParser.displayName(forProvider: account.provider))

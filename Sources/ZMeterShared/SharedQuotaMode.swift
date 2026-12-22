@@ -1,7 +1,7 @@
 import Foundation
 
 public struct StatusBarQuotaItem: Equatable, Identifiable, Sendable {
-    public var id: String { quota.canonicalKey }
+    public var id: String { quota.accountKey }
     public let quota: ProviderQuota
     public let style: StatusBarProviderStyle
 
@@ -69,7 +69,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         let items = selected.map { quota in
             StatusBarQuotaItem(
                 quota: quota,
-                style: settings.resolvedStyle(forProvider: quota.canonicalKey)
+                style: settings.resolvedStyle(forProvider: quota.accountKey)
             )
         }
         return StatusBarQuotaMode(
