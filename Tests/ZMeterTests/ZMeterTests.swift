@@ -14666,4 +14666,146 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertLessThan(measureHeight(store: smallStore), copilotEnabledHeight)
     }
+
+    func testHideLastCustomizedProviderBackfillsByPriority() {
+        let zai = makeTestWindowQuota("Z.ai")
+        let codex = makeTestWindowQuota("Codex")
+        let claude = makeTestWindowQuota("Claude")
+        let copilot = makeTestNonWindowQuota("Copilot")
+        let detected = [zai, codex, claude, copilot]
+
+        // Subscription priority wins over usage and alphabetical
+        var bySub = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        let subContext = QuotaDefaultContext(
+            subscribedProviderKeys: ["z.ai"],
+            providerTokenUsage: ["codex": 90000]
+        )
+        bySub.hideProvider("claude", detected: detected, context: subContext)
+        XCTAssertEqual(bySub.statusBarProviderKeys, ["z.ai"])
+        XCTAssertEqual(bySub.resolvedStatusBarQuotas(from: detected, context: subContext).map(\.canonicalKey), ["z.ai"])
+
+        // Token usage priority wins when no remaining window provider is subscribed
+        var byUsage = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        let usageContext = QuotaDefaultContext(providerTokenUsage: ["z.ai": 50000, "codex": 10000])
+        byUsage.hideProvider("claude", detected: detected, context: usageContext)
+        XCTAssertEqual(byUsage.statusBarProviderKeys, ["z.ai"])
+
+        // Alphabetical fallback when neither subscription nor usage applies, including 1-arg hideProvider
+        var byAlpha = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        byAlpha.hideProvider("claude")
+        XCTAssertEqual(byAlpha.statusBarProviderKeys, [])
+        XCTAssertEqual(byAlpha.resolvedStatusBarQuotas(from: detected).map(\.canonicalKey), ["codex"])
+        let widgetSnapshot = WidgetSnapshot(tokenTotals: nil, quotas: detected, displaySettings: byAlpha)
+        XCTAssertEqual(widgetSnapshot.statusBarQuotaMode.displayedQuotas.map(\.canonicalKey), ["codex"])
+
+        // Hiding the final visible window provider leaves status bar empty without sample preview fallback
+        var allHidden = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+        allHidden.hideProvider("claude", detected: [claude, copilot])
+        XCTAssertTrue(allHidden.statusBarProviderKeys.isEmpty)
+        XCTAssertTrue(allHidden.resolvedStatusBarQuotas(from: [claude, copilot]).isEmpty)
+        let preview = QuotaSettingsView.previewQuotaMode(
+            shownStatusBar: [],
+            hasAnyDetectedWindowQuota: true,
+            hasVisibleWindowQuota: false,
+            settings: allHidden,
+            now: Date(timeIntervalSince1970: 1_760_000_000)
+        )
+        XCTAssertTrue(preview.mode.items.isEmpty)
+        XCTAssertFalse(preview.isSample)
+    }
+
+    func testHideProviderWithOfflinePinnedProviderDoesNotBackfillExtra() {
+        let codex = makeTestWindowQuota("Codex")
+        let zai = makeTestWindowQuota("Z.ai")
+        let detected = [codex, zai]
+
+        // "claude" is pinned but temporarily offline (not in detected).
+        // Hiding "codex" must keep ["claude"] rather than appending an unselected "z.ai".
+        var settings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["claude", "codex"],
+            hasCustomized: true
+        )
+        settings.hideProvider("codex", detected: detected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["claude"])
+        XCTAssertEqual(settings.hiddenProviderKeys, ["codex"])
+        XCTAssertTrue(settings.resolvedStatusBarQuotas(from: detected).isEmpty)
+
+        // When "claude" comes back online, only the user's pinned provider is shown.
+        let claude = makeTestWindowQuota("Claude")
+        XCTAssertEqual(
+            settings.resolvedStatusBarQuotas(from: [claude, codex, zai]).map(\.canonicalKey),
+            ["claude"]
+        )
+    }
+
+    @MainActor
+    func testStoreHideLastCustomizedProviderBackfillsAndEmptyState() throws {
+        let suiteName = "com.zmeter.tests.storehidebackfill.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = Store(defaults: defaults)
+        let claude = makeTestWindowQuota("Claude")
+        let codex = makeTestWindowQuota("Codex")
+        let copilot = makeTestNonWindowQuota("Copilot")
+        store.quotas = [claude, codex, copilot]
+        store.quotaSettings = QuotaDisplaySettings(statusBarProviderKeys: ["claude"], hasCustomized: true)
+
+        store.hideQuotaProvider("claude")
+        XCTAssertEqual(store.quotaSettings.statusBarProviderKeys, ["codex"])
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["codex"])
+        XCTAssertEqual(
+            store.makeWidgetSnapshot().statusBarQuotaMode.displayedQuotas.map(\.canonicalKey),
+            ["codex"]
+        )
+
+        store.hideQuotaProvider("codex")
+        XCTAssertTrue(store.quotaSettings.statusBarProviderKeys.isEmpty)
+        XCTAssertTrue(store.statusBarQuotas.isEmpty)
+        XCTAssertTrue(store.makeWidgetSnapshot().statusBarQuotaMode.items.isEmpty)
+    }
+
+    func testQuotaSettingsViewRestoreSectionExpansion() {
+        let detectedByKey: [String: ProviderQuota] = [
+            "codex": makeTestWindowQuota("Codex"),
+            "google-one": makeTestWindowQuota("Google One"),
+            "copilot": makeTestNonWindowQuota("Copilot")
+        ]
+
+        // Restoring a hidden window provider not in menu bar expands Menu Bar only
+        let windowOnly = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["google-one"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertTrue(windowOnly.expandMenuBarCandidates)
+        XCTAssertFalse(windowOnly.expandAvailableTopBarProviders)
+
+        // Restoring a window provider that is already promoted into menu bar expands neither section
+        let alreadyInMenuBar = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["codex"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertFalse(alreadyInMenuBar.expandMenuBarCandidates)
+        XCTAssertFalse(alreadyInMenuBar.expandAvailableTopBarProviders)
+
+        // Restoring a non-window supplementary provider expands Top Bar only
+        let topBarOnly = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["copilot"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertFalse(topBarOnly.expandMenuBarCandidates)
+        XCTAssertTrue(topBarOnly.expandAvailableTopBarProviders)
+
+        // Restore all with both window and supplementary providers expands both sections
+        let both = QuotaSettingsView.restoreSectionExpansion(
+            restoredKeys: ["google-one", "copilot"],
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: ["codex"]
+        )
+        XCTAssertTrue(both.expandMenuBarCandidates)
+        XCTAssertTrue(both.expandAvailableTopBarProviders)
+    }
 }

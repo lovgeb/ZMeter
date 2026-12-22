@@ -943,7 +943,7 @@ final class Store: ObservableObject {
 
     func hideQuotaProvider(_ canonicalKey: String) {
         var next = quotaSettings
-        next.hideProvider(canonicalKey)
+        next.hideProvider(canonicalKey, detected: quotas, context: quotaDefaultContext)
         applyQuotaSettings(next)
     }
 
