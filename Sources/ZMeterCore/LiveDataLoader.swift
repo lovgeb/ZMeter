@@ -84,10 +84,20 @@ public final class LiveDataLoader: @unchecked Sendable {
         }
 
         group.enter()
-        service.fetchCurrentHour { entries in
+        service.fetchCurrentHour { [readers] entries in
             lock.lock()
             hourlyEntries = entries
             lock.unlock()
+            if entries.contains(where: { $0.clients.contains(OmpReader.clientID) }) {
+                group.enter()
+                concurrent.async {
+                    let summary = readers.omp()
+                    lock.lock()
+                    ompSummary = summary
+                    lock.unlock()
+                    group.leave()
+                }
+            }
             group.leave()
         }
 
@@ -96,15 +106,6 @@ public final class LiveDataLoader: @unchecked Sendable {
             let summary = readers.autoclaw()
             lock.lock()
             autoclawSummary = summary
-            lock.unlock()
-            group.leave()
-        }
-
-        group.enter()
-        concurrent.async { [readers] in
-            let summary = readers.omp()
-            lock.lock()
-            ompSummary = summary
             lock.unlock()
             group.leave()
         }

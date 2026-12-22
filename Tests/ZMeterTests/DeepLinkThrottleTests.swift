@@ -54,12 +54,8 @@ final class DeepLinkThrottleTests: XCTestCase {
         return dir
     }
 
-    private func makeMockService(clock: MockClock) throws -> TokscaleService {
-        let suiteName = "ZMeterTests.DeepLinkThrottle.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
-
-        return TokscaleService(
+    private func makeMockService(clock: MockClock, defaults: UserDefaults) -> TokscaleService {
+        TokscaleService(
             userDefaults: defaults,
             now: { clock.now() },
             tokscaleCandidatePaths: ["/mock/tokscale"],
@@ -86,7 +82,10 @@ final class DeepLinkThrottleTests: XCTestCase {
         activateApp: (@MainActor () -> Void)? = nil
     ) throws -> AppDelegate {
         let dir = try makeTempDir()
-        let service = try makeMockService(clock: clock)
+        let suiteName = "ZMeterTests.DeepLinkThrottle.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let service = makeMockService(clock: clock, defaults: defaults)
         let snapshotCache = SnapshotCache(
             cacheURL: dir.appending(component: "snapshot.json", directoryHint: .notDirectory)
         )
@@ -96,6 +95,7 @@ final class DeepLinkThrottleTests: XCTestCase {
         let widgetReloader = DebouncedWidgetReloader(debounceInterval: 0) {}
         let store = Store(
             service: service,
+            defaults: defaults,
             now: { clock.now() },
             snapshotCache: snapshotCache,
             widgetSnapshotStore: widgetSnapshotStore,
@@ -214,27 +214,75 @@ final class DeepLinkThrottleTests: XCTestCase {
         }
 
         let refreshURL = try XCTUnwrap(URL(string: "zmeter://refresh"))
+        let dashboardURL = try XCTUnwrap(URL(string: "zmeter://dashboard"))
         let invalidURL = try XCTUnwrap(URL(string: "zmeter://unknown"))
 
         XCTAssertFalse(delegate.handleDeepLink(invalidURL))
         XCTAssertEqual(activationCount, 0)
 
-        // First deep link activates and presents the popover.
+        // Refresh deep link runs silently without activating the app or opening the popover.
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
-        XCTAssertEqual(activationCount, 1)
+        XCTAssertEqual(activationCount, 0)
+        XCTAssertFalse(delegate.popover.isShown)
 
-        // Close popover and send a throttled deep link: should not steal focus.
-        delegate.popover.performClose(nil)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        // Repeated throttled and post-cooldown refresh deep links remain silent.
         clock.advance(by: 3)
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
-        XCTAssertEqual(activationCount, 1)
-
-        // After cooldown elapses with popover closed, activation is permitted again.
-        delegate.popover.performClose(nil)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         clock.advance(by: 15)
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
-        XCTAssertEqual(activationCount, 2)
+        XCTAssertEqual(activationCount, 0)
+        XCTAssertFalse(delegate.popover.isShown)
+
+        // Dashboard deep link activates the app and opens the popover.
+        XCTAssertTrue(delegate.handleDeepLink(dashboardURL))
+        XCTAssertEqual(activationCount, 1)
+    }
+}
+
+@MainActor
+extension DeepLinkThrottleTests {
+    func testWidgetRefreshSignalEnforcesSharedCooldownAndQuotaThrottle() throws {
+        let clock = MockClock(Date(timeIntervalSince1970: 1_760_000_000))
+        let delegate = try makeTestDelegate(clock: clock, activateApp: {})
+        let refreshURL = try XCTUnwrap(URL(string: "zmeter://refresh"))
+
+        // First Darwin signal triggers graph + quota refresh.
+        delegate.handleWidgetRefreshSignal()
+        waitUntil {
+            clock.graphCallCount() == 1
+                && clock.quotaCallCount() == 1
+                && delegate.store.lastRefresh == clock.now()
+        }
+        XCTAssertEqual(clock.graphCallCount(), 1)
+        XCTAssertEqual(clock.quotaCallCount(), 1)
+
+        // Repeated Darwin signals or deep-link refreshes within 15s are throttled.
+        clock.advance(by: 5)
+        delegate.handleWidgetRefreshSignal()
+        XCTAssertTrue(delegate.handleDeepLink(refreshURL))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(clock.graphCallCount(), 1)
+        XCTAssertEqual(clock.quotaCallCount(), 1)
+
+        // After 15s (before 60s quota cooldown), graph refreshes while quota stays throttled.
+        clock.advance(by: 11)
+        delegate.handleWidgetRefreshSignal()
+        waitUntil {
+            clock.graphCallCount() == 2 && delegate.store.lastRefresh == clock.now()
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(clock.graphCallCount(), 2)
+        XCTAssertEqual(clock.quotaCallCount(), 1)
+
+        // After 60s quota cooldown, both graph and quota refresh.
+        clock.advance(by: 45)
+        delegate.handleWidgetRefreshSignal()
+        waitUntil {
+            clock.graphCallCount() == 3
+                && clock.quotaCallCount() == 2
+                && delegate.store.lastRefresh == clock.now()
+        }
+        XCTAssertEqual(clock.graphCallCount(), 3)
+        XCTAssertEqual(clock.quotaCallCount(), 2)
     }
 }

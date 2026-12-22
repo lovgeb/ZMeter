@@ -115,12 +115,12 @@ struct AccountProfilesSectionView: View {
                     Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045),
                     in: shape
                 )
-                .overlay(
+                .overlay {
                     shape.strokeBorder(
                         Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
                         lineWidth: 0.5
                     )
-                )
+                }
         }
     }
 
@@ -145,12 +145,12 @@ struct AccountProfilesSectionView: View {
             Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045),
             in: shape
         )
-        .overlay(
+        .overlay {
             shape.strokeBorder(
                 Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
                 lineWidth: 0.5
             )
-        )
+        }
     }
 
     private var folderPickerRow: some View {

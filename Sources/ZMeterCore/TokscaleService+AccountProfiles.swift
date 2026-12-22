@@ -22,9 +22,20 @@ public extension TokscaleService {
         profiles: [AccountProfile] = [],
         completion: @escaping (Result<QuotaFetchResult, Error>) -> Void
     ) {
+        fetchQuota(profiles: profiles) { result, _ in
+            completion(result)
+        }
+    }
+
+    func fetchQuota(
+        profiles: [AccountProfile] = [],
+        completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
+    ) {
         quotaQueue.async { [self] in
+            let resolvedKey = resolveAPIKeyWithSource()
+            let keyState = APIKeyState(source: resolvedKey.source)
             var extraEnv: [String: String] = [:]
-            if let apiKey = resolveAPIKey() {
+            if let apiKey = resolvedKey.key {
                 extraEnv["GLM_API_KEY"] = apiKey
                 extraEnv["ZAI_API_KEY"] = apiKey
             }
@@ -66,7 +77,7 @@ public extension TokscaleService {
                 ompResult: Self.mergeOmpResult(ompResult, profileQuotas: profileOmpQuotas),
                 agyResult: agyResult
             )
-            completion(assembled)
+            completion(assembled, keyState)
         }
     }
 
