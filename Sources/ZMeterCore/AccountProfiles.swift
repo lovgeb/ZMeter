@@ -16,7 +16,7 @@ public enum AccountProfileCredentialSource: Codable, Equatable, Hashable, Sendab
 
     private enum CodingKeys: String, CodingKey {
         case kind
-        case path
+        case directoryPath = "path"
         case slot
     }
 
@@ -27,7 +27,7 @@ public enum AccountProfileCredentialSource: Codable, Equatable, Hashable, Sendab
         case .defaultEnvironment:
             self = .defaultEnvironment
         case .configDirectoryPath:
-            let path = try container.decode(String.self, forKey: .path)
+            let path = try container.decode(String.self, forKey: .directoryPath)
             self = .configDirectoryPath(path)
         case .keychainSlot:
             let slot = try container.decode(String.self, forKey: .slot)
@@ -42,7 +42,7 @@ public enum AccountProfileCredentialSource: Codable, Equatable, Hashable, Sendab
             try container.encode(Kind.defaultEnvironment, forKey: .kind)
         case let .configDirectoryPath(path):
             try container.encode(Kind.configDirectoryPath, forKey: .kind)
-            try container.encode(path, forKey: .path)
+            try container.encode(path, forKey: .directoryPath)
         case let .keychainSlot(slot):
             try container.encode(Kind.keychainSlot, forKey: .kind)
             try container.encode(slot, forKey: .slot)
@@ -173,11 +173,10 @@ public enum AccountProfilePersistence {
     public static let defaultsKey = "accountProfiles.v1"
 
     public static func load(from defaults: UserDefaults = ZMeterDefaults.shared) -> [AccountProfile] {
-        guard let data = defaults.data(forKey: defaultsKey),
-              let decoded = try? JSONDecoder().decode([AccountProfile].self, from: data) else
-        {
-            return []
-        }
+        guard let data = defaults.data(forKey: defaultsKey), let decoded = try? JSONDecoder().decode(
+            [AccountProfile].self,
+            from: data
+        ) else { return [] }
         return sanitize(decoded)
     }
 
@@ -192,12 +191,8 @@ public enum AccountProfilePersistence {
         var seenAccountKeys = Set<String>()
         var result: [AccountProfile] = []
         for raw in profiles {
-            guard let clean = AccountProfile.sanitized(raw),
-                  seenIDs.insert(clean.id).inserted,
-                  seenAccountKeys.insert(clean.accountKey).inserted else
-            {
-                continue
-            }
+            guard let clean = AccountProfile.sanitized(raw), seenIDs.insert(clean.id).inserted,
+                  seenAccountKeys.insert(clean.accountKey).inserted else { continue }
             result.append(clean)
         }
         return result

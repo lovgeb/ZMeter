@@ -1,0 +1,231 @@
+import Foundation
+
+public extension TokscaleService {
+    func extraEnvironment(for profile: AccountProfile) -> [String: String]? {
+        switch profile.credentialSource {
+        case .defaultEnvironment:
+            return nil
+        case let .configDirectoryPath(rawPath):
+            let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let envVar = AccountProfile.configEnvironmentVariable(for: profile.providerKey) else { return nil }
+            return [envVar: trimmed]
+        case let .keychainSlot(rawSlot):
+            let slot = rawSlot.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !slot.isEmpty, let key = keychain.readKey(account: slot), !key.isEmpty else { return nil }
+            ZMeterLogger.registerSensitiveValue(key, forKey: slot)
+            return ["GLM_API_KEY": key, "ZAI_API_KEY": key]
+        }
+    }
+
+    func fetchQuota(
+        profiles: [AccountProfile] = [],
+        completion: @escaping (Result<QuotaFetchResult, Error>) -> Void
+    ) {
+        quotaQueue.async { [self] in
+            var extraEnv: [String: String] = [:]
+            if let apiKey = resolveAPIKey() {
+                extraEnv["GLM_API_KEY"] = apiKey
+                extraEnv["ZAI_API_KEY"] = apiKey
+            }
+
+            let group = DispatchGroup()
+            let concurrent = DispatchQueue.global(qos: .utility)
+
+            var tokscaleResult: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
+            var ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?
+            var agyResult: Result<ProviderQuota?, TokscaleError>?
+
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                tokscaleResult = fetchDefaultTokscaleQuotas(extraEnv: extraEnv)
+            }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                guard let ompBinary = resolveBinary(for: .omp) else { return }
+                ompResult = fetchCLIQuota(tool: .omp, binary: ompBinary) { try OmpUsageParser.parse(data: $0) }
+            }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                guard let agyBinary = resolveBinary(for: .agy) else { return }
+                agyResult = fetchCLIQuota(tool: .agy, binary: agyBinary) { try AgyUsageParser.parse(data: $0) }
+            }
+
+            let (profileTokQuotas, profileOmpQuotas) = pollActiveProfiles(
+                profiles,
+                group: group,
+                queue: concurrent
+            )
+            group.wait()
+
+            let assembled = Self.assembleQuotaResult(
+                tokscaleResult: Self.mergeTokscaleResult(tokscaleResult, profileQuotas: profileTokQuotas),
+                ompResult: Self.mergeOmpResult(ompResult, profileQuotas: profileOmpQuotas),
+                agyResult: agyResult
+            )
+            completion(assembled)
+        }
+    }
+
+    func testProfileQuota(
+        _ profile: AccountProfile,
+        completion: @escaping (Result<[ProviderQuota], Error>) -> Void
+    ) {
+        quotaQueue.async { [self] in
+            guard let profileEnv = extraEnvironment(for: profile) else {
+                let message = profile.credentialSource.keychainAccount != nil
+                    ? "No API key saved in Keychain"
+                    : "No config folder selected"
+                completion(.failure(TokscaleError.executionFailed(exitCode: -1, message: message)))
+                return
+            }
+            do {
+                let output = try run(["usage", "--json"], extraEnvironment: profileEnv, timeout: 15)
+                let trimmed = trimmingLeadingNoise(output)
+                guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
+                    throw TokscaleError.invalidOutput
+                }
+                let matched = QuotaParser.buildAll(from: entries)
+                    .filter { $0.canonicalKey == profile.providerKey }
+                    .map { $0.withAccount(profile: profile) }
+                if !matched.isEmpty {
+                    completion(.success(matched))
+                    return
+                }
+                let ompMatched = pollProfileOmpFallback(profile: profile, extraEnv: profileEnv)
+                completion(.success(ompMatched))
+            } catch {
+                completion(.failure(error))
+            }
+        }
+    }
+}
+
+private extension TokscaleService {
+    func fetchDefaultTokscaleQuotas(extraEnv: [String: String]) -> Result<[ProviderQuota], Error> {
+        do {
+            let output = try run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15)
+            let trimmed = trimmingLeadingNoise(output)
+            guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
+                throw TokscaleError.invalidOutput
+            }
+            return .success(QuotaParser.buildAll(from: entries))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func pollActiveProfiles(
+        _ profiles: [AccountProfile],
+        group: DispatchGroup,
+        queue: DispatchQueue
+    ) -> (tokscale: [ProviderQuota], omp: [ProviderQuota]) {
+        let activeProfiles = profiles.filter { !$0.isPaused && !$0.credentialSource.isDefaultEnvironment }
+        guard !activeProfiles.isEmpty else { return ([], []) }
+
+        let lock = NSLock()
+        let semaphore = DispatchSemaphore(value: Self.maxProfileQuotaConcurrency)
+        var tokQuotas: [ProviderQuota] = []
+        var ompQuotas: [ProviderQuota] = []
+        let innerGroup = DispatchGroup()
+
+        for profile in activeProfiles {
+            guard let profileEnv = extraEnvironment(for: profile) else { continue }
+            innerGroup.enter()
+            queue.async { [self] in
+                semaphore.wait()
+                defer {
+                    semaphore.signal()
+                    innerGroup.leave()
+                }
+                let (tok, omp) = pollSingleProfile(profile, extraEnv: profileEnv)
+                if !tok.isEmpty || !omp.isEmpty {
+                    lock.lock()
+                    tokQuotas.append(contentsOf: tok)
+                    ompQuotas.append(contentsOf: omp)
+                    lock.unlock()
+                }
+            }
+        }
+
+        innerGroup.wait()
+        _ = group
+        return (tokQuotas, ompQuotas)
+    }
+
+    func pollSingleProfile(
+        _ profile: AccountProfile,
+        extraEnv: [String: String]
+    ) -> (tokscale: [ProviderQuota], omp: [ProviderQuota]) {
+        var tokMatched: [ProviderQuota] = []
+        if let output = try? run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15) {
+            let trimmed = trimmingLeadingNoise(output)
+            if let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) {
+                tokMatched = QuotaParser.buildAll(from: entries)
+                    .filter { $0.canonicalKey == profile.providerKey }
+                    .map { $0.withAccount(profile: profile) }
+            }
+        }
+        var ompMatched: [ProviderQuota] = []
+        if !tokMatched.contains(where: \.hasWindowQuota) {
+            ompMatched = pollProfileOmpFallback(profile: profile, extraEnv: extraEnv)
+        }
+        return (tokMatched, ompMatched)
+    }
+
+    func pollProfileOmpFallback(profile: AccountProfile, extraEnv: [String: String]) -> [ProviderQuota] {
+        guard AccountProfile.supportsConfigDirectory(for: profile.providerKey),
+              let ompBinary = resolveBinary(for: .omp) else { return [] }
+        let result = fetchCLIQuota(
+            tool: .omp,
+            binary: ompBinary,
+            extraEnvironment: extraEnv,
+            parse: { try OmpUsageParser.parse(data: $0) }
+        )
+        guard case let .success(parsed) = result else { return [] }
+        return parsed.quotas
+            .filter { $0.canonicalKey == profile.providerKey }
+            .map { $0.withAccount(profile: profile) }
+    }
+
+    static func mergeTokscaleResult(
+        _ baseResult: Result<[ProviderQuota], Error>,
+        profileQuotas: [ProviderQuota]
+    ) -> Result<[ProviderQuota], Error> {
+        switch baseResult {
+        case let .success(base):
+            return .success(base + profileQuotas)
+        case let .failure(error):
+            if profileQuotas.isEmpty {
+                return .failure(error)
+            }
+            return .success(profileQuotas)
+        }
+    }
+
+    static func mergeOmpResult(
+        _ baseResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?,
+        profileQuotas: [ProviderQuota]
+    ) -> Result<OmpUsageParser.ParsedResult, TokscaleError>? {
+        switch baseResult {
+        case let .some(.success(parsed)):
+            return .success(OmpUsageParser.ParsedResult(
+                quotas: parsed.quotas + profileQuotas,
+                unavailableProviders: parsed.unavailableProviders
+            ))
+        case let .some(.failure(error)):
+            if profileQuotas.isEmpty {
+                return .failure(error)
+            }
+            return .success(OmpUsageParser.ParsedResult(quotas: profileQuotas, unavailableProviders: []))
+        case .none:
+            if profileQuotas.isEmpty {
+                return nil
+            }
+            return .success(OmpUsageParser.ParsedResult(quotas: profileQuotas, unavailableProviders: []))
+        }
+    }
+}

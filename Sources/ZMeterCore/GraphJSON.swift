@@ -288,10 +288,11 @@ public enum QuotaParser {
         let normalized = accountKey(for: raw)
         let provider = providerKey(fromAccountKey: normalized)
         let baseName = displayName(forProvider: provider)
-        if let profile = profiles.first(where: { $0.accountKey == normalized }),
-           !profile.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-            return "\(baseName) (\(profile.label))"
+        if let profile = profiles.first(where: { $0.accountKey == normalized }) {
+            let trimmed = profile.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return "\(baseName) (\(trimmed))"
+            }
         }
         if let suffix = profileID(fromAccountKey: normalized) {
             return "\(baseName) (\(suffix))"

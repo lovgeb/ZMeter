@@ -234,8 +234,10 @@ struct AccountProfileRowView: View {
             .disabled(trimmed.isEmpty)
         }
     }
+}
 
-    private func profileNoticeView(_ notice: Store.QuotaStatusNotice) -> some View {
+private extension AccountProfileRowView {
+    func profileNoticeView(_ notice: Store.QuotaStatusNotice) -> some View {
         let tint: Color = switch notice.kind {
         case .success: ZColor.positive(for: colorScheme)
         case .warning: ZColor.warning(for: colorScheme)
@@ -247,7 +249,7 @@ struct AccountProfileRowView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var credentialSubtitle: String {
+    var credentialSubtitle: String {
         switch profile.credentialSource {
         case .defaultEnvironment:
             return L("Default environment")
@@ -264,13 +266,13 @@ struct AccountProfileRowView: View {
         }
     }
 
-    private func commitRename() {
+    func commitRename() {
         store.renameAccountProfile(id: profile.id, label: renameDraft)
         isRenaming = false
         renameDraft = ""
     }
 
-    private func saveProfileKey() {
+    func saveProfileKey() {
         let key = profileKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
         if store.saveAccountProfileAPIKey(key, forProfileID: profile.id) {

@@ -455,8 +455,6 @@ private let zhMap: [String: String] = [
     "Choose Folder…": "选择目录…",
     "Choose Account Config Folder": "选择账号配置目录",
     "Add": "添加",
-    "Cancel": "取消",
-    "Save": "保存",
     "Paused": "已暂停",
     "Rename": "重命名",
     "Save Key": "保存密钥",

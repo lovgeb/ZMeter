@@ -53,11 +53,7 @@ extension Store {
 
     func renameAccountProfile(id: String, label: String) {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = accountProfiles.firstIndex(where: { $0.id == id }) else
-        {
-            return
-        }
+        guard !trimmed.isEmpty, let index = accountProfiles.firstIndex(where: { $0.id == id }) else { return }
         accountProfiles[index].label = trimmed
         let updated = accountProfiles[index]
         AccountProfilePersistence.save(accountProfiles, to: defaults)
@@ -72,12 +68,8 @@ extension Store {
 
     func updateAccountProfileDirectory(id: String, path: String) {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = accountProfiles.firstIndex(where: { $0.id == id }),
-              AccountProfile.supportsConfigDirectory(for: accountProfiles[index].providerKey) else
-        {
-            return
-        }
+        guard !trimmed.isEmpty, let index = accountProfiles.firstIndex(where: { $0.id == id }),
+              AccountProfile.supportsConfigDirectory(for: accountProfiles[index].providerKey) else { return }
         accountProfiles[index].credentialSource = .configDirectoryPath(trimmed)
         AccountProfilePersistence.save(accountProfiles, to: defaults)
         profileStatusNotices.removeValue(forKey: id)
@@ -90,12 +82,8 @@ extension Store {
     @discardableResult
     func saveAccountProfileAPIKey(_ rawKey: String, forProfileID id: String) -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = accountProfiles.firstIndex(where: { $0.id == id }),
-              AccountProfile.supportsKeychainSlot(for: accountProfiles[index].providerKey) else
-        {
-            return false
-        }
+        guard !trimmed.isEmpty, let index = accountProfiles.firstIndex(where: { $0.id == id }),
+              AccountProfile.supportsKeychainSlot(for: accountProfiles[index].providerKey) else { return false }
         let slot = accountProfiles[index].credentialSource.keychainAccount
             ?? KeychainStore.glmAccount(forProfileID: id)
         guard service.saveAPIKeyToKeychain(trimmed, account: slot) else {
@@ -213,11 +201,11 @@ extension Store {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        let fm = FileManager.default
-        if let initialPath, !initialPath.isEmpty, fm.fileExists(atPath: initialPath) {
+        let fileManager = FileManager.default
+        if let initialPath, !initialPath.isEmpty, fileManager.fileExists(atPath: initialPath) {
             panel.directoryURL = URL(filePath: initialPath, directoryHint: .isDirectory)
         } else {
-            panel.directoryURL = fm.homeDirectoryForCurrentUser
+            panel.directoryURL = fileManager.homeDirectoryForCurrentUser
         }
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return nil }

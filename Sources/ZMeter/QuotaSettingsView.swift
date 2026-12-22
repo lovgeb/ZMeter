@@ -70,11 +70,11 @@ struct QuotaSettingsView: View {
                     isSelected: true
                 ))
             }
-            for q in windowDetected where seen.insert(q.accountKey).inserted {
+            for quota in windowDetected where seen.insert(quota.accountKey).inserted {
                 rows.append(MenuBarCandidate(
-                    key: q.accountKey,
-                    displayName: q.displayTitle,
-                    quota: q,
+                    key: quota.accountKey,
+                    displayName: quota.displayTitle,
+                    quota: quota,
                     isSelected: false
                 ))
             }

@@ -165,11 +165,8 @@ struct QuotaAlertEvaluator {
                 isLowAlerted: sample.remaining <= ctx.threshold
             )
             guard previous.isLowAlerted, settings.notifyOnReset else { return nil }
-            return QuotaAlertEvent(
-                providerKey: quota.canonicalKey,
-                accountKey: quota.accountKey,
-                providerName: quota.provider,
-                accountLabel: quota.accountLabel,
+            return Self.makeEvent(
+                quota: quota,
                 window: sample.window,
                 kind: .reset(remainingPercent: sample.remaining, resetsAt: sample.resetsAt)
             )
@@ -182,11 +179,8 @@ struct QuotaAlertEvaluator {
                 nextLowAlerted = false
             }
         } else if sample.remaining <= ctx.threshold {
-            event = QuotaAlertEvent(
-                providerKey: quota.canonicalKey,
-                accountKey: quota.accountKey,
-                providerName: quota.provider,
-                accountLabel: quota.accountLabel,
+            event = Self.makeEvent(
+                quota: quota,
                 window: sample.window,
                 kind: .low(
                     remainingPercent: sample.remaining,
@@ -203,6 +197,21 @@ struct QuotaAlertEvaluator {
             isLowAlerted: nextLowAlerted
         )
         return event
+    }
+
+    private static func makeEvent(
+        quota: ProviderQuota,
+        window: QuotaAlertWindow,
+        kind: QuotaAlertKind
+    ) -> QuotaAlertEvent {
+        QuotaAlertEvent(
+            providerKey: quota.canonicalKey,
+            accountKey: quota.accountKey,
+            providerName: quota.provider,
+            accountLabel: quota.accountLabel,
+            window: window,
+            kind: kind
+        )
     }
 
     private static func isResetTransition(
