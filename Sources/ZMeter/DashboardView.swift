@@ -719,25 +719,48 @@ struct DashboardView: View {
         }
     }
 
+    static func quotaStaleTitle(
+        lastSuccessfulQuotaFetch: Date?,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let base = L("Quota stale", chinese: chinese)
+        if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
+            return "\(base) · \(age)"
+        }
+        return base
+    }
+
+    @ViewBuilder
     private func quotaHealthBanner() -> some View {
-        let title: String = {
-            let base = L("Quota stale")
-            if let age = QuotaHealthState.staleAgeLabel(since: store.lastSuccessfulQuotaFetch) {
-                return "\(base) · \(age)"
+        if store.isPopoverOpen {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                healthBanner(
+                    title: Self.quotaStaleTitle(
+                        lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+                        now: context.date
+                    ),
+                    detail: store.quotaHealth.failureSummary(),
+                    isRetrying: store.isQuotaRefreshing,
+                    onRetry: { store.refresh(force: true) },
+                    onDismiss: { store.dismissQuotaWarning() }
+                )
             }
-            return base
-        }()
-        return healthBanner(
-            title: title,
-            detail: store.quotaHealth.failureSummary(),
-            onRetry: { store.refresh(force: true) },
-            onDismiss: { store.dismissQuotaWarning() }
-        )
+        } else {
+            healthBanner(
+                title: Self.quotaStaleTitle(lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch),
+                detail: store.quotaHealth.failureSummary(),
+                isRetrying: store.isQuotaRefreshing,
+                onRetry: { store.refresh(force: true) },
+                onDismiss: { store.dismissQuotaWarning() }
+            )
+        }
     }
 
     private func healthBanner(
         title: String,
         detail: String,
+        isRetrying: Bool,
         onRetry: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) -> some View {
@@ -777,23 +800,35 @@ struct DashboardView: View {
 
             HStack(spacing: 6) {
                 Button(action: onRetry) {
-                    Text(L("Retry"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(warningColor)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(
-                            warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
-                            in: Capsule()
-                        )
-                        .overlay {
-                            Capsule().strokeBorder(
-                                warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30),
-                                lineWidth: 0.5
-                            )
+                    Group {
+                        if isRetrying {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text(L("Refreshing…"))
+                            }
+                        } else {
+                            Text(L("Retry"))
                         }
+                    }
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(warningColor)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(
+                        warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule().strokeBorder(
+                            warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30),
+                            lineWidth: 0.5
+                        )
+                    }
+                    .opacity(isRetrying ? 0.72 : 1.0)
                 }
                 .buttonStyle(.plain)
+                .disabled(isRetrying)
 
                 Button {
                     store.openLogs()
