@@ -164,6 +164,26 @@ struct TranscriptFileStat {
 struct TranscriptCacheWindow {
     let hourStart: Date
     let nowHourStamp: String
+    let now: Date
+    let calendar: Calendar
+
+    init(hourStart: Date, nowHourStamp: String, now: Date? = nil, calendar: Calendar = .current) {
+        self.hourStart = hourStart
+        self.nowHourStamp = nowHourStamp
+        self.now = now ?? hourStart
+        self.calendar = calendar
+    }
+
+    static func current(
+        using dates: ReaderDateParsers,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> TranscriptCacheWindow {
+        dates.syncTimeZone(calendar.timeZone)
+        let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+        let stamp = dates.hourStamp(for: now)
+        return TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: stamp, now: now, calendar: calendar)
+    }
 }
 
 enum ReaderTranscriptCache {
@@ -209,5 +229,127 @@ enum ReaderTranscriptCache {
         size: Int
     ) -> Bool {
         size >= 0 && UInt64(size) > cached.offset && cached.offset > 0
+    }
+}
+
+struct ReaderTranscriptCacheStore<Entry: Codable & CachedTranscriptEntry> {
+    private let cacheName: String?
+    private let loadCache: (String) -> [String: Entry]?
+    private let saveCache: ([String: Entry], String) -> Void
+    private var entries: [String: Entry] = [:]
+    private var loaded = false
+    private var dirty = false
+
+    init(
+        cacheName: String?,
+        load: @escaping (String) -> [String: Entry]? = { ReaderDiskCache.load([String: Entry].self, name: $0) },
+        save: @escaping ([String: Entry], String) -> Void = { ReaderDiskCache.save($0, name: $1) }
+    ) {
+        self.cacheName = cacheName
+        loadCache = load
+        saveCache = save
+    }
+
+    var values: [String: Entry].Values { entries.values }
+
+    mutating func loadIfNeeded() {
+        guard !loaded else { return }
+        loaded = true
+        if let cacheName, let decoded = loadCache(cacheName) { entries = decoded }
+    }
+
+    mutating func resolve(
+        key: String,
+        stat: TranscriptFileStat,
+        window: TranscriptCacheWindow,
+        canReuse: (Entry) -> Bool = { _ in true },
+        parse: (Entry?) -> Entry?
+    ) -> Entry? {
+        guard let resolved = ReaderTranscriptCache.resolve(
+            cached: entries[key], stat: stat, window: window, canReuse: canReuse, parse: parse
+        ) else { return nil }
+        if resolved.updated {
+            entries[key] = resolved.entry
+            dirty = true
+        }
+        return resolved.entry
+    }
+
+    mutating func prune(keeping activeKeys: Set<String>) {
+        for key in entries.keys where !activeKeys.contains(key) {
+            entries.removeValue(forKey: key)
+            dirty = true
+        }
+    }
+
+    mutating func clearAndSaveIfNeeded() {
+        guard !entries.isEmpty else { return }
+        entries.removeAll()
+        dirty = false
+        if let cacheName { saveCache(entries, cacheName) }
+    }
+
+    mutating func saveIfDirty() {
+        guard dirty else { return }
+        dirty = false
+        if let cacheName { saveCache(entries, cacheName) }
+    }
+}
+
+struct TranscriptTailRecord {
+    let date: Date
+    let rawModel: String
+    let usage: DayModelUsage
+}
+
+struct TranscriptTailResult: Equatable {
+    let offset: UInt64
+    let daily: DailyUsageTable
+    let last: Double?
+    let hourTokens: Int
+    let hourMessages: Int
+    let hourStamp: String
+}
+
+struct TranscriptTailParser {
+    let dates: ReaderDateParsers
+
+    func parse(
+        _ file: URL,
+        existing: (any CachedTranscriptEntry)?,
+        window: TranscriptCacheWindow,
+        prefilter: (Data) -> Bool = { _ in true },
+        extract: ([String: Any]) -> TranscriptTailRecord?
+    ) -> TranscriptTailResult? {
+        var daily = existing?.daily ?? [:]
+        var lastSec = existing?.last
+        let sameHour = existing?.hourStamp == window.nowHourStamp
+        var hourTokens = sameHour ? (existing?.hourTokens ?? 0) : 0
+        var hourMessages = sameHour ? (existing?.hourMessages ?? 0) : 0
+        let newOffset: UInt64
+        do {
+            newOffset = try JSONLStream.forEachLine(in: file, fromOffset: existing?.offset ?? 0) { lineData in
+                guard prefilter(lineData) else { return true }
+                guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
+                    return false
+                }
+                guard let record = extract(entry) else { return true }
+                let dayKey = dates.dayKey(for: record.date)
+                daily[dayKey, default: [:]][record.rawModel.lowercased(), default: DayModelUsage()].add(record.usage)
+                let tsSec = record.date.timeIntervalSince1970
+                if tsSec > (lastSec ?? -Double.infinity) { lastSec = tsSec }
+                if window.calendar.isDate(record.date, equalTo: window.now, toGranularity: .hour) {
+                    hourTokens = hourTokens.addingSaturating(record.usage.tokens)
+                    hourMessages = hourMessages.addingSaturating(record.usage.messages)
+                }
+                return true
+            }
+        } catch {
+            return nil
+        }
+        return TranscriptTailResult(
+            offset: newOffset, daily: daily, last: lastSec,
+            hourTokens: hourTokens, hourMessages: hourMessages, hourStamp: window.nowHourStamp
+        )
     }
 }
