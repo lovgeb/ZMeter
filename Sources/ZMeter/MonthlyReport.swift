@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import ZMeterCore
@@ -1177,23 +1176,6 @@ enum ReportExporter {
         await ExportPipeline.saveImage(
             chooseURL: chooseURL,
             captureImage: { await captureCGImage(for: data, subscriptions: subscriptions) },
-            writeData: writeData,
-            onError: onError
-        )
-    }
-
-    @discardableResult
-    static func saveImage(
-        _: some ReportData,
-        subscriptions _: [String: [AgentSubscription]] = [:],
-        chooseURL: () -> URL?,
-        renderPNG: () -> Result<Data, ReportExportError>,
-        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
-        onError: (Error) -> Void
-    ) -> URL? {
-        ExportPipeline.saveImage(
-            chooseURL: chooseURL,
-            renderPNG: renderPNG,
             writeData: writeData,
             onError: onError
         )

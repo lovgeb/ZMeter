@@ -1139,24 +1139,6 @@ enum SubscriptionLedgerExporter {
     }
 
     @discardableResult
-    static func saveImage(
-        year _: Int,
-        subscriptions _: [String: [AgentSubscription]],
-        calendar _: Calendar = .current,
-        chooseURL: () -> URL?,
-        renderPNG: () -> Result<Data, ReportExportError>,
-        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
-        onError: (Error) -> Void
-    ) -> URL? {
-        ExportPipeline.saveImage(
-            chooseURL: chooseURL,
-            renderPNG: renderPNG,
-            writeData: writeData,
-            onError: onError
-        )
-    }
-
-    @discardableResult
     static func saveCSV(
         year: Int?,
         subscriptions: [String: [AgentSubscription]],
