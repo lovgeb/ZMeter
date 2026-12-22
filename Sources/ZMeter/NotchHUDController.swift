@@ -63,6 +63,15 @@ final class NotchHUDController {
     var screenObserverForTesting: AnyObject? { screenObserver }
     var spaceObserverForTesting: AnyObject? { spaceObserver }
 
+    private struct StoreState {
+        let settings: QuotaDisplaySettings
+        let liveAgents: [LiveAgent]
+        let quotas: [ProviderQuota]
+        let quotaHealth: QuotaHealthState
+        let subscriptions: [String: [AgentSubscription]]
+        let snapshot: UsageSnapshot?
+    }
+
     init(
         store: Store,
         onOpenPopover: @escaping () -> Void,
@@ -74,7 +83,6 @@ final class NotchHUDController {
         viewModel.onOpenPopover = onOpenPopover
         viewModel.onOpenSettings = onOpenSettings
         bindStore()
-        syncAll()
     }
 
     deinit {
@@ -97,7 +105,18 @@ final class NotchHUDController {
     }
 
     func syncAll() {
-        let settings = store.quotaSettings
+        sync(with: StoreState(
+            settings: store.quotaSettings,
+            liveAgents: store.liveAgents,
+            quotas: store.quotas,
+            quotaHealth: store.quotaHealth,
+            subscriptions: store.subscriptions,
+            snapshot: store.snapshot
+        ))
+    }
+
+    private func sync(with state: StoreState) {
+        let settings = state.settings
         guard settings.notchHUDEnabled else {
             isHovered = false
             cancelHoverTasks()
@@ -109,12 +128,18 @@ final class NotchHUDController {
 
         installScreenObserversIfNeeded()
 
+        let context = Self.quotaDefaultContext(
+            subscriptions: state.subscriptions,
+            snapshot: state.snapshot
+        )
+        let statusBarQuotas = settings.resolvedStatusBarQuotas(from: state.quotas, context: context)
+        let activeQuotas = settings.activeTrackedQuotas(from: state.quotas, context: context)
         let snapshot = NotchHUDSnapshot.build(
-            liveAgents: store.liveAgents,
-            statusBarQuotas: store.statusBarQuotas,
-            activeQuotas: store.activeQuotas,
+            liveAgents: state.liveAgents,
+            statusBarQuotas: statusBarQuotas,
+            activeQuotas: activeQuotas,
             settings: settings,
-            quotaHealth: store.quotaHealth
+            quotaHealth: state.quotaHealth
         )
         viewModel.snapshot = snapshot
 
@@ -139,6 +164,24 @@ final class NotchHUDController {
         let geometry = NotchGeometry.resolve(for: target)
         viewModel.geometry = geometry
         showAndPositionPanel(geometry: geometry, expanded: viewModel.isExpanded || isCollapsing)
+    }
+
+    private static func quotaDefaultContext(
+        subscriptions: [String: [AgentSubscription]],
+        snapshot: UsageSnapshot?
+    ) -> QuotaDefaultContext {
+        let subscribedKeys = Set(subscriptions.keys.map { SubscriptionAttribution.canonicalKey(for: $0) })
+        let recentPeriod = snapshot?.period(.month) ?? snapshot?.period(.day)
+        var usageByProvider: [String: Int] = [:]
+        if let recentPeriod {
+            for (providerKey, usage) in recentPeriod.subscriptionUsage where usage.bucket.tokens > 0 {
+                usageByProvider[providerKey] = usage.bucket.tokens
+            }
+        }
+        return QuotaDefaultContext(
+            subscribedProviderKeys: subscribedKeys,
+            providerTokenUsage: usageByProvider
+        )
     }
 
     func handleHoverChanged(_ inside: Bool) {
@@ -215,32 +258,28 @@ final class NotchHUDController {
 
 private extension NotchHUDController {
     func bindStore() {
-        store.$quotaSettings
-            .removeDuplicates()
-            .sink { [weak self] _ in self?.syncAll() }
-            .store(in: &cancellables)
-
-        store.$liveAgents
-            .removeDuplicates()
-            .sink { [weak self] _ in self?.syncAll() }
-            .store(in: &cancellables)
-
-        store.$quotas
-            .removeDuplicates()
-            .sink { [weak self] _ in self?.syncAll() }
-            .store(in: &cancellables)
-
-        store.$quotaHealth
-            .removeDuplicates()
-            .sink { [weak self] _ in self?.syncAll() }
-            .store(in: &cancellables)
-
-        store.$subscriptions
-            .sink { [weak self] _ in self?.syncAll() }
-            .store(in: &cancellables)
-
-        store.$snapshot
-            .sink { [weak self] _ in self?.syncAll() }
+        let primaryState = Publishers.CombineLatest3(
+            store.$quotaSettings.removeDuplicates(),
+            store.$liveAgents.removeDuplicates(),
+            store.$quotas.removeDuplicates()
+        )
+        let secondaryState = Publishers.CombineLatest3(
+            store.$quotaHealth.removeDuplicates(),
+            store.$subscriptions,
+            store.$snapshot
+        )
+        primaryState
+            .combineLatest(secondaryState)
+            .sink { [weak self] primary, secondary in
+                self?.sync(with: StoreState(
+                    settings: primary.0,
+                    liveAgents: primary.1,
+                    quotas: primary.2,
+                    quotaHealth: secondary.0,
+                    subscriptions: secondary.1,
+                    snapshot: secondary.2
+                ))
+            }
             .store(in: &cancellables)
     }
 

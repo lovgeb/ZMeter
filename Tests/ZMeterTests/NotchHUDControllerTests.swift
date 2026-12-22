@@ -105,6 +105,10 @@ final class NotchHUDControllerTests: XCTestCase {
         XCTAssertFalse(controller.hasActiveScreenObservers)
         XCTAssertFalse(controller.isPanelVisible)
         XCTAssertFalse(controller.isExpanded)
+
+        store.quotaSettings = QuotaDisplaySettings(notchHUDEnabled: true)
+        XCTAssertTrue(controller.hasActiveScreenObservers)
+        XCTAssertTrue(controller.isPanelVisible)
     }
 
     @MainActor
