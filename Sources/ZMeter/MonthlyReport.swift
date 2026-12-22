@@ -688,10 +688,9 @@ struct ReportCardView<D: ReportData>: View {
         let parts = key.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2 else { return nil }
         let isDigits: (Substring) -> Bool = { $0.unicodeScalars.allSatisfy { (48 ... 57).contains($0.value) } }
-        guard parts.allSatisfy(isDigits) else { return nil }
-        guard let year = Int(parts[0]), (1 ... 9999).contains(year) else { return nil }
-        guard let month = Int(parts[1]), (1 ... 12).contains(month) else { return nil }
-        guard let day = Int(parts[2]), (1 ... limit).contains(day) else { return nil }
+        guard parts.allSatisfy(isDigits), let year = Int(parts[0]), (1 ... 9999).contains(year),
+              let month = Int(parts[1]), (1 ... 12).contains(month), let day = Int(parts[2]),
+              (1 ... limit).contains(day) else { return nil }
         return day
     }
 
