@@ -443,7 +443,32 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "Webhooks": "Webhook 推送",
+    "Add": "添加",
+    "Add webhook": "添加 Webhook",
+    "Send alerts to Slack or JSON endpoints": "向 Slack 频道或 JSON 接口推送配额提醒",
+    "All providers": "全部服务商",
+    "Provider scope": "服务商范围",
+    "Format": "格式",
+    "Label": "名称",
+    "Webhook name (optional)": "Webhook 名称（可选）",
+    "Enter webhook URL": "输入 Webhook URL",
+    "Clear URL": "清除 URL",
+    "URL not set": "未设置 URL",
+    "Delivered": "已发送",
+    "Sending…": "发送中…",
+    "Enter a webhook URL": "请输入 Webhook URL",
+    "Invalid webhook URL": "Webhook URL 格式无效",
+    "Only https:// or local http:// URLs are supported": "仅支持 https:// 或本地网络 http:// 地址",
+    "Remote endpoints must use https://": "远程接口必须使用 https://",
+    "Failed to save webhook URL to Keychain": "保存 Webhook URL 到钥匙串失败",
+    "Request timed out": "请求超时",
+    "Cannot connect to host": "无法连接到目标主机",
+    "Host not found": "找不到目标主机",
+    "Network request failed": "网络请求失败",
+    "Invalid server response": "服务器响应无效",
+    "Webhook URLs are stored securely in macOS Keychain.": "Webhook URL 安全存储在 macOS 钥匙串中。"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

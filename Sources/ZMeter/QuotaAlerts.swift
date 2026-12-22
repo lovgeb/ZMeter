@@ -1,7 +1,7 @@
 import Foundation
 import ZMeterCore
 
-enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable {
+enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable, Sendable {
     case session
     case weekly
 
@@ -15,8 +15,8 @@ enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable {
     }
 }
 
-struct QuotaAlertEvent: Equatable {
-    enum Kind: Equatable {
+struct QuotaAlertEvent: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
         case low(remainingPercent: Double, thresholdPercent: Int, resetsAt: Date?)
         case reset(remainingPercent: Double, resetsAt: Date?)
     }

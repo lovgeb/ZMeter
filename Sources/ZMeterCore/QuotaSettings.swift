@@ -149,6 +149,81 @@ public struct QuotaDefaultContext: Equatable, Sendable {
     }
 }
 
+/// Output payload format for a configured quota alert webhook destination.
+public enum WebhookDestinationFormat: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case slack
+    case json
+
+    public var id: String { rawValue }
+
+    public func displayTitle(chinese _: Bool = prefersChinese) -> String {
+        switch self {
+        case .slack: "Slack"
+        case .json: "JSON"
+        }
+    }
+}
+
+/// Non-secret metadata for a webhook alert destination persisted in `QuotaDisplaySettings`.
+/// The destination URL is stored exclusively in macOS Keychain under `keychainAccount`.
+public struct WebhookDestination: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public let id: UUID
+    public var label: String
+    public var format: WebhookDestinationFormat
+    public var isEnabled: Bool
+    /// Optional canonical provider key filter. `nil` matches all active providers.
+    public var providerKey: String?
+
+    public init(
+        id: UUID = UUID(),
+        label: String = "",
+        format: WebhookDestinationFormat = .slack,
+        isEnabled: Bool = true,
+        providerKey: String? = nil
+    ) {
+        self.id = id
+        self.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.format = format
+        self.isEnabled = isEnabled
+        self.providerKey = Self.normalizeProviderKey(providerKey)
+    }
+
+    public var keychainAccount: String {
+        KeychainStore.webhookURLAccount(for: id)
+    }
+
+    public var sanitized: WebhookDestination {
+        WebhookDestination(
+            id: id,
+            label: label,
+            format: format,
+            isEnabled: isEnabled,
+            providerKey: providerKey
+        )
+    }
+
+    public func matches(providerKey rawProviderKey: String) -> Bool {
+        guard let filterKey = Self.normalizeProviderKey(providerKey) else {
+            return true
+        }
+        return QuotaParser.canonicalKey(for: rawProviderKey) == filterKey
+    }
+
+    public func displayTitle(chinese: Bool = prefersChinese) -> String {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return format.displayTitle(chinese: chinese)
+    }
+
+    private static func normalizeProviderKey(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let canonical = QuotaParser.canonicalKey(for: raw)
+        return canonical.isEmpty ? nil : canonical
+    }
+}
+
 /// User-configured quota display preferences for both the macOS menu bar and
 /// the Today card's supplementary quota section.
 public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
@@ -171,6 +246,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
     public var notifyOnReset: Bool = true
     public var refreshInterval: RefreshInterval = .auto
+    public var webhookDestinations: [WebhookDestination] = []
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -187,7 +263,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
         notifyOnReset: Bool = true,
-        refreshInterval: RefreshInterval = .auto
+        refreshInterval: RefreshInterval = .auto,
+        webhookDestinations: [WebhookDestination] = []
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
@@ -210,6 +287,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
         self.notifyOnReset = notifyOnReset
         self.refreshInterval = refreshInterval
+        self.webhookDestinations = Self.sanitizeWebhookDestinations(webhookDestinations)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -226,6 +304,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case lowThresholdPercent
         case notifyOnReset
         case refreshInterval
+        case webhookDestinations
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,6 +345,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             RefreshInterval.self,
             forKey: .refreshInterval
         ) ?? .auto
+        let rawWebhooks = try container.decodeIfPresent(
+            [WebhookDestination].self,
+            forKey: .webhookDestinations
+        ) ?? []
+        webhookDestinations = Self.sanitizeWebhookDestinations(rawWebhooks)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -297,6 +381,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
         try container.encode(notifyOnReset, forKey: .notifyOnReset)
         try container.encode(refreshInterval, forKey: .refreshInterval)
+        try container.encode(
+            Self.sanitizeWebhookDestinations(webhookDestinations),
+            forKey: .webhookDestinations
+        )
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -543,6 +631,24 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         refreshInterval = interval
     }
 
+    public mutating func upsertWebhookDestination(_ destination: WebhookDestination) {
+        let cleaned = destination.sanitized
+        if let index = webhookDestinations.firstIndex(where: { $0.id == cleaned.id }) {
+            webhookDestinations[index] = cleaned
+        } else {
+            webhookDestinations.append(cleaned)
+        }
+    }
+
+    public mutating func removeWebhookDestination(id: UUID) {
+        webhookDestinations.removeAll { $0.id == id }
+    }
+
+    public mutating func setWebhookDestinationEnabled(_ enabled: Bool, id: UUID) {
+        guard let index = webhookDestinations.firstIndex(where: { $0.id == id }) else { return }
+        webhookDestinations[index].isEnabled = enabled
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
@@ -557,7 +663,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,
             notifyOnReset: notifyOnReset,
-            refreshInterval: refreshInterval
+            refreshInterval: refreshInterval,
+            webhookDestinations: webhookDestinations
         )
     }
 
@@ -593,6 +700,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             guard !key.isEmpty, seen.insert(key).inserted else { continue }
             result.append(key)
             if let limit, result.count >= limit { break }
+        }
+        return result
+    }
+
+    private static func sanitizeWebhookDestinations(_ raw: [WebhookDestination]) -> [WebhookDestination] {
+        var seen = Set<UUID>()
+        var result: [WebhookDestination] = []
+        for item in raw {
+            let cleaned = item.sanitized
+            guard seen.insert(cleaned.id).inserted else { continue }
+            result.append(cleaned)
         }
         return result
     }

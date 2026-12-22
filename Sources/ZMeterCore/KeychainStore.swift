@@ -15,7 +15,12 @@ public final class KeychainStore: APIKeyStoring {
     public static let shared = KeychainStore()
     public static let defaultService = "com.zmeter.menubar.provider-keys"
     public static let glmAccount = "z.ai-glm-api-key"
+    public static let webhookAccountPrefix = "webhook-url."
     public static let itemAccessibility: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
+    public static func webhookURLAccount(for id: UUID) -> String {
+        "\(webhookAccountPrefix)\(id.uuidString.lowercased())"
+    }
 
     static let attributeUpdateFallbackStatuses: Set<OSStatus> = [
         errSecParam,
