@@ -308,12 +308,15 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// Deep-link routes handled by the host ZMeter app when tapped from a widget.
+/// Deep-link routes handled by the host ZMeter app from widgets and external automation.
 public enum WidgetDeepLink: Equatable, Sendable {
     case dashboard
-    case refresh
+    case refresh(silent: Bool = false)
+    case settings
+    case subscriptions(year: Int? = nil)
 
     public static let scheme = "zmeter"
+    public static let validSubscriptionYearRange = 2000 ... 2100
 
     public var url: URL? {
         var components = URLComponents()
@@ -321,27 +324,66 @@ public enum WidgetDeepLink: Equatable, Sendable {
         switch self {
         case .dashboard:
             components.host = "dashboard"
-        case .refresh:
+        case let .refresh(silent):
             components.host = "refresh"
+            if silent {
+                components.queryItems = [URLQueryItem(name: "silent", value: "1")]
+            }
+        case .settings:
+            components.host = "settings"
+        case let .subscriptions(year):
+            components.host = "subscriptions"
+            if let year, Self.validSubscriptionYearRange.contains(year) {
+                components.queryItems = [URLQueryItem(name: "year", value: String(year))]
+            }
         }
         return components.url
     }
 
     public static var dashboardURL: URL? { WidgetDeepLink.dashboard.url }
-    public static var refreshURL: URL? { WidgetDeepLink.refresh.url }
+    public static var refreshURL: URL? { WidgetDeepLink.refresh().url }
+    public static var silentRefreshURL: URL? { WidgetDeepLink.refresh(silent: true).url }
+    public static var settingsURL: URL? { WidgetDeepLink.settings.url }
+
+    public static func subscriptionsURL(year: Int? = nil) -> URL? {
+        WidgetDeepLink.subscriptions(year: year).url
+    }
 
     public static func parse(_ url: URL) -> WidgetDeepLink? {
         guard url.scheme?.lowercased() == scheme else { return nil }
         let host = (url.host ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let path = url.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         let target = host.isEmpty ? path : host
+        let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+
         switch target {
         case "", "dashboard", "open":
             return .dashboard
         case "refresh", "reload":
-            return .refresh
+            return .refresh(silent: parseSilentFlag(from: queryItems))
+        case "settings", "preferences":
+            return .settings
+        case "subscriptions", "ledger":
+            return .subscriptions(year: parseSubscriptionYear(from: queryItems))
         default:
             return nil
         }
+    }
+
+    private static func parseSilentFlag(from queryItems: [URLQueryItem]) -> Bool {
+        queryItems.contains { item in
+            let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard name == "silent" || name == "background" else { return false }
+            guard let rawValue = item.value else { return true }
+            let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return normalized == "1" || normalized == "true" || normalized == "yes" || normalized == "on"
+        }
+    }
+
+    private static func parseSubscriptionYear(from queryItems: [URLQueryItem]) -> Int? {
+        let item = queryItems.first { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "year" }
+        let trimmed = item?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let year = Int(trimmed), validSubscriptionYearRange.contains(year) else { return nil }
+        return year
     }
 }
