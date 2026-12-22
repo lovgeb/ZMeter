@@ -159,6 +159,7 @@ public extension CLIFormatter {
     static func renderStatusline(
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
+        context: QuotaDefaultContext? = nil,
         config: StatuslineConfig = .default,
         provider: String? = nil,
         maxAge: TimeInterval = ZMeterCLIOptions.defaultStatuslineMaxAge,
@@ -169,7 +170,7 @@ public extension CLIFormatter {
         let activeQuotas: [ProviderQuota] = if effectiveFilter != nil {
             scoped.quotas
         } else {
-            orderedActiveQuotas(from: scoped, settings: settings)
+            orderedActiveQuotas(from: scoped, settings: settings, context: context)
         }
 
         var parts: [String] = []
