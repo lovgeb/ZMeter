@@ -46,8 +46,9 @@ struct QuotaSettingsView: View {
             uniquingKeysWith: { first, _ in first }
         )
         let visibleDetected = detected.filter { !settings.isProviderHidden($0.canonicalKey) }
-        let effectiveSelectedKeys: [String] = settings.hasCustomized
-            ? settings.statusBarProviderKeys.filter { !settings.isProviderHidden($0) }
+        let customizedSelectedKeys = settings.statusBarProviderKeys.filter { !settings.isProviderHidden($0) }
+        let effectiveSelectedKeys: [String] = (settings.hasCustomized && !customizedSelectedKeys.isEmpty)
+            ? customizedSelectedKeys
             : shownStatusBar.map(\.canonicalKey)
 
         let windowDetected = visibleDetected.filter(\.hasWindowQuota)
@@ -110,17 +111,14 @@ struct QuotaSettingsView: View {
             )
         }
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
-        let previewMode: StatusBarQuotaMode = {
-            if shownStatusBar.isEmpty {
-                return StatusBarQuotaMode(
-                    items: Self.samplePreviewQuotas(now: Date()).map {
-                        StatusBarQuotaItem(quota: $0, style: settings.defaultProviderStyle)
-                    },
-                    placeholderStyle: settings.defaultProviderStyle
-                )
-            }
-            return StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings)
-        }()
+        let preview = Self.previewQuotaMode(
+            shownStatusBar: shownStatusBar,
+            hasAnyDetectedWindowQuota: hasAnyDetectedWindowQuota,
+            hasVisibleWindowQuota: !windowDetected.isEmpty,
+            settings: settings,
+            now: store.statusBarNow
+        )
+        let previewMode = preview.mode
         let previewTokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "123.5K"
 
         VStack(alignment: .leading, spacing: 10) {
@@ -220,13 +218,15 @@ struct QuotaSettingsView: View {
                     QuotaSettingsPreviewWell(
                         statusBarState: store.statusBarState,
                         shownStatusBar: shownStatusBar,
+                        hasAnyDetectedWindowQuota: hasAnyDetectedWindowQuota,
+                        hasVisibleWindowQuota: !windowDetected.isEmpty,
                         settings: settings,
                         tokens: previewTokens,
                         reduceMotion: reduceMotion,
                         tooltip: styleTooltip(
                             mode: previewMode,
                             orientation: settings.quotaOrientation,
-                            isSample: shownStatusBar.isEmpty
+                            isSample: preview.isSample
                         )
                     )
                 }
@@ -249,7 +249,7 @@ struct QuotaSettingsView: View {
                 styleLegendStrip(
                     mode: previewMode,
                     orientation: settings.quotaOrientation,
-                    isSample: shownStatusBar.isEmpty,
+                    isSample: preview.isSample,
                     shownCount: max(shownStatusBar.count, 1)
                 )
 
@@ -1100,6 +1100,65 @@ struct QuotaSettingsView: View {
         let isSelected: Bool
     }
 
+    struct RestoreSectionExpansion: Equatable {
+        let expandMenuBarCandidates: Bool
+        let expandAvailableTopBarProviders: Bool
+    }
+
+    static func previewQuotaMode(
+        shownStatusBar: [ProviderQuota],
+        hasAnyDetectedWindowQuota: Bool,
+        hasVisibleWindowQuota: Bool,
+        settings: QuotaDisplaySettings,
+        now: Date
+    ) -> (mode: StatusBarQuotaMode, isSample: Bool) {
+        if shownStatusBar.isEmpty {
+            if hasAnyDetectedWindowQuota, !hasVisibleWindowQuota {
+                return (
+                    StatusBarQuotaMode(items: [], placeholderStyle: settings.defaultProviderStyle),
+                    false
+                )
+            }
+            return (
+                StatusBarQuotaMode(
+                    items: samplePreviewQuotas(now: now).map {
+                        StatusBarQuotaItem(quota: $0, style: settings.defaultProviderStyle)
+                    },
+                    placeholderStyle: settings.defaultProviderStyle
+                ),
+                true
+            )
+        }
+        return (
+            StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings),
+            false
+        )
+    }
+
+    static func restoreSectionExpansion(
+        restoredKeys: [String],
+        detectedByKey: [String: ProviderQuota],
+        shownStatusBarKeys: Set<String>
+    ) -> RestoreSectionExpansion {
+        var expandMenuBar = false
+        var expandTopBar = false
+        for rawKey in restoredKeys {
+            let key = QuotaParser.canonicalKey(for: rawKey)
+            guard !key.isEmpty, !shownStatusBarKeys.contains(key), let quota = detectedByKey[key] else {
+                continue
+            }
+            if quota.hasWindowQuota {
+                expandMenuBar = true
+            } else if !quota.metrics.isEmpty {
+                expandTopBar = true
+            }
+        }
+        return RestoreSectionExpansion(
+            expandMenuBarCandidates: expandMenuBar,
+            expandAvailableTopBarProviders: expandTopBar
+        )
+    }
+
     static func reorderActionLabel(
         providerName: String,
         direction: ReorderDirection,
@@ -1261,7 +1320,6 @@ struct QuotaSettingsView: View {
         .accessibilityAddTraits(rowA11y.isSelected ? [.isButton, .isSelected] : [.isButton])
     }
 
-    @ViewBuilder
     private func menuBarRowTrailingControls(
         item: MenuBarCandidate,
         settings: QuotaDisplaySettings,
@@ -1269,26 +1327,27 @@ struct QuotaSettingsView: View {
         selectedCount: Int,
         atCapacity: Bool
     ) -> some View {
-        if item.isSelected {
-            ProviderStyleMenuButton(
-                providerName: item.displayName,
-                effectiveStyle: settings.resolvedStyle(forProvider: item.key)
-            ) { chosen in
-                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                    store.setStatusBarProviderStyle(chosen, forProvider: item.key)
+        HStack(alignment: .center, spacing: 4) {
+            if item.isSelected {
+                ProviderStyleMenuButton(
+                    providerName: item.displayName,
+                    effectiveStyle: settings.resolvedStyle(forProvider: item.key)
+                ) { chosen in
+                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                        store.setStatusBarProviderStyle(chosen, forProvider: item.key)
+                    }
                 }
             }
-        }
 
-        if atCapacity {
-            Text(L("Max 3"))
-                .font(ZType.micro)
-                .foregroundStyle(Color.secondary.opacity(0.75))
-                .accessibilityHidden(true)
-            hideProviderButton(key: item.key, displayName: item.displayName)
-        } else if let idx = selectedIndex, selectedCount > 1 {
-            menuBarReorderButtons(item: item, index: idx, selectedCount: selectedCount)
-        } else if !item.isSelected {
+            if atCapacity {
+                Text(L("Max 3"))
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.75))
+                    .accessibilityHidden(true)
+            } else if let idx = selectedIndex, selectedCount > 1 {
+                menuBarReorderButtons(item: item, index: idx, selectedCount: selectedCount)
+            }
+
             hideProviderButton(key: item.key, displayName: item.displayName)
         }
     }
@@ -1576,13 +1635,7 @@ struct QuotaSettingsView: View {
             performMicroAction {
                 let keysToCheck = items.map(\.key)
                 store.unhideAllQuotaProviders()
-                let shownKeys = Set(store.statusBarQuotas.map(\.canonicalKey))
-                if keysToCheck.contains(where: { key in
-                    guard let quota = detectedByKey[key], !quota.metrics.isEmpty else { return false }
-                    return !shownKeys.contains(key)
-                }) {
-                    showAvailableTopBarProviders = true
-                }
+                applyRestoreExpansion(for: keysToCheck, detectedByKey: detectedByKey)
             }
         } label: {
             Text(L("Restore all"))
@@ -1607,10 +1660,7 @@ struct QuotaSettingsView: View {
             Button {
                 performMicroAction {
                     store.unhideQuotaProvider(item.key)
-                    let isNowInMenuBar = store.statusBarQuotas.contains { $0.canonicalKey == item.key }
-                    if let quota = detectedByKey[item.key], !quota.metrics.isEmpty, !isNowInMenuBar {
-                        showAvailableTopBarProviders = true
-                    }
+                    applyRestoreExpansion(for: [item.key], detectedByKey: detectedByKey)
                 }
             } label: {
                 Text(L("Restore"))
@@ -1623,6 +1673,23 @@ struct QuotaSettingsView: View {
             .accessibilityLabel(Self.unhideActionLabel(providerName: item.name))
         }
         .hoverRowHighlight()
+    }
+
+    private func applyRestoreExpansion(
+        for restoredKeys: [String],
+        detectedByKey: [String: ProviderQuota]
+    ) {
+        let expansion = Self.restoreSectionExpansion(
+            restoredKeys: restoredKeys,
+            detectedByKey: detectedByKey,
+            shownStatusBarKeys: Set(store.statusBarQuotas.map(\.canonicalKey))
+        )
+        if expansion.expandMenuBarCandidates {
+            showAllMenuBarCandidates = true
+        }
+        if expansion.expandAvailableTopBarProviders {
+            showAvailableTopBarProviders = true
+        }
     }
 
     private func hideProviderButton(key: String, displayName: String) -> some View {
@@ -1736,6 +1803,8 @@ struct QuotaSettingsView: View {
 private struct QuotaSettingsPreviewWell: View {
     @ObservedObject var statusBarState: StatusBarState
     let shownStatusBar: [ProviderQuota]
+    let hasAnyDetectedWindowQuota: Bool
+    let hasVisibleWindowQuota: Bool
     let settings: QuotaDisplaySettings
     let tokens: String
     let reduceMotion: Bool
@@ -1744,17 +1813,15 @@ private struct QuotaSettingsPreviewWell: View {
     var body: some View {
         let referenceDate = statusBarState.content.paceReferenceDate
         let previewNow = referenceDate == .distantPast ? Date() : referenceDate
-        let isSample = shownStatusBar.isEmpty
-        let mode = if isSample {
-            StatusBarQuotaMode(
-                items: QuotaSettingsView.samplePreviewQuotas(now: previewNow).map {
-                    StatusBarQuotaItem(quota: $0, style: settings.defaultProviderStyle)
-                },
-                placeholderStyle: settings.defaultProviderStyle
-            )
-        } else {
-            StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings)
-        }
+        let preview = QuotaSettingsView.previewQuotaMode(
+            shownStatusBar: shownStatusBar,
+            hasAnyDetectedWindowQuota: hasAnyDetectedWindowQuota,
+            hasVisibleWindowQuota: hasVisibleWindowQuota,
+            settings: settings,
+            now: previewNow
+        )
+        let mode = preview.mode
+        let isSample = preview.isSample
         let readout = StatusBarView.readoutText(
             mode: mode,
             tokens: tokens,
