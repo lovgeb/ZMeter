@@ -788,9 +788,15 @@ final class Store: ObservableObject {
     }
 
     private func applyAPIKeyState(_ state: APIKeyState) {
-        apiKeySource = state.source
-        hasKeychainAPIKey = state.hasKeychainKey
-        if let current = prerequisites {
+        if apiKeySource != state.source {
+            apiKeySource = state.source
+        }
+        if hasKeychainAPIKey != state.hasKeychainKey {
+            hasKeychainAPIKey = state.hasKeychainKey
+        }
+        if let current = prerequisites,
+           current.apiKeySource != state.source || current.hasKeychainAPIKey != state.hasKeychainKey
+        {
             prerequisites = PrerequisiteStatus(
                 tokscalePath: current.tokscalePath,
                 hasNpx: current.hasNpx,

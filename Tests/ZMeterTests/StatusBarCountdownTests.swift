@@ -152,6 +152,9 @@ final class StatusBarCountdownTests: XCTestCase {
         XCTAssertEqual(delegate.fitStatusItemCount, 1)
         XCTAssertEqual(store.statusBarState.content.readoutText, "1h1m")
 
+        // Let Store.init's async API key state refresh settle before measuring countdown emissions.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
         var storeEmissions = 0
         let cancellable = store.objectWillChange.sink { storeEmissions += 1 }
         defer { cancellable.cancel() }
