@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import ZMeter
+@testable import ZMeterCore
 import ZMeterShared
 
 final class WidgetSnapshotTests: XCTestCase {
@@ -154,23 +156,49 @@ final class WidgetSnapshotTests: XCTestCase {
     func testWidgetDeepLinkConstructionAndParsing() throws {
         let dashboardURL = try XCTUnwrap(WidgetDeepLink.dashboardURL)
         let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
+        let silentRefreshURL = try XCTUnwrap(WidgetDeepLink.silentRefreshURL)
+        let settingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL)
+        let subsURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL())
+        let subsYearURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL(year: 2026))
 
         XCTAssertEqual(dashboardURL.absoluteString, "zmeter://dashboard")
         XCTAssertEqual(refreshURL.absoluteString, "zmeter://refresh")
+        XCTAssertEqual(silentRefreshURL.absoluteString, "zmeter://refresh?silent=1")
+        XCTAssertEqual(settingsURL.absoluteString, "zmeter://settings")
+        XCTAssertEqual(subsURL.absoluteString, "zmeter://subscriptions")
+        XCTAssertEqual(subsYearURL.absoluteString, "zmeter://subscriptions?year=2026")
+
         XCTAssertEqual(WidgetDeepLink.parse(dashboardURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh)
+        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: false))
+        XCTAssertEqual(WidgetDeepLink.parse(silentRefreshURL), .refresh(silent: true))
+        XCTAssertEqual(WidgetDeepLink.parse(settingsURL), .settings)
+        XCTAssertEqual(WidgetDeepLink.parse(subsURL), .subscriptions(year: nil))
+        XCTAssertEqual(WidgetDeepLink.parse(subsYearURL), .subscriptions(year: 2026))
 
-        let openURL = try XCTUnwrap(URL(string: "zmeter://open"))
-        let bareURL = try XCTUnwrap(URL(string: "zmeter://"))
-        let reloadURL = try XCTUnwrap(URL(string: "zmeter://reload"))
-        let unknownHostURL = try XCTUnwrap(URL(string: "zmeter://unknown"))
-        let otherSchemeURL = try XCTUnwrap(URL(string: "https://example.com/dashboard"))
-
-        XCTAssertEqual(WidgetDeepLink.parse(openURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(bareURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(reloadURL), .refresh)
-        XCTAssertNil(WidgetDeepLink.parse(unknownHostURL))
-        XCTAssertNil(WidgetDeepLink.parse(otherSchemeURL))
+        let cases: [(String, WidgetDeepLink?)] = [
+            ("zmeter://open", .dashboard),
+            ("zmeter://", .dashboard),
+            ("zmeter://reload", .refresh(silent: false)),
+            ("zmeter://refresh?silent=0", .refresh(silent: false)),
+            ("zmeter://refresh?background=false", .refresh(silent: false)),
+            ("zmeter://refresh?background=true", .refresh(silent: true)),
+            ("zmeter://REFRESH?SILENT=TRUE&extra=1", .refresh(silent: true)),
+            ("zmeter://reload?silent=yes", .refresh(silent: true)),
+            ("zmeter://refresh?silent", .refresh(silent: true)),
+            ("zmeter://preferences?foo=bar", .settings),
+            ("zmeter://SETTINGS", .settings),
+            ("zmeter://ledger", .subscriptions(year: nil)),
+            ("zmeter://LEDGER?YEAR=2025&foo=bar", .subscriptions(year: 2025)),
+            ("zmeter://subscriptions?year=abc", .subscriptions(year: nil)),
+            ("zmeter://subscriptions?year=1999", .subscriptions(year: nil)),
+            ("zmeter://subscriptions?year=2101", .subscriptions(year: nil)),
+            ("zmeter://unknown", nil),
+            ("https://example.com/dashboard", nil)
+        ]
+        for (raw, expected) in cases {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertEqual(WidgetDeepLink.parse(url), expected, "Route mismatch for \(raw)")
+        }
     }
 
     @MainActor
@@ -227,5 +255,117 @@ final class WidgetSnapshotTests: XCTestCase {
             WidgetSnapshotStore.resolveAppGroupIdentifier(entitledGroups: []),
             WidgetSnapshotStore.appGroupIdentifier
         )
+    }
+}
+
+final class WidgetDeepLinkDispatchTests: XCTestCase {
+    private final class MockRunner: @unchecked Sendable {
+        private let lock = NSLock()
+        private var graphCount = 0
+
+        func recordGraph() {
+            lock.withLock { graphCount += 1 }
+        }
+
+        func currentGraphCount() -> Int {
+            lock.withLock { graphCount }
+        }
+    }
+
+    @MainActor
+    private func makeDelegate(
+        runner: MockRunner,
+        activateApp: @escaping @MainActor () -> Void
+    ) throws -> AppDelegate {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "ZMeterDeepLinkDispatch-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+
+        let suiteName = "ZMeterTests.DeepLinkDispatch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_760_000_000)
+        let service = TokscaleService(
+            userDefaults: defaults,
+            now: { fixedNow },
+            tokscaleCandidatePaths: ["/mock/tokscale"],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            shellWhichProvider: { _ in nil },
+            isExecutableFile: { $0 == "/mock/tokscale" },
+            commandRunner: { argv, _, _, _ in
+                if argv.contains("graph") {
+                    runner.recordGraph()
+                    return Data(#"{"summary":{"totalTokens":0},"contributions":[]}"#.utf8)
+                }
+                return argv.contains("usage") ? Data("[]".utf8) : Data()
+            }
+        )
+        let store = Store(
+            service: service,
+            defaults: defaults,
+            now: { fixedNow },
+            snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snapshot.json")),
+            widgetSnapshotStore: WidgetSnapshotStore(fileURL: dir.appending(component: "widget.json")),
+            widgetReloader: DebouncedWidgetReloader(debounceInterval: 0) {}
+        )
+        return AppDelegate(store: store, now: { fixedNow }, activateApp: activateApp)
+    }
+
+    @MainActor
+    func testDeepLinkDispatchSilentRefreshSettingsDashboardAndSubscriptions() throws {
+        _ = NSApplication.shared
+        let runner = MockRunner()
+        var activationCount = 0
+        let delegate = try makeDelegate(runner: runner) { activationCount += 1 }
+        delegate.setupStatusItem()
+        delegate.setupPopover()
+        delegate.popover.animates = false
+        delegate.popover.behavior = .applicationDefined
+        defer {
+            delegate.popover.performClose(nil)
+            if let item = delegate.statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+                delegate.statusItem = nil
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+
+        // Silent refresh triggers refresh without activating app or opening popover.
+        let silentURL = try XCTUnwrap(URL(string: "zmeter://refresh?silent=1"))
+        XCTAssertTrue(delegate.handleDeepLink(silentURL))
+        XCTAssertFalse(delegate.popover.isShown)
+        XCTAssertEqual(activationCount, 0)
+        let deadline = Date().addingTimeInterval(2.0)
+        while runner.currentGraphCount() == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertEqual(runner.currentGraphCount(), 1)
+        XCTAssertFalse(delegate.popover.isShown)
+
+        // Settings route activates app and switches popover to settings.
+        let settingsURL = try XCTUnwrap(URL(string: "zmeter://settings"))
+        XCTAssertTrue(delegate.handleDeepLink(settingsURL))
+        XCTAssertTrue(delegate.store.showQuotaSettings)
+        XCTAssertEqual(activationCount, 1)
+
+        // Dashboard route activates app and resets showQuotaSettings to false.
+        let dashboardURL = try XCTUnwrap(URL(string: "zmeter://dashboard"))
+        XCTAssertTrue(delegate.handleDeepLink(dashboardURL))
+        XCTAssertFalse(delegate.store.showQuotaSettings)
+        XCTAssertEqual(activationCount, 2)
+
+        // Subscriptions route activates app and forwards explicit or default year.
+        var openedYears: [Int] = []
+        delegate.store.onOpenSubscriptionLedger = { openedYears.append($0) }
+        let subsYearURL = try XCTUnwrap(URL(string: "zmeter://subscriptions?year=2025"))
+        let subsDefaultURL = try XCTUnwrap(URL(string: "zmeter://ledger"))
+        XCTAssertTrue(delegate.handleDeepLink(subsYearURL))
+        XCTAssertTrue(delegate.handleDeepLink(subsDefaultURL))
+        XCTAssertEqual(activationCount, 4)
+        XCTAssertEqual(openedYears.first, 2025)
+        XCTAssertEqual(openedYears.count, 2)
     }
 }

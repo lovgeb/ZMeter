@@ -112,25 +112,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let route = WidgetDeepLink.parse(url) else { return false }
         switch route {
         case .dashboard:
-            if !popover.isShown, statusItem?.button != nil {
-                activateApp()
-                showPopover()
-            }
-        case .refresh:
-            let currentTime = now()
-            let isThrottled = isDeepLinkRefreshThrottled(at: currentTime)
-            if !isThrottled {
-                lastDeepLinkRefreshAt = currentTime
-                store.refreshFromDeepLink()
-            }
-            if !popover.isShown, let button = statusItem?.button {
-                if !isThrottled {
-                    activateApp()
-                }
-                presentPopover(relativeTo: button)
-            }
+            store.showQuotaSettings = false
+            presentInteractivePopover()
+        case let .refresh(silent):
+            handleRefreshDeepLink(silent: silent)
+        case .settings:
+            store.showQuotaSettings = true
+            presentInteractivePopover()
+        case let .subscriptions(year):
+            activateApp()
+            store.openSubscriptionLedger(year: year)
         }
         return true
+    }
+
+    private func presentInteractivePopover() {
+        activateApp()
+        if !popover.isShown, statusItem?.button != nil {
+            showPopover()
+        }
+    }
+
+    private func handleRefreshDeepLink(silent: Bool) {
+        let currentTime = now()
+        let isThrottled = isDeepLinkRefreshThrottled(at: currentTime)
+        if !isThrottled {
+            lastDeepLinkRefreshAt = currentTime
+            store.refreshFromDeepLink()
+        }
+        guard !silent, !popover.isShown, let button = statusItem?.button else { return }
+        if !isThrottled {
+            activateApp()
+        }
+        presentPopover(relativeTo: button)
     }
 
     private func isDeepLinkRefreshThrottled(at currentTime: Date) -> Bool {
