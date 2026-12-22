@@ -458,23 +458,46 @@ public enum APIKeySource: String, Equatable {
     }
 }
 
+/// Resolved Z.ai / Zhipu GLM API key state derived from a single lookup.
+public struct APIKeyState: Equatable {
+    public let source: APIKeySource
+    public let hasKeychainKey: Bool
+
+    public init(source: APIKeySource, hasKeychainKey: Bool) {
+        self.source = source
+        self.hasKeychainKey = hasKeychainKey
+    }
+
+    public init(source: APIKeySource) {
+        self.source = source
+        hasKeychainKey = source == .keychain
+    }
+}
+
 /// Snapshot of local CLI and credential prerequisites needed by ZMeter.
 public struct PrerequisiteStatus: Equatable {
     public let tokscalePath: String?
     public let hasNpx: Bool
     public let ompPath: String?
     public let apiKeySource: APIKeySource
+    public let hasKeychainAPIKey: Bool
 
     public init(
         tokscalePath: String?,
         hasNpx: Bool,
         ompPath: String?,
-        apiKeySource: APIKeySource
+        apiKeySource: APIKeySource,
+        hasKeychainAPIKey: Bool? = nil
     ) {
         self.tokscalePath = tokscalePath
         self.hasNpx = hasNpx
         self.ompPath = ompPath
         self.apiKeySource = apiKeySource
+        self.hasKeychainAPIKey = hasKeychainAPIKey ?? (apiKeySource == .keychain)
+    }
+
+    public var apiKeyState: APIKeyState {
+        APIKeyState(source: apiKeySource, hasKeychainKey: hasKeychainAPIKey)
     }
 
     public var hasTokscale: Bool { tokscalePath != nil }
@@ -518,6 +541,7 @@ public final class TokscaleService {
     private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
+    private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
     private let pathLock = NSLock()
     private let keychain: APIKeyStoring
     private let localConfigURL: URL
@@ -623,8 +647,37 @@ public final class TokscaleService {
     }
 
     public func fetchQuota(completion: @escaping (Result<QuotaFetchResult, Error>) -> Void) {
+        fetchQuota { result, _ in
+            completion(result)
+        }
+    }
+
+    private static func quotaExtraEnvironment(for apiKey: String?) -> [String: String] {
+        guard let apiKey else { return [:] }
+        return ["GLM_API_KEY": apiKey, "ZAI_API_KEY": apiKey]
+    }
+
+    public func fetchQuota(
+        completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
+    ) {
         quotaQueue.async { [self] in
-            let extraEnv = resolvedTokscaleEnvironment()
+            let resolvedKey = resolveAPIKeyWithSource()
+            let keyState = APIKeyState(source: resolvedKey.source)
+            let extraEnv: [String: String]
+            if resolveBinary(for: .tokscale) != nil {
+                var env = ProviderCredentialRegistry.resolvedTokscaleEnvironment(
+                    keychain: keychain,
+                    environment: environmentProvider(),
+                    localConfigURL: localConfigURL,
+                    excludingProvider: "z.ai"
+                )
+                for (envKey, envValue) in Self.quotaExtraEnvironment(for: resolvedKey.key) {
+                    env[envKey] = envValue
+                }
+                extraEnv = env
+            } else {
+                extraEnv = Self.quotaExtraEnvironment(for: resolvedKey.key)
+            }
             let enabledExtensions = extensionHost.discoverExtensions().filter(\.isEnabled)
             let group = DispatchGroup()
             let concurrent = DispatchQueue.global(qos: .utility)
@@ -671,7 +724,7 @@ public final class TokscaleService {
                 agyResult: agyResult,
                 extensionResults: extensionSlots.compactMap { $0 }
             )
-            completion(assembled)
+            completion(assembled, keyState)
         }
     }
 
@@ -1136,6 +1189,11 @@ public final class TokscaleService {
         resolveAPIKeyWithSource(forProvider: providerKey).source
     }
 
+    public func resolveAPIKeyState() -> APIKeyState {
+        let resolved = resolveAPIKeyWithSource()
+        return APIKeyState(source: resolved.source)
+    }
+
     public func currentAPIKeySource() -> APIKeySource {
         currentAPIKeySource(forProvider: "z.ai")
     }
@@ -1149,6 +1207,12 @@ public final class TokscaleService {
         hasKeychainAPIKey(forProvider: "z.ai")
     }
 
+    public func loadAPIKeyState(completion: @escaping (APIKeyState) -> Void) {
+        credentialQueue.async { [self] in
+            completion(resolveAPIKeyState())
+        }
+    }
+
     @discardableResult
     public func saveAPIKeyToKeychain(_ value: String, forProvider providerKey: String) -> Bool {
         let account = KeychainStore.providerAccount(for: providerKey)
@@ -1157,6 +1221,20 @@ public final class TokscaleService {
             ZMeterLogger.registerSensitiveValue(value, forKey: account)
         }
         return saved
+    }
+
+    public func saveAPIKeyToKeychain(
+        _ value: String,
+        forProvider providerKey: String = "z.ai",
+        completion: @escaping (Bool, APIKeyState) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            let saved = saveAPIKeyToKeychain(value, forProvider: providerKey)
+            let state = saved
+                ? APIKeyState(source: .keychain, hasKeychainKey: true)
+                : APIKeyState(source: currentAPIKeySource(forProvider: providerKey))
+            completion(saved, state)
+        }
     }
 
     @discardableResult
@@ -1177,6 +1255,50 @@ public final class TokscaleService {
     @discardableResult
     public func deleteAPIKeyFromKeychain() -> Bool {
         deleteAPIKeyFromKeychain(forProvider: "z.ai")
+    }
+
+    public func deleteAPIKeyFromKeychain(
+        forProvider providerKey: String = "z.ai",
+        completion: @escaping (Bool, APIKeyState) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            let account = KeychainStore.providerAccount(for: providerKey)
+            let deleted = keychain.deleteKey(account: account)
+            let resolved = resolveAPIKeyWithSource(forProvider: providerKey)
+            completion(deleted, APIKeyState(source: resolved.source))
+        }
+    }
+
+    public func loadAllProviderKeyStates(
+        for extensions: [DiscoveredExtension],
+        completion: @escaping (
+            [String: APIKeySource],
+            [String: Bool],
+            [String: APIKeySource],
+            [String: Bool]
+        ) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            var sources: [String: APIKeySource] = [:]
+            var presence: [String: Bool] = [:]
+            for descriptor in ProviderCredentialRegistry.builtInProviders {
+                let source = currentAPIKeySource(forProvider: descriptor.canonicalKey)
+                sources[descriptor.canonicalKey] = source
+                presence[descriptor.canonicalKey] = source == .keychain
+            }
+            var extSources: [String: APIKeySource] = [:]
+            var extPresence: [String: Bool] = [:]
+            for ext in extensions {
+                guard let manifest = ext.manifest else { continue }
+                for secret in manifest.secrets {
+                    let slot = "\(manifest.id)::\(secret.id)"
+                    let source = resolveExtensionSecret(secret, extensionID: manifest.id).source
+                    extSources[slot] = source
+                    extPresence[slot] = source == .keychain
+                }
+            }
+            completion(sources, presence, extSources, extPresence)
+        }
     }
 
     public func resolvedTokscaleEnvironment() -> [String: String] {
@@ -1226,6 +1348,17 @@ public final class TokscaleService {
         return saved
     }
 
+    public func saveExtensionSecret(
+        _ value: String,
+        extensionID: String,
+        secretID: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(saveExtensionSecret(value, extensionID: extensionID, secretID: secretID))
+        }
+    }
+
     @discardableResult
     public func deleteExtensionSecret(extensionID: String, secretID: String) -> Bool {
         let account = KeychainStore.extensionSecretAccount(extensionID: extensionID, secretID: secretID)
@@ -1236,6 +1369,16 @@ public final class TokscaleService {
         return deleted
     }
 
+    public func deleteExtensionSecret(
+        extensionID: String,
+        secretID: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(deleteExtensionSecret(extensionID: extensionID, secretID: secretID))
+        }
+    }
+
     /// Checks whether `tokscale`, `omp`, and an API key source are available.
     public func checkPrerequisites(forceRefresh: Bool = false) -> PrerequisiteStatus {
         if forceRefresh {
@@ -1243,12 +1386,13 @@ public final class TokscaleService {
         }
         let tokscale = resolveBinary(for: .tokscale)
         let omp = resolveBinary(for: .omp)
-        let apiKeySource = currentAPIKeySource()
+        let keyState = resolveAPIKeyState()
         return PrerequisiteStatus(
             tokscalePath: tokscale,
             hasNpx: false,
             ompPath: omp,
-            apiKeySource: apiKeySource
+            apiKeySource: keyState.source,
+            hasKeychainAPIKey: keyState.hasKeychainKey
         )
     }
 

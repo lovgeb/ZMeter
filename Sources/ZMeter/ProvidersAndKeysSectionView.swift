@@ -8,6 +8,8 @@ struct ProvidersAndKeysSectionView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    var zAiKeyInputBinding: Binding<String>?
+
     @State private var expandedProviderKey: String? = "z.ai"
     @State private var providerInputs: [String: String] = [:]
 
@@ -16,6 +18,9 @@ struct ProvidersAndKeysSectionView: View {
             sectionHeaderRow
             builtInProvidersList
             LocalExtensionsSectionView()
+        }
+        .onAppear {
+            store.refreshAllProviderKeyStates()
         }
     }
 
@@ -99,17 +104,28 @@ struct ProvidersAndKeysSectionView: View {
             Color.primary.opacity(colorScheme == .dark ? (isExpanded ? 0.05 : 0.025) : (isExpanded ? 0.035 : 0.02)),
             in: cardShape
         )
-        .overlay(
+        .overlay {
             cardShape.strokeBorder(
                 Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07),
                 lineWidth: 0.5
             )
+        }
+    }
+
+    private func inputBinding(for key: String) -> Binding<String> {
+        if key == "z.ai", let zAiKeyInputBinding {
+            return zAiKeyInputBinding
+        }
+        return Binding(
+            get: { providerInputs[key] ?? "" },
+            set: { providerInputs[key] = $0 }
         )
     }
 
     private func providerEditorBody(for descriptor: ProviderCredentialDescriptor) -> some View {
         let key = descriptor.canonicalKey
-        let inputValue = providerInputs[key] ?? ""
+        let binding = inputBinding(for: key)
+        let inputValue = binding.wrappedValue
         let trimmed = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let isTesting = store.isTestingKeyTarget("provider:\(key)")
         let hasKeychain = store.hasKeychainKey(forProvider: key)
@@ -122,10 +138,7 @@ struct ProvidersAndKeysSectionView: View {
         return VStack(alignment: .leading, spacing: 6) {
             KeychainSecretFieldView(
                 placeholder: placeholder,
-                text: Binding(
-                    get: { providerInputs[key] ?? "" },
-                    set: { providerInputs[key] = $0 }
-                ),
+                text: binding,
                 onSubmit: {
                     guard canSave else { return }
                     submitProviderKey(for: key)
@@ -137,7 +150,7 @@ struct ProvidersAndKeysSectionView: View {
                 canClear: canClear,
                 onSave: { submitProviderKey(for: key) },
                 onClear: {
-                    providerInputs[key] = ""
+                    binding.wrappedValue = ""
                     if hasKeychain {
                         store.clearSavedAPIKey(forProvider: key)
                     }
@@ -159,9 +172,10 @@ struct ProvidersAndKeysSectionView: View {
     }
 
     private func submitProviderKey(for key: String) {
-        let value = (providerInputs[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let binding = inputBinding(for: key)
+        let value = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        providerInputs[key] = ""
+        binding.wrappedValue = ""
         store.saveAndTestAPIKey(value, forProvider: key)
     }
 }
@@ -218,9 +232,9 @@ struct KeychainSecretFieldView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: inputShape)
-        .overlay(
+        .overlay {
             inputShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09), lineWidth: 0.5)
-        )
+        }
     }
 }
 

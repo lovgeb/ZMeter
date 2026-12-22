@@ -20,9 +20,12 @@ jobs:
     name: Build and test (macOS)
     runs-on: macos-26
     timeout-minutes: 30
+    env:
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Determine Swift version
         id: swift-version
@@ -34,8 +37,9 @@ jobs:
           SWIFT_VERSION="$(printf '%s\n' "${SWIFT_LINE}" | head -n 1 | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//; s/-$//')"
           echo "version=${SWIFT_VERSION}" >> "${GITHUB_OUTPUT}"
 
-      - name: Cache SwiftPM build artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - name: Restore SwiftPM build artifacts
+        id: swiftpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .build
@@ -43,10 +47,15 @@ jobs:
             !.build/ZMeter.app.zip
             !.build/SHA256SUMS.txt
             !.build/xcode
-          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift') }}-
             ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-
+
+      - name: Validate version metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          make check-version
 
       - name: Run unit tests
         shell: bash
@@ -54,13 +63,65 @@ jobs:
           set -euo pipefail
           make test
 
+      - name: Restore pinned XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/xcodegen
+          key: ${{ runner.os }}-${{ runner.arch }}-xcodegen-${{ env.XCODEGEN_VERSION }}-${{ env.XCODEGEN_SHA256 }}
+
+      - name: Install pinned XcodeGen
+        if: steps.xcodegen-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          INSTALL_DIR="$HOME/.local/xcodegen"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          mkdir -p "${INSTALL_DIR}"
+
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" \
+            -o "${TMP_DIR}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  ${TMP_DIR}/xcodegen.zip" | shasum -a 256 -c -
+          unzip -qo "${TMP_DIR}/xcodegen.zip" -d "${TMP_DIR}"
+          cp -R "${TMP_DIR}/xcodegen/bin" "${INSTALL_DIR}/"
+          cp -R "${TMP_DIR}/xcodegen/share" "${INSTALL_DIR}/"
+          chmod +x "${INSTALL_DIR}/bin/xcodegen"
+
+      - name: Save pinned XcodeGen cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.xcodegen-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/xcodegen
+          key: ${{ steps.xcodegen-cache.outputs.cache-primary-key }}
+
+      - name: Add XcodeGen to PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/xcodegen/bin" >> "${GITHUB_PATH}"
+          "$HOME/.local/xcodegen/bin/xcodegen" --version
+
       - name: Build and verify app bundle
         shell: bash
         run: |
           set -euo pipefail
-          make bundle
+          make bundle SIGNING_MODE=adhoc
           test -x .build/ZMeter.app/Contents/MacOS/ZMeter
           test -x .build/ZMeter.app/Contents/Helpers/zmeter
+          test -d .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex
           test -f .build/ZMeter.app/Contents/Info.plist
           test -f .build/ZMeter.app/Contents/Resources/AppIcon.icns
           test -d .build/ZMeter.app/Contents/Resources/icons
+
+      - name: Save SwiftPM build artifacts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build
+            !.build/ZMeter.app
+            !.build/ZMeter.app.zip
+            !.build/SHA256SUMS.txt
+            !.build/xcode
+          key: ${{ steps.swiftpm-cache.outputs.cache-primary-key }}

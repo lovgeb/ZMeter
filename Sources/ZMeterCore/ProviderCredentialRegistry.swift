@@ -148,10 +148,14 @@ public enum ProviderCredentialRegistry {
     public static func resolvedTokscaleEnvironment(
         keychain: APIKeyStoring,
         environment: [String: String],
-        localConfigURL: URL
+        localConfigURL: URL,
+        excludingProvider: String? = nil
     ) -> [String: String] {
         var injected: [String: String] = [:]
         for descriptor in builtInProviders {
+            if let excludingProvider, descriptor.canonicalKey == excludingProvider {
+                continue
+            }
             let resolved = resolveCredential(
                 for: descriptor.canonicalKey,
                 keychain: keychain,

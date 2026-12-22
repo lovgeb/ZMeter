@@ -63,7 +63,9 @@ struct LocalExtensionsSectionView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03), in: cardShape)
-        .overlay(cardShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5))
+        .overlay {
+            cardShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
+        }
     }
 
     private func extensionHeaderRow(for ext: DiscoveredExtension, health: SourceHealth?) -> some View {

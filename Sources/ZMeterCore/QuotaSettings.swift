@@ -11,6 +11,31 @@ public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equata
 
     public var id: String { rawValue }
 
+    /// Whether automatic/background triggers (timers, wake, day change, popover open) may run refreshes.
+    public var allowsAutomaticRefresh: Bool {
+        self != .manual
+    }
+
+    /// Effective cache TTL for quota network fetches derived from this refresh cadence.
+    public var quotaCacheTTL: TimeInterval {
+        switch self {
+        case .oneMinute:
+            60
+        case .auto, .fiveMinutes, .fifteenMinutes, .thirtyMinutes, .manual:
+            300
+        }
+    }
+
+    /// Effective cache TTL for hourly activity and per-client breakdown fetches derived from this refresh cadence.
+    public var hourlyCacheTTL: TimeInterval {
+        switch self {
+        case .oneMinute:
+            60
+        case .auto, .fiveMinutes, .fifteenMinutes, .thirtyMinutes, .manual:
+            120
+        }
+    }
+
     public func displayTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .auto: L("Auto", chinese: chinese)
