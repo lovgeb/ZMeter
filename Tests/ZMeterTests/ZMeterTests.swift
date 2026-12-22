@@ -4738,7 +4738,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("Output share", chinese: true), "输出占比")
         XCTAssertEqual(L("unused", chinese: true), "未使用")
         XCTAssertEqual(L("Last refreshed", chinese: true), "上次刷新")
-        XCTAssertEqual(L("Click to inspect in By Agent", chinese: true), "点击在按智能体中查看")
+        XCTAssertEqual(L("Click to inspect in By Agent", chinese: true), "点击在按 Agent 中查看")
         XCTAssertEqual(L("No usage this month", chinese: true), "本月暂无用量")
     }
 
@@ -10584,7 +10584,8 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(a11yEN.contains("Quota stale"))
         XCTAssertTrue(a11yEN.contains("14m ago"))
-        XCTAssertTrue(a11yEN.contains("tokscale failed"))
+        XCTAssertTrue(a11yEN.contains("Quota CLI failed"))
+        XCTAssertFalse(a11yEN.lowercased().contains("tokscale"))
 
         let a11yZH = StatusBarView.accessibilityText(
             tokens: "265.9K",
@@ -10595,8 +10596,9 @@ final class ZMeterTests: XCTestCase {
             chinese: true
         )
         XCTAssertTrue(a11yZH.contains("配额已过期"))
-        XCTAssertTrue(a11yZH.contains("14m前"))
-        XCTAssertTrue(a11yZH.contains("tokscale 获取失败"))
+        XCTAssertTrue(a11yZH.contains("14 分钟前"))
+        XCTAssertTrue(a11yZH.contains("配额 CLI 获取失败"))
+        XCTAssertFalse(a11yZH.lowercased().contains("tokscale"))
 
         let todayKey = localDayString(for: now)
         let base = GraphJSON(
@@ -10633,7 +10635,7 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(tooltipEN.contains("Usage refresh failed"))
         XCTAssertTrue(tooltipEN.contains("Quota stale · 14m ago"))
-        XCTAssertTrue(tooltipEN.contains("tokscale failed (exit 403 · expired credentials)"))
+        XCTAssertTrue(tooltipEN.contains("Quota CLI failed (exit 403 · expired credentials)"))
     }
 
     func testTokscaleCostDecodingAndLegacyCompatibility() throws {
@@ -11259,13 +11261,25 @@ final class ZMeterTests: XCTestCase {
             window: .session,
             kind: .low(remainingPercent: 14, thresholdPercent: 15, resetsAt: todayReset)
         )
-        let lowEN = QuotaNotificationContentBuilder.content(for: lowEvent, chinese: false, calendar: calendar)
+        let localeEN = Locale(identifier: "en_GB")
+        let localeZH = Locale(identifier: "zh_Hans_CN")
+        let stampEN = SharedDateFormatter.shortResetStamp(
+            for: todayReset, now: todayReset, calendar: calendar, locale: localeEN, chinese: false
+        )
+        let lowEN = QuotaNotificationContentBuilder.content(
+            for: lowEvent, chinese: false, calendar: calendar, locale: localeEN, now: todayReset
+        )
         XCTAssertEqual(lowEN.title, "z.ai 5h quota low (14% left)")
-        XCTAssertEqual(lowEN.body, "Resets at 00:49 · Click to open ZMeter")
+        XCTAssertEqual(lowEN.body, "Resets at \(stampEN) · Click to open ZMeter")
 
-        let lowZH = QuotaNotificationContentBuilder.content(for: lowEvent, chinese: true, calendar: calendar)
+        let stampZH = SharedDateFormatter.shortResetStamp(
+            for: todayReset, now: todayReset, calendar: calendar, locale: localeZH, chinese: true
+        )
+        let lowZH = QuotaNotificationContentBuilder.content(
+            for: lowEvent, chinese: true, calendar: calendar, locale: localeZH, now: todayReset
+        )
         XCTAssertEqual(lowZH.title, "z.ai 5h配额偏低（剩 14%）")
-        XCTAssertEqual(lowZH.body, "00:49 重置 · 点击打开 ZMeter")
+        XCTAssertEqual(lowZH.body, "\(stampZH) 重置 · 点击打开 ZMeter")
 
         let resetEvent = QuotaAlertEvent(
             providerKey: "z.ai",
@@ -11710,7 +11724,7 @@ final class ZMeterTests: XCTestCase {
             chinese: true,
             now: now
         )
-        XCTAssertTrue(clickableZh.contains("点击在按智能体中查看"))
+        XCTAssertTrue(clickableZh.contains("点击在按 Agent 中查看"))
 
         let nonClickableZh = DashboardView.liveTooltip(
             idleAgent,

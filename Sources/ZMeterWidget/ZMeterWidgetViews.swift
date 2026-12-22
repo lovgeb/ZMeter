@@ -65,13 +65,13 @@ struct ZMeterSmallWidgetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if let quota = primaryItem?.quota {
                         if let session = quota.sessionRemainingPercent {
-                            metricLine(label: "5h", percent: session)
+                            metricLine(label: L("5h"), percent: session)
                         }
                         if let weekly = quota.weeklyRemainingPercent {
-                            metricLine(label: "Wk", percent: weekly)
+                            metricLine(label: L("Wk"), percent: weekly)
                         }
                     } else {
-                        Text("No quota")
+                        Text(L("No quota"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
@@ -87,7 +87,7 @@ struct ZMeterSmallWidgetView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    Text("today")
+                    Text(L("today"))
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -95,7 +95,7 @@ struct ZMeterSmallWidgetView: View {
                 if let nextReset = primaryItem.flatMap({
                     WidgetResetFormatter.nextResetDate(for: $0.quota, after: now)
                 }) {
-                    Text("Resets \(WidgetResetFormatter.shortStamp(for: nextReset))")
+                    Text(WidgetResetFormatter.resetsLabel(for: nextReset, now: now))
                         .font(.system(size: 10, weight: .regular).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -145,7 +145,7 @@ struct ZMeterMediumWidgetView: View {
                     )
                     .scaleEffect(1.2)
                     .frame(width: 24, height: 24)
-                    Text("No active quota providers")
+                    Text(L("No active quota providers"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -170,8 +170,8 @@ struct ZMeterMediumWidgetView: View {
 
             if let totals = snapshot.tokenTotals {
                 HStack(spacing: 6) {
-                    tokenPill(title: "Today", value: SharedTokenFormatter.tokens(totals.todayTokens))
-                    tokenPill(title: "Week", value: SharedTokenFormatter.tokens(totals.weekTokens))
+                    tokenPill(title: L("Today"), value: SharedTokenFormatter.tokens(totals.todayTokens))
+                    tokenPill(title: L("Week"), value: SharedTokenFormatter.tokens(totals.weekTokens))
                 }
             }
 
@@ -183,7 +183,7 @@ struct ZMeterMediumWidgetView: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
-                .accessibilityLabel("Refresh ZMeter")
+                .accessibilityLabel(L("Refresh ZMeter"))
             }
         }
     }
@@ -236,15 +236,15 @@ struct ZMeterMediumWidgetView: View {
 
             HStack(spacing: 8) {
                 if let session = quota.sessionRemainingPercent {
-                    compactPercent(label: "5h", percent: session)
+                    compactPercent(label: L("5h"), percent: session)
                 }
                 if let weekly = quota.weeklyRemainingPercent {
-                    compactPercent(label: "Wk", percent: weekly)
+                    compactPercent(label: L("Wk"), percent: weekly)
                 }
             }
 
             if let nextReset {
-                Text(WidgetResetFormatter.shortStamp(for: nextReset))
+                Text(WidgetResetFormatter.shortStamp(for: nextReset, now: now))
                     .font(.system(size: 10, weight: .regular).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 38, alignment: .trailing)
@@ -290,12 +290,12 @@ struct ZMeterEmptyWidgetView: View {
 
             Spacer(minLength: 0)
 
-            Text(isCompact ? "Open ZMeter" : "Open ZMeter to sync quotas")
+            Text(isCompact ? L("Open ZMeter") : L("Open ZMeter to sync quotas"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
 
-            Text("Tap to launch and refresh usage.")
+            Text(L("Click to launch and refresh usage."))
                 .font(.system(size: 10.5, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)

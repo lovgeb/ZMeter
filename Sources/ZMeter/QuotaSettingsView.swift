@@ -346,10 +346,7 @@ struct QuotaSettingsView: View {
                         .lineLimit(2)
                 }
                 if !visibleUnavailable.isEmpty {
-                    let list = visibleUnavailable.joined(separator: " · ")
-                    Text(prefersChinese
-                        ? "\(list)：omp 暂无实时配额数据"
-                        : "\(list): no live quota from omp")
+                    Text(Self.unavailableQuotaNotice(providers: visibleUnavailable))
                         .font(ZType.micro)
                         .foregroundStyle(Color.secondary.opacity(0.76))
                 }
@@ -376,6 +373,16 @@ struct QuotaSettingsView: View {
                 showAvailableTopBarProviders = false
             }
         }
+    }
+
+    static func unavailableQuotaNotice(
+        providers: [String],
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let list = providers.joined(separator: " · ")
+        return chinese
+            ? "\(list)：暂无实时配额数据"
+            : "\(list): no live quota data available"
     }
 
     private func commandLineSection() -> some View {

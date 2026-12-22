@@ -66,7 +66,7 @@ struct ZMeterQuotaWidget: Widget {
             ZMeterWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("ZMeter")
-        .description("Monitor AI coding agent quotas and today's token usage at a glance.")
+        .description(L("Monitor AI coding agent quotas and today's token usage at a glance."))
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

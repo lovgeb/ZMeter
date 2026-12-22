@@ -1,15 +1,36 @@
 import Foundation
 
+/// Resolves active UI language dynamically from `ZMETER_LANG` override or
+/// current `Locale.preferredLanguages`.
+public enum AppLanguage {
+    public static func prefersChinese(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> Bool {
+        let rawOverride = environment["ZMETER_LANG"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if let override = rawOverride, !override.isEmpty {
+            if override.hasPrefix("en") { return false }
+            if override.hasPrefix("zh") { return true }
+        }
+        return preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    }
+}
+
 /// Minimal localization: Chinese UI when the system's preferred language is
 /// Chinese, English otherwise. `L(_:)` translates a fixed English key.
 /// `ZMETER_LANG=en|zh` overrides for deterministic visual verification.
-public let prefersChinese: Bool = {
-    if let override = ProcessInfo.processInfo.environment["ZMETER_LANG"]?.lowercased() {
-        if override.hasPrefix("en") { return false }
-        if override.hasPrefix("zh") { return true }
+public var prefersChinese: Bool {
+    AppLanguage.prefersChinese()
+}
+
+/// Exposes localization maps for verification and glossary consistency checks.
+public enum LocalizationCatalog {
+    public static var chineseTranslations: [String: String] {
+        zhMap
     }
-    return Locale.preferredLanguages.first?.hasPrefix("zh") == true
-}()
+}
 
 public func L(_ en: String) -> String {
     L(en, chinese: prefersChinese)
@@ -129,7 +150,7 @@ private let zhMap: [String: String] = [
     "Month (tab)": "月",
     "Year": "年",
     "BY MODEL": "按模型",
-    "BY AGENT": "按智能体",
+    "BY AGENT": "按 Agent",
     "Today": "今日",
     "This Week": "本周",
     "This Month": "本月",
@@ -140,7 +161,7 @@ private let zhMap: [String: String] = [
     "Tracked share": "订阅覆盖",
     "Untracked": "未归类/其他",
     "covered": "已覆盖",
-    "Contributing agents": "归属智能体",
+    "Contributing agents": "归属 Agent",
     "of total": "占总用量",
     "active months": "活跃月数",
     "vs yest": "较昨日",
@@ -228,7 +249,7 @@ private let zhMap: [String: String] = [
     "Output share": "输出占比",
     "unused": "未使用",
     "Last refreshed": "上次刷新",
-    "Click to inspect in By Agent": "点击在按智能体中查看",
+    "Click to inspect in By Agent": "点击在按 Agent 中查看",
     "No usage this month": "本月暂无用量",
     "Yesterday": "昨日",
     "30D avg": "30天日均",
@@ -241,7 +262,7 @@ private let zhMap: [String: String] = [
     "Unpin token breakdown": "选择以取消固定 Token 构成",
     "Pin model details": "选择以固定模型详情",
     "Unpin model details": "选择以取消固定模型详情",
-    "Filter by agent": "选择以按智能体筛选",
+    "Filter by agent": "选择以按 Agent 筛选",
     "Mon": "周一",
     "Wed": "周三",
     "Fri": "周五",
@@ -443,7 +464,30 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "Monitor AI coding agent quotas and today's token usage at a glance.": "一目了然地查看 AI 编程 Agent 配额与今日 Token 用量。",
+    "Wk": "周",
+    "No quota": "暂无配额",
+    "No active quota providers": "暂无活跃配额服务商",
+    "Refresh ZMeter": "刷新 ZMeter",
+    "Open ZMeter": "打开 ZMeter",
+    "Open ZMeter to sync quotas": "打开 ZMeter 以同步配额",
+    "Click to launch and refresh usage.": "点击以启动并刷新用量。",
+    "Quota CLI": "配额 CLI",
+    "OAuth Quota": "OAuth 配额",
+    "Antigravity": "Antigravity",
+    "Preferences file is empty.": "偏好设置文件为空。",
+    "Invalid JSON in preferences file: %@": "偏好设置文件 JSON 格式无效：%@",
+    "Preferences JSON root must be an object.": "偏好设置 JSON 根节点必须是对象。",
+    "Unsupported top-level key(s): %@.": "不支持的顶层字段：%@。",
+    "Missing required field 'schemaVersion'.": "缺少必填字段 'schemaVersion'。",
+    "Unsupported schemaVersion %@. Expected %@.": "不支持的 schemaVersion %@，期望 %@。",
+    "Missing required field '%@'.": "缺少必填字段 '%@'。",
+    "Invalid value for field '%@'.": "字段 '%@' 的值无效。",
+    "Preferences file not found: %@": "未找到偏好设置文件：%@",
+    "Preferences file exceeds the %@ byte safety limit.": "偏好设置文件超过 %@ 字节安全上限。",
+    "Could not read preferences file: %@": "无法读取偏好设置文件：%@",
+    "Could not write preferences file: %@": "无法写入偏好设置文件：%@"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

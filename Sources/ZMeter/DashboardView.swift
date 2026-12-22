@@ -52,18 +52,6 @@ struct DashboardView: View {
         self.previewHoveredTimeModel = previewHoveredTimeModel
     }
 
-    static let resetTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let resetDayTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d HH:mm"
-        return formatter
-    }()
-
     private static let isoDayInputFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
@@ -1636,19 +1624,27 @@ struct DashboardView: View {
                 pieces.append("· \(summary)")
             }
             if let resetsAt = metric.resetsAt {
-                pieces.append("· \(L("resets", chinese: chinese)) \(resetStamp(resetsAt, calendar: calendar))")
+                let stamp = resetStamp(resetsAt, now: now, calendar: calendar, chinese: chinese)
+                pieces.append("· \(L("resets", chinese: chinese)) \(stamp)")
             }
             lines.append(pieces.joined(separator: " "))
         }
         return lines.joined(separator: "\n")
     }
 
-    private static func resetStamp(_ date: Date?, calendar: Calendar = .current) -> String {
+    private static func resetStamp(
+        _ date: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        chinese: Bool = prefersChinese
+    ) -> String {
         guard let date else { return "—" }
-        let formatter = calendar.isDateInToday(date)
-            ? Self.resetTimeFormatter
-            : Self.resetDayTimeFormatter
-        return formatter.string(from: date)
+        return SharedDateFormatter.detailedResetStamp(
+            for: date,
+            now: now,
+            calendar: calendar,
+            chinese: chinese
+        )
     }
 
     struct TimeFooterMetrics: Equatable {
@@ -2791,7 +2787,7 @@ struct BottomDockBarView: View {
     private func idleLiveTooltip(snapshot: UsageSnapshot?, activeAgents: [AgentUsage]) -> String {
         var lines: [String] = [L("All agents idle")]
         if let lastRefresh = store.lastRefresh {
-            lines.append("\(L("Last refreshed")) \(DashboardView.resetTimeFormatter.string(from: lastRefresh))")
+            lines.append("\(L("Last refreshed")) \(SharedDateFormatter.timeOfDay(for: lastRefresh))")
         }
         if !activeAgents.isEmpty {
             let names = activeAgents.prefix(6)
