@@ -658,7 +658,9 @@ struct ReportCardView<D: ReportData>: View {
         let parts = data.key.split(separator: "-").compactMap { Int($0) }
         var keys: [String] = []
         if parts.count == 2, let total = ReportProjection.periodLength(for: data.key) {
-            let span = max(periodSpan?.elapsed ?? total, maxExistingDay(Set(existing.keys)))
+            let elapsed = periodSpan?.elapsed ?? total
+            let maxDay = maxExistingDay(Set(existing.keys), limit: total)
+            let span = min(max(elapsed, maxDay, 1), total)
             for day in 1 ... span {
                 keys.append(String(format: "%04d-%02d-%02d", parts[0], parts[1], day))
             }
@@ -675,10 +677,22 @@ struct ReportCardView<D: ReportData>: View {
                                                           totalTokens: 0) }
     }
 
-    /// largest day number seen in the data, so a stray key never falls off
-    /// the padded axis
-    private func maxExistingDay(_ keys: Set<String>) -> Int {
-        keys.compactMap { Int($0.split(separator: "-").last ?? Substring()) }.max() ?? 0
+    /// largest valid day number seen in the data within `1 ... limit`, so a
+    /// stray key never falls off or overflows the padded axis
+    private func maxExistingDay(_ keys: Set<String>, limit: Int) -> Int {
+        guard limit >= 1 else { return 0 }
+        return keys.compactMap { Self.validDayNumber(from: $0, limit: limit) }.max() ?? 0
+    }
+
+    private static func validDayNumber(from key: String, limit: Int) -> Int? {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2 else { return nil }
+        let isDigits: (Substring) -> Bool = { $0.unicodeScalars.allSatisfy { (48 ... 57).contains($0.value) } }
+        guard parts.allSatisfy(isDigits) else { return nil }
+        guard let year = Int(parts[0]), (1 ... 9999).contains(year) else { return nil }
+        guard let month = Int(parts[1]), (1 ... 12).contains(month) else { return nil }
+        guard let day = Int(parts[2]), (1 ... limit).contains(day) else { return nil }
+        return day
     }
 
     /// one caption per bar slot — 31 slim digits or 12 month names all fit
