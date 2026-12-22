@@ -11,6 +11,7 @@ import Foundation
 public enum BoundedFileReader {
     public static let defaultChunkSize = 64 * 1024
     public static let maxWidgetSnapshotBytes = 2 * 1024 * 1024
+    public static let maxQuotaHistoryBytes = 4 * 1024 * 1024
     public static let maxSnapshotCacheBytes = 10 * 1024 * 1024
     public static let maxReaderDiskCacheBytes = 32 * 1024 * 1024
     public static let maxAntigravityManifestBytes = 16 * 1024 * 1024

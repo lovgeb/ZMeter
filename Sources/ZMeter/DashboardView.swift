@@ -15,13 +15,13 @@ struct DashboardView: View {
     @State private var footerHeight: CGFloat = 0
     @State private var scrollToAgentTrigger: Int = 0
     @State private var scrollToSubscriptionsTrigger: Int = 0
+    @State private var expandedQuotaProviders: Set<String> = []
 
     private let unclipped: Bool
     private let isSnapshot: Bool
     private let overrideLiveAgents: [LiveAgent]?
     private let overrideQuotas: [ProviderQuota]?
     private let initialEditingSubs: Bool
-    private let showSettingsOverride: Bool?
     private let previewHoveredTimeModel: String?
 
     init(
@@ -37,7 +37,6 @@ struct DashboardView: View {
         overrideLiveAgents: [LiveAgent]? = nil,
         overrideQuotas: [ProviderQuota]? = nil,
         initialEditingSubs: Bool = ProcessInfo.processInfo.environment["ZMETER_SUBS"] == "1",
-        showSettingsOverride: Bool? = nil,
         previewHoveredTimeModel: String? = nil
     ) {
         _selectedPeriod = State(initialValue: initialPeriod)
@@ -48,7 +47,6 @@ struct DashboardView: View {
         self.overrideLiveAgents = overrideLiveAgents
         self.overrideQuotas = overrideQuotas
         self.initialEditingSubs = initialEditingSubs
-        self.showSettingsOverride = showSettingsOverride
         self.previewHoveredTimeModel = previewHoveredTimeModel
     }
 
@@ -128,12 +126,6 @@ struct DashboardView: View {
                             }
                         }
                     }
-                    .onChange(of: store.showQuotaSettings) { shown in
-                        guard shown else { return }
-                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                            scrollProxy.scrollTo("dashboard-top", anchor: .top)
-                        }
-                    }
                     .onChange(of: scrollToAgentTrigger) { _ in
                         withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                             scrollProxy.scrollTo("card-by-agent", anchor: .top)
@@ -155,7 +147,6 @@ struct DashboardView: View {
                 periodOffset: periodOffset,
                 selectedModelAgent: selectedModelAgent,
                 overrideLiveAgents: overrideLiveAgents,
-                effectiveShowSettings: effectiveShowSettings,
                 onFocusAgentFromLive: { agentID, target in
                     focusAgentFromLive(agentID, target: target)
                 },
@@ -202,10 +193,6 @@ struct DashboardView: View {
         {
             selectedModelAgent = nil
         }
-    }
-
-    private var effectiveShowSettings: Bool {
-        showSettingsOverride ?? store.showQuotaSettings
     }
 
     private var activePeriodSnapshot: PeriodSnapshot {
@@ -306,8 +293,11 @@ struct DashboardView: View {
         VStack(spacing: ZMetrics.sectionSpacing) {
             if let notice = store.exportNotice {
                 ExportNoticeBanner(notice: notice) {
-                    store.dismissExportNotice()
+                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                        store.dismissExportNotice()
+                    }
                 }
+                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
             if store.isBinaryMissing {
                 SetupCardView()
@@ -321,11 +311,6 @@ struct DashboardView: View {
             }
             if store.quotaHealth.isDegraded && !store.quotaHealth.isDismissed {
                 quotaHealthBanner()
-            }
-            if effectiveShowSettings {
-                QuotaSettingsView(onDone: showSettingsOverride != nil ? nil : {
-                    store.showQuotaSettings = false
-                })
             }
             if let snapshot = store.snapshot {
                 ModelUsageCardView(
@@ -661,25 +646,48 @@ struct DashboardView: View {
         return store.todayCardQuotas
     }
 
+    static func quotaStaleTitle(
+        lastSuccessfulQuotaFetch: Date?,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let base = L("Quota stale", chinese: chinese)
+        if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
+            return "\(base) · \(age)"
+        }
+        return base
+    }
+
+    @ViewBuilder
     private func quotaHealthBanner() -> some View {
-        let title: String = {
-            let base = L("Quota stale")
-            if let age = QuotaHealthState.staleAgeLabel(since: store.lastSuccessfulQuotaFetch) {
-                return "\(base) · \(age)"
+        if store.isPopoverOpen {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                healthBanner(
+                    title: Self.quotaStaleTitle(
+                        lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+                        now: context.date
+                    ),
+                    detail: store.quotaHealth.failureSummary(),
+                    isRetrying: store.isQuotaRefreshing,
+                    onRetry: { store.refresh(force: true) },
+                    onDismiss: { store.dismissQuotaWarning() }
+                )
             }
-            return base
-        }()
-        return healthBanner(
-            title: title,
-            detail: store.quotaHealth.failureSummary(),
-            onRetry: { store.refresh(force: true) },
-            onDismiss: { store.dismissQuotaWarning() }
-        )
+        } else {
+            healthBanner(
+                title: Self.quotaStaleTitle(lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch),
+                detail: store.quotaHealth.failureSummary(),
+                isRetrying: store.isQuotaRefreshing,
+                onRetry: { store.refresh(force: true) },
+                onDismiss: { store.dismissQuotaWarning() }
+            )
+        }
     }
 
     private func healthBanner(
         title: String,
         detail: String,
+        isRetrying: Bool,
         onRetry: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) -> some View {
@@ -706,24 +714,11 @@ struct DashboardView: View {
             }
 
             HStack(spacing: 6) {
-                Button(action: onRetry) {
-                    Text(L("Retry"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(warningColor)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(
-                            warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
-                            in: Capsule()
-                        )
-                        .overlay {
-                            Capsule().strokeBorder(
-                                warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30),
-                                lineWidth: 0.5
-                            )
-                        }
-                }
-                .buttonStyle(.plain)
+                healthBannerRetryButton(
+                    warningColor: warningColor,
+                    isRetrying: isRetrying,
+                    onRetry: onRetry
+                )
 
                 Button {
                     store.openLogs()
@@ -782,6 +777,43 @@ struct DashboardView: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
         }
+    }
+
+    private func healthBannerRetryButton(
+        warningColor: Color,
+        isRetrying: Bool,
+        onRetry: @escaping () -> Void
+    ) -> some View {
+        Button(action: onRetry) {
+            Group {
+                if isRetrying {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(L("Refreshing…"))
+                    }
+                } else {
+                    Text(L("Retry"))
+                }
+            }
+            .font(ZType.microSemibold)
+            .foregroundStyle(warningColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(
+                warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
+                in: Capsule()
+            )
+            .overlay {
+                Capsule().strokeBorder(
+                    warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30),
+                    lineWidth: 0.5
+                )
+            }
+            .opacity(isRetrying ? 0.72 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .disabled(isRetrying)
     }
 
     private struct InitialLoadRecoveryCard: View {
@@ -1057,22 +1089,31 @@ struct DashboardView: View {
         let value: String
         let percent: Double?
         let resetsAt: Date?
+        let windowDuration: TimeInterval?
+        let window: QuotaHistoryWindow?
         let pace: QuotaPaceAssessment?
     }
 
     @ViewBuilder
     private func otherQuotaRow(_ quota: ProviderQuota) -> some View {
+        let orientation = store.quotaSettings.quotaOrientation
         let now = Date()
         let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
             let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now)
+            let window = QuotaHistoryWindow.from(metricLabel: metric.label)
             if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent),
-               let roundedPct = SafeNumerics.safeRoundedInt(pct)
+               let displayedText = QuotaOrientationFormatter.percentText(
+                   fromRemaining: pct,
+                   orientation: orientation
+               )
             {
                 return QuotaRowMetricItem(
                     label: metric.label,
-                    value: "\(roundedPct)%",
+                    value: displayedText,
                     percent: pct,
                     resetsAt: metric.resetsAt,
+                    windowDuration: metric.windowDuration,
+                    window: window,
                     pace: pace
                 )
             }
@@ -1082,6 +1123,8 @@ struct DashboardView: View {
                     value: label,
                     percent: nil,
                     resetsAt: metric.resetsAt,
+                    windowDuration: metric.windowDuration,
+                    window: window,
                     pace: nil
                 )
             }
@@ -1090,11 +1133,21 @@ struct DashboardView: View {
         if !items.isEmpty {
             let hasWindowBar = items.contains { $0.percent != nil && ($0.pace != nil || $0.resetsAt != nil) }
             if hasWindowBar {
-                windowQuotaPaceStrip(quota: quota, items: items, now: now)
-                    .help(Self.otherQuotaTooltip(quota, now: now))
+                windowQuotaPaceStrip(quota: quota, items: items, orientation: orientation, now: now)
+                    .help(Self.otherQuotaTooltip(quota, orientation: orientation, now: now))
             } else {
-                compactQuotaRow(quota: quota, items: items)
-                    .help(Self.otherQuotaTooltip(quota, now: now))
+                compactQuotaRow(quota: quota, items: items, orientation: orientation)
+                    .help(Self.otherQuotaTooltip(quota, orientation: orientation, now: now))
+            }
+        }
+    }
+
+    private func toggleQuotaBurndown(for providerKey: String) {
+        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+            if expandedQuotaProviders.contains(providerKey) {
+                expandedQuotaProviders.remove(providerKey)
+            } else {
+                expandedQuotaProviders.insert(providerKey)
             }
         }
     }
@@ -1102,16 +1155,22 @@ struct DashboardView: View {
     private func windowQuotaPaceStrip(
         quota: ProviderQuota,
         items: [QuotaRowMetricItem],
+        orientation: StatusBarQuotaOrientation,
         now: Date
     ) -> some View {
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now)
+        let isExpanded = expandedQuotaProviders.contains(quota.canonicalKey)
+        let hasBurndownWindow = items.contains { $0.window != nil && $0.percent != nil }
         return VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(quota.provider)
-                        .font(ZType.rowTitleBold)
-                        .foregroundStyle(.primary)
-                        .fixedSize()
+                    quotaProviderHeaderButton(
+                        provider: quota.provider,
+                        providerKey: quota.canonicalKey,
+                        isExpanded: isExpanded,
+                        hasBurndownWindow: hasBurndownWindow
+                    )
+                    .fixedSize()
                     Spacer(minLength: 6)
                     if let dominantTier {
                         quotaPaceBadge(dominantTier)
@@ -1119,10 +1178,12 @@ struct DashboardView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(quota.provider)
-                        .font(ZType.rowTitleBold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                    quotaProviderHeaderButton(
+                        provider: quota.provider,
+                        providerKey: quota.canonicalKey,
+                        isExpanded: isExpanded,
+                        hasBurndownWindow: hasBurndownWindow
+                    )
                     if let dominantTier {
                         quotaPaceBadge(dominantTier)
                     }
@@ -1132,54 +1193,100 @@ struct DashboardView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    windowQuotaMetricRow(item)
+                    windowQuotaMetricRow(
+                        item,
+                        orientation: orientation,
+                        providerKey: quota.canonicalKey,
+                        isExpanded: isExpanded,
+                        now: now
+                    )
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func windowQuotaMetricRow(_ item: QuotaRowMetricItem) -> some View {
-        let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
-        if let pct = item.percent, let roundedPct = SafeNumerics.clampedRoundedPercent(pct) {
-            let remainingText = prefersChinese
-                ? "剩 \(roundedPct)%"
-                : "\(roundedPct)% \(L("left"))"
-            let subtitle = quotaMetricSubtitle(item)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text(item.label)
-                        .font(ZType.microMedium)
+    private func quotaProviderHeaderButton(
+        provider: String,
+        providerKey: String,
+        isExpanded: Bool,
+        hasBurndownWindow: Bool
+    ) -> some View {
+        if hasBurndownWindow {
+            Button {
+                toggleQuotaBurndown(for: providerKey)
+            } label: {
+                HStack(alignment: .center, spacing: 4) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 9, alignment: .center)
+                    Text(provider)
+                        .font(ZType.rowTitleBold)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(width: 46, alignment: .leading)
-                    quotaPaceBar(percent: pct, pace: item.pace, healthColor: healthColor)
-                    Text(remainingText)
-                        .font(ZType.microSemibold.monospacedDigit())
-                        .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
-                            .opacity(0.88))
-                        .lineLimit(1)
-                        .fixedSize()
                 }
-                if let subtitle {
-                    Text(subtitle)
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? L("Hide burndown chart") : L("Show burndown chart"))
+        } else {
+            Text(provider)
+                .font(ZType.rowTitleBold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func windowQuotaMetricRow(
+        _ item: QuotaRowMetricItem,
+        orientation: StatusBarQuotaOrientation,
+        providerKey: String,
+        isExpanded: Bool,
+        now: Date
+    ) -> some View {
+        let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
+        let statusText = QuotaOrientationFormatter.labeledPercent(
+            fromRemaining: item.percent,
+            orientation: orientation
+        )
+        if let pct = item.percent, let statusText {
+            let rowContent = windowQuotaBarContent(
+                item,
+                percent: pct,
+                orientation: orientation,
+                statusText: statusText,
+                healthColor: healthColor
+            )
+            VStack(alignment: .leading, spacing: 4) {
+                if let window = item.window {
+                    Button {
+                        toggleQuotaBurndown(for: providerKey)
+                    } label: {
+                        rowContent
+                    }
+                    .buttonStyle(.plain)
+
+                    if isExpanded {
+                        QuotaBurndownSparkline(
+                            series: store.quotaHistorySeries(providerKey: providerKey, window: window),
+                            resetsAt: item.resetsAt,
+                            windowDuration: item.windowDuration ?? window.defaultDuration,
+                            accentColor: healthColor,
+                            now: now
+                        )
                         .padding(.leading, 54)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    }
+                } else {
+                    rowContent
                 }
             }
         } else {
             HStack(alignment: .center, spacing: 6) {
-                Circle()
-                    .fill(healthColor)
-                    .frame(width: 5, height: 5)
-                Text(item.label)
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Circle().fill(healthColor).frame(width: 5, height: 5)
+                Text(item.label).font(ZType.micro).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 6)
                 Text(item.value)
                     .font(ZType.microSemibold.monospacedDigit())
@@ -1189,12 +1296,52 @@ struct DashboardView: View {
         }
     }
 
+    private func windowQuotaBarContent(
+        _ item: QuotaRowMetricItem,
+        percent: Double,
+        orientation: StatusBarQuotaOrientation,
+        statusText: String,
+        healthColor: Color
+    ) -> some View {
+        let subtitle = quotaMetricSubtitle(item)
+        let isLow = isQuotaLow(item.percent, pace: item.pace)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(item.label)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: 46, alignment: .leading)
+                quotaPaceBar(percent: percent, orientation: orientation, pace: item.pace, healthColor: healthColor)
+                Text(statusText)
+                    .font(ZType.microSemibold.monospacedDigit())
+                    .foregroundStyle(isLow ? healthColor : Color.primary.opacity(0.88))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            if let subtitle {
+                Text(subtitle)
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, 54)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
     private func quotaPaceBar(
         percent: Double,
+        orientation: StatusBarQuotaOrientation,
         pace: QuotaPaceAssessment?,
         healthColor: Color
     ) -> some View {
-        let fillFraction = min(max(percent / 100.0, 0), 1)
+        let fillFraction = QuotaOrientationFormatter.barFillFraction(
+            fromRemaining: percent,
+            orientation: orientation
+        ) ?? 0
         let trackFill = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
         let tickFill = colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.78)
         return GeometryReader { geo in
@@ -1256,11 +1403,14 @@ struct DashboardView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private func compactQuotaRow(quota: ProviderQuota, items: [QuotaRowMetricItem]) -> some View {
+    private func compactQuotaRow(
+        quota: ProviderQuota,
+        items: [QuotaRowMetricItem],
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
         let hasPct = items.contains { $0.percent != nil }
-        let providerTitle = hasPct
-            ? "\(quota.provider) · \(prefersChinese ? "剩余" : "left")"
-            : quota.provider
+        let suffix = QuotaOrientationFormatter.suffixLabel(orientation: orientation)
+        let providerTitle = hasPct ? "\(quota.provider) · \(suffix)" : quota.provider
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 8) {
                 Text(providerTitle)
@@ -1285,31 +1435,35 @@ struct DashboardView: View {
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                VStack(alignment: .leading, spacing: 2.5) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
-                        HStack(alignment: .center, spacing: 6) {
-                            HStack(alignment: .center, spacing: 4) {
-                                Circle()
-                                    .fill(healthColor)
-                                    .frame(width: 5, height: 5)
-                                Text(item.label)
-                                    .font(ZType.micro)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 6)
-                            Text(item.value)
-                                .font(ZType.microSemibold.monospacedDigit())
-                                .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
-                                    .opacity(0.85))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-                }
+                compactQuotaStackedList(items)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func compactQuotaStackedList(_ items: [QuotaRowMetricItem]) -> some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
+                HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .center, spacing: 4) {
+                        Circle()
+                            .fill(healthColor)
+                            .frame(width: 5, height: 5)
+                        Text(item.label)
+                            .font(ZType.micro)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text(item.value)
+                        .font(ZType.microSemibold.monospacedDigit())
+                        .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
+                            .opacity(0.85))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
         }
     }
 
@@ -1377,6 +1531,7 @@ struct DashboardView: View {
 
     static func otherQuotaTooltip(
         _ quota: ProviderQuota,
+        orientation: StatusBarQuotaOrientation = .remaining,
         now: Date = Date(),
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
@@ -1384,8 +1539,12 @@ struct DashboardView: View {
         var lines = [quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)"]
         for metric in quota.metrics {
             var pieces: [String] = [metric.label]
-            if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                pieces.append("\(pct)%")
+            if let pctText = QuotaOrientationFormatter.labeledPercent(
+                fromRemaining: metric.remainingPercent,
+                orientation: orientation,
+                chinese: chinese
+            ) {
+                pieces.append(pctText)
             }
             if let label = metric.remainingLabel, !label.isEmpty {
                 pieces.append("(\(label))")
@@ -1690,6 +1849,22 @@ struct DashboardView: View {
         return lines.joined(separator: "\n")
     }
 
+    static func agentTileTooltip(
+        _ segment: ModelSegment,
+        topModels: [ModelSegment],
+        totalTokens: Int,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let shareText = shareText(segment.tokens, of: totalTokens)
+        var lines = ["\(AgentStyle.displayName(for: segment.model)) · \(shareText)"]
+        let topNames = topModels.prefix(4).map { "\($0.model) \(Fmt.tokens($0.tokens))" }
+        if !topNames.isEmpty {
+            lines.append(topNames.joined(separator: " · "))
+        }
+        lines.append(formatModelTooltip(segment, clients: [], chinese: chinese))
+        return lines.joined(separator: "\n")
+    }
+
     static func formatModelTooltip(_ segment: ModelSegment, clients: [String], chinese: Bool) -> String {
         var lines: [String] = []
         if !clients.isEmpty {
@@ -1751,12 +1926,9 @@ struct ModelUsageCardView: View {
     var selectedModelAgent: String?
     let onJumpToCurrentPeriod: () -> Void
 
-    @State private var timeTileSelection = TreemapSelectionState<TreemapTile>()
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let modelColors = ModelColor.assign(period.modelTotals.map(\.model))
-
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 6) {
                 Text(L("BY MODEL"))
@@ -1823,67 +1995,15 @@ struct ModelUsageCardView: View {
                     subtitle: periodRangeLabel(period)
                 )
             } else {
-                let items = period.modelTotals.map { seg in
-                    TreemapItem(
-                        id: seg.model,
-                        label: seg.model,
-                        tokens: seg.tokens,
-                        color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                        iconClientID: ModelColor.iconClientID(for: seg.model),
-                        detail: DashboardView.modelClientDetail(
-                            clients: period.modelClients[seg.model] ?? [],
-                            chinese: prefersChinese
-                        ),
-                        tooltip: DashboardView.modelTileTooltip(
-                            seg,
-                            clients: period.modelClients[seg.model] ?? [],
-                            totalTokens: period.bucket.tokens
-                        ),
-                        breakdown: TreemapTokenBreakdown(segment: seg)
-                    )
-                }
-                let previewTile: TreemapTile? = previewHoveredTimeModel.flatMap { modelID -> TreemapTile? in
-                    guard period.bucket.tokens > 0,
-                          let item = items.first(where: { $0.id == modelID }) else { return nil }
-                    return TreemapTile(
-                        item: item,
-                        rect: .zero,
-                        share: Double(item.tokens) / Double(period.bucket.tokens)
-                    )
-                }
-                let effectiveHoveredTile: TreemapTile? = timeTileSelection.hovered ?? previewTile
-                let activeTimeTile: TreemapTile? = effectiveHoveredTile ?? timeTileSelection.pinned
-                let showingPinnedTimeTile = timeTileSelection.isShowingPinned(activeTimeTile)
-                TreemapGrid(
-                    items: items,
-                    highlightedID: effectiveHoveredTile?.id,
-                    pinnedID: timeTileSelection.pinned?.id,
-                    tapHint: L("Pin token breakdown"),
-                    pinnedHint: L("Unpin token breakdown"),
-                    allowsTailTap: true,
-                    onHoverTile: { timeTileSelection.hover($0) },
-                    onTapTile: { timeTileSelection.togglePin($0) }
-                )
-                .frame(height: 140)
-                timeTreemapFooter(
-                    period: period,
+                ModelTreemapSectionView(
                     snapshot: snapshot,
-                    hovered: activeTimeTile,
-                    isPinned: showingPinnedTimeTile,
-                    onUnpin: { timeTileSelection.unpin() }
+                    period: period,
+                    previewHoveredTimeModel: previewHoveredTimeModel,
+                    selectedModelAgent: selectedModelAgent
                 )
             }
         }
         .cardSurface()
-        .onChange(of: period.period) { _ in
-            timeTileSelection.clear()
-        }
-        .onChange(of: period.offset) { _ in
-            timeTileSelection.clear()
-        }
-        .onChange(of: selectedModelAgent) { _ in
-            timeTileSelection.unpin()
-        }
     }
 
     private func periodRangeLabel(_ period: PeriodSnapshot) -> String {
@@ -1993,10 +2113,91 @@ struct ModelUsageCardView: View {
         let prefix = key.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).first
         return prefix.flatMap { Int($0) }
     }
+}
+
+struct ModelTreemapSectionView: View {
+    let snapshot: UsageSnapshot
+    let period: PeriodSnapshot
+    let previewHoveredTimeModel: String?
+    var selectedModelAgent: String?
+    var chinese: Bool = prefersChinese
+    private let layoutCache: TreemapLayoutCache?
+
+    @State private var timeTileSelection: TreemapSelectionState<TreemapTile>
+    @StateObject private var itemCache: TreemapItemCache
+
+    init(
+        snapshot: UsageSnapshot,
+        period: PeriodSnapshot,
+        previewHoveredTimeModel: String?,
+        selectedModelAgent: String? = nil,
+        chinese: Bool = prefersChinese,
+        initialSelection: TreemapSelectionState<TreemapTile> = TreemapSelectionState(),
+        itemCache: TreemapItemCache? = nil,
+        layoutCache: TreemapLayoutCache? = nil
+    ) {
+        self.snapshot = snapshot
+        self.period = period
+        self.previewHoveredTimeModel = previewHoveredTimeModel
+        self.selectedModelAgent = selectedModelAgent
+        self.chinese = chinese
+        self.layoutCache = layoutCache
+        _timeTileSelection = State(initialValue: initialSelection)
+        _itemCache = StateObject(wrappedValue: itemCache ?? TreemapItemCache())
+    }
+
+    var body: some View {
+        let memoized = itemCache.modelItems(
+            snapshotGeneratedAt: snapshot.generatedAt,
+            period: period,
+            chinese: chinese
+        )
+        let previewTile: TreemapTile? = previewHoveredTimeModel.flatMap { modelID -> TreemapTile? in
+            guard period.bucket.tokens > 0,
+                  let item = memoized.items.first(where: { $0.id == modelID }) else { return nil }
+            return TreemapTile(
+                item: item,
+                rect: .zero,
+                share: Double(item.tokens) / Double(period.bucket.tokens)
+            )
+        }
+        let effectiveHoveredTile: TreemapTile? = timeTileSelection.hovered ?? previewTile
+        let activeTimeTile: TreemapTile? = effectiveHoveredTile ?? timeTileSelection.pinned
+        let showingPinnedTimeTile = timeTileSelection.isShowingPinned(activeTimeTile)
+
+        VStack(alignment: .leading, spacing: 9) {
+            TreemapGrid(
+                items: memoized.items,
+                itemsRevision: memoized.revision,
+                highlightedID: effectiveHoveredTile?.id,
+                pinnedID: timeTileSelection.pinned?.id,
+                tapHint: L("Pin token breakdown", chinese: chinese),
+                pinnedHint: L("Unpin token breakdown", chinese: chinese),
+                allowsTailTap: true,
+                onHoverTile: { timeTileSelection.hover($0) },
+                onTapTile: { timeTileSelection.togglePin($0) },
+                cache: layoutCache
+            )
+            .frame(height: 140)
+
+            timeTreemapFooter(
+                hovered: activeTimeTile,
+                isPinned: showingPinnedTimeTile,
+                onUnpin: { timeTileSelection.unpin() }
+            )
+        }
+        .onChange(of: period.period) { _ in
+            timeTileSelection.clear()
+        }
+        .onChange(of: period.offset) { _ in
+            timeTileSelection.clear()
+        }
+        .onChange(of: selectedModelAgent) { _ in
+            timeTileSelection.unpin()
+        }
+    }
 
     private func timeTreemapFooter(
-        period: PeriodSnapshot,
-        snapshot: UsageSnapshot,
         hovered: TreemapTile?,
         isPinned: Bool = false,
         onUnpin: (() -> Void)? = nil
@@ -2005,89 +2206,101 @@ struct ModelUsageCardView: View {
             CardHairline()
             Group {
                 if let tile = hovered {
-                    let breakdown = DashboardView.resolvedBreakdown(for: tile, in: period)
-                    let effectiveOther = TokenCompositionBar.effectiveOther(
-                        total: tile.item.tokens,
-                        input: breakdown.input,
-                        output: breakdown.output,
-                        cacheRead: breakdown.cacheRead,
-                        reasoning: breakdown.reasoning
-                    )
-                    VStack(alignment: .leading, spacing: 5) {
-                        TreemapHoverHeaderRow(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
-                            .frame(height: 15)
-
-                        TokenCompositionBar(
-                            input: breakdown.input,
-                            output: breakdown.output,
-                            cacheRead: breakdown.cacheRead,
-                            reasoning: breakdown.reasoning,
-                            other: effectiveOther,
-                            height: 4
-                        )
-
-                        TokenBreakdownStripView(
-                            total: tile.item.tokens,
-                            input: breakdown.input,
-                            output: breakdown.output,
-                            cacheRead: breakdown.cacheRead,
-                            reasoning: breakdown.reasoning,
-                            other: effectiveOther
-                        )
-                        .frame(height: 15)
-                    }
-                    .help(DashboardView.formatTokenBreakdownTooltip(
-                        total: tile.item.tokens,
-                        input: breakdown.input,
-                        output: breakdown.output,
-                        cacheRead: breakdown.cacheRead,
-                        cacheWrite: breakdown.cacheWrite,
-                        reasoning: breakdown.reasoning,
-                        chinese: prefersChinese
-                    ))
-                    .transaction { $0.animation = nil }
+                    hoveredTimeFooter(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
                 } else {
-                    let metrics = DashboardView.timeIdleFooterMetrics(
-                        period: period,
-                        snapshot: snapshot,
-                        shortDay: DashboardView.shortDay,
-                        chinese: prefersChinese
-                    )
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 6) {
-                            timeFooterStat(metrics.leading)
-                            Spacer(minLength: 6)
-                            if let trailing = metrics.trailing {
-                                timeFooterStat(trailing)
-                            }
-                        }
-                        .frame(height: 15)
-
-                        HStack(alignment: .center, spacing: 5) {
-                            HStack(spacing: 2.5) {
-                                Circle().fill(ModelColor.cacheRead.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                                Circle().fill(ModelColor.input.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                                Circle().fill(ModelColor.output.opacity(0.78)).frame(width: 4.5, height: 4.5)
-                            }
-                            Text(metrics.secondaryHint)
-                                .font(ZType.micro)
-                                .foregroundStyle(Color.secondary.opacity(0.88))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
-                            if let secondaryTrailing = metrics.secondaryTrailing {
-                                Text(secondaryTrailing)
-                                    .font(ZType.micro.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-                        .frame(height: 15)
-                    }
+                    idleTimeFooter()
                 }
             }
             .frame(height: 44, alignment: .center)
+        }
+    }
+
+    private func hoveredTimeFooter(
+        tile: TreemapTile,
+        isPinned: Bool,
+        onUnpin: (() -> Void)?
+    ) -> some View {
+        let breakdown = DashboardView.resolvedBreakdown(for: tile, in: period)
+        let effectiveOther = TokenCompositionBar.effectiveOther(
+            total: tile.item.tokens,
+            input: breakdown.input,
+            output: breakdown.output,
+            cacheRead: breakdown.cacheRead,
+            reasoning: breakdown.reasoning
+        )
+        return VStack(alignment: .leading, spacing: 5) {
+            TreemapHoverHeaderRow(tile: tile, isPinned: isPinned, onUnpin: onUnpin)
+                .frame(height: 15)
+
+            TokenCompositionBar(
+                input: breakdown.input,
+                output: breakdown.output,
+                cacheRead: breakdown.cacheRead,
+                reasoning: breakdown.reasoning,
+                other: effectiveOther,
+                height: 4
+            )
+
+            TokenBreakdownStripView(
+                total: tile.item.tokens,
+                input: breakdown.input,
+                output: breakdown.output,
+                cacheRead: breakdown.cacheRead,
+                reasoning: breakdown.reasoning,
+                other: effectiveOther
+            )
+            .frame(height: 15)
+        }
+        .help(DashboardView.formatTokenBreakdownTooltip(
+            total: tile.item.tokens,
+            input: breakdown.input,
+            output: breakdown.output,
+            cacheRead: breakdown.cacheRead,
+            cacheWrite: breakdown.cacheWrite,
+            reasoning: breakdown.reasoning,
+            chinese: chinese
+        ))
+        .transaction { $0.animation = nil }
+    }
+
+    private func idleTimeFooter() -> some View {
+        let metrics = DashboardView.timeIdleFooterMetrics(
+            period: period,
+            snapshot: snapshot,
+            shortDay: DashboardView.shortDay,
+            chinese: chinese
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                timeFooterStat(metrics.leading)
+                Spacer(minLength: 6)
+                if let trailing = metrics.trailing {
+                    timeFooterStat(trailing)
+                }
+            }
+            .frame(height: 15)
+
+            HStack(alignment: .center, spacing: 5) {
+                HStack(spacing: 2.5) {
+                    Circle().fill(ModelColor.cacheRead.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                    Circle().fill(ModelColor.input.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                    Circle().fill(ModelColor.output.opacity(0.78)).frame(width: 4.5, height: 4.5)
+                }
+                Text(metrics.secondaryHint)
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let secondaryTrailing = metrics.secondaryTrailing {
+                    Text(secondaryTrailing)
+                        .font(ZType.micro.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .frame(height: 15)
         }
     }
 
@@ -2114,7 +2327,6 @@ struct AgentUsageCardView: View {
     let installedAgentInventory: InstalledAgentInventory?
     @Binding var selectedModelAgent: String?
 
-    @State private var agentTileSelection = TreemapSelectionState<TreemapTile>()
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2291,24 +2503,18 @@ struct AgentUsageCardView: View {
                     subtitle: activeAgent.map { AgentStyle.displayName(for: $0) } ?? periodRangeLabel(period)
                 )
             } else {
-                agentCompositionChart(
+                AgentTreemapSectionView(
+                    snapshot: snapshot,
                     period: period,
                     agentTotals: visibleAgentTotals,
                     activeAgent: activeAgent,
-                    models: models
+                    selectedModelAgent: selectedModelAgent,
+                    models: models,
+                    onSelectAgent: { selectAgentFilter($0) }
                 )
             }
         }
         .cardSurface()
-        .onChange(of: period.period) { _ in
-            agentTileSelection.clear()
-        }
-        .onChange(of: period.offset) { _ in
-            agentTileSelection.clear()
-        }
-        .onChange(of: selectedModelAgent) { _ in
-            agentTileSelection.clear()
-        }
     }
 
     private func periodRangeLabel(_ period: PeriodSnapshot) -> String {
@@ -2320,100 +2526,139 @@ struct AgentUsageCardView: View {
         )
     }
 
-    @ViewBuilder
-    private func agentCompositionChart(
+    private func selectAgentFilter(_ id: String?) {
+        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+            selectedModelAgent = id
+        }
+    }
+}
+
+struct AgentTreemapSectionView: View {
+    let snapshot: UsageSnapshot
+    let period: PeriodSnapshot
+    let agentTotals: [ModelSegment]
+    let activeAgent: String?
+    let selectedModelAgent: String?
+    let models: [ModelSegment]
+    let onSelectAgent: (String?) -> Void
+    var chinese: Bool = prefersChinese
+    private let layoutCache: TreemapLayoutCache?
+
+    @State private var agentTileSelection: TreemapSelectionState<TreemapTile>
+    @StateObject private var itemCache: TreemapItemCache
+
+    init(
+        snapshot: UsageSnapshot,
         period: PeriodSnapshot,
         agentTotals: [ModelSegment],
         activeAgent: String?,
-        models: [ModelSegment]
-    ) -> some View {
-        if let agent = activeAgent {
-            let modelColors = ModelColor.assign(models.map(\.model))
-            let total = models.reduce(0) { $0 + $1.tokens }
-            let items = models.map { seg in
-                let detail = seg.cacheRead > 0
-                    ? "\(L("cache")) \(DashboardView.shareText(seg.cacheRead, of: seg.tokens))"
-                    : (seg.output > 0 ? "\(L("out")) \(DashboardView.shareText(seg.output, of: seg.tokens))" : nil)
-                return TreemapItem(
-                    id: seg.model,
-                    label: seg.model,
-                    tokens: seg.tokens,
-                    color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                    iconClientID: ModelColor.iconClientID(for: seg.model),
-                    detail: detail,
-                    tooltip: DashboardView.modelTileTooltip(seg, clients: [agent], totalTokens: total)
-                )
+        selectedModelAgent: String?,
+        models: [ModelSegment],
+        onSelectAgent: @escaping (String?) -> Void,
+        chinese: Bool = prefersChinese,
+        initialSelection: TreemapSelectionState<TreemapTile> = TreemapSelectionState(),
+        itemCache: TreemapItemCache? = nil,
+        layoutCache: TreemapLayoutCache? = nil
+    ) {
+        self.snapshot = snapshot
+        self.period = period
+        self.agentTotals = agentTotals
+        self.activeAgent = activeAgent
+        self.selectedModelAgent = selectedModelAgent
+        self.models = models
+        self.onSelectAgent = onSelectAgent
+        self.chinese = chinese
+        self.layoutCache = layoutCache
+        _agentTileSelection = State(initialValue: initialSelection)
+        _itemCache = StateObject(wrappedValue: itemCache ?? TreemapItemCache())
+    }
+
+    var body: some View {
+        let memoized = itemCache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt,
+            period: period,
+            agentTotals: agentTotals,
+            activeAgent: activeAgent,
+            chinese: chinese
+        )
+
+        VStack(alignment: .leading, spacing: 9) {
+            if let agent = activeAgent {
+                filteredAgentContent(agent: agent, memoized: memoized)
+            } else {
+                unfilteredAgentContent(memoized: memoized)
             }
-            let activeAgentTile = agentTileSelection.active
-            let showingPinnedAgentTile = agentTileSelection.isShowingPinned(activeAgentTile)
-            TreemapGrid(
-                items: items,
-                highlightedID: agentTileSelection.hovered?.id,
-                pinnedID: agentTileSelection.pinned?.id,
-                tapHint: L("Pin model details"),
-                pinnedHint: L("Unpin model details"),
-                allowsTailTap: true,
-                onHoverTile: { agentTileSelection.hover($0) },
-                onTapTile: { agentTileSelection.togglePin($0) }
-            )
-            .frame(height: 126)
-            let idleLeading: String = period.period == .day
-                ? L("Model detail")
-                : "\(L("Daily avg")) \(Fmt.tokens(period.dailyAverageTokens(forAgent: agent)))"
-            let idleTrailing: String? = period.period == .day
-                ? "\(models.count) \(prefersChinese ? "个模型" : (models.count == 1 ? "model" : "models"))"
-                : period.peakDay(forAgent: agent)
-                .map { "\(L("Peak")) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
-            treemapFooterStrip(
-                hovered: activeAgentTile,
-                idleLeading: idleLeading,
-                idleTrailing: idleTrailing,
-                isPinned: showingPinnedAgentTile,
-                onUnpin: { agentTileSelection.unpin() }
-            )
-        } else {
-            let total = agentTotals.reduce(0) { $0 + $1.tokens }
-            let items = agentTotals.map { seg in
-                let topModels = period.modelsByAgent[seg.model] ?? []
-                let detail: String? = {
-                    guard let first = topModels.first else { return nil }
-                    if topModels.count == 1 { return first.model }
-                    return "\(first.model) · +\(topModels.count - 1)"
-                }()
-                return TreemapItem(
-                    id: seg.model,
-                    label: AgentStyle.displayName(for: seg.model),
-                    shortLabel: AgentStyle.shortName(for: seg.model),
-                    tokens: seg.tokens,
-                    color: AgentStyle.color(for: seg.model),
-                    iconClientID: seg.model,
-                    detail: detail,
-                    tooltip: agentTileTooltip(
-                        seg,
-                        topModels: topModels,
-                        totalTokens: total
-                    )
-                )
-            }
-            TreemapGrid(
-                items: items,
-                highlightedID: agentTileSelection.hovered?.id,
-                tapHint: L("Filter by agent"),
-                onHoverTile: { agentTileSelection.hover($0) },
-                onTapTile: { tile in
-                    if !tile.item.isTail {
-                        selectAgentFilter(tile.id)
-                    }
-                }
-            )
-            .frame(height: 126)
-            let modelCount = period.modelTotals.count
-            treemapFooterStrip(
-                hovered: agentTileSelection.hovered,
-                idleLeading: L("Click tile to filter"),
-                idleTrailing: "\(Fmt.tokens(total)) · \(modelCount) \(prefersChinese ? "模型" : (modelCount == 1 ? "model" : "models"))"
-            )
         }
+        .onChange(of: period.period) { _ in
+            agentTileSelection.clear()
+        }
+        .onChange(of: period.offset) { _ in
+            agentTileSelection.clear()
+        }
+        .onChange(of: selectedModelAgent) { _ in
+            agentTileSelection.clear()
+        }
+    }
+
+    @ViewBuilder
+    private func filteredAgentContent(agent: String, memoized: MemoizedTreemapItems) -> some View {
+        let activeAgentTile = agentTileSelection.active
+        let showingPinnedAgentTile = agentTileSelection.isShowingPinned(activeAgentTile)
+        TreemapGrid(
+            items: memoized.items,
+            itemsRevision: memoized.revision,
+            highlightedID: agentTileSelection.hovered?.id,
+            pinnedID: agentTileSelection.pinned?.id,
+            tapHint: L("Pin model details", chinese: chinese),
+            pinnedHint: L("Unpin model details", chinese: chinese),
+            allowsTailTap: true,
+            onHoverTile: { agentTileSelection.hover($0) },
+            onTapTile: { agentTileSelection.togglePin($0) },
+            cache: layoutCache
+        )
+        .frame(height: 126)
+
+        let idleLeading: String = period.period == .day
+            ? L("Model detail", chinese: chinese)
+            : "\(L("Daily avg", chinese: chinese)) \(Fmt.tokens(period.dailyAverageTokens(forAgent: agent)))"
+        let modelUnit = chinese ? "个模型" : (models.count == 1 ? "model" : "models")
+        let idleTrailing: String? = period.period == .day
+            ? "\(models.count) \(modelUnit)"
+            : period.peakDay(forAgent: agent)
+            .map { "\(L("Peak", chinese: chinese)) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
+        treemapFooterStrip(
+            hovered: activeAgentTile,
+            idleLeading: idleLeading,
+            idleTrailing: idleTrailing,
+            isPinned: showingPinnedAgentTile,
+            onUnpin: { agentTileSelection.unpin() }
+        )
+    }
+
+    @ViewBuilder
+    private func unfilteredAgentContent(memoized: MemoizedTreemapItems) -> some View {
+        TreemapGrid(
+            items: memoized.items,
+            itemsRevision: memoized.revision,
+            highlightedID: agentTileSelection.hovered?.id,
+            tapHint: L("Filter by agent", chinese: chinese),
+            onHoverTile: { agentTileSelection.hover($0) },
+            onTapTile: { tile in
+                if !tile.item.isTail {
+                    onSelectAgent(tile.id)
+                }
+            },
+            cache: layoutCache
+        )
+        .frame(height: 126)
+
+        let modelCount = period.modelTotals.count
+        let modelUnit = chinese ? "模型" : (modelCount == 1 ? "model" : "models")
+        treemapFooterStrip(
+            hovered: agentTileSelection.hovered,
+            idleLeading: L("Click tile to filter", chinese: chinese),
+            idleTrailing: "\(Fmt.tokens(memoized.totalTokens)) · \(modelCount) \(modelUnit)"
+        )
     }
 
     private func treemapFooterStrip(
@@ -2449,23 +2694,6 @@ struct AgentUsageCardView: View {
             .frame(height: 15)
         }
     }
-
-    private func agentTileTooltip(_ segment: ModelSegment, topModels: [ModelSegment], totalTokens: Int) -> String {
-        let shareText = DashboardView.shareText(segment.tokens, of: totalTokens)
-        var lines = ["\(AgentStyle.displayName(for: segment.model)) · \(shareText)"]
-        let topNames = topModels.prefix(4).map { "\($0.model) \(Fmt.tokens($0.tokens))" }
-        if !topNames.isEmpty {
-            lines.append(topNames.joined(separator: " · "))
-        }
-        lines.append(DashboardView.formatModelTooltip(segment, clients: [], chinese: prefersChinese))
-        return lines.joined(separator: "\n")
-    }
-
-    private func selectAgentFilter(_ id: String?) {
-        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-            selectedModelAgent = id
-        }
-    }
 }
 
 // MARK: - Bottom Dock Bar (Isolated Hover State)
@@ -2481,7 +2709,6 @@ struct BottomDockBarView: View {
     let periodOffset: Int
     let selectedModelAgent: String?
     let overrideLiveAgents: [LiveAgent]?
-    let effectiveShowSettings: Bool
     let onFocusAgentFromLive: (String, (TimePeriod, Int)) -> Void
     let onScrollToSubscriptions: () -> Void
 
@@ -2541,14 +2768,12 @@ struct BottomDockBarView: View {
                 exportMenu(snapshot, activePeriod: activePeriod)
             }
             Button {
-                withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                    store.showQuotaSettings.toggle()
-                }
+                store.openSettings()
             } label: {
-                Image(systemName: effectiveShowSettings ? "gearshape.fill" : "gearshape")
+                Image(systemName: "gearshape")
                     .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(ChromeIconButtonStyle(isActive: effectiveShowSettings))
+            .buttonStyle(ChromeIconButtonStyle())
             .help(L("Settings"))
             .accessibilityLabel(L("Settings"))
         }
@@ -2580,8 +2805,11 @@ struct BottomDockBarView: View {
                 Section(L("Monthly image")) {
                     ForEach(Array(snapshot.months.prefix(12))) { month in
                         Button(month.title) {
-                            if let url = ReportExporter.saveImage(month, subscriptions: store.subscriptions) {
-                                store.notifyExported(url: url)
+                            let subscriptions = store.subscriptions
+                            Task {
+                                if let url = await ReportExporter.saveImage(month, subscriptions: subscriptions) {
+                                    store.notifyExported(url: url)
+                                }
                             }
                         }
                     }
@@ -2589,8 +2817,11 @@ struct BottomDockBarView: View {
                 Section(L("Yearly image")) {
                     ForEach(Array(snapshot.years.prefix(5))) { year in
                         Button(year.title) {
-                            if let url = ReportExporter.saveImage(year, subscriptions: store.subscriptions) {
-                                store.notifyExported(url: url)
+                            let subscriptions = store.subscriptions
+                            Task {
+                                if let url = await ReportExporter.saveImage(year, subscriptions: subscriptions) {
+                                    store.notifyExported(url: url)
+                                }
                             }
                         }
                     }
@@ -2612,12 +2843,16 @@ struct BottomDockBarView: View {
                         Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " +
                             L("Cost heatmap image (PNG)"))
                         {
-                            if let url = SubscriptionLedgerExporter.saveImage(
-                                year: activeYear,
-                                subscriptions: store.subscriptions,
-                                calendar: snapshot.calendar
-                            ) {
-                                store.notifyExported(url: url)
+                            let subscriptions = store.subscriptions
+                            let calendar = snapshot.calendar
+                            Task {
+                                if let url = await SubscriptionLedgerExporter.saveImage(
+                                    year: activeYear,
+                                    subscriptions: subscriptions,
+                                    calendar: calendar
+                                ) {
+                                    store.notifyExported(url: url)
+                                }
                             }
                         }
                         Button(L("Cost table (CSV)")) {

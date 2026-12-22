@@ -39,6 +39,28 @@ public enum Fmt {
         return "\(max(1, totalMinutes))m"
     }
 
+    /// Returns the delay until the next display transition of `resetCountdown(until:now:)`,
+    /// or `nil` when the date is missing, non-finite, or already elapsed (`0m`).
+    public static func nextResetCountdownBoundaryDelay(until date: Date?, now: Date = Date()) -> TimeInterval? {
+        guard let date else { return nil }
+        let remaining = date.timeIntervalSince(now)
+        let roundedMinutes = remaining.isFinite && remaining > 0
+            ? SafeNumerics.safeRoundedInt(ceil(remaining / 60.0))
+            : nil
+        guard let totalMinutes = roundedMinutes, totalMinutes > 0 else { return nil }
+        let minutesPerHour = 60
+        let minutesPerDay = 24 * minutesPerHour
+        let nextTotalMinutes: Int
+        if totalMinutes >= minutesPerDay {
+            let totalHours = totalMinutes / minutesPerHour
+            nextTotalMinutes = totalHours * minutesPerHour - 1
+        } else {
+            nextTotalMinutes = totalMinutes - 1
+        }
+        let nextThresholdSeconds = Double(nextTotalMinutes) * 60.0
+        return max(0, remaining - nextThresholdSeconds)
+    }
+
     public static func usd(_ value: Double) -> String {
         guard value.isFinite, abs(value) >= 0.005 else {
             return "$0.00"
