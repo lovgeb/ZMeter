@@ -118,6 +118,54 @@ ZMETER_AGENT=1                                        # 仪表盘默认打开 Ag
 ZMETER_SUBS=1                                         # 仪表盘默认展开订阅费用编辑模式
 ```
 
+## URL Scheme 自动化
+
+ZMeter 注册了 `zmeter://` URL Scheme，可用于 Shell / `cron`、Raycast、Alfred、Apple Shortcuts 与小组件联动：
+
+| URL | 行为 |
+| --- | --- |
+| `zmeter://open` / `zmeter://dashboard` | 激活 ZMeter 并打开主仪表盘（自动退出设置页） |
+| `zmeter://refresh` / `zmeter://reload` | 触发刷新并打开仪表盘（受 15 秒刷新冷却保护） |
+| `zmeter://refresh?silent=1` / `zmeter://refresh?background=true` | 后台静默刷新，不激活应用也不弹出面板 |
+| `zmeter://settings` / `zmeter://preferences` | 激活 ZMeter 并直接打开设置面板 |
+| `zmeter://subscriptions` / `zmeter://ledger` | 激活 ZMeter 并打开当前年份的订阅账本窗口 |
+| `zmeter://subscriptions?year=2026` | 打开指定年份（`2000–2100`，无效值自动回退当前年份）的订阅账本 |
+
+> 在 Shell 或 `cron` 中触发静默刷新时，建议搭配 macOS 的 `open -g`（background）参数，避免 Launch Services 在应用处理 URL 前把 ZMeter 切到前台。
+
+### 常见集成示例
+
+**Shell / `cron`**
+
+```bash
+# 后台静默刷新（不抢焦点、不弹面板）
+open -g "zmeter://refresh?silent=1"
+
+# 打开仪表盘 / 设置 / 指定年份订阅账本
+open "zmeter://open"
+open "zmeter://settings"
+open "zmeter://subscriptions?year=2026"
+```
+
+```cron
+# 每 10 分钟静默刷新一次
+*/10 * * * * /usr/bin/open -g "zmeter://refresh?silent=1"
+```
+
+**Raycast（Quicklink 或 Script Command）**
+
+- 新建 Quicklink，将 Link 设为 `zmeter://open`、`zmeter://settings` 或 `zmeter://subscriptions`。
+- 静默刷新可新建 Script Command（`mode: silent`），执行 `open -g "zmeter://refresh?silent=1"`。
+
+**Alfred（Workflow）**
+
+- Keyword 节点连接 **Open URL**（`zmeter://open` / `zmeter://settings` / `zmeter://subscriptions?year={query}`），或连接 **Run Script** 执行 `open -g "zmeter://refresh?silent=1"`。
+
+**Apple Shortcuts（快捷指令）**
+
+- 添加 **Open URLs**（打开 URL）动作，填入 `zmeter://open`、`zmeter://settings` 或 `zmeter://subscriptions`。
+- 如需无打扰后台刷新，可使用 **Run Shell Script**（运行 Shell 脚本）动作执行 `/usr/bin/open -g "zmeter://refresh?silent=1"`。
+
 ## 已知事项
 
 - 菜单栏空间不足时状态项会被折叠进 `«` 溢出区（macOS 行为）；可 ⌘-拖拽调整其他图标位置让它常驻。

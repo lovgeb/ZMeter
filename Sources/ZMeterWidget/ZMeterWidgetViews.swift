@@ -12,10 +12,24 @@ struct ZMeterWidgetEntryView: View {
         Group {
             if let snapshot = entry.snapshot {
                 switch family {
+                case .systemLarge:
+                    ZMeterLargeWidgetView(
+                        snapshot: snapshot,
+                        now: entry.date,
+                        selectedProviderKey: entry.selectedProviderKey
+                    )
                 case .systemMedium:
-                    ZMeterMediumWidgetView(snapshot: snapshot, now: entry.date)
+                    ZMeterMediumWidgetView(
+                        snapshot: snapshot,
+                        now: entry.date,
+                        selectedProviderKey: entry.selectedProviderKey
+                    )
                 default:
-                    ZMeterSmallWidgetView(snapshot: snapshot, now: entry.date)
+                    ZMeterSmallWidgetView(
+                        snapshot: snapshot,
+                        now: entry.date,
+                        selectedProviderKey: entry.selectedProviderKey
+                    )
                 }
             } else {
                 ZMeterEmptyWidgetView(isCompact: family == .systemSmall)
@@ -29,15 +43,28 @@ struct ZMeterWidgetEntryView: View {
 struct ZMeterSmallWidgetView: View {
     let snapshot: WidgetSnapshot
     let now: Date
+    let selectedProviderKey: String?
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let mode = snapshot.statusBarQuotaMode
-        let primaryItem = mode.items.first
+        let orientation = snapshot.displaySettings.quotaOrientation
+        let primaryItem = snapshot.primaryQuotaItem(forProviderKey: selectedProviderKey)
+        let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
         let singleMode = primaryItem.map {
-            StatusBarQuotaMode(items: [$0], placeholderStyle: mode.placeholderStyle)
-        } ?? StatusBarQuotaMode(items: [], placeholderStyle: mode.placeholderStyle)
+            StatusBarQuotaMode(
+                items: [$0],
+                placeholderStyle: placeholderStyle,
+                quotaOrientation: orientation
+            )
+        } ?? StatusBarQuotaMode(
+            items: [],
+            placeholderStyle: placeholderStyle,
+            quotaOrientation: orientation
+        )
+        let nextReset = primaryItem.flatMap {
+            WidgetResetFormatter.nextResetDate(for: $0.quota, after: now)
+        }
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
@@ -50,6 +77,11 @@ struct ZMeterSmallWidgetView: View {
                     Circle()
                         .fill(SharedQuotaColors.warning(for: colorScheme))
                         .frame(width: 6, height: 6)
+                } else if let nextReset {
+                    Text(WidgetResetFormatter.shortStamp(for: nextReset))
+                        .font(.system(size: 10, weight: .regular).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
 
@@ -57,6 +89,7 @@ struct ZMeterSmallWidgetView: View {
                 StatusBarQuotaGauge(
                     mode: singleMode,
                     isStale: snapshot.isQuotaStale,
+                    quotaOrientation: orientation,
                     now: now
                 )
                 .scaleEffect(1.45)
@@ -65,10 +98,10 @@ struct ZMeterSmallWidgetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if let quota = primaryItem?.quota {
                         if let session = quota.sessionRemainingPercent {
-                            metricLine(label: "5h", percent: session)
+                            metricLine(label: "5h", remainingPercent: session, orientation: orientation)
                         }
                         if let weekly = quota.weeklyRemainingPercent {
-                            metricLine(label: "Wk", percent: weekly)
+                            metricLine(label: "Wk", remainingPercent: weekly, orientation: orientation)
                         }
                     } else {
                         Text("No quota")
@@ -92,9 +125,7 @@ struct ZMeterSmallWidgetView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if let nextReset = primaryItem.flatMap({
-                    WidgetResetFormatter.nextResetDate(for: $0.quota, after: now)
-                }) {
+                if let nextReset {
                     Text("Resets \(WidgetResetFormatter.shortStamp(for: nextReset))")
                         .font(.system(size: 10, weight: .regular).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -109,14 +140,23 @@ struct ZMeterSmallWidgetView: View {
         snapshot.tokenTotals.map { SharedTokenFormatter.tokens($0.todayTokens) } ?? "—"
     }
 
-    private func metricLine(label: String, percent: Double) -> some View {
-        HStack(spacing: 4) {
+    private func metricLine(
+        label: String,
+        remainingPercent: Double,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        let formatted = QuotaOrientationFormatter.labeledPercent(
+            fromRemaining: remainingPercent,
+            orientation: orientation
+        ) ?? "—"
+        return HStack(spacing: 4) {
             Text(label)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text(SharedPercentFormatter.roundedPercent(percent))
+            Text(formatted)
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.primary)
+                .minimumScaleFactor(0.85)
         }
         .lineLimit(1)
     }
@@ -125,22 +165,30 @@ struct ZMeterSmallWidgetView: View {
 struct ZMeterMediumWidgetView: View {
     let snapshot: WidgetSnapshot
     let now: Date
+    let selectedProviderKey: String?
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let mode = snapshot.statusBarQuotaMode
-        let items = Array(mode.items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+        let orientation = snapshot.displaySettings.quotaOrientation
+        let resolvedItems = snapshot.resolvedQuotaItems(forProviderKey: selectedProviderKey, uncapped: false)
+        let items = Array(resolvedItems.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+        let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
 
         VStack(alignment: .leading, spacing: 8) {
-            headerRow
+            ZMeterWidgetHeaderView(snapshot: snapshot, showsOrientation: !items.isEmpty)
 
             if items.isEmpty {
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
                     StatusBarQuotaGauge(
-                        mode: StatusBarQuotaMode(items: [], placeholderStyle: mode.placeholderStyle),
+                        mode: StatusBarQuotaMode(
+                            items: [],
+                            placeholderStyle: placeholderStyle,
+                            quotaOrientation: orientation
+                        ),
                         isStale: snapshot.isQuotaStale,
+                        quotaOrientation: orientation,
                         now: now
                     )
                     .scaleEffect(1.2)
@@ -153,7 +201,7 @@ struct ZMeterMediumWidgetView: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(items) { item in
-                        providerRow(item: item)
+                        providerRow(item: item, orientation: orientation)
                     }
                 }
                 Spacer(minLength: 0)
@@ -162,51 +210,11 @@ struct ZMeterMediumWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var headerRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("ZMeter")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-
-            if let totals = snapshot.tokenTotals {
-                HStack(spacing: 6) {
-                    tokenPill(title: "Today", value: SharedTokenFormatter.tokens(totals.todayTokens))
-                    tokenPill(title: "Week", value: SharedTokenFormatter.tokens(totals.weekTokens))
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            if let refreshURL = WidgetDeepLink.refreshURL {
-                Link(destination: refreshURL) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityLabel("Refresh ZMeter")
-            }
-        }
-    }
-
-    private func tokenPill(title: String, value: String) -> some View {
-        HStack(spacing: 3) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(
-            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-        )
-        .lineLimit(1)
-    }
-
-    private func providerRow(item: StatusBarQuotaItem) -> some View {
-        let singleMode = StatusBarQuotaMode(items: [item], placeholderStyle: item.style)
+    private func providerRow(
+        item: StatusBarQuotaItem,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        let singleMode = StatusBarQuotaMode(items: [item], placeholderStyle: item.style, quotaOrientation: orientation)
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
 
@@ -214,6 +222,7 @@ struct ZMeterMediumWidgetView: View {
             StatusBarQuotaGauge(
                 mode: singleMode,
                 isStale: snapshot.isQuotaStale,
+                quotaOrientation: orientation,
                 now: now
             )
             .frame(width: 20, height: 20)
@@ -236,10 +245,10 @@ struct ZMeterMediumWidgetView: View {
 
             HStack(spacing: 8) {
                 if let session = quota.sessionRemainingPercent {
-                    compactPercent(label: "5h", percent: session)
+                    compactPercent(label: "5h", remainingPercent: session, orientation: orientation)
                 }
                 if let weekly = quota.weeklyRemainingPercent {
-                    compactPercent(label: "Wk", percent: weekly)
+                    compactPercent(label: "Wk", remainingPercent: weekly, orientation: orientation)
                 }
             }
 
@@ -254,17 +263,25 @@ struct ZMeterMediumWidgetView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+            Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
     }
 
-    private func compactPercent(label: String, percent: Double) -> some View {
-        HStack(spacing: 2.5) {
+    private func compactPercent(
+        label: String,
+        remainingPercent: Double,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        let formatted = QuotaOrientationFormatter.percentText(
+            fromRemaining: remainingPercent,
+            orientation: orientation
+        ) ?? "—"
+        return HStack(spacing: 2.5) {
             Text(label)
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text(SharedPercentFormatter.roundedPercent(percent))
+            Text(formatted)
                 .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.primary)
         }
@@ -279,8 +296,13 @@ struct ZMeterEmptyWidgetView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 StatusBarQuotaGauge(
-                    mode: StatusBarQuotaMode(items: [], placeholderStyle: .rainbowRings),
-                    isStale: false
+                    mode: StatusBarQuotaMode(
+                        items: [],
+                        placeholderStyle: .rainbowRings,
+                        quotaOrientation: .remaining
+                    ),
+                    isStale: false,
+                    quotaOrientation: .remaining
                 )
                 .frame(width: 20, height: 20)
                 Text("ZMeter")

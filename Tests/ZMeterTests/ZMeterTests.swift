@@ -6,6 +6,7 @@ import SwiftUI
 import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
+@testable import ZMeterShared
 
 final class ZMeterTests: XCTestCase {
     private func makeTempDir() throws -> URL {
@@ -1146,13 +1147,7 @@ final class ZMeterTests: XCTestCase {
 
         let reader = T3Reader(dbURL: dbURL, cacheName: cacheName)
         XCTAssertEqual(reader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
-
-        // Backdate the cache file mtime to verify excluded turns do not rewrite it
-        let sentinelDate = Date(timeIntervalSinceNow: -120)
-        try FileManager.default.setAttributes(
-            [.modificationDate: sentinelDate],
-            ofItemAtPath: cacheURL.path(percentEncoded: false)
-        )
+        XCTAssertEqual(reader.dailyRecomputeCount, 1)
 
         // Insert excluded provider turns (claudeAgent, opencode, codebuddy-code)
         for (idx, provider) in ["claudeAgent", "opencode", "codebuddy-code", "ClaudeAgent_work"].enumerated() {
@@ -1172,13 +1167,19 @@ final class ZMeterTests: XCTestCase {
         let after = reader.summarySync()
         XCTAssertEqual(after.daily[dayKey]?.count, 1)
         XCTAssertEqual(after.daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
+        XCTAssertEqual(reader.dailyRecomputeCount, 1)
 
-        let attrs = try FileManager.default.attributesOfItem(atPath: cacheURL.path(percentEncoded: false))
-        let mtime = attrs[.modificationDate] as? Date
-        XCTAssertNotNil(mtime)
-        if let mtime {
-            XCTAssertEqual(mtime.timeIntervalSince1970, sentinelDate.timeIntervalSince1970, accuracy: 2.0)
-        }
+        // Backdate the cache file mtime to verify subsequent idle refresh skips rewriting it
+        let sentinelDate = Date(timeIntervalSinceNow: -120)
+        let cachePath = cacheURL.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.modificationDate: sentinelDate], ofItemAtPath: cachePath)
+        _ = reader.summarySync()
+        XCTAssertEqual(reader.databaseOpenCount, 2)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: cachePath)
+        let mtime = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        XCTAssertEqual(mtime.timeIntervalSince1970, sentinelDate.timeIntervalSince1970, accuracy: 2.0)
+        XCTAssertEqual(reader.dailyRecomputeCount, 1)
     }
 
     func testT3ReaderShrinkAndWithoutRowIDFallback() throws {
@@ -2579,12 +2580,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(zhipu.bucket.tokens, 700) // zcode (500) + autoclaw zai_auto (200)
         XCTAssertEqual(day.subscription(for: "zcode").bucket.tokens, 700)
         XCTAssertEqual(zhipu.agents.map(\.model), ["zcode", "autoclaw"])
-        XCTAssertEqual(zhipu.agentModels["zcode"], ["glm-5.4"])
-        XCTAssertEqual(zhipu.agentModels["autoclaw"], ["zai_auto"])
 
         XCTAssertEqual(google.bucket.tokens, 700) // antigravity (400) + omp google-antigravity (300); never T3 Claude
         XCTAssertEqual(google.agents.map(\.model), ["antigravity", "omp"])
-        XCTAssertEqual(google.models.map(\.model), ["gemini-4-neon", "claude-opus-5-5"])
 
         XCTAssertEqual(claude.bucket.tokens, 1200) // claude (600) + t3 (350) + opencode (250)
         XCTAssertEqual(claude.agents.map(\.model), ["claude", "t3", "opencode"])
@@ -2598,7 +2596,6 @@ final class ZMeterTests: XCTestCase {
             1900
         )
 
-        XCTAssertEqual(day.trackedSubscriptionTokens, 2600) // 700 + 700 + 1200
         XCTAssertEqual(day.bucket.tokens, 3600) // 2900 + 300 (autoclaw) + 400 (antigravity)
 
         // Zero-token rows keep subscriptionSource as nil
@@ -4447,7 +4444,7 @@ final class ZMeterTests: XCTestCase {
             (ColorScheme.light, NSAppearance.Name.aqua)
         ] {
             let hosting = NSHostingView(
-                rootView: DashboardView(showSettingsOverride: true)
+                rootView: DashboardView()
                     .environmentObject(populatedStore)
                     .environment(\.colorScheme, scheme)
             )
@@ -5584,8 +5581,7 @@ final class ZMeterTests: XCTestCase {
             modelClients: [:],
             agentTotals: [],
             modelsByAgent: [:],
-            subscriptionUsage: [:],
-            trackedSubscriptionTokens: 0
+            subscriptionUsage: [:]
         )
         let zeroSnap = SnapshotBuilder.build(
             from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
@@ -5865,14 +5861,11 @@ final class ZMeterTests: XCTestCase {
                     "\(ctx) modelsByAgent[\(agentID)]"
                 )
             }
-            XCTAssertEqual(fromBuild.trackedSubscriptionTokens, fromPeriodBuilder.trackedSubscriptionTokens, ctx)
             for source in SubscriptionAttribution.knownProviderKeys {
                 let lSub = fromBuild.subscription(for: source)
                 let rSub = fromPeriodBuilder.subscription(for: source)
                 assertBucketsEqual(lSub.bucket, rSub.bucket, "\(ctx) sub[\(source)]")
                 assertSegmentsEqual(lSub.agents, rSub.agents, "\(ctx) sub[\(source)].agents")
-                assertSegmentsEqual(lSub.models, rSub.models, "\(ctx) sub[\(source)].models")
-                XCTAssertEqual(lSub.agentModels, rSub.agentModels, "\(ctx) sub[\(source)].agentModels")
             }
             XCTAssertEqual(fromBuild.peakDay, fromPeriodBuilder.peakDay, ctx)
         }
@@ -9180,7 +9173,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(currentMonth.bucket.reasoning, rebuiltMonth.bucket.reasoning)
         XCTAssertEqual(currentMonth.activeDays, rebuiltMonth.activeDays)
         XCTAssertEqual(currentMonth.previousTokens, rebuiltMonth.previousTokens)
-        XCTAssertEqual(currentMonth.trackedSubscriptionTokens, rebuiltMonth.trackedSubscriptionTokens)
         XCTAssertEqual(currentMonth.modelTotals.map(\.model), rebuiltMonth.modelTotals.map(\.model))
         XCTAssertEqual(currentMonth.modelTotals.map(\.tokens), rebuiltMonth.modelTotals.map(\.tokens))
         XCTAssertEqual(currentMonth.agentTotals.map(\.model), rebuiltMonth.agentTotals.map(\.model))
@@ -9194,10 +9186,6 @@ final class ZMeterTests: XCTestCase {
                 currentMonth.subscription(for: source).agents.map(\.model),
                 rebuiltMonth.subscription(for: source).agents.map(\.model)
             )
-            XCTAssertEqual(
-                currentMonth.subscription(for: source).models.map(\.model),
-                rebuiltMonth.subscription(for: source).models.map(\.model)
-            )
         }
 
         let expectedPrevMonth = baseline.period(.month, offset: -1)
@@ -9206,11 +9194,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertGreaterThan(expectedPrevMonth.bucket.tokens, 0)
         XCTAssertGreaterThan(expectedTwoMonthsAgo.bucket.tokens, 0)
         XCTAssertGreaterThan(expectedPrevWeek.bucket.tokens, 0)
-        XCTAssertEqual(
-            expectedPrevMonth.trackedSubscriptionTokens,
-            expectedPrevMonth.subscription(for: "z.ai").bucket.tokens
-                + expectedPrevMonth.subscription(for: "google-one").bucket.tokens
-        )
 
         measure {
             let built = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
@@ -9218,7 +9201,6 @@ final class ZMeterTests: XCTestCase {
             let twoMonthsAgo = built.period(.month, offset: -2)
             let prevWeek = built.period(.week, offset: -1)
             XCTAssertEqual(prevMonth.bucket.tokens, expectedPrevMonth.bucket.tokens)
-            XCTAssertEqual(prevMonth.trackedSubscriptionTokens, expectedPrevMonth.trackedSubscriptionTokens)
             XCTAssertEqual(twoMonthsAgo.bucket.tokens, expectedTwoMonthsAgo.bucket.tokens)
             XCTAssertEqual(prevWeek.bucket.tokens, expectedPrevWeek.bucket.tokens)
         }
@@ -9606,7 +9588,11 @@ final class ZMeterTests: XCTestCase {
                 fulfilled = true
                 iterDone.fulfill()
             }
-            store.applyBaseJSON(largeGraph)
+            let iterationGraph = GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: grandTotal + iteration + 1),
+                contributions: contributions
+            )
+            store.applyBaseJSON(iterationGraph)
             let start = CFAbsoluteTimeGetCurrent()
             store.flushUpdates()
             let elapsed = CFAbsoluteTimeGetCurrent() - start
@@ -12053,7 +12039,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testReportExporterCSVRowEscapesCarriageReturn() {
-        let row = ReportExporter.csvRow(["plain", "a\rb", "c\r\nd", "e,f", "g\"h"])
+        let row = CSVEncoding.row(["plain", "a\rb", "c\r\nd", "e,f", "g\"h"])
         XCTAssertEqual(row, "plain,\"a\rb\",\"c\r\nd\",\"e,f\",\"g\"\"h\"")
     }
 
@@ -12678,11 +12664,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(typedRow, "'=1+1,0,140,-60,-249.1,'-1+1,'+10,'=1,,12.")
 
         XCTAssertEqual(
-            ReportExporter.csvRow(["=1+1", "\rfoo"]),
+            CSVEncoding.row(["=1+1", "\rfoo"]),
             "'=1+1,\"'\rfoo\""
         )
         XCTAssertEqual(
-            SubscriptionLedgerExporter.csvRow([.text("@SUM(1,1)"), .numeric("-60")]),
+            CSVEncoding.row([.text("@SUM(1,1)"), .numeric("-60")]),
             "\"'@SUM(1,1)\",-60"
         )
     }
@@ -13237,8 +13223,6 @@ final class ZMeterTests: XCTestCase {
         ]
         store.errorMessage = "temporary failure"
         store.errorMessage = nil
-        store.showQuotaSettings = true
-        store.showQuotaSettings = false
         store.unavailableQuotaProviders = ["Codex"]
         store.lastSuccessfulQuotaFetch = Date()
         store.notifyExported(url: URL(filePath: "/tmp/zmeter-test-export.csv"))
@@ -13786,6 +13770,54 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertEqual(L("Open Login Items", chinese: false), "Open Login Items")
         XCTAssertEqual(L("Open Login Items", chinese: true), "打开登录项")
+    }
+
+    @MainActor
+    func testCLIMenuTitleAndFallbackPathSetup() {
+        XCTAssertEqual(AppDelegate.cliMenuTitle(installPath: nil, chinese: false), "Install CLI")
+        XCTAssertEqual(
+            AppDelegate.cliMenuTitle(installPath: "/usr/local/bin/zmeter", chinese: false),
+            "Reinstall CLI"
+        )
+        XCTAssertEqual(AppDelegate.cliMenuTitle(installPath: nil, chinese: true), "安装 CLI")
+        XCTAssertEqual(
+            AppDelegate.cliMenuTitle(installPath: "/usr/local/bin/zmeter", chinese: true),
+            "重新安装 CLI"
+        )
+        XCTAssertEqual(L("Add to PATH", chinese: true), "添加到 PATH")
+        XCTAssertEqual(L("Copy PATH Command", chinese: true), "复制 PATH 命令")
+        XCTAssertEqual(L("Not on PATH", chinese: true), "未在 PATH 中")
+        XCTAssertEqual(L("Quick start", chinese: true), "快速开始")
+
+        let fallbackDir = URL(filePath: "/Users/alice/.local/bin", directoryHint: .isDirectory)
+        XCTAssertFalse(
+            Store.computeCLINeedsPathSetup(
+                installPath: nil,
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/bin"
+            )
+        )
+        XCTAssertFalse(
+            Store.computeCLINeedsPathSetup(
+                installPath: "/usr/local/bin/zmeter",
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/bin"
+            )
+        )
+        XCTAssertTrue(
+            Store.computeCLINeedsPathSetup(
+                installPath: "/Users/alice/.local/bin/zmeter",
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/local/bin:/usr/bin"
+            )
+        )
+        XCTAssertFalse(
+            Store.computeCLINeedsPathSetup(
+                installPath: "/Users/alice/.local/bin/zmeter",
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/local/bin:/Users/alice/.local/bin:/usr/bin"
+            )
+        )
     }
 
     @MainActor
@@ -14679,29 +14711,20 @@ final class ZMeterTests: XCTestCase {
             let counterLock = NSLock()
             var localBuilds = 0
             var localReloads = 0
-            buildsReader = {
-                counterLock.lock()
-                defer { counterLock.unlock() }
-                return localBuilds
-            }
-            reloadsReader = {
-                counterLock.lock()
-                defer { counterLock.unlock() }
-                return localReloads
-            }
-            let reloader = DebouncedWidgetReloader(debounceInterval: 0) {
-                counterLock.lock()
-                localReloads += 1
-                counterLock.unlock()
-            }
+            buildsReader = { counterLock.withLock { localBuilds } }
+            reloadsReader = { counterLock.withLock { localReloads } }
+            let reloader = DebouncedWidgetReloader(
+                debounceInterval: 0,
+                minimumReloadInterval: 0,
+                now: { clock.now() },
+                reloadHandler: { counterLock.withLock { localReloads += 1 } }
+            )
             store = Store(
                 defaults: defaults,
                 now: { clock.now() },
                 snapshotCache: cache,
                 snapshotBuilder: { baseJSON, autoclaw, deveco, t3Summary, antigravity in
-                    counterLock.lock()
-                    localBuilds += 1
-                    counterLock.unlock()
+                    counterLock.withLock { localBuilds += 1 }
                     return SnapshotBuilder.build(
                         from: baseJSON,
                         autoclaw: autoclaw,
@@ -14828,7 +14851,10 @@ final class ZMeterTests: XCTestCase {
                 && !harness.store.hasPendingFlush
                 && harness.snapshotCache.read()?.today.tokens == 850
                 && harness.widgetStore.load()?.tokenTotals?.todayTokens == 850
+                && harness.recordedWidgetReloadCount >= 1
         }
+        harness.widgetStore.waitForPendingWrites()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
 
         let initialBuildCount = harness.recordedBuildCount
         let initialWidgetReloads = harness.recordedWidgetReloadCount
@@ -14840,6 +14866,7 @@ final class ZMeterTests: XCTestCase {
         harness.clock.setTime(secondTime)
         harness.store.applyBaseJSON(graph)
         readers.apply(to: harness.store)
+        harness.widgetStore.waitForPendingWrites()
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
 
         XCTAssertEqual(harness.recordedBuildCount, initialBuildCount)
@@ -14880,7 +14907,10 @@ final class ZMeterTests: XCTestCase {
             harness.store.snapshot?.today.tokens == 600
                 && !harness.store.hasPendingFlush
                 && harness.widgetStore.load()?.tokenTotals?.todayTokens == 600
+                && harness.recordedWidgetReloadCount >= 1
         }
+        harness.widgetStore.waitForPendingWrites()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
 
         let initialBuilds = harness.recordedBuildCount
         let initialReloads = harness.recordedWidgetReloadCount
@@ -14919,6 +14949,7 @@ final class ZMeterTests: XCTestCase {
             harness.store.snapshot?.today.tokens == 500
                 && harness.snapshotCache.read()?.today.tokens == 500
                 && harness.widgetStore.load()?.tokenTotals?.todayTokens == 500
+                && harness.recordedWidgetReloadCount == 1
         }
         XCTAssertEqual(harness.recordedBuildCount, 1)
         XCTAssertEqual(harness.recordedWidgetReloadCount, 1)
@@ -14930,6 +14961,7 @@ final class ZMeterTests: XCTestCase {
             harness.store.snapshot?.today.tokens == 0
                 && harness.snapshotCache.read()?.today.tokens == 0
                 && harness.widgetStore.load()?.tokenTotals?.todayTokens == 0
+                && harness.recordedWidgetReloadCount == 2
         }
 
         XCTAssertEqual(harness.recordedBuildCount, 2)
@@ -15012,6 +15044,7 @@ final class ZMeterTests: XCTestCase {
             harness.store.snapshot?.today.tokens == 750
                 && harness.snapshotCache.read()?.generatedAt == initialTime
                 && harness.widgetStore.load()?.generatedAt == initialTime
+                && harness.recordedWidgetReloadCount == 1
         }
 
         for cycle in 1 ... 10 {
@@ -15024,6 +15057,7 @@ final class ZMeterTests: XCTestCase {
             harness.store.applyAntigravitySummary(AntigravitySummary())
             harness.store.applyOpenChamberSummary(OpenChamberSummary())
         }
+        harness.widgetStore.waitForPendingWrites()
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
 
         XCTAssertEqual(harness.recordedBuildCount, 1)
@@ -15375,5 +15409,646 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(agyQuota.metrics.map(\.label), ["5h", "Weekly", "Claude & GPT · Weekly"])
         XCTAssertEqual(try XCTUnwrap(agyQuota.metrics[1].remainingPercent), 70.0, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(agyQuota.weeklyRemainingPercent), 70.0, accuracy: 0.01)
+    }
+
+    private func makeTreemapCacheTestDate() throws -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        return try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
+    }
+
+    private func makeTreemapCacheTestSnapshot(now: Date) throws -> UsageSnapshot {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let opusTokens = GraphJSON.TokenBreakdown(
+            input: 500_000, output: 300_000, cacheRead: 1_200_000, cacheWrite: 0, reasoning: 0
+        )
+        let sonnetTokens = GraphJSON.TokenBreakdown(
+            input: 200_000, output: 300_000, cacheRead: 0, cacheWrite: 0, reasoning: 0
+        )
+        let gptTokens = GraphJSON.TokenBreakdown(
+            input: 400_000, output: 200_000, cacheRead: 600_000, cacheWrite: 0, reasoning: 0
+        )
+        let geminiTokens = GraphJSON.TokenBreakdown(
+            input: 600_000, output: 400_000, cacheRead: 500_000, cacheWrite: 0, reasoning: 0
+        )
+        let graph = GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: 5_200_000),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: "2026-12-09",
+                    totals: GraphJSON.Totals(tokens: 3_700_000, messages: 42),
+                    clients: [
+                        GraphJSON.ClientRow(client: "claude", modelId: "claude-opus-4-6", tokens: opusTokens),
+                        GraphJSON.ClientRow(client: "claude", modelId: "claude-sonnet-4", tokens: sonnetTokens),
+                        GraphJSON.ClientRow(client: "codex", modelId: "gpt-5.4", tokens: gptTokens)
+                    ]
+                ),
+                GraphJSON.Contribution(
+                    date: "2026-12-08",
+                    totals: GraphJSON.Totals(tokens: 1_500_000, messages: 18),
+                    clients: [
+                        GraphJSON.ClientRow(client: "antigravity", modelId: "gemini-3-pro", tokens: geminiTokens)
+                    ]
+                )
+            ]
+        )
+        return SnapshotBuilder.build(from: graph, now: now, calendar: calendar)
+    }
+
+    func testTreemapItemCacheModelItemsParityAndCacheHits() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let first = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod, chinese: false)
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(first.totalTokens, dayPeriod.bucket.tokens)
+
+        let expectedColors = ModelColor.assign(dayPeriod.modelTotals.map(\.model))
+        let expectedItems = dayPeriod.modelTotals.map { seg in
+            let clients = dayPeriod.modelClients[seg.model] ?? []
+            return TreemapItem(
+                id: seg.model,
+                label: seg.model,
+                tokens: seg.tokens,
+                color: expectedColors[seg.model] ?? ModelColor.color(for: seg.model),
+                iconClientID: ModelColor.iconClientID(for: seg.model),
+                detail: DashboardView.modelClientDetail(clients: clients, chinese: false),
+                tooltip: DashboardView.modelTileTooltip(
+                    seg, clients: clients, totalTokens: dayPeriod.bucket.tokens, chinese: false
+                ),
+                breakdown: TreemapTokenBreakdown(segment: seg)
+            )
+        }
+        XCTAssertEqual(first.items, expectedItems)
+
+        for _ in 0 ..< 15 {
+            let repeated = cache.modelItems(
+                snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod, chinese: false
+            )
+            XCTAssertEqual(repeated.revision, first.revision)
+            XCTAssertEqual(repeated.items, first.items)
+        }
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+    }
+
+    func testTreemapItemCacheModelItemsInvalidatesOnKeyChange() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let initial = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod, chinese: false)
+        let weekResult = cache.modelItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: snapshot.period(.week, offset: 0), chinese: false
+        )
+        XCTAssertNotEqual(weekResult.revision, initial.revision)
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        let prevDay = snapshot.period(.day, offset: -1)
+        _ = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: prevDay, chinese: false)
+        XCTAssertEqual(cache.recomputationCount, 3)
+
+        _ = cache.modelItems(snapshotGeneratedAt: snapshot.generatedAt, period: prevDay, chinese: true)
+        XCTAssertEqual(cache.recomputationCount, 4)
+
+        _ = cache.modelItems(
+            snapshotGeneratedAt: snapshot.generatedAt.addingTimeInterval(60), period: prevDay, chinese: true
+        )
+        XCTAssertEqual(cache.recomputationCount, 5)
+        XCTAssertEqual(colorAssignCalls, 5)
+    }
+
+    func testTreemapItemCacheAgentItemsUnfilteredParityAndHits() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let unfiltered = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: dayPeriod.agentTotals, activeAgent: nil, chinese: false
+        )
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 0)
+        let totalTokens = dayPeriod.agentTotals.reduce(0) { $0 + $1.tokens }
+        XCTAssertEqual(unfiltered.totalTokens, totalTokens)
+        XCTAssertEqual(unfiltered.items.map(\.id), dayPeriod.agentTotals.map(\.model))
+        for (item, seg) in zip(unfiltered.items, dayPeriod.agentTotals) {
+            XCTAssertEqual(item.label, AgentStyle.displayName(for: seg.model))
+            XCTAssertEqual(item.shortLabel, AgentStyle.shortName(for: seg.model))
+            XCTAssertEqual(item.iconClientID, seg.model)
+            XCTAssertEqual(
+                item.tooltip,
+                DashboardView.agentTileTooltip(
+                    seg, topModels: dayPeriod.modelsByAgent[seg.model] ?? [], totalTokens: totalTokens, chinese: false
+                )
+            )
+        }
+
+        for _ in 0 ..< 10 {
+            let repeated = cache.agentItems(
+                snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+                agentTotals: dayPeriod.agentTotals, activeAgent: nil, chinese: false
+            )
+            XCTAssertEqual(repeated.revision, unfiltered.revision)
+        }
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 0)
+    }
+
+    func testTreemapItemCacheAgentItemsFilteredHitsAndInvalidation() throws {
+        let now = try makeTreemapCacheTestDate()
+        let snapshot = try makeTreemapCacheTestSnapshot(now: now)
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        let claudeModels = try XCTUnwrap(dayPeriod.modelsByAgent["claude"])
+
+        var colorAssignCalls = 0
+        let cache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+
+        let filtered = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: dayPeriod.agentTotals, activeAgent: "claude", chinese: false
+        )
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(filtered.items.map(\.id), claudeModels.map(\.model))
+
+        for _ in 0 ..< 10 {
+            let repeated = cache.agentItems(
+                snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+                agentTotals: dayPeriod.agentTotals, activeAgent: "claude", chinese: false
+            )
+            XCTAssertEqual(repeated.revision, filtered.revision)
+        }
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+
+        let subsetAgents = Array(dayPeriod.agentTotals.prefix(1))
+        _ = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: subsetAgents, activeAgent: "claude", chinese: false
+        )
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        _ = cache.agentItems(
+            snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
+            agentTotals: subsetAgents, activeAgent: "claude", chinese: true
+        )
+        XCTAssertEqual(cache.recomputationCount, 3)
+    }
+
+    func testTreemapLayoutCacheRevisionShortCircuitsAndInvalidates() {
+        let itemsA = [
+            TreemapItem(id: "m1", label: "claude-opus-4-6", tokens: 2_000_000, color: .orange),
+            TreemapItem(id: "m2", label: "gpt-5.4", tokens: 1_000_000, color: .cyan)
+        ]
+        let itemsB = [TreemapItem(id: "m1", label: "claude-opus-4-6", tokens: 3_500_000, color: .orange)]
+        let cacheID = UUID()
+        let rev1 = TreemapItemsRevision(cacheID: cacheID, generation: 1)
+        let rev2 = TreemapItemsRevision(cacheID: cacheID, generation: 2)
+        let size = CGSize(width: 316, height: 140)
+        let cache = TreemapLayoutCache()
+
+        let key1 = TreemapCacheKey(
+            items: itemsA, itemsRevision: rev1, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        let sameRevKey = TreemapCacheKey(
+            items: itemsB, itemsRevision: rev1, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        XCTAssertEqual(key1, sameRevKey)
+        _ = cache.resolvedTiles(for: key1)
+        _ = cache.resolvedTiles(for: sameRevKey)
+        XCTAssertEqual(cache.recomputationCount, 1)
+
+        let revChangedKey = TreemapCacheKey(
+            items: itemsB, itemsRevision: rev2, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        XCTAssertNotEqual(key1, revChangedKey)
+        _ = cache.resolvedTiles(for: revChangedKey)
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        let nilRevKey = TreemapCacheKey(
+            items: itemsB, itemsRevision: nil, size: size,
+            colorScheme: .dark, contrast: .standard, maxNamedTiles: 10, minShare: 0.015, gap: 2.5
+        )
+        XCTAssertNotEqual(revChangedKey, nilRevKey)
+    }
+
+    @MainActor
+    func testModelTreemapSectionHoverReusesItemsAndColors() throws {
+        let snapshot = try makeTreemapCacheTestSnapshot(now: makeTreemapCacheTestDate())
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        var colorAssignCalls = 0
+        let itemCache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+        let layoutCache = TreemapLayoutCache()
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 220)
+        let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.frame = frame
+
+        let hoverSequence: [String?] = [nil] + dayPeriod.modelTotals.map { Optional($0.model) } + [nil]
+        for modelID in hoverSequence {
+            hosting.rootView = AnyView(
+                ModelTreemapSectionView(
+                    snapshot: snapshot,
+                    period: dayPeriod,
+                    previewHoveredTimeModel: modelID,
+                    chinese: false,
+                    itemCache: itemCache,
+                    layoutCache: layoutCache
+                )
+                .frame(width: frame.width, height: frame.height)
+                .environment(\.colorScheme, .dark)
+            )
+            window.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertEqual(itemCache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(layoutCache.recomputationCount, 1)
+        window.close()
+    }
+
+    @MainActor
+    func testAgentTreemapSectionHoverReusesItemsAndColors() throws {
+        let snapshot = try makeTreemapCacheTestSnapshot(now: makeTreemapCacheTestDate())
+        let dayPeriod = snapshot.period(.day, offset: 0)
+        let claudeModels = try XCTUnwrap(dayPeriod.modelsByAgent["claude"])
+        var colorAssignCalls = 0
+        let itemCache = TreemapItemCache { models in
+            colorAssignCalls += 1
+            return ModelColor.assign(models)
+        }
+        let layoutCache = TreemapLayoutCache()
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 220)
+        let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.frame = frame
+
+        for _ in 0 ..< 4 {
+            hosting.rootView = AnyView(
+                AgentTreemapSectionView(
+                    snapshot: snapshot,
+                    period: dayPeriod,
+                    agentTotals: dayPeriod.agentTotals,
+                    activeAgent: "claude",
+                    selectedModelAgent: "claude",
+                    models: claudeModels,
+                    onSelectAgent: { _ in },
+                    chinese: false,
+                    itemCache: itemCache,
+                    layoutCache: layoutCache
+                )
+                .frame(width: frame.width, height: frame.height)
+                .environment(\.colorScheme, .dark)
+            )
+            window.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertEqual(itemCache.recomputationCount, 1)
+        XCTAssertEqual(colorAssignCalls, 1)
+        XCTAssertEqual(layoutCache.recomputationCount, 1)
+        window.close()
+    }
+
+    private final class BackgroundOnlyAPIKeyStore: APIKeyStoring {
+        private let lock = NSLock()
+        private var storage: [String: String] = [:]
+        private var _readCount = 0
+        private var _saveCount = 0
+        private var _deleteCount = 0
+        private var _mainThreadCalls = 0
+        private var _shouldFailSave = false
+        private var _onRead: (() -> Void)?
+
+        var readCount: Int { lock.withLock { _readCount } }
+        var saveCount: Int { lock.withLock { _saveCount } }
+        var deleteCount: Int { lock.withLock { _deleteCount } }
+        var mainThreadCalls: Int { lock.withLock { _mainThreadCalls } }
+
+        var shouldFailSave: Bool {
+            get { lock.withLock { _shouldFailSave } }
+            set { lock.withLock { _shouldFailSave = newValue } }
+        }
+
+        var onRead: (() -> Void)? {
+            get { lock.withLock { _onRead } }
+            set { lock.withLock { _onRead = newValue } }
+        }
+
+        func seed(_ value: String, account: String = KeychainStore.glmAccount) {
+            lock.withLock { storage[account] = value }
+        }
+
+        func resetCounts() {
+            lock.withLock {
+                _readCount = 0
+                _saveCount = 0
+                _deleteCount = 0
+                _mainThreadCalls = 0
+            }
+        }
+
+        func readKey(account: String) -> String? {
+            let isMain = Thread.isMainThread
+            let hook: (() -> Void)? = lock.withLock {
+                _readCount += 1
+                if isMain { _mainThreadCalls += 1 }
+                return _onRead
+            }
+            hook?()
+            return lock.withLock {
+                let raw = storage[account]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return raw.isEmpty ? nil : raw
+            }
+        }
+
+        @discardableResult
+        func saveKey(_ value: String, account: String) -> Bool {
+            let isMain = Thread.isMainThread
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return lock.withLock {
+                _saveCount += 1
+                if isMain { _mainThreadCalls += 1 }
+                guard !_shouldFailSave, !trimmed.isEmpty else { return false }
+                storage[account] = trimmed
+                return true
+            }
+        }
+
+        @discardableResult
+        func deleteKey(account: String) -> Bool {
+            let isMain = Thread.isMainThread
+            return lock.withLock {
+                _deleteCount += 1
+                if isMain { _mainThreadCalls += 1 }
+                storage.removeValue(forKey: account)
+                return true
+            }
+        }
+    }
+
+    private func makeBackgroundKeychainService(
+        keychain: APIKeyStoring,
+        defaults: UserDefaults,
+        configURL: URL,
+        env: [String: String] = [:]
+    ) -> TokscaleService {
+        TokscaleService(
+            keychain: keychain,
+            localConfigURL: configURL,
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            environmentProvider: { env },
+            shellWhichProvider: { _ in nil }
+        )
+    }
+
+    @MainActor
+    func testStoreStartupAndRefreshAPIKeyStateRunOffMainThreadWithSingleRead() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Startup.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        keychain.seed("keychain-secret")
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json")
+        )
+
+        let store = Store(service: service, defaults: defaults)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+
+        let startupLoaded = expectation(description: "startup API key state loaded")
+        let startupSub = store.$hasKeychainAPIKey
+            .filter { $0 }
+            .first()
+            .sink { _ in startupLoaded.fulfill() }
+        wait(for: [startupLoaded], timeout: 5)
+        startupSub.cancel()
+
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.readCount, 1)
+
+        keychain.resetCounts()
+        let refreshRead = expectation(description: "refresh API key read completes")
+        keychain.onRead = { refreshRead.fulfill() }
+        store.refreshAPIKeyState()
+        wait(for: [refreshRead], timeout: 5)
+        keychain.onRead = nil
+
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.readCount, 1)
+    }
+
+    @MainActor
+    func testStoreCheckPrerequisitesUsesReturnedKeyStateOffMainThread() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Prereq.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        keychain.seed("prereq-secret")
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json")
+        )
+
+        let store = Store(service: service, defaults: defaults)
+        let startupLoaded = expectation(description: "startup load done")
+        let sub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
+        wait(for: [startupLoaded], timeout: 5)
+        sub.cancel()
+
+        keychain.resetCounts()
+        let prereqDone = expectation(description: "checkPrerequisites completes")
+        var receivedStatus: PrerequisiteStatus?
+        store.checkPrerequisites(forceRefresh: false) { status in
+            receivedStatus = status
+            prereqDone.fulfill()
+        }
+        wait(for: [prereqDone], timeout: 5)
+
+        XCTAssertEqual(receivedStatus?.apiKeySource, .keychain)
+        XCTAssertEqual(receivedStatus?.hasKeychainAPIKey, true)
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.readCount, 1)
+    }
+
+    @MainActor
+    func testStoreSaveAPIKeyRunsOffMainThreadAndResetsTestingOnFailure() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Save.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json"),
+            env: ["GLM_API_KEY": "env-fallback"]
+        )
+        let store = Store(service: service, defaults: defaults)
+        let initialLoaded = expectation(description: "initial env state loaded")
+        let initSub = store.$apiKeySource.filter { $0 == .environment }.first().sink { _ in initialLoaded.fulfill() }
+        wait(for: [initialLoaded], timeout: 5)
+        initSub.cancel()
+
+        keychain.shouldFailSave = true
+        keychain.resetCounts()
+        let failDone = expectation(description: "failed save resets testing flag")
+        let failSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in failDone.fulfill() }
+        store.saveAndTestAPIKey("new-secret")
+        XCTAssertTrue(store.isTestingAPIKey)
+        wait(for: [failDone], timeout: 5)
+        failSub.cancel()
+        XCTAssertFalse(store.isTestingAPIKey)
+        XCTAssertEqual(store.quotaStatusNotice?.kind, .error)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+
+        keychain.shouldFailSave = false
+        keychain.resetCounts()
+        let saveDone = expectation(description: "save and test completes")
+        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        store.saveAndTestAPIKey("new-secret")
+        XCTAssertTrue(store.isTestingAPIKey)
+        wait(for: [saveDone], timeout: 5)
+        saveSub.cancel()
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.saveCount, 1)
+        XCTAssertEqual(keychain.readCount, 1)
+    }
+
+    @MainActor
+    func testStoreClearAPIKeyRunsOffMainThreadAndFallsBackToEnvironment() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Clear.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        keychain.seed("saved-key")
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json"),
+            env: ["GLM_API_KEY": "env-fallback"]
+        )
+        let store = Store(service: service, defaults: defaults)
+        let initialLoaded = expectation(description: "initial keychain state loaded")
+        let initSub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in initialLoaded.fulfill() }
+        wait(for: [initialLoaded], timeout: 5)
+        initSub.cancel()
+
+        keychain.resetCounts()
+        let clearDone = expectation(description: "clear reverts to env fallback")
+        let clearSub = store.$hasKeychainAPIKey.filter { !$0 }.first().sink { _ in clearDone.fulfill() }
+        store.clearSavedAPIKey()
+        wait(for: [clearDone], timeout: 5)
+        clearSub.cancel()
+
+        XCTAssertEqual(store.apiKeySource, .environment)
+        XCTAssertFalse(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.deleteCount, 1)
+    }
+
+    @MainActor
+    func testStoreRevisionGuardPreventsStalePrerequisitesFromOverwritingSave() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Revision.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        let startupRead = expectation(description: "startup read finishes")
+        keychain.onRead = {
+            keychain.onRead = nil
+            startupRead.fulfill()
+        }
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json")
+        )
+        let store = Store(service: service, defaults: defaults)
+        wait(for: [startupRead], timeout: 5)
+
+        let enteredPrereqRead = expectation(description: "prereq entered keychain read")
+        let releasePrereq = DispatchSemaphore(value: 0)
+        keychain.onRead = {
+            keychain.onRead = nil
+            enteredPrereqRead.fulfill()
+            releasePrereq.wait()
+        }
+
+        let prereqDone = expectation(description: "stale prereq completes")
+        store.checkPrerequisites(forceRefresh: false) { _ in prereqDone.fulfill() }
+        wait(for: [enteredPrereqRead], timeout: 5)
+
+        let saveDone = expectation(description: "save completes while prereq is paused")
+        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        store.saveAndTestAPIKey("fresh-key")
+        wait(for: [saveDone], timeout: 5)
+        saveSub.cancel()
+
+        releasePrereq.signal()
+        wait(for: [prereqDone], timeout: 5)
+
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(store.prerequisites?.apiKeySource, .keychain)
+        XCTAssertEqual(store.prerequisites?.hasKeychainAPIKey, true)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
     }
 }

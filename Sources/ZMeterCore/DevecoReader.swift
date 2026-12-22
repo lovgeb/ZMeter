@@ -17,13 +17,6 @@ public struct DevecoSummary: Equatable, Sendable {
     public var lastActivity: Date?
 }
 
-private struct DevecoFileSignature: Codable, Equatable {
-    var dbMtime: Double
-    var dbSize: Int64
-    var walMtime: Double?
-    var walSize: Int64?
-}
-
 private struct DevecoCachedMessage: Codable, Equatable {
     var day: String
     var model: String
@@ -41,7 +34,7 @@ private struct DevecoCacheState: Codable {
     static let currentVersion = 2
 
     var version: Int = currentVersion
-    var fileSignature: DevecoFileSignature?
+    var fileSignature: SQLiteFileSignature?
     var globalWatermark: Int64 = 0
     var totalRows: Int64 = 0
     var sessions: [String: DevecoCachedSession] = [:]
@@ -91,7 +84,7 @@ public final class DevecoReader {
             return merged()
         }
 
-        let currentSignature = fileSignature(at: path)
+        let currentSignature = ReadOnlySQLite.fileSignature(at: path)
         if let currentSignature, state.fileSignature == currentSignature {
             return merged()
         }
@@ -127,26 +120,6 @@ public final class DevecoReader {
         if let cacheName { ReaderDiskCache.save(state, name: cacheName) }
     }
 
-    // MARK: - File Metadata
-
-    private func fileSignature(at dbPath: String) -> DevecoFileSignature? {
-        guard let dbMeta = fileMetadata(at: dbPath) else { return nil }
-        let walMeta = fileMetadata(at: dbPath + "-wal")
-        return DevecoFileSignature(
-            dbMtime: dbMeta.mtime,
-            dbSize: dbMeta.size,
-            walMtime: walMeta?.mtime,
-            walSize: walMeta?.size
-        )
-    }
-
-    private func fileMetadata(at path: String) -> (mtime: Double, size: Int64)? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let modified = attrs[.modificationDate] as? Date,
-              let size = attrs[.size] as? NSNumber else { return nil }
-        return (modified.timeIntervalSince1970, size.int64Value)
-    }
-
     // MARK: - Queries
 
     /// Prefix filter skips multi-megabyte `"role":"user"` inline diff blobs
@@ -173,7 +146,7 @@ public final class DevecoReader {
     /// back to pruning + full session rescans on deletion, regression, or shrink.
     private func syncWatermarks(
         using database: ReadOnlySQLite,
-        fileSignature: DevecoFileSignature?,
+        fileSignature: SQLiteFileSignature?,
         dbShrank: Bool
     ) throws {
         var totalRows: Int64 = 0
@@ -217,7 +190,7 @@ public final class DevecoReader {
         _ nextState: inout DevecoCacheState,
         globalWatermark: Int64,
         totalRows: Int64,
-        fileSignature: DevecoFileSignature?
+        fileSignature: SQLiteFileSignature?
     ) {
         nextState.globalWatermark = globalWatermark
         nextState.totalRows = totalRows
