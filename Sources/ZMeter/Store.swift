@@ -289,7 +289,7 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let installedAgentDetector: InstalledAgentDetector
     private let now: () -> Date
     private let snapshotCache: SnapshotCache
