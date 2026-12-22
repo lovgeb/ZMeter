@@ -309,6 +309,7 @@ final class Store: ObservableObject {
     private let service: TokscaleService
     private let defaults: UserDefaults
     private let installedAgentDetector: InstalledAgentDetector
+    private let ompReader: OmpReader
     private let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
@@ -333,6 +334,7 @@ final class Store: ObservableObject {
     private var baseJSON: GraphJSON?
     private var autoclaw: AutoClawSummary?
     private var omp: OmpSummary?
+    private var lastOmpSessionRootMtime: Date?
     private var deveco: DevecoSummary?
     var antigravity: AntigravitySummary?
     /// host tools that attach agents; they surface on the working card, and
@@ -367,6 +369,7 @@ final class Store: ObservableObject {
         service: TokscaleService = TokscaleService(),
         defaults: UserDefaults = ZMeterDefaults.shared,
         installedAgentDetector: InstalledAgentDetector = .shared,
+        ompReader: OmpReader = .shared,
         now: @escaping () -> Date = Date.init,
         snapshotCache: SnapshotCache = .shared,
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
@@ -379,6 +382,7 @@ final class Store: ObservableObject {
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
+        self.ompReader = ompReader
         self.now = now
         let initialNow = now()
         _statusBarNow = initialNow
@@ -1340,15 +1344,7 @@ final class Store: ObservableObject {
                 self.applyAutoClawSummary(summary)
             }
         }
-        OmpReader.shared.summary { [weak self] summary in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                    print("[ZMeter] omp live models: \(summary.liveModels)")
-                }
-                self.applyOmpSummary(summary)
-            }
-        }
+        refreshOmpIfNeeded()
         T3Reader.shared.summary { [weak self] summary in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -1419,6 +1415,30 @@ final class Store: ObservableObject {
         fetchHourlyActivityIfNeeded()
     }
 
+    func refreshOmpIfNeeded() {
+        let isOmpActive = currentHourByClient[OmpReader.clientID] != nil
+        let rootMtime = ompReader.sessionRootModificationDate()
+        let rootChanged = rootMtime != lastOmpSessionRootMtime
+        let shouldRetry = ompReader.hadReadErrorOnLastScan
+        guard isOmpActive || rootChanged || shouldRetry else {
+            if omp == nil {
+                omp = OmpSummary()
+                checkDebugExport()
+            }
+            return
+        }
+        lastOmpSessionRootMtime = rootMtime
+        ompReader.summary { [weak self] summary in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+                    print("[ZMeter] omp live models: \(summary.liveModels)")
+                }
+                self.applyOmpSummary(summary)
+            }
+        }
+    }
+
     private var unsplitHourlyClients: [String] {
         currentHourByClient.values.first { $0.clients.count > 1 }?.clients ?? []
     }
@@ -1472,6 +1492,9 @@ final class Store: ObservableObject {
             lastHourlyBreakdownFetch = finishedAt
         }
         scheduleFlush()
+        if currentHourByClient[OmpReader.clientID] != nil {
+            refreshOmpIfNeeded()
+        }
         if pendingHourlyBreakdown {
             pendingHourlyBreakdown = false
             if isPopoverOpen {
