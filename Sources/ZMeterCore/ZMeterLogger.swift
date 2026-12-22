@@ -220,7 +220,6 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     private static let secretsLock = NSLock()
     private static var registeredSensitiveValuesByKey: [String: String] = [:]
-    private static var registeredSensitiveValues: Set<String> = []
 
     /// Registers or clears an in-memory sensitive value under a logical key (for example,
     /// `KeychainStore.glmAccount`). Passing `nil` or a value shorter than 4 characters clears the slot.
@@ -235,29 +234,10 @@ public final class ZMeterLogger: @unchecked Sendable {
         }
     }
 
-    /// Registers an additional in-memory sensitive value for automatic redaction.
-    public static func registerSensitiveValue(_ value: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 4 else { return }
-        secretsLock.lock()
-        registeredSensitiveValues.insert(trimmed)
-        secretsLock.unlock()
-    }
-
-    /// Removes a previously registered in-memory sensitive value.
-    public static func unregisterSensitiveValue(_ value: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        secretsLock.lock()
-        registeredSensitiveValues.remove(trimmed)
-        secretsLock.unlock()
-    }
-
     private static func activeSensitiveValues() -> [String] {
         secretsLock.lock()
         defer { secretsLock.unlock() }
-        var values = registeredSensitiveValues
-        values.formUnion(registeredSensitiveValuesByKey.values)
-        return Array(values)
+        return Array(registeredSensitiveValuesByKey.values)
     }
 
     private static let nonSecretZMeterEnvKeys: Set<String> = [

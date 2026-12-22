@@ -168,17 +168,6 @@ public struct ScanError: Equatable {
             technicalDetails: "\(tool) output exceeded \(limitText) limit"
         )
     }
-
-    public static func launchAtLoginFailed(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
-        let message = ZMeterLogger.redact(error.localizedDescription)
-        return ScanError(
-            kind: .general,
-            title: L("Launch at Login failed", chinese: chinese),
-            summary: message,
-            remediationCommand: nil,
-            technicalDetails: message.isEmpty ? nil : message
-        )
-    }
 }
 
 public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
@@ -393,10 +382,6 @@ public struct QuotaHealthState: Equatable, Sendable {
         isStale || hasFailure
     }
 
-    public var primaryFailure: SourceHealth? {
-        failedSources.first
-    }
-
     public func failureSummary(chinese: Bool = prefersChinese) -> String {
         let parts = failedSources.map { $0.summaryText(chinese: chinese) }
         if !parts.isEmpty {
@@ -434,7 +419,7 @@ public struct QuotaFetchFailure: Error, LocalizedError {
     }
 }
 
-public struct QuotaFetchResult: Equatable {
+public struct QuotaFetchResult: Equatable, Sendable {
     public let quotas: [ProviderQuota]
     /// Display names for OAuth accounts detected by `omp` with no live quota data (no PII).
     public let unavailableProviders: [String]
@@ -494,8 +479,6 @@ public struct PrerequisiteStatus: Equatable {
 
     public var hasTokscale: Bool { tokscalePath != nil }
     public var hasTokscaleOrNpx: Bool { hasTokscale || hasNpx }
-    public var hasOmp: Bool { ompPath != nil }
-    public var hasAPIKey: Bool { apiKeySource != .none }
     public var needsTokscaleSetup: Bool { !hasTokscaleOrNpx }
 }
 
