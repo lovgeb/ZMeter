@@ -20,7 +20,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     private let fetchAuthStatus: AuthStatusFetcher
     private let enqueueRequest: RequestEnqueuer
 
-    static var isRunningInAppBundle: Bool {
+    nonisolated static var isRunningInAppBundle: Bool {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
