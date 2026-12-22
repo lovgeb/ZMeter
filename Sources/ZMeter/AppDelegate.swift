@@ -552,7 +552,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             lastError: store.lastError,
             errorMessage: store.errorMessage,
             quotaHealth: store.quotaHealth,
-            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch
+            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+            providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:]
         )
         if button.toolTip != tooltip {
             button.toolTip = tooltip
@@ -575,11 +576,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         errorMessage: String? = nil,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:],
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
     ) -> String {
-        var warningLines: [String] = []
+        var warningLines = providerIncidentWarningLines(from: providerStatuses, chinese: chinese)
         if let errorMessage, !errorMessage.isEmpty {
             warningLines
                 .append("⚠ \(L("Usage refresh failed", chinese: chinese)): \(ZMeterLogger.redact(errorMessage))")
@@ -680,6 +682,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let formatter = calendar.isDateInToday(date) ? timeFormatter : resetDayFormatter
         let stamp = formatter.string(from: date)
         return chinese ? " · \(stamp) \(L("resets", chinese: chinese))" : " · \(L("resets", chinese: chinese)) \(stamp)"
+    }
+
+    private static func providerIncidentWarningLines(
+        from providerStatuses: [String: ProviderServiceStatus],
+        chinese: Bool
+    ) -> [String] {
+        providerStatuses.values
+            .filter(\.isIncident)
+            .sorted { lhs, rhs in
+                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
+                return lhs.providerName < rhs.providerName
+            }
+            .map { incident in
+                let sev = incident.severity.label(chinese: chinese)
+                let summary = incident.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                return summary.isEmpty
+                    ? "◆ \(incident.providerName) · \(sev)"
+                    : "◆ \(incident.providerName) · \(sev) — \(summary)"
+            }
     }
 
     // MARK: - Actions

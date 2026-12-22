@@ -177,6 +177,29 @@ struct QuotaSettingsView: View {
             .hoverRowHighlight()
             .accessibilityElement(children: .combine)
 
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L("Provider status checks"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                    Text(L("Show outage badges for tracked providers"))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(
+                    get: { store.quotaSettings.providerStatusChecksEnabled },
+                    set: { store.setProviderStatusChecksEnabled($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(ZSwitchStyle())
+                .fixedSize()
+            }
+            .hoverRowHighlight()
+            .accessibilityElement(children: .combine)
+
             CardHairline()
 
             // Section 0: Providers & Keys (Keychain-backed API key)

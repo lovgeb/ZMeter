@@ -100,6 +100,34 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                 ? Color(red: 1.0, green: 0.38, blue: 0.34)
                 : Color(red: 0.80, green: 0.14, blue: 0.14)
         }
+
+        public static func maintenance(for colorScheme: ColorScheme) -> Color {
+            colorScheme == .dark
+                ? Color(red: 0.38, green: 0.68, blue: 1.0)
+                : Color(red: 0.12, green: 0.44, blue: 0.88)
+        }
+
+        public static func outageColor(
+            for severity: ProviderServiceSeverity,
+            colorScheme: ColorScheme
+        ) -> Color {
+            switch severity {
+            case .operational:
+                positive(for: colorScheme)
+            case .maintenance:
+                maintenance(for: colorScheme)
+            case .degraded:
+                warning(for: colorScheme)
+            case .partialOutage:
+                if colorScheme == .dark {
+                    Color(red: 1.0, green: 0.48, blue: 0.18)
+                } else {
+                    Color(red: 0.84, green: 0.28, blue: 0.04)
+                }
+            case .majorOutage:
+                critical(for: colorScheme)
+            }
+        }
     }
 
     public enum QuotaRingPalette {
@@ -149,6 +177,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         public var isStale: Bool
         public var quotaOrientation: StatusBarQuotaOrientation
         public var now: Date
+        public var providerSeverities: [String: ProviderServiceSeverity]
 
         @Environment(\.colorScheme) private var colorScheme
 
@@ -156,12 +185,14 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             mode: StatusBarQuotaMode,
             isStale: Bool = false,
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
-            now: Date = Date()
+            now: Date = Date(),
+            providerSeverities: [String: ProviderServiceSeverity] = [:]
         ) {
             self.mode = mode
             self.isStale = isStale
             self.quotaOrientation = quotaOrientation
             self.now = now
+            self.providerSeverities = providerSeverities
         }
 
         public static func interItemSpacing(
@@ -216,6 +247,35 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
 
         @ViewBuilder
         private func singleGauge(
+            quota: ProviderQuota?,
+            style: StatusBarProviderStyle,
+            compact: Bool
+        ) -> some View {
+            let severity = quota.flatMap { providerSeverities[$0.canonicalKey] }
+            singleGaugeBase(quota: quota, style: style, compact: compact)
+                .overlay(alignment: .topTrailing) {
+                    if let severity, severity.isIncident {
+                        outageBadge(for: severity)
+                    }
+                }
+        }
+
+        private func outageBadge(for severity: ProviderServiceSeverity) -> some View {
+            let fill = SharedQuotaColors.outageColor(for: severity, colorScheme: colorScheme)
+            let stroke = colorScheme == .dark ? Color.black.opacity(0.8) : Color.white.opacity(0.95)
+            return RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                .fill(fill)
+                .frame(width: 5.5, height: 5.5)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                        .stroke(stroke, lineWidth: 0.9)
+                )
+                .rotationEffect(.degrees(45))
+                .offset(x: 1.8, y: -1.8)
+        }
+
+        @ViewBuilder
+        private func singleGaugeBase(
             quota: ProviderQuota?,
             style: StatusBarProviderStyle,
             compact: Bool

@@ -171,6 +171,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
     public var notifyOnReset: Bool = true
     public var refreshInterval: RefreshInterval = .auto
+    public var providerStatusChecksEnabled: Bool = true
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -187,7 +188,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
         notifyOnReset: Bool = true,
-        refreshInterval: RefreshInterval = .auto
+        refreshInterval: RefreshInterval = .auto,
+        providerStatusChecksEnabled: Bool = true
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
@@ -210,6 +212,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
         self.notifyOnReset = notifyOnReset
         self.refreshInterval = refreshInterval
+        self.providerStatusChecksEnabled = providerStatusChecksEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -226,6 +229,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case lowThresholdPercent
         case notifyOnReset
         case refreshInterval
+        case providerStatusChecksEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,6 +270,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             RefreshInterval.self,
             forKey: .refreshInterval
         ) ?? .auto
+        providerStatusChecksEnabled = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .providerStatusChecksEnabled
+        ) ?? true
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -297,6 +305,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
         try container.encode(notifyOnReset, forKey: .notifyOnReset)
         try container.encode(refreshInterval, forKey: .refreshInterval)
+        try container.encode(providerStatusChecksEnabled, forKey: .providerStatusChecksEnabled)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -543,6 +552,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         refreshInterval = interval
     }
 
+    public mutating func setProviderStatusChecksEnabled(_ enabled: Bool) {
+        providerStatusChecksEnabled = enabled
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
@@ -557,7 +570,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,
             notifyOnReset: notifyOnReset,
-            refreshInterval: refreshInterval
+            refreshInterval: refreshInterval,
+            providerStatusChecksEnabled: providerStatusChecksEnabled
         )
     }
 

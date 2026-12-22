@@ -443,7 +443,16 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "Operational": "运行正常",
+    "Degraded": "性能下降",
+    "Partial outage": "部分中断",
+    "Major outage": "严重中断",
+    "Maintenance": "计划维护",
+    "Open Status Page": "查看状态页",
+    "Provider status": "服务状态",
+    "Provider status checks": "服务商状态检查",
+    "Show outage badges for tracked providers": "为已跟踪的服务商显示故障徽标"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

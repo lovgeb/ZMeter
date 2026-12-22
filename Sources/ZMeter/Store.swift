@@ -101,6 +101,12 @@ final class Store: ObservableObject {
         didSet { syncStatusBarState() }
     }
 
+    @Published var providerStatuses: [String: ProviderServiceStatus] = [:] {
+        didSet { syncStatusBarState() }
+    }
+
+    @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
+
     @Published var quotaSettings: QuotaDisplaySettings {
         didSet { syncStatusBarState() }
     }
@@ -222,6 +228,7 @@ final class Store: ObservableObject {
             context: quotaDefaultContext,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            providerStatuses: quotaSettings.providerStatusChecksEnabled ? providerStatuses : [:],
             statusBarNow: statusBarNow
         )
     }
@@ -286,9 +293,10 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
+    let providerStatusService: ProviderStatusService
     private let defaults: UserDefaults
     private let installedAgentDetector: InstalledAgentDetector
-    private let now: () -> Date
+    let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
@@ -299,6 +307,8 @@ final class Store: ObservableObject {
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
+    var providerStatusInflight = false
+    var providerStatusTask: Task<Void, Never>?
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
@@ -306,6 +316,7 @@ final class Store: ObservableObject {
     private var snapshotRevision: UInt64 = 0
     private var appliedSnapshotRevision: UInt64 = 0
     private var lastQuotaFetch: Date?
+    var lastProviderStatusFetch: Date?
     private var lastHourlyFetch: Date?
     private var lastHourlyBreakdownFetch: Date?
     private var lastInstalledScan: Date?
@@ -337,6 +348,8 @@ final class Store: ObservableObject {
     private let hourlyTTL: TimeInterval = 120
     /// Quota comes from a network call; don't hit the provider every token refresh.
     private let quotaTTL: TimeInterval = 300
+    /// Upstream provider status feeds poll on an independent 5-minute TTL.
+    let providerStatusTTL: TimeInterval = 300
     /// Minimum interval between deep-link-triggered forced quota fetches.
     private let deepLinkQuotaCooldown: TimeInterval = 60
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
@@ -344,6 +357,7 @@ final class Store: ObservableObject {
 
     init(
         service: TokscaleService = TokscaleService(),
+        providerStatusService: ProviderStatusService = ProviderStatusService(),
         defaults: UserDefaults = ZMeterDefaults.shared,
         installedAgentDetector: InstalledAgentDetector = .shared,
         now: @escaping () -> Date = Date.init,
@@ -354,6 +368,7 @@ final class Store: ObservableObject {
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager()
     ) {
         self.service = service
+        self.providerStatusService = providerStatusService
         self.defaults = defaults
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
@@ -394,6 +409,7 @@ final class Store: ObservableObject {
     deinit {
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
+        providerStatusTask?.cancel()
         flushWorkItem?.cancel()
         exportNoticeWorkItem?.cancel()
         if let wakeObserver {
@@ -573,6 +589,7 @@ final class Store: ObservableObject {
             }
         }
         maybeFetchQuota(force: forceQuota)
+        maybeFetchProviderStatuses(force: forceQuota)
         fetchWorkingAgents()
         refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
     }
@@ -1003,7 +1020,7 @@ final class Store: ObservableObject {
         notificationManager.openSystemNotificationSettings()
     }
 
-    private func applyQuotaSettings(_ next: QuotaDisplaySettings) {
+    func applyQuotaSettings(_ next: QuotaDisplaySettings) {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
         quotaSettings = sanitized

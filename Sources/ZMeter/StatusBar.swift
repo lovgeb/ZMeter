@@ -166,6 +166,7 @@ struct StatusBarContent: Equatable {
     let statusBarNow: Date
     let quotaHealth: QuotaHealthState
     let lastSuccessfulQuotaFetch: Date?
+    let providerStatuses: [String: ProviderServiceStatus]
 
     init(
         mode: StatusBarQuotaMode,
@@ -174,7 +175,8 @@ struct StatusBarContent: Equatable {
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         statusBarNow: Date = .distantPast,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
-        lastSuccessfulQuotaFetch: Date? = nil
+        lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:]
     ) {
         self.mode = mode
         self.formattedTodayTokens = formattedTodayTokens
@@ -194,6 +196,20 @@ struct StatusBarContent: Equatable {
             self.quotaHealth = QuotaHealthState()
             self.lastSuccessfulQuotaFetch = nil
         }
+        var activeIncidents: [String: ProviderServiceStatus] = [:]
+        for (rawKey, status) in providerStatuses where status.isIncident {
+            let key = QuotaParser.canonicalKey(for: rawKey)
+            guard !key.isEmpty else { continue }
+            activeIncidents[key] = ProviderServiceStatus(
+                providerKey: key,
+                severity: status.severity,
+                incidentID: status.incidentID,
+                summary: status.summary,
+                checkedAt: .distantPast,
+                statusPageURL: status.statusPageURL
+            )
+        }
+        self.providerStatuses = activeIncidents
     }
 }
 
@@ -217,6 +233,7 @@ final class StatusBarState: ObservableObject {
         context: QuotaDefaultContext = .empty,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:],
         statusBarNow: Date = .distantPast
     ) {
         let next = StatusBarContent(
@@ -230,7 +247,8 @@ final class StatusBarState: ObservableObject {
             quotaOrientation: quotaSettings.quotaOrientation,
             statusBarNow: statusBarNow,
             quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            providerStatuses: providerStatuses
         )
         if next != content {
             content = next
@@ -258,7 +276,8 @@ struct StatusBarView: View {
                 mode: content.mode,
                 isStale: content.quotaHealth.isDegraded,
                 quotaOrientation: content.quotaOrientation,
-                now: content.statusBarNow
+                now: content.statusBarNow,
+                providerSeverities: content.providerStatuses.mapValues(\.severity)
             )
             if let readout {
                 Text(readout)
@@ -279,6 +298,7 @@ struct StatusBarView: View {
             quotaOrientation: content.quotaOrientation,
             quotaHealth: content.quotaHealth,
             lastSuccessfulQuotaFetch: content.lastSuccessfulQuotaFetch,
+            providerStatuses: content.providerStatuses,
             now: content.statusBarNow
         ))
     }
@@ -335,6 +355,7 @@ struct StatusBarView: View {
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:],
         now: Date = Date(),
         chinese: Bool = prefersChinese
     ) -> String {
@@ -344,6 +365,7 @@ struct StatusBarView: View {
             quotaOrientation: quotaOrientation,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            providerStatuses: providerStatuses,
             now: now,
             chinese: chinese
         )
@@ -355,6 +377,7 @@ struct StatusBarView: View {
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:],
         now: Date = Date(),
         chinese: Bool = prefersChinese
     ) -> String {
@@ -397,16 +420,54 @@ struct StatusBarView: View {
                 parts.append("\(quota.provider) " + qParts.joined(separator: ", "))
             }
         }
-        if quotaHealth.isDegraded {
-            var statusParts: [String] = [L("Quota stale", chinese: chinese)]
-            if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
-                statusParts.append(age)
-            }
-            if quotaHealth.hasFailure {
-                statusParts.append(quotaHealth.failureSummary(chinese: chinese))
-            }
-            parts.append(statusParts.joined(separator: ", "))
+        if let healthPart = quotaHealthAccessibilityPart(
+            quotaHealth: quotaHealth,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            now: now,
+            chinese: chinese
+        ) {
+            parts.append(healthPart)
         }
+        parts.append(contentsOf: providerIncidentAccessibilityParts(from: providerStatuses, chinese: chinese))
         return parts.joined(separator: ", ")
+    }
+
+    private static func quotaHealthAccessibilityPart(
+        quotaHealth: QuotaHealthState,
+        lastSuccessfulQuotaFetch: Date?,
+        now: Date,
+        chinese: Bool
+    ) -> String? {
+        guard quotaHealth.isDegraded else { return nil }
+        var statusParts: [String] = [L("Quota stale", chinese: chinese)]
+        if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
+            statusParts.append(age)
+        }
+        if quotaHealth.hasFailure {
+            statusParts.append(quotaHealth.failureSummary(chinese: chinese))
+        }
+        return statusParts.joined(separator: ", ")
+    }
+
+    private static func providerIncidentAccessibilityParts(
+        from providerStatuses: [String: ProviderServiceStatus],
+        chinese: Bool
+    ) -> [String] {
+        providerStatuses.values
+            .filter(\.isIncident)
+            .sorted { lhs, rhs in
+                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
+                return lhs.providerName < rhs.providerName
+            }
+            .map { incident in
+                let sev = incident.severity.label(chinese: chinese)
+                let summary = incident.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                if summary.isEmpty {
+                    return "\(incident.providerName) \(sev)"
+                }
+                return chinese
+                    ? "\(incident.providerName) \(sev)：\(summary)"
+                    : "\(incident.providerName) \(sev): \(summary)"
+            }
     }
 }
