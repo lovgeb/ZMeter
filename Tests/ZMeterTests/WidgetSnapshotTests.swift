@@ -1,7 +1,9 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import ZMeter
-import ZMeterShared
+@testable import ZMeterCore
+@testable import ZMeterShared
 
 final class WidgetSnapshotTests: XCTestCase {
     private func makeTempDir() throws -> URL {
@@ -154,23 +156,49 @@ final class WidgetSnapshotTests: XCTestCase {
     func testWidgetDeepLinkConstructionAndParsing() throws {
         let dashboardURL = try XCTUnwrap(WidgetDeepLink.dashboardURL)
         let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
+        let silentRefreshURL = try XCTUnwrap(WidgetDeepLink.silentRefreshURL)
+        let settingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL)
+        let subsURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL())
+        let subsYearURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL(year: 2026))
 
         XCTAssertEqual(dashboardURL.absoluteString, "zmeter://dashboard")
         XCTAssertEqual(refreshURL.absoluteString, "zmeter://refresh")
+        XCTAssertEqual(silentRefreshURL.absoluteString, "zmeter://refresh?silent=1")
+        XCTAssertEqual(settingsURL.absoluteString, "zmeter://settings")
+        XCTAssertEqual(subsURL.absoluteString, "zmeter://subscriptions")
+        XCTAssertEqual(subsYearURL.absoluteString, "zmeter://subscriptions?year=2026")
+
         XCTAssertEqual(WidgetDeepLink.parse(dashboardURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh)
+        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: true))
+        XCTAssertEqual(WidgetDeepLink.parse(silentRefreshURL), .refresh(silent: true))
+        XCTAssertEqual(WidgetDeepLink.parse(settingsURL), .settings)
+        XCTAssertEqual(WidgetDeepLink.parse(subsURL), .subscriptions(year: nil))
+        XCTAssertEqual(WidgetDeepLink.parse(subsYearURL), .subscriptions(year: 2026))
 
-        let openURL = try XCTUnwrap(URL(string: "zmeter://open"))
-        let bareURL = try XCTUnwrap(URL(string: "zmeter://"))
-        let reloadURL = try XCTUnwrap(URL(string: "zmeter://reload"))
-        let unknownHostURL = try XCTUnwrap(URL(string: "zmeter://unknown"))
-        let otherSchemeURL = try XCTUnwrap(URL(string: "https://example.com/dashboard"))
-
-        XCTAssertEqual(WidgetDeepLink.parse(openURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(bareURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(reloadURL), .refresh)
-        XCTAssertNil(WidgetDeepLink.parse(unknownHostURL))
-        XCTAssertNil(WidgetDeepLink.parse(otherSchemeURL))
+        let cases: [(String, WidgetDeepLink?)] = [
+            ("zmeter://open", .dashboard),
+            ("zmeter://", .dashboard),
+            ("zmeter://reload", .refresh(silent: true)),
+            ("zmeter://refresh?silent=0", .refresh(silent: false)),
+            ("zmeter://refresh?background=false", .refresh(silent: false)),
+            ("zmeter://refresh?background=true", .refresh(silent: true)),
+            ("zmeter://REFRESH?SILENT=TRUE&extra=1", .refresh(silent: true)),
+            ("zmeter://reload?silent=yes", .refresh(silent: true)),
+            ("zmeter://refresh?silent", .refresh(silent: true)),
+            ("zmeter://preferences?foo=bar", .settings),
+            ("zmeter://SETTINGS", .settings),
+            ("zmeter://ledger", .subscriptions(year: nil)),
+            ("zmeter://LEDGER?YEAR=2025&foo=bar", .subscriptions(year: 2025)),
+            ("zmeter://subscriptions?year=abc", .subscriptions(year: nil)),
+            ("zmeter://subscriptions?year=1999", .subscriptions(year: nil)),
+            ("zmeter://subscriptions?year=2101", .subscriptions(year: nil)),
+            ("zmeter://unknown", nil),
+            ("https://example.com/dashboard", nil)
+        ]
+        for (raw, expected) in cases {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertEqual(WidgetDeepLink.parse(url), expected, "Route mismatch for \(raw)")
+        }
     }
 
     @MainActor
@@ -191,7 +219,23 @@ final class WidgetSnapshotTests: XCTestCase {
     }
 
     @MainActor
+    private func waitUntil(
+        timeout: TimeInterval = 2.0,
+        condition: () -> Bool
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+
+    @MainActor
     func testStoreSyncsWidgetSnapshotOnFlushAndSettingsChange() throws {
+        let originalSettings = QuotaDisplayPersistence.load()
+        addTeardownBlock {
+            QuotaDisplayPersistence.save(originalSettings)
+        }
+
         let dir = try makeTempDir()
         let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
         let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
@@ -202,14 +246,18 @@ final class WidgetSnapshotTests: XCTestCase {
         let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
 
         store.flushUpdates()
+        waitUntil { reloadCount == 1 }
         let afterFlush = try XCTUnwrap(snapshotStore.load())
         XCTAssertEqual(afterFlush.schemaVersion, WidgetSnapshot.currentSchemaVersion)
         XCTAssertEqual(reloadCount, 1)
 
-        let nextReadoutMode: StatusBarReadoutMode = store.quotaSettings.readoutMode == .tokens ? .percent : .tokens
-        store.setStatusBarReadoutMode(nextReadoutMode)
-        let afterReadoutMode = try XCTUnwrap(snapshotStore.load())
-        XCTAssertEqual(afterReadoutMode.displaySettings.readoutMode, nextReadoutMode)
+        let nextStyle: StatusBarProviderStyle = store.quotaSettings.providerStyles["z.ai"] == .bars
+            ? .monochromeRings
+            : .bars
+        store.setStatusBarProviderStyle(nextStyle, forProvider: "z.ai")
+        waitUntil { reloadCount == 2 }
+        let afterStyle = try XCTUnwrap(snapshotStore.load())
+        XCTAssertEqual(afterStyle.displaySettings.providerStyles["z.ai"], nextStyle)
         XCTAssertEqual(reloadCount, 2)
     }
 
@@ -227,5 +275,199 @@ final class WidgetSnapshotTests: XCTestCase {
             WidgetSnapshotStore.resolveAppGroupIdentifier(entitledGroups: []),
             WidgetSnapshotStore.appGroupIdentifier
         )
+    }
+}
+
+final class WidgetSnapshotRegressionTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "ZMeterWidgetRegTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    @MainActor
+    private func waitUntil(timeout: TimeInterval = 2.0, condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+
+    @MainActor
+    func testSyncWidgetSnapshotOffloadsMainActorAndBoundsReloadsRegression() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
+        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        var reloadCount = 0
+        let reloader = DebouncedWidgetReloader(
+            debounceInterval: 0,
+            minimumReloadInterval: 60,
+            now: { baseDate },
+            reloadHandler: { reloadCount += 1 }
+        )
+        defer { reloader.cancel() }
+
+        let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
+
+        // Block background writeQueue to prove syncWidgetSnapshot performs zero synchronous I/O on @MainActor.
+        let gate = DispatchSemaphore(value: 0)
+        snapshotStore.writeQueue.async {
+            gate.wait()
+        }
+
+        // 10 identical calls with advancing timestamps should diff down to a single queued write.
+        for offset in 0 ..< 10 {
+            store.syncWidgetSnapshot(now: baseDate.addingTimeInterval(Double(offset * 5)))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)))
+        XCTAssertEqual(snapshotStore.writeAttemptCount, 0)
+
+        // Mutate visible quota state 3 times rapidly while background queue is still blocked.
+        for remaining in [80.0, 75.0, 70.0] {
+            store.quotas = [
+                ProviderQuota(
+                    provider: "Z.ai",
+                    canonicalKey: "z.ai",
+                    plan: "GLM Coding Plan",
+                    sessionRemainingPercent: remaining,
+                    sessionResetsAt: baseDate.addingTimeInterval(3600),
+                    sessionWindowDuration: QuotaWindowDuration.session,
+                    weeklyRemainingPercent: 50.0,
+                    weeklyResetsAt: baseDate.addingTimeInterval(86400),
+                    weeklyWindowDuration: QuotaWindowDuration.weekly,
+                    metrics: []
+                )
+            ]
+            store.syncWidgetSnapshot(now: baseDate.addingTimeInterval(60))
+        }
+
+        gate.signal()
+        snapshotStore.waitForPendingWrites()
+        waitUntil { reloadCount == 1 }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        // Coalescing wrote only the latest payload once, and throttling bounded reloads to 1.
+        XCTAssertEqual(snapshotStore.writeAttemptCount, 1)
+        XCTAssertEqual(
+            snapshotStore.load()?.statusBarQuotaMode.displayedQuotas.first?.sessionRemainingPercent,
+            70.0
+        )
+        XCTAssertEqual(reloadCount, 1)
+    }
+}
+
+final class WidgetDeepLinkDispatchTests: XCTestCase {
+    private final class MockRunner: @unchecked Sendable {
+        private let lock = NSLock()
+        private var graphCount = 0
+
+        func recordGraph() {
+            lock.withLock { graphCount += 1 }
+        }
+
+        func currentGraphCount() -> Int {
+            lock.withLock { graphCount }
+        }
+    }
+
+    @MainActor
+    private func makeDelegate(
+        runner: MockRunner,
+        activateApp: @escaping @MainActor () -> Void
+    ) throws -> AppDelegate {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "ZMeterDeepLinkDispatch-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+
+        let suiteName = "ZMeterTests.DeepLinkDispatch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_760_000_000)
+        let service = TokscaleService(
+            userDefaults: defaults,
+            now: { fixedNow },
+            tokscaleCandidatePaths: ["/mock/tokscale"],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            shellWhichProvider: { _ in nil },
+            isExecutableFile: { $0 == "/mock/tokscale" },
+            commandRunner: { argv, _, _, _ in
+                if argv.contains("graph") {
+                    runner.recordGraph()
+                    return Data(#"{"summary":{"totalTokens":0},"contributions":[]}"#.utf8)
+                }
+                return argv.contains("usage") ? Data("[]".utf8) : Data()
+            }
+        )
+        let store = Store(
+            service: service,
+            defaults: defaults,
+            now: { fixedNow },
+            snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snapshot.json")),
+            widgetSnapshotStore: WidgetSnapshotStore(fileURL: dir.appending(component: "widget.json")),
+            widgetReloader: DebouncedWidgetReloader(debounceInterval: 0) {}
+        )
+        return AppDelegate(store: store, now: { fixedNow }, activateApp: activateApp)
+    }
+
+    @MainActor
+    func testDeepLinkDispatchSilentRefreshSettingsDashboardAndSubscriptions() throws {
+        _ = NSApplication.shared
+        let runner = MockRunner()
+        var activationCount = 0
+        let delegate = try makeDelegate(runner: runner) { activationCount += 1 }
+        delegate.setupStatusItem()
+        delegate.setupPopover()
+        delegate.popover.animates = false
+        delegate.popover.behavior = .applicationDefined
+        defer {
+            delegate.popover.performClose(nil)
+            if let item = delegate.statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+                delegate.statusItem = nil
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+
+        // Silent refresh triggers refresh without activating app or opening popover.
+        let silentURL = try XCTUnwrap(URL(string: "zmeter://refresh?silent=1"))
+        XCTAssertTrue(delegate.handleDeepLink(silentURL))
+        XCTAssertFalse(delegate.popover.isShown)
+        XCTAssertEqual(activationCount, 0)
+        let deadline = Date().addingTimeInterval(2.0)
+        while runner.currentGraphCount() == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertEqual(runner.currentGraphCount(), 1)
+        XCTAssertFalse(delegate.popover.isShown)
+
+        // Settings route opens the dedicated settings window.
+        let settingsURL = try XCTUnwrap(URL(string: "zmeter://settings"))
+        XCTAssertTrue(delegate.handleDeepLink(settingsURL))
+        XCTAssertTrue(delegate.settingsWindowController.window?.isVisible == true)
+        delegate.settingsWindowController.close()
+
+        // Dashboard route activates app and opens popover.
+        let dashboardURL = try XCTUnwrap(URL(string: "zmeter://dashboard"))
+        XCTAssertTrue(delegate.handleDeepLink(dashboardURL))
+        XCTAssertEqual(activationCount, 1)
+
+        // Subscriptions route activates app and forwards explicit or default year.
+        var openedYears: [Int] = []
+        delegate.store.onOpenSubscriptionLedger = { openedYears.append($0) }
+        let subsYearURL = try XCTUnwrap(URL(string: "zmeter://subscriptions?year=2025"))
+        let subsDefaultURL = try XCTUnwrap(URL(string: "zmeter://ledger"))
+        XCTAssertTrue(delegate.handleDeepLink(subsYearURL))
+        XCTAssertTrue(delegate.handleDeepLink(subsDefaultURL))
+        XCTAssertEqual(activationCount, 3)
+        XCTAssertEqual(openedYears.first, 2025)
+        XCTAssertEqual(openedYears.count, 2)
     }
 }
