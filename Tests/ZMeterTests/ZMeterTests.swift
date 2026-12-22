@@ -14801,7 +14801,7 @@ final class ZMeterTests: XCTestCase {
 
         let unfiltered = cache.agentItems(
             snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
-            agentTotals: dayPeriod.agentTotals, activeAgent: nil, models: dayPeriod.modelTotals, chinese: false
+            agentTotals: dayPeriod.agentTotals, activeAgent: nil, chinese: false
         )
         XCTAssertEqual(cache.recomputationCount, 1)
         XCTAssertEqual(colorAssignCalls, 0)
@@ -14823,7 +14823,7 @@ final class ZMeterTests: XCTestCase {
         for _ in 0 ..< 10 {
             let repeated = cache.agentItems(
                 snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
-                agentTotals: dayPeriod.agentTotals, activeAgent: nil, models: dayPeriod.modelTotals, chinese: false
+                agentTotals: dayPeriod.agentTotals, activeAgent: nil, chinese: false
             )
             XCTAssertEqual(repeated.revision, unfiltered.revision)
         }
@@ -14845,7 +14845,7 @@ final class ZMeterTests: XCTestCase {
 
         let filtered = cache.agentItems(
             snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
-            agentTotals: dayPeriod.agentTotals, activeAgent: "claude", models: claudeModels, chinese: false
+            agentTotals: dayPeriod.agentTotals, activeAgent: "claude", chinese: false
         )
         XCTAssertEqual(cache.recomputationCount, 1)
         XCTAssertEqual(colorAssignCalls, 1)
@@ -14854,7 +14854,7 @@ final class ZMeterTests: XCTestCase {
         for _ in 0 ..< 10 {
             let repeated = cache.agentItems(
                 snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
-                agentTotals: dayPeriod.agentTotals, activeAgent: "claude", models: claudeModels, chinese: false
+                agentTotals: dayPeriod.agentTotals, activeAgent: "claude", chinese: false
             )
             XCTAssertEqual(repeated.revision, filtered.revision)
         }
@@ -14864,13 +14864,13 @@ final class ZMeterTests: XCTestCase {
         let subsetAgents = Array(dayPeriod.agentTotals.prefix(1))
         _ = cache.agentItems(
             snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
-            agentTotals: subsetAgents, activeAgent: "claude", models: claudeModels, chinese: false
+            agentTotals: subsetAgents, activeAgent: "claude", chinese: false
         )
         XCTAssertEqual(cache.recomputationCount, 2)
 
         _ = cache.agentItems(
             snapshotGeneratedAt: snapshot.generatedAt, period: dayPeriod,
-            agentTotals: subsetAgents, activeAgent: "claude", models: claudeModels, chinese: true
+            agentTotals: subsetAgents, activeAgent: "claude", chinese: true
         )
         XCTAssertEqual(cache.recomputationCount, 3)
     }

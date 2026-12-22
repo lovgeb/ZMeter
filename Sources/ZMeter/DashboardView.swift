@@ -2652,7 +2652,6 @@ struct AgentTreemapSectionView: View {
             period: period,
             agentTotals: agentTotals,
             activeAgent: activeAgent,
-            models: models,
             chinese: chinese
         )
 

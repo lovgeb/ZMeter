@@ -59,27 +59,7 @@ final class TreemapItemCache: ObservableObject {
         }
 
         recomputationCount += 1
-        let modelColors = colorAssigner(period.modelTotals.map(\.model))
-        let items = period.modelTotals.map { seg in
-            TreemapItem(
-                id: seg.model,
-                label: seg.model,
-                tokens: seg.tokens,
-                color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                iconClientID: ModelColor.iconClientID(for: seg.model),
-                detail: DashboardView.modelClientDetail(
-                    clients: period.modelClients[seg.model] ?? [],
-                    chinese: chinese
-                ),
-                tooltip: DashboardView.modelTileTooltip(
-                    seg,
-                    clients: period.modelClients[seg.model] ?? [],
-                    totalTokens: period.bucket.tokens,
-                    chinese: chinese
-                ),
-                breakdown: TreemapTokenBreakdown(segment: seg)
-            )
-        }
+        let items = buildModelItems(period: period, chinese: chinese)
         let result = MemoizedTreemapItems(
             items: items,
             revision: TreemapItemsRevision(cacheID: cacheID, generation: recomputationCount),
@@ -95,7 +75,6 @@ final class TreemapItemCache: ObservableObject {
         period: PeriodSnapshot,
         agentTotals: [ModelSegment],
         activeAgent: String?,
-        models: [ModelSegment],
         chinese: Bool = prefersChinese
     ) -> MemoizedTreemapItems {
         let key = TreemapItemCacheKey(
@@ -115,6 +94,7 @@ final class TreemapItemCache: ObservableObject {
         let items: [TreemapItem]
         let total: Int
         if let agent = activeAgent {
+            let models = period.modelsByAgent[agent] ?? period.modelTotals
             let built = buildFilteredAgentItems(agent: agent, models: models, chinese: chinese)
             items = built.items
             total = built.total
@@ -131,6 +111,30 @@ final class TreemapItemCache: ObservableObject {
         cachedKey = key
         cachedResult = result
         return result
+    }
+
+    private func buildModelItems(period: PeriodSnapshot, chinese: Bool) -> [TreemapItem] {
+        let modelColors = colorAssigner(period.modelTotals.map(\.model))
+        return period.modelTotals.map { seg in
+            TreemapItem(
+                id: seg.model,
+                label: seg.model,
+                tokens: seg.tokens,
+                color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
+                iconClientID: ModelColor.iconClientID(for: seg.model),
+                detail: DashboardView.modelClientDetail(
+                    clients: period.modelClients[seg.model] ?? [],
+                    chinese: chinese
+                ),
+                tooltip: DashboardView.modelTileTooltip(
+                    seg,
+                    clients: period.modelClients[seg.model] ?? [],
+                    totalTokens: period.bucket.tokens,
+                    chinese: chinese
+                ),
+                breakdown: TreemapTokenBreakdown(segment: seg)
+            )
+        }
     }
 
     private func buildFilteredAgentItems(
