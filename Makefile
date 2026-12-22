@@ -19,7 +19,7 @@ CHECKSUMS := .build/SHA256SUMS.txt
 CLI_INSTALL_DIR ?= /usr/local/bin
 BASE_REF ?=
 
-.PHONY: all build test bundle install-cli xcodeproj bundle-widget dist checksum run clean lint lint-baseline lint-baseline-check lint-baseline-ratchet format format-check install-hooks
+.PHONY: all build test bundle install-cli xcodeproj build-widget-ci bundle-widget dist checksum run clean lint lint-baseline lint-baseline-check lint-baseline-ratchet format format-check install-hooks
 
 all: bundle
 
@@ -60,6 +60,24 @@ install-cli: bundle
 
 xcodeproj:
 	xcodegen generate --spec project.yml
+
+build-widget-ci: xcodeproj
+	@set -e; \
+	rm -rf "$(XCODE_DERIVED)"; \
+	xcodebuild \
+		-project "$(APP_NAME).xcodeproj" \
+		-scheme "$(APP_NAME)" \
+		-configuration "$(XCODE_CONFIG)" \
+		-derivedDataPath "$(XCODE_DERIVED)" \
+		CODE_SIGNING_ALLOWED=NO \
+		CODE_SIGNING_REQUIRED=NO \
+		CODE_SIGN_IDENTITY="" \
+		DEVELOPMENT_TEAM="" \
+		build; \
+	test -d "$(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app/Contents/PlugIns/$(WIDGET_NAME).appex" || { \
+		echo "Missing $(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app/Contents/PlugIns/$(WIDGET_NAME).appex" >&2; exit 1; \
+	}; \
+	echo "Verified unsigned widget build at $(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app/Contents/PlugIns/$(WIDGET_NAME).appex"
 
 bundle-widget: xcodeproj
 	@set -e; \
