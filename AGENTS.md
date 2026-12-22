@@ -34,3 +34,4 @@
 - 提交或发起 Pull Request 前，**必须运行以下与 `.github/workflows/ci.yml` 一致的本地构建与测试命令并全部通过**：
   1. 运行 `make test`（`swift test`）执行全部单元测试。
   2. 运行 `make bundle` 构建 Release 二进制并打包验证 `.build/ZMeter.app`。
+  3. 运行 `make build-widget-ci` 通过 XcodeGen 校验 `project.yml` 并在无签名凭据模式下编译验证 `ZMeterWidget.appex`。
