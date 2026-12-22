@@ -77,6 +77,7 @@ final class ProviderMonogramAndCopyTests: XCTestCase {
         XCTAssertEqual(StatusBarProviderStyle.progressiveRings.menuTitle(chinese: true), "双环 · 七色累加")
     }
 
+    @MainActor
     func testPlainLanguageSettingsStringsExcludeInternalCLINames() {
         XCTAssertEqual(L("POPOVER HEADER", chinese: false), "POPOVER HEADER")
         XCTAssertEqual(L("POPOVER HEADER", chinese: true), "弹窗顶部栏")
@@ -105,6 +106,7 @@ final class ProviderMonogramAndCopyTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testStatusTooltipSingleProviderOmitsLeftToRightOrder() {
         let snapshot = SnapshotBuilder.build(
             from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 48200), contributions: [])
@@ -125,6 +127,7 @@ final class ProviderMonogramAndCopyTests: XCTestCase {
         XCTAssertFalse(singleEN.contains("Popover header"))
     }
 
+    @MainActor
     func testStatusTooltipMultiProviderPrintsOrderAndSeparatesGroups() throws {
         let snapshot = SnapshotBuilder.build(
             from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 48200), contributions: [])
