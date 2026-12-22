@@ -89,10 +89,6 @@ final class PopoverCoordinationTests: XCTestCase {
         XCTAssertTrue(delegate.popover.isShown)
         XCTAssertTrue(delegate.hasPopoverKeyMonitor)
 
-        XCTAssertFalse(delegate.store.showQuotaSettings)
-        XCTAssertNil(try delegate.handlePopoverKeyEvent(makeKeyEvent(characters: ",", modifiers: [.command])))
-        XCTAssertTrue(delegate.store.showQuotaSettings)
-
         XCTAssertNil(try delegate.handlePopoverKeyEvent(makeKeyEvent(characters: "t", modifiers: [.command])))
         XCTAssertEqual(tuiOpenedCount, 1)
 
@@ -104,7 +100,13 @@ final class PopoverCoordinationTests: XCTestCase {
 
         XCTAssertNil(try delegate.handlePopoverKeyEvent(makeKeyEvent(characters: "r", modifiers: [.command])))
 
-        delegate.popover.performClose(nil)
+        XCTAssertNil(delegate.settingsWindowController.window)
+        XCTAssertNil(try delegate.handlePopoverKeyEvent(makeKeyEvent(characters: ",", modifiers: [.command])))
+        XCTAssertNotNil(delegate.settingsWindowController.window)
+
+        if delegate.popover.isShown {
+            delegate.popover.performClose(nil)
+        }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertFalse(delegate.popover.isShown)
         XCTAssertFalse(delegate.hasPopoverKeyMonitor)
@@ -261,6 +263,7 @@ final class PopoverCoordinationTests: XCTestCase {
     @MainActor
     private func cleanup(_ delegate: AppDelegate) {
         delegate.popover.performClose(nil)
+        delegate.settingsWindowController.close()
         if let item = delegate.statusItem {
             NSStatusBar.system.removeStatusItem(item)
             delegate.statusItem = nil

@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 import ZMeterCore
 
@@ -320,14 +319,6 @@ enum AgentIcon {
         cachedAsset(id)?.image
     }
 
-    /// Largest fraction of the badge diameter at which the trimmed mark
-    /// still sits fully inside a circle. Marks whose widest row sits near
-    /// the canvas top or bottom (omp's π bar) would otherwise poke out of
-    /// the disc at the old fixed 0.9 scale.
-    static func markFit(_ id: String) -> CGFloat {
-        cachedAsset(id)?.fit ?? 0.9
-    }
-
     /// Whether the asset already carries an opaque square/rounded-square tile
     /// that fills the inscribed circle and should render edge-to-edge without
     /// a white backdrop disc.
@@ -407,86 +398,183 @@ enum AgentIcon {
         }
     }
 
-    /// Synchronously populates caches for the given client IDs before
-    /// single-pass `ImageRenderer` PNG exports, which do not wait for `.task`.
-    static func prewarmSync(clientIDs: [String]) {
-        var uniqueClientIDs: [String] = []
-        var seenClients: Set<String> = []
-        for clientID in clientIDs where seenClients.insert(clientID).inserted {
-            uniqueClientIDs.append(clientID)
-        }
+    /// Asynchronously populates caches for the given client IDs before
+    /// single-pass `ImageRenderer` PNG exports without blocking `@MainActor`.
+    static func prewarmAsync(clientIDs: [String]) async {
+        let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
         guard !uniqueClientIDs.isEmpty else { return }
 
-        var assetsToLoad: [String] = []
-        var seenAssets: Set<String> = []
-        for clientID in uniqueClientIDs {
-            let resolvedID = assetID(for: clientID)
-            guard seenAssets.insert(resolvedID).inserted, assetCache[resolvedID] == nil,
-                  !assetMissing.contains(resolvedID),
-                  AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID) else { continue }
-            assetsToLoad.append(resolvedID)
-        }
-
         var didAddImage = false
+        let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
         if !assetsToLoad.isEmpty {
+            let assetGeneration = assetCacheGeneration
             let customAssetLoader = assetLoader
-            let loadedAssets: [(String, TrimmedAsset?)] = queue.sync {
-                assetsToLoad.map { resolvedID in
-                    let trimmed: TrimmedAsset? = if let customAssetLoader {
-                        customAssetLoader(resolvedID)
-                    } else {
-                        Self.loadAssetFromDisk(resolvedID)
-                    }
-                    return (resolvedID, trimmed)
-                }
-            }
-            for (resolvedID, trimmed) in loadedAssets {
-                inFlightAssets.remove(resolvedID)
-                pendingAssetClients.removeValue(forKey: resolvedID)
-                if let trimmed {
-                    assetCache[resolvedID] = trimmed
-                    didAddImage = true
-                } else {
-                    assetMissing.insert(resolvedID)
-                }
+            let loadedAssets = await loadAssetsOnQueue(assetsToLoad, customLoader: customAssetLoader)
+            guard assetGeneration == assetCacheGeneration else { return }
+            if applyLoadedAssets(loadedAssets) {
+                didAddImage = true
             }
         }
 
-        let appsToLoad = uniqueClientIDs.filter { clientID in
-            let resolvedID = assetID(for: clientID)
-            return assetCache[resolvedID] == nil
-                && appCache[clientID] == nil
-                && !appMissing.contains(clientID)
-        }
-
+        let appsToLoad = uncachedAppClientIDs(for: uniqueClientIDs)
         if !appsToLoad.isEmpty {
             let generation = appCacheGeneration
             let customAppLoader = appIconLoader
-            let loadedApps: [(String, NSImage?)] = queue.sync {
-                appsToLoad.map { clientID in
-                    let image: NSImage? = if let customAppLoader {
-                        customAppLoader(clientID)
-                    } else {
-                        Self.resolveApp(clientID).map { Self.clampedToSRGB($0) }
-                    }
-                    return (clientID, image)
-                }
-            }
-            if generation == appCacheGeneration {
-                for (clientID, image) in loadedApps {
-                    inFlightApps.remove(clientID)
-                    if let image {
-                        appCache[clientID] = image
-                        didAddImage = true
-                    } else {
-                        appMissing.insert(clientID)
-                    }
-                }
+            let loadedApps = await loadAppsOnQueue(appsToLoad, customLoader: customAppLoader)
+            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
+                didAddImage = true
             }
         }
 
         if didAddImage {
             AgentIconStore.shared.notifyIconLoaded()
+        }
+    }
+
+    /// Synchronously populates caches for the given client IDs before
+    /// single-pass `ImageRenderer` PNG exports, which do not wait for `.task`.
+    static func prewarmSync(clientIDs: [String]) {
+        let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
+        guard !uniqueClientIDs.isEmpty else { return }
+
+        var didAddImage = false
+        let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
+        if !assetsToLoad.isEmpty {
+            let customAssetLoader = assetLoader
+            let loadedAssets: [(String, TrimmedAsset?)] = queue.sync {
+                Self.loadAssetsBatch(assetsToLoad, customLoader: customAssetLoader)
+            }
+            if applyLoadedAssets(loadedAssets) {
+                didAddImage = true
+            }
+        }
+
+        let appsToLoad = uncachedAppClientIDs(for: uniqueClientIDs)
+        if !appsToLoad.isEmpty {
+            let generation = appCacheGeneration
+            let customAppLoader = appIconLoader
+            let loadedApps: [(String, NSImage?)] = queue.sync {
+                Self.loadAppsBatch(appsToLoad, customLoader: customAppLoader)
+            }
+            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
+                didAddImage = true
+            }
+        }
+
+        if didAddImage {
+            AgentIconStore.shared.notifyIconLoaded()
+        }
+    }
+
+    private static func deduplicatedClientIDs(_ clientIDs: [String]) -> [String] {
+        var uniqueClientIDs: [String] = []
+        var seenClients: Set<String> = []
+        for clientID in clientIDs where seenClients.insert(clientID).inserted {
+            uniqueClientIDs.append(clientID)
+        }
+        return uniqueClientIDs
+    }
+
+    private static func uncachedAssetIDs(for clientIDs: [String]) -> [String] {
+        var assetsToLoad: [String] = []
+        var seenAssets: Set<String> = []
+        for clientID in clientIDs {
+            let resolvedID = assetID(for: clientID)
+            let isBundled = AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID)
+            guard isBundled,
+                  seenAssets.insert(resolvedID).inserted,
+                  assetCache[resolvedID] == nil,
+                  !assetMissing.contains(resolvedID) else { continue }
+            assetsToLoad.append(resolvedID)
+        }
+        return assetsToLoad
+    }
+
+    private static func uncachedAppClientIDs(for clientIDs: [String]) -> [String] {
+        clientIDs.filter { clientID in
+            let resolvedID = assetID(for: clientID)
+            return assetCache[resolvedID] == nil
+                && appCache[clientID] == nil
+                && !appMissing.contains(clientID)
+        }
+    }
+
+    private static func applyLoadedAssets(_ loadedAssets: [(String, TrimmedAsset?)]) -> Bool {
+        var didAddImage = false
+        for (resolvedID, trimmed) in loadedAssets {
+            inFlightAssets.remove(resolvedID)
+            pendingAssetClients.removeValue(forKey: resolvedID)
+            if let trimmed {
+                assetCache[resolvedID] = trimmed
+                didAddImage = true
+            } else {
+                assetMissing.insert(resolvedID)
+            }
+        }
+        return didAddImage
+    }
+
+    private static func applyLoadedApps(_ loadedApps: [(String, NSImage?)]) -> Bool {
+        var didAddImage = false
+        for (clientID, image) in loadedApps {
+            inFlightApps.remove(clientID)
+            if let image {
+                appCache[clientID] = image
+                didAddImage = true
+            } else {
+                appMissing.insert(clientID)
+            }
+        }
+        return didAddImage
+    }
+
+    private nonisolated static func loadAssetsOnQueue(
+        _ assetIDs: [String],
+        customLoader: (@Sendable (String) -> TrimmedAsset?)?
+    ) async -> [(String, TrimmedAsset?)] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: Self.loadAssetsBatch(assetIDs, customLoader: customLoader))
+            }
+        }
+    }
+
+    private nonisolated static func loadAppsOnQueue(
+        _ clientIDs: [String],
+        customLoader: (@Sendable (String) -> NSImage?)?
+    ) async -> [(String, NSImage?)] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: Self.loadAppsBatch(clientIDs, customLoader: customLoader))
+            }
+        }
+    }
+
+    private nonisolated static func loadAssetsBatch(
+        _ assetIDs: [String],
+        customLoader: (@Sendable (String) -> TrimmedAsset?)?
+    ) -> [(String, TrimmedAsset?)] {
+        assetIDs.map { resolvedID in
+            let trimmed: TrimmedAsset? = if let customLoader {
+                customLoader(resolvedID)
+            } else {
+                Self.loadAssetFromDisk(resolvedID)
+            }
+            return (resolvedID, trimmed)
+        }
+    }
+
+    private nonisolated static func loadAppsBatch(
+        _ clientIDs: [String],
+        customLoader: (@Sendable (String) -> NSImage?)?
+    ) -> [(String, NSImage?)] {
+        clientIDs.map { clientID in
+            let image: NSImage? = if let customLoader {
+                customLoader(clientID)
+            } else {
+                Self.resolveApp(clientID).map { Self.clampedToSRGB($0) }
+            }
+            return (clientID, image)
         }
     }
 
@@ -1868,16 +1956,60 @@ struct TreemapTileAppearance {
     }
 }
 
+/// Opaque revision token identifying a memoized `[TreemapItem]` snapshot so
+/// `TreemapCacheKey` can short-circuit equality in O(1) without element-wise string comparisons.
+struct TreemapItemsRevision: Equatable {
+    let cacheID: UUID
+    let generation: Int
+}
+
 /// Cache key for hover-invariant `TreemapGrid` layout, text measurement, and appearance.
 /// Deliberately excludes `highlightedID` so hover transitions reuse cached tiles.
 struct TreemapCacheKey: Equatable {
     let items: [TreemapItem]
+    let itemsRevision: TreemapItemsRevision?
     let size: CGSize
     let colorScheme: ColorScheme
     let contrast: ColorSchemeContrast
     let maxNamedTiles: Int
     let minShare: Double
     let gap: CGFloat
+
+    init(
+        items: [TreemapItem],
+        itemsRevision: TreemapItemsRevision? = nil,
+        size: CGSize,
+        colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast,
+        maxNamedTiles: Int,
+        minShare: Double,
+        gap: CGFloat
+    ) {
+        self.items = items
+        self.itemsRevision = itemsRevision
+        self.size = size
+        self.colorScheme = colorScheme
+        self.contrast = contrast
+        self.maxNamedTiles = maxNamedTiles
+        self.minShare = minShare
+        self.gap = gap
+    }
+
+    static func == (lhs: TreemapCacheKey, rhs: TreemapCacheKey) -> Bool {
+        guard lhs.size == rhs.size,
+              lhs.colorScheme == rhs.colorScheme,
+              lhs.contrast == rhs.contrast,
+              lhs.maxNamedTiles == rhs.maxNamedTiles,
+              lhs.minShare == rhs.minShare,
+              lhs.gap == rhs.gap else { return false }
+        if let lhsRevision = lhs.itemsRevision, let rhsRevision = rhs.itemsRevision {
+            return lhsRevision == rhsRevision
+        }
+        if lhs.itemsRevision != nil || rhs.itemsRevision != nil {
+            return false
+        }
+        return lhs.items == rhs.items
+    }
 }
 
 /// Precomputed hover-invariant render state for a single laid-out treemap tile.
@@ -1965,6 +2097,7 @@ struct TreemapGrid: View {
     }
 
     let items: [TreemapItem]
+    var itemsRevision: TreemapItemsRevision?
     var highlightedID: String?
     var pinnedID: String?
     var maxNamedTiles: Int = 10
@@ -1984,6 +2117,7 @@ struct TreemapGrid: View {
 
     init(
         items: [TreemapItem],
+        itemsRevision: TreemapItemsRevision? = nil,
         highlightedID: String? = nil,
         pinnedID: String? = nil,
         maxNamedTiles: Int = 10,
@@ -1997,6 +2131,7 @@ struct TreemapGrid: View {
         cache: TreemapLayoutCache? = nil
     ) {
         self.items = items
+        self.itemsRevision = itemsRevision
         self.highlightedID = highlightedID
         self.pinnedID = pinnedID
         self.maxNamedTiles = maxNamedTiles
@@ -2094,6 +2229,7 @@ struct TreemapGrid: View {
         GeometryReader { geo in
             let cacheKey = TreemapCacheKey(
                 items: items,
+                itemsRevision: itemsRevision,
                 size: geo.size,
                 colorScheme: colorScheme,
                 contrast: contrast,
@@ -2739,5 +2875,394 @@ struct TreemapGrid: View {
             let dy = min(gap / 2, max(0, (r.height - 1) / 2))
             return TreemapTile(item: entry.item, rect: r.insetBy(dx: dx, dy: dy), share: entry.share)
         }
+    }
+}
+
+/// Pure normalized coordinate geometry for the inline quota burndown sparkline,
+/// matching the window duration math in `QuotaPaceCalculator`.
+struct QuotaBurndownGeometry: Equatable, Sendable {
+    struct NormalizedPoint: Equatable, Sendable {
+        let normalizedX: Double
+        let normalizedY: Double
+        let sample: QuotaHistorySample
+    }
+
+    let windowStart: Date?
+    let windowEnd: Date?
+    let hasEvenUseGuide: Bool
+    let points: [NormalizedPoint]
+
+    static func make(
+        samples: [QuotaHistorySample],
+        resetsAt: Date?,
+        windowDuration: TimeInterval?
+    ) -> QuotaBurndownGeometry {
+        if let resetsAt, let duration = QuotaWindowDuration.sanitized(windowDuration) {
+            let start = resetsAt.addingTimeInterval(-duration)
+            return QuotaBurndownGeometry(
+                windowStart: start,
+                windowEnd: resetsAt,
+                hasEvenUseGuide: true,
+                points: mapSamples(samples, start: start, span: duration)
+            )
+        }
+        if samples.count >= 2, let first = samples.first, let last = samples.last {
+            let span = max(1, last.capturedAt.timeIntervalSince(first.capturedAt))
+            return QuotaBurndownGeometry(
+                windowStart: first.capturedAt,
+                windowEnd: last.capturedAt,
+                hasEvenUseGuide: false,
+                points: mapSamples(samples, start: first.capturedAt, span: span)
+            )
+        }
+        if let only = samples.first {
+            let clampedY = min(max(only.remainingPercent / 100.0, 0), 1)
+            return QuotaBurndownGeometry(
+                windowStart: only.capturedAt,
+                windowEnd: only.capturedAt,
+                hasEvenUseGuide: false,
+                points: [NormalizedPoint(normalizedX: 0.5, normalizedY: clampedY, sample: only)]
+            )
+        }
+        return QuotaBurndownGeometry(windowStart: nil, windowEnd: nil, hasEvenUseGuide: false, points: [])
+    }
+
+    private static func mapSamples(
+        _ samples: [QuotaHistorySample],
+        start: Date,
+        span: TimeInterval
+    ) -> [NormalizedPoint] {
+        samples.map { sample in
+            let rawX = sample.capturedAt.timeIntervalSince(start) / span
+            return NormalizedPoint(
+                normalizedX: min(max(rawX, 0), 1),
+                normalizedY: min(max(sample.remainingPercent / 100.0, 0), 1),
+                sample: sample
+            )
+        }
+    }
+
+    static func nearestSampleIndex(atNormalizedX targetX: Double, points: [NormalizedPoint]) -> Int? {
+        guard !points.isEmpty, targetX.isFinite else { return nil }
+        let clampedX = min(max(targetX, 0), 1)
+        var bestIndex = 0
+        var bestDistance = abs(points[0].normalizedX - clampedX)
+        for index in points.indices.dropFirst() {
+            let distance = abs(points[index].normalizedX - clampedX)
+            if distance <= bestDistance {
+                bestDistance = distance
+                bestIndex = index
+            }
+        }
+        return bestIndex
+    }
+}
+
+/// Compact inline burndown sparkline plotting recorded remaining quota over the
+/// active window against a dashed diagonal even-use reference line.
+struct QuotaBurndownSparkline: View {
+    let series: QuotaWindowSeries?
+    let resetsAt: Date?
+    let windowDuration: TimeInterval?
+    let accentColor: Color
+    var now: Date = .init()
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredIndex: Int?
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private static let dayTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M/d HH:mm"
+        return formatter
+    }()
+
+    static func formatTimestamp(
+        _ date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return timeFormatter.string(from: date)
+        }
+        return dayTimeFormatter.string(from: date)
+    }
+
+    var body: some View {
+        let activeSamples = series?.activeSamples ?? []
+        let effectiveResetsAt = resetsAt ?? series?.activeCycle?.resetsAt
+        let effectiveDuration = windowDuration ?? series?.activeCycle?.windowDuration
+        let geometry = QuotaBurndownGeometry.make(
+            samples: activeSamples,
+            resetsAt: effectiveResetsAt,
+            windowDuration: effectiveDuration
+        )
+        let activeHoveredPoint: QuotaBurndownGeometry.NormalizedPoint? = hoveredIndex.flatMap { idx in
+            geometry.points.indices.contains(idx) ? geometry.points[idx] : nil
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+            headerRow(
+                geometry: geometry,
+                hoveredPoint: activeHoveredPoint,
+                lastCapturedAt: series?.lastCapturedAt
+            )
+            plotArea(geometry: geometry, hoveredPoint: activeHoveredPoint)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 0.5)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary(geometry: geometry, lastCapturedAt: series?.lastCapturedAt))
+    }
+
+    private func headerRow(
+        geometry: QuotaBurndownGeometry,
+        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?,
+        lastCapturedAt: Date?
+    ) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            if let hoveredPoint {
+                let stamp = Self.formatTimestamp(hoveredPoint.sample.capturedAt, now: now)
+                let pct = SafeNumerics.clampedRoundedPercent(hoveredPoint.sample.remainingPercent) ?? 0
+                let label = prefersChinese ? "\(stamp) · 剩 \(pct)%" : "\(stamp) · \(pct)% \(L("left"))"
+                Text(label)
+                    .font(ZType.microSemibold.monospacedDigit())
+                    .foregroundStyle(accentColor)
+                    .lineLimit(1)
+            } else if let lastCapturedAt {
+                let stamp = Self.formatTimestamp(lastCapturedAt, now: now)
+                Text("\(L("Captured")) \(stamp)")
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text(L("Waiting for samples"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if geometry.points.count >= 2, geometry.hasEvenUseGuide {
+                HStack(alignment: .center, spacing: 3) {
+                    Path { path in
+                        path.move(to: CGPoint(x: 0, y: 2))
+                        path.addLine(to: CGPoint(x: 10, y: 2))
+                    }
+                    .stroke(
+                        Color.secondary.opacity(colorScheme == .dark ? 0.65 : 0.55),
+                        style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])
+                    )
+                    .frame(width: 10, height: 4)
+                    Text(L("Even pace"))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else if geometry.points.count < 2 {
+                Text(L("Collecting samples…"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func plotArea(
+        geometry: QuotaBurndownGeometry,
+        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?
+    ) -> some View {
+        GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let height = max(1, geo.size.height)
+            let insetY: CGFloat = 3
+            let plotHeight = max(1, height - insetY * 2)
+            let screenPoints = geometry.points.map { point in
+                CGPoint(
+                    x: CGFloat(point.normalizedX) * width,
+                    y: insetY + CGFloat(1.0 - point.normalizedY) * plotHeight
+                )
+            }
+
+            ZStack {
+                referenceGuidesLayer(
+                    width: width,
+                    insetY: insetY,
+                    plotHeight: plotHeight,
+                    hasEvenUseGuide: geometry.hasEvenUseGuide
+                )
+                burndownCurveLayer(screenPoints: screenPoints, insetY: insetY, plotHeight: plotHeight)
+                sampleMarkersLayer(
+                    screenPoints: screenPoints,
+                    hoveredPoint: hoveredPoint,
+                    insetY: insetY,
+                    plotHeight: plotHeight
+                )
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                handleHover(phase: phase, width: width, points: geometry.points)
+            }
+        }
+        .frame(height: 36)
+    }
+}
+
+private extension QuotaBurndownSparkline {
+    func referenceGuidesLayer(
+        width: CGFloat,
+        insetY: CGFloat,
+        plotHeight: CGFloat,
+        hasEvenUseGuide: Bool
+    ) -> some View {
+        let guideColor = Color.secondary.opacity(colorScheme == .dark ? 0.42 : 0.36)
+        let gridColor = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
+        return ZStack {
+            Path { path in
+                let midY = insetY + plotHeight * 0.5
+                path.move(to: CGPoint(x: 0, y: midY))
+                path.addLine(to: CGPoint(x: width, y: midY))
+            }
+            .stroke(gridColor, lineWidth: 0.5)
+
+            if hasEvenUseGuide {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: insetY))
+                    path.addLine(to: CGPoint(x: width, y: insetY + plotHeight))
+                }
+                .stroke(guideColor, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+        }
+    }
+
+    @ViewBuilder
+    func burndownCurveLayer(
+        screenPoints: [CGPoint],
+        insetY: CGFloat,
+        plotHeight: CGFloat
+    ) -> some View {
+        if screenPoints.count >= 2, let firstPt = screenPoints.first, let lastPt = screenPoints.last {
+            let fillTopOpacity = colorScheme == .dark ? 0.24 : 0.18
+            Path { path in
+                path.move(to: CGPoint(x: firstPt.x, y: insetY + plotHeight))
+                for point in screenPoints {
+                    path.addLine(to: point)
+                }
+                path.addLine(to: CGPoint(x: lastPt.x, y: insetY + plotHeight))
+                path.closeSubpath()
+            }
+            .fill(
+                LinearGradient(
+                    colors: [accentColor.opacity(fillTopOpacity), accentColor.opacity(0.01)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+
+            Path { path in
+                path.move(to: firstPt)
+                for point in screenPoints.dropFirst() {
+                    path.addLine(to: point)
+                }
+            }
+            .stroke(
+                accentColor,
+                style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+            )
+        }
+    }
+
+    @ViewBuilder
+    func sampleMarkersLayer(
+        screenPoints: [CGPoint],
+        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?,
+        insetY: CGFloat,
+        plotHeight: CGFloat
+    ) -> some View {
+        if let lastPt = screenPoints.last, hoveredPoint == nil {
+            Circle()
+                .fill(accentColor)
+                .frame(width: 4.5, height: 4.5)
+                .position(lastPt)
+        }
+
+        if let hoveredIndex, screenPoints.indices.contains(hoveredIndex) {
+            let point = screenPoints[hoveredIndex]
+            let hoverLineColor = Color.primary.opacity(colorScheme == .dark ? 0.32 : 0.24)
+            Path { path in
+                path.move(to: CGPoint(x: point.x, y: insetY))
+                path.addLine(to: CGPoint(x: point.x, y: insetY + plotHeight))
+            }
+            .stroke(hoverLineColor, lineWidth: 0.75)
+
+            Circle()
+                .fill(accentColor)
+                .frame(width: 6, height: 6)
+                .overlay {
+                    Circle()
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.black.opacity(0.65) : Color.white,
+                            lineWidth: 1
+                        )
+                }
+                .position(point)
+        }
+    }
+
+    func handleHover(
+        phase: HoverPhase,
+        width: CGFloat,
+        points: [QuotaBurndownGeometry.NormalizedPoint]
+    ) {
+        guard !points.isEmpty else { return }
+        let anim = ZMotion.micro(reduceMotion: reduceMotion)
+        switch phase {
+        case let .active(location):
+            let nearest = QuotaBurndownGeometry.nearestSampleIndex(
+                atNormalizedX: Double(location.x / width),
+                points: points
+            )
+            if nearest != hoveredIndex {
+                withAnimation(anim) {
+                    hoveredIndex = nearest
+                }
+            }
+        case .ended:
+            if hoveredIndex != nil {
+                withAnimation(anim) {
+                    hoveredIndex = nil
+                }
+            }
+        }
+    }
+
+    func accessibilitySummary(
+        geometry: QuotaBurndownGeometry,
+        lastCapturedAt: Date?
+    ) -> String {
+        guard let last = geometry.points.last else {
+            return L("Collecting samples…")
+        }
+        let pct = SafeNumerics.clampedRoundedPercent(last.sample.remainingPercent) ?? 0
+        let stamp = Self.formatTimestamp(lastCapturedAt ?? last.sample.capturedAt, now: now)
+        if geometry.points.count < 2 {
+            return "\(pct)% \(L("left")), \(L("Captured")) \(stamp), \(L("Collecting samples…"))"
+        }
+        return "\(pct)% \(L("left")), \(L("Captured")) \(stamp), \(geometry.points.count) samples"
     }
 }

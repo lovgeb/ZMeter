@@ -403,18 +403,6 @@ public enum OmpUsageParser {
         public let unavailableProviders: [String]
     }
 
-    private enum WindowKind {
-        case session
-        case weekly
-    }
-
-    private struct LimitCandidate {
-        let metric: QuotaMetricItem
-        let kind: WindowKind?
-        let primaryScore: Int
-        let dedupKey: String
-    }
-
     public static func parse(data: Data) throws -> ParsedResult {
         let output = try JSONDecoder().decode(UsageOutput.self, from: data)
         var quotas: [ProviderQuota] = []
@@ -441,78 +429,64 @@ public enum OmpUsageParser {
 
     private static func convert(_ report: UsageReport) -> ProviderQuota? {
         guard let limits = report.limits, !limits.isEmpty else { return nil }
-
-        var candidates: [LimitCandidate] = []
-        var seenKeys = Set<String>()
-
-        for limit in limits {
-            let pct = remainingPercent(for: limit)
-            let remLabel = remainingLabel(for: limit)
-            guard pct != nil || remLabel != nil else { continue }
-
-            let kind = classifyWindow(limit)
-            let displayLabel = metricDisplayLabel(for: limit, kind: kind)
-            let resetsAt = limit.window?.resetsAt?.date
-            let windowTag = (limit.window?.label ?? limit.scope?.windowId ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let dedupKey = "\(displayLabel.lowercased())|\(windowTag)"
-            guard seenKeys.insert(dedupKey).inserted else { continue }
-
-            let windowDuration: TimeInterval? = {
-                let rawDuration = limit.window?.durationMs.map { $0 / 1000.0 }
-                if let sanitized = QuotaWindowDuration.sanitized(rawDuration) {
-                    return sanitized
-                }
-                switch kind {
-                case .session: return QuotaWindowDuration.session
-                case .weekly: return QuotaWindowDuration.weekly
-                case nil: return nil
-                }
-            }()
-
-            let item = QuotaMetricItem(
-                label: displayLabel,
-                remainingPercent: pct,
-                remainingLabel: remLabel,
-                resetsAt: resetsAt,
-                windowDuration: windowDuration
-            )
-            candidates.append(LimitCandidate(
-                metric: item,
-                kind: kind,
-                primaryScore: primaryScore(for: limit, kind: kind),
-                dedupKey: dedupKey
-            ))
-        }
-
-        guard !candidates.isEmpty else { return nil }
-
-        let session = candidates
-            .filter { $0.kind == .session && $0.metric.remainingPercent != nil }
-            .max { $0.primaryScore < $1.primaryScore }
-        let weekly = candidates
-            .filter { $0.kind == .weekly && $0.metric.remainingPercent != nil }
-            .max { $0.primaryScore < $1.primaryScore }
-
-        let canonical = QuotaParser.canonicalKey(for: report.provider)
+        let candidates = limits.compactMap(makeCandidate(from:))
         let planText = report.plan
             ?? report.tier
             ?? report.metadata?["planType"]?.stringValue
             ?? report.metadata?["tier"]?.stringValue
             ?? ""
 
-        return ProviderQuota(
+        return QuotaCandidateEngine.assembleQuota(
             provider: QuotaParser.displayName(forProvider: report.provider),
-            canonicalKey: canonical,
+            canonicalKey: QuotaParser.canonicalKey(for: report.provider),
             plan: planText,
-            sessionRemainingPercent: session?.metric.remainingPercent,
-            sessionResetsAt: session?.metric.resetsAt,
-            sessionWindowDuration: session?.metric.windowDuration,
-            weeklyRemainingPercent: weekly?.metric.remainingPercent,
-            weeklyResetsAt: weekly?.metric.resetsAt,
-            weeklyWindowDuration: weekly?.metric.windowDuration,
-            metrics: candidates.map(\.metric)
+            candidates: candidates,
+            policy: .omp
         )
+    }
+
+    private static func makeCandidate(from limit: UsageLimit) -> QuotaCandidate? {
+        let pct = remainingPercent(for: limit)
+        let remLabel = remainingLabel(for: limit)
+        guard pct != nil || remLabel != nil else { return nil }
+
+        let kind = QuotaCandidateEngine.classifyWindow(
+            tokens: [
+                limit.window?.id,
+                limit.window?.label,
+                limit.scope?.windowId,
+                limit.id,
+                limit.label
+            ],
+            durationMs: limit.window?.durationMs,
+            policy: .omp
+        )
+        let displayLabel = metricDisplayLabel(for: limit, kind: kind)
+        let resetsAt = limit.window?.resetsAt?.date
+        let windowTag = (limit.window?.label ?? limit.scope?.windowId ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let dedupKey = "\(displayLabel.lowercased())|\(windowTag)"
+        let windowDuration = QuotaCandidateEngine.resolveWindowDuration(
+            durationMs: limit.window?.durationMs,
+            kind: kind
+        )
+        let item = QuotaMetricItem(
+            label: displayLabel,
+            remainingPercent: pct,
+            remainingLabel: remLabel,
+            resetsAt: resetsAt,
+            windowDuration: windowDuration
+        )
+        let score = QuotaCandidateEngine.primaryScore(
+            input: QuotaScoringInput(
+                id: limit.id ?? "",
+                labelOrGroup: limit.label ?? "",
+                modelFamily: limit.scope?.modelFamily ?? ""
+            ),
+            kind: kind,
+            policy: .omp
+        )
+        return QuotaCandidate(metric: item, kind: kind, primaryScore: score, dedupKey: dedupKey)
     }
 
     private static func remainingPercent(for limit: UsageLimit) -> Double? {
@@ -561,53 +535,7 @@ public enum OmpUsageParser {
         return nil
     }
 
-    private static func classifyWindow(_ limit: UsageLimit) -> WindowKind? {
-        let tokens = [
-            limit.window?.id,
-            limit.window?.label,
-            limit.scope?.windowId,
-            limit.id,
-            limit.label
-        ]
-        .compactMap { $0?.lowercased() }
-
-        for text in tokens {
-            if text.contains("5h") || text.contains("5-hour") || text.contains("5 hour") || text.contains("session") {
-                return .session
-            }
-            if text.contains("7d") || text.contains("7-day") || text.contains("7 day") || text
-                .contains("weekly") || text.contains("week")
-            {
-                return .weekly
-            }
-        }
-        if let duration = limit.window?.durationMs {
-            if duration >= 14_400_000, duration <= 21_600_000 { return .session }
-            if duration >= 518_400_000, duration <= 691_200_000 { return .weekly }
-        }
-        return nil
-    }
-
-    private static func primaryScore(for limit: UsageLimit, kind: WindowKind?) -> Int {
-        var score = 100
-        let id = (limit.id ?? "").lowercased()
-        let label = (limit.label ?? "").lowercased()
-        let family = (limit.scope?.modelFamily ?? "").lowercased()
-
-        if label == "gemini" || id.contains("gemini-5h") || id.contains("gemini-weekly") || family == "gemini" {
-            score += 40
-        }
-        if id.contains(":default:") { score += 15 }
-        for secondary in ["argon", "3p", "shared", "claude", "gpt", "openai", "anthropic"] {
-            if id.contains(secondary) || label.contains(secondary) {
-                score -= 50
-            }
-        }
-        if kind != nil { score += 10 }
-        return score
-    }
-
-    private static func metricDisplayLabel(for limit: UsageLimit, kind: WindowKind?) -> String {
+    private static func metricDisplayLabel(for limit: UsageLimit, kind: QuotaWindowKind) -> String {
         let rawLabel = (limit.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let windowLabel = (limit.window?.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let lowerLabel = rawLabel.lowercased()
@@ -664,22 +592,6 @@ public enum AgyUsageParser {
         let reset_time: String?
     }
 
-    private enum WindowKind: Int {
-        case session = 0
-        case weekly = 1
-        case other = 2
-    }
-
-    private struct Candidate {
-        let metric: QuotaMetricItem
-        let kind: WindowKind
-        let primaryScore: Int
-    }
-
-    private static let secondaryKeywords = [
-        "3p", "claude", "gpt", "openai", "anthropic", "argon", "shared"
-    ]
-
     public static func parse(data: Data) throws -> ProviderQuota? {
         let output = try JSONDecoder().decode(UsageOutput.self, from: data)
         if let status = output.status, status.caseInsensitiveCompare("SUCCESS") != .orderedSame {
@@ -689,22 +601,25 @@ public enum AgyUsageParser {
             return nil
         }
 
-        var rawCandidates: [Candidate] = []
+        var candidates: [QuotaCandidate] = []
         for group in groups {
             let groupName = (group.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             for bucket in group.buckets ?? [] {
                 guard let frac = bucket.remaining_fraction, frac.isFinite else { continue }
                 let percent = min(max(frac * 100.0, 0), 100)
                 let resetsAt = QuotaParser.parseDate(bucket.reset_time)
-                let kind = classifyWindow(bucket)
-                let score = primaryScore(groupName: groupName, bucket: bucket, kind: kind)
+                let kind = QuotaCandidateEngine.classifyWindow(
+                    tokens: [bucket.window, bucket.id, bucket.name],
+                    policy: .agy
+                )
+                let score = QuotaCandidateEngine.primaryScore(
+                    input: QuotaScoringInput(id: bucket.id ?? "", labelOrGroup: groupName),
+                    kind: kind,
+                    policy: .agy
+                )
                 let label = displayLabel(groupName: groupName, bucket: bucket, kind: kind)
                 guard !label.isEmpty else { continue }
-                let windowDuration: TimeInterval? = switch kind {
-                case .session: QuotaWindowDuration.session
-                case .weekly: QuotaWindowDuration.weekly
-                case .other: nil
-                }
+                let windowDuration = QuotaCandidateEngine.resolveWindowDuration(kind: kind)
                 let item = QuotaMetricItem(
                     label: label,
                     remainingPercent: percent,
@@ -712,113 +627,53 @@ public enum AgyUsageParser {
                     resetsAt: resetsAt,
                     windowDuration: windowDuration
                 )
-                rawCandidates.append(Candidate(metric: item, kind: kind, primaryScore: score))
+                candidates.append(QuotaCandidate(
+                    metric: item, kind: kind, primaryScore: score, dedupKey: label.lowercased()
+                ))
             }
         }
-
-        guard !rawCandidates.isEmpty else { return nil }
-
-        let ordered = rawCandidates.sorted { lhs, rhs in
-            if lhs.primaryScore != rhs.primaryScore {
-                return lhs.primaryScore > rhs.primaryScore
-            }
-            return lhs.kind.rawValue < rhs.kind.rawValue
-        }
-
-        var seenLabels = Set<String>()
-        var deduped: [Candidate] = []
-        for candidate in ordered {
-            let key = candidate.metric.label.lowercased()
-            if seenLabels.insert(key).inserted {
-                deduped.append(candidate)
-            }
-        }
-
-        let session = deduped
-            .filter { $0.kind == .session }
-            .max { $0.primaryScore < $1.primaryScore }
-        let weekly = deduped
-            .filter { $0.kind == .weekly }
-            .max { $0.primaryScore < $1.primaryScore }
 
         let planText = (output.command?.data?.plan ?? output.command?.data?.tier ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return ProviderQuota(
+        return QuotaCandidateEngine.assembleQuota(
             provider: "Google One",
             canonicalKey: "google-one",
             plan: planText,
-            sessionRemainingPercent: session?.metric.remainingPercent,
-            sessionResetsAt: session?.metric.resetsAt,
-            sessionWindowDuration: session?.metric.windowDuration,
-            weeklyRemainingPercent: weekly?.metric.remainingPercent,
-            weeklyResetsAt: weekly?.metric.resetsAt,
-            weeklyWindowDuration: weekly?.metric.windowDuration,
-            metrics: deduped.map(\.metric)
+            candidates: candidates,
+            policy: .agy
         )
     }
 
-    private static func classifyWindow(_ bucket: Bucket) -> WindowKind {
-        let tokens = [bucket.window, bucket.id, bucket.name].compactMap { $0?.lowercased() }
-        for text in tokens {
-            if text.contains("5h") || text.contains("5-hour") || text.contains("5 hour")
-                || text.contains("five hour") || text.contains("session")
-            {
-                return .session
-            }
-            if text.contains("weekly") || text.contains("week") || text.contains("7d") || text.contains("7-day") {
-                return .weekly
-            }
-        }
-        return .other
-    }
-
-    private static func primaryScore(groupName: String, bucket: Bucket, kind: WindowKind) -> Int {
-        var score = 100
-        let id = (bucket.id ?? "").lowercased()
-        let group = groupName.lowercased()
-        if id.contains("gemini") || group.contains("gemini") {
-            score += 40
-        }
-        if secondaryKeywords.contains(where: { id.contains($0) || group.contains($0) }) {
-            score -= 50
-        }
-        if kind != .other {
-            score += 10
-        }
-        return score
-    }
-
-    private static func displayLabel(groupName: String, bucket: Bucket, kind: WindowKind) -> String {
+    private static func displayLabel(groupName: String, bucket: Bucket, kind: QuotaWindowKind) -> String {
         let lowerId = (bucket.id ?? "").lowercased()
         let lowerGroup = groupName.lowercased()
         let bucketName = (bucket.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let isSecondary = secondaryKeywords.contains { lowerId.contains($0) || lowerGroup.contains($0) }
+        let isSecondary = [lowerId, lowerGroup].contains { text in
+            QuotaCandidateEngine.secondaryKeywords.contains { text.contains($0) }
+        }
+        let windowText = windowDisplayText(for: kind, fallback: bucketName)
 
-        if lowerId.contains("gemini") || lowerGroup.contains("gemini"), !isSecondary {
-            if kind == .session { return "5h" }
-            if kind == .weekly { return "Weekly" }
-            return !bucketName.isEmpty ? bucketName : groupName
+        if !isSecondary, [lowerId, lowerGroup].contains(where: { $0.contains("gemini") }) {
+            return kind == .other ? (bucketName.isEmpty ? groupName : bucketName) : windowText
         }
 
-        if lowerId.contains("3p") || lowerGroup.contains("claude") || lowerGroup.contains("gpt") {
-            switch kind {
-            case .session: return "Claude & GPT · 5h"
-            case .weekly: return "Claude & GPT · Weekly"
-            case .other: return "Claude & GPT"
-            }
-        }
-
-        let windowText: String = switch kind {
-        case .session: "5h"
-        case .weekly: "Weekly"
-        case .other: bucketName
+        if lowerId.contains("3p") || ["claude", "gpt"].contains(where: { lowerGroup.contains($0) }) {
+            return kind == .other ? "Claude & GPT" : "Claude & GPT · \(windowText)"
         }
 
         if !groupName.isEmpty, !windowText.isEmpty {
             return "\(groupName) · \(windowText)"
         }
-        return !groupName.isEmpty ? groupName : windowText
+        return groupName.isEmpty ? windowText : groupName
+    }
+
+    private static func windowDisplayText(for kind: QuotaWindowKind, fallback: String) -> String {
+        switch kind {
+        case .session: "5h"
+        case .weekly: "Weekly"
+        case .other: fallback
+        }
     }
 }
 
@@ -1180,7 +1035,6 @@ public struct PeriodSnapshot {
     public let agentTotals: [ModelSegment]
     public let modelsByAgent: [String: [ModelSegment]]
     public let subscriptionUsage: [String: SubscriptionSourceUsage]
-    public let trackedSubscriptionTokens: Int
 
     public init(
         period: TimePeriod,
@@ -1203,8 +1057,7 @@ public struct PeriodSnapshot {
         modelClients: [String: [String]],
         agentTotals: [ModelSegment],
         modelsByAgent: [String: [ModelSegment]],
-        subscriptionUsage: [String: SubscriptionSourceUsage],
-        trackedSubscriptionTokens: Int
+        subscriptionUsage: [String: SubscriptionSourceUsage]
     ) {
         self.period = period
         self.offset = offset
@@ -1227,7 +1080,6 @@ public struct PeriodSnapshot {
         self.agentTotals = agentTotals
         self.modelsByAgent = modelsByAgent
         self.subscriptionUsage = subscriptionUsage
-        self.trackedSubscriptionTokens = trackedSubscriptionTokens
     }
 
     public func subscription(for key: String) -> SubscriptionSourceUsage {
@@ -1479,10 +1331,8 @@ public enum SnapshotBuilder {
     private final class SubscriptionAccumulator {
         var bucket = Bucket()
         var agents: [String: ModelAgg] = [:]
-        var models: [String: ModelAgg] = [:]
-        var agentModels: [String: [String: Int]] = [:]
 
-        func add(client: String, model: String, row: GraphJSON.ClientRow) {
+        func add(client: String, row: GraphJSON.ClientRow) {
             let rowCost = row.validCostUSD ?? 0
             let rowPriced = rowCost > 0 ? row.tokens.total : 0
             bucket.add(
@@ -1495,9 +1345,6 @@ public enum SnapshotBuilder {
                 pricedTokens: rowPriced
             )
             agents[client, default: ModelAgg()].add(row)
-            models[model, default: ModelAgg()].add(row)
-            agentModels[client, default: [:]][model, default: 0] =
-                agentModels[client, default: [:]][model, default: 0].addingSaturating(row.tokens.total)
         }
 
         func finalize(_ providerKey: String) -> SubscriptionSourceUsage {
@@ -1507,26 +1354,10 @@ public enum SnapshotBuilder {
                     return $0.key < $1.key
                 }
                 .map { $0.value.segment(name: $0.key) }
-            let modelList = models
-                .sorted {
-                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                    return $0.key < $1.key
-                }
-                .map { $0.value.segment(name: $0.key) }
-            let mappedAgentModels = agentModels.mapValues { modelMap in
-                modelMap
-                    .sorted {
-                        if $0.value != $1.value { return $0.value > $1.value }
-                        return $0.key < $1.key
-                    }
-                    .map(\.key)
-            }
             return SubscriptionSourceUsage(
                 providerKey: providerKey,
                 bucket: bucket,
-                agents: agentList,
-                models: modelList,
-                agentModels: mappedAgentModels
+                agents: agentList
             )
         }
     }
@@ -1634,7 +1465,7 @@ public enum SnapshotBuilder {
 
             if let source = subscriptionSource {
                 let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
-                subAcc.add(client: client, model: canonicalModel, row: rawRow)
+                subAcc.add(client: client, row: rawRow)
                 subscriptions[source] = subAcc
             }
         }
@@ -1706,11 +1537,8 @@ public enum SnapshotBuilder {
             }
 
             var finalSubs: [String: SubscriptionSourceUsage] = [:]
-            var trackedTokens = 0
             for (providerKey, acc) in subscriptions {
-                let usage = acc.finalize(providerKey)
-                finalSubs[providerKey] = usage
-                trackedTokens = trackedTokens.addingSaturating(usage.bucket.tokens)
+                finalSubs[providerKey] = acc.finalize(providerKey)
             }
 
             return PeriodSnapshot(
@@ -1734,8 +1562,7 @@ public enum SnapshotBuilder {
                 modelClients: modelClients.mapValues { $0.sorted() },
                 agentTotals: agentList,
                 modelsByAgent: modelsByAgent,
-                subscriptionUsage: finalSubs,
-                trackedSubscriptionTokens: trackedTokens
+                subscriptionUsage: finalSubs
             )
         }
     }
@@ -1979,6 +1806,7 @@ public enum SnapshotBuilder {
         var monthMessages: [String: Int] = [:]
 
         func accumulateMonth(_ row: GraphJSON.ClientRow, client: String, date: String) {
+            guard isValidCalendarDateKey(date, calendar: calendar) else { return }
             let monthKey = String(date.prefix(7))
             var agent = monthAgents[monthKey, default: [:]][client] ?? MonthlyAgentAcc()
             agent.tokens = agent.tokens.addingSaturating(row.tokens.total)
@@ -2015,9 +1843,11 @@ public enum SnapshotBuilder {
             if date == todayKey {
                 today.messages = today.messages.addingSaturating(contribution.totals.messages)
             }
-            let contributionMonth = String(date.prefix(7))
-            monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
-                .addingSaturating(contribution.totals.messages)
+            if isValidCalendarDateKey(date, calendar: calendar) {
+                let contributionMonth = String(date.prefix(7))
+                monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
+                    .addingSaturating(contribution.totals.messages)
+            }
             let matchingPeriods = periodAccumulators.filter { $0.includes(date) }
             var normalizedRows: [NormalizedClientRow] = []
             normalizedRows.reserveCapacity(contribution.clients.count)
@@ -2387,5 +2217,13 @@ public enum SnapshotBuilder {
             }
         }
         json.summary.totalTokens = json.summary.totalTokens.addingSaturating(totalTokens)
+    }
+
+    static func isValidCalendarDateKey(_ key: String, calendar: Calendar = .current) -> Bool {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2 else { return false }
+        let isDigits: (Substring) -> Bool = { $0.unicodeScalars.allSatisfy { (48 ... 57).contains($0.value) } }
+        guard parts.allSatisfy(isDigits) else { return false }
+        return SubscriptionFmt.date(from: key, calendar: calendar) != nil
     }
 }

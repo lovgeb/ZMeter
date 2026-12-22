@@ -163,7 +163,9 @@ struct StatusBarContent: Equatable {
     let formattedTodayTokens: String
     let readoutMode: StatusBarReadoutMode
     let quotaOrientation: StatusBarQuotaOrientation
-    let statusBarNow: Date
+    let readoutText: String?
+    let accessibilityText: String
+    let paceReferenceDate: Date
     let quotaHealth: QuotaHealthState
     let lastSuccessfulQuotaFetch: Date?
 
@@ -180,20 +182,50 @@ struct StatusBarContent: Equatable {
         self.formattedTodayTokens = formattedTodayTokens
         self.readoutMode = readoutMode
         self.quotaOrientation = quotaOrientation
-        self.statusBarNow = statusBarNow
+        paceReferenceDate = statusBarNow
+        let normalizedHealth: QuotaHealthState
+        let normalizedLastFetch: Date?
         if quotaHealth.isDegraded {
             // Normalize out popover-only `isDismissed` and healthy source timestamps so
             // dismissing the popover banner or unrelated refreshes never invalidate the menu bar.
-            self.quotaHealth = QuotaHealthState(
+            normalizedHealth = QuotaHealthState(
                 sources: quotaHealth.failedSources,
                 isStale: quotaHealth.isStale,
                 isDismissed: false
             )
-            self.lastSuccessfulQuotaFetch = lastSuccessfulQuotaFetch
+            normalizedLastFetch = lastSuccessfulQuotaFetch
         } else {
-            self.quotaHealth = QuotaHealthState()
-            self.lastSuccessfulQuotaFetch = nil
+            normalizedHealth = QuotaHealthState()
+            normalizedLastFetch = nil
         }
+        self.quotaHealth = normalizedHealth
+        self.lastSuccessfulQuotaFetch = normalizedLastFetch
+        readoutText = StatusBarView.readoutText(
+            mode: mode,
+            tokens: formattedTodayTokens,
+            readoutMode: readoutMode,
+            quotaOrientation: quotaOrientation,
+            now: statusBarNow
+        )
+        accessibilityText = StatusBarView.accessibilityText(
+            tokens: formattedTodayTokens,
+            mode: mode,
+            quotaOrientation: quotaOrientation,
+            quotaHealth: normalizedHealth,
+            lastSuccessfulQuotaFetch: normalizedLastFetch,
+            now: statusBarNow
+        )
+    }
+
+    static func == (lhs: StatusBarContent, rhs: StatusBarContent) -> Bool {
+        lhs.mode == rhs.mode
+            && lhs.formattedTodayTokens == rhs.formattedTodayTokens
+            && lhs.readoutMode == rhs.readoutMode
+            && lhs.quotaOrientation == rhs.quotaOrientation
+            && lhs.readoutText == rhs.readoutText
+            && lhs.accessibilityText == rhs.accessibilityText
+            && lhs.quotaHealth == rhs.quotaHealth
+            && lhs.lastSuccessfulQuotaFetch == rhs.lastSuccessfulQuotaFetch
     }
 }
 
@@ -210,6 +242,7 @@ final class StatusBarState: ObservableObject {
         self.content = content
     }
 
+    @discardableResult
     func update(
         snapshot: UsageSnapshot?,
         quotas: [ProviderQuota],
@@ -218,7 +251,7 @@ final class StatusBarState: ObservableObject {
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         statusBarNow: Date = .distantPast
-    ) {
+    ) -> Bool {
         let next = StatusBarContent(
             mode: StatusBarQuotaMode.resolve(
                 from: quotas,
@@ -232,9 +265,9 @@ final class StatusBarState: ObservableObject {
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch
         )
-        if next != content {
-            content = next
-        }
+        guard next != content else { return false }
+        content = next
+        return true
     }
 }
 
@@ -246,21 +279,14 @@ struct StatusBarView: View {
 
     var body: some View {
         let content = state.content
-        let readout = Self.readoutText(
-            mode: content.mode,
-            tokens: content.formattedTodayTokens,
-            readoutMode: content.readoutMode,
-            quotaOrientation: content.quotaOrientation,
-            now: content.statusBarNow
-        )
         HStack(alignment: .center, spacing: 5) {
             StatusBarQuotaGauge(
                 mode: content.mode,
                 isStale: content.quotaHealth.isDegraded,
                 quotaOrientation: content.quotaOrientation,
-                now: content.statusBarNow
+                now: content.paceReferenceDate
             )
-            if let readout {
+            if let readout = content.readoutText {
                 Text(readout)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .lineLimit(1)
@@ -273,14 +299,7 @@ struct StatusBarView: View {
         .animation(nil, value: content.readoutMode)
         .animation(nil, value: content.quotaOrientation)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Self.accessibilityText(
-            tokens: content.formattedTodayTokens,
-            mode: content.mode,
-            quotaOrientation: content.quotaOrientation,
-            quotaHealth: content.quotaHealth,
-            lastSuccessfulQuotaFetch: content.lastSuccessfulQuotaFetch,
-            now: content.statusBarNow
-        ))
+        .accessibilityLabel(content.accessibilityText)
     }
 
     static func readoutText(
@@ -296,26 +315,13 @@ struct StatusBarView: View {
         case .tokens:
             return tokens
         case .percent:
-            let primary = mode.displayedQuotas.first
-            let rawPercent = primary?.sessionRemainingPercent ?? primary?.weeklyRemainingPercent
-            guard let pct = quotaOrientation.displayedPercent(fromRemaining: rawPercent)
-                .flatMap(SafeNumerics.clampedRoundedPercent) else
-            {
-                return "—"
-            }
-            return "\(pct)%"
+            return primaryPercentText(for: mode.displayedQuotas.first, quotaOrientation: quotaOrientation) ?? "—"
         case .resetCountdown:
-            let primary = mode.displayedQuotas.first
-            let resetDate = primary?.sessionResetsAt ?? primary?.weeklyResetsAt
-            return Fmt.resetCountdown(until: resetDate, now: now) ?? "—"
+            return primaryResetCountdownText(for: mode.displayedQuotas.first, now: now) ?? "—"
         case .percentAndReset:
             let primary = mode.displayedQuotas.first
-            let rawPercent = primary?.sessionRemainingPercent ?? primary?.weeklyRemainingPercent
-            let percentPart = quotaOrientation.displayedPercent(fromRemaining: rawPercent)
-                .flatMap(SafeNumerics.clampedRoundedPercent)
-                .map { "\($0)%" }
-            let resetDate = primary?.sessionResetsAt ?? primary?.weeklyResetsAt
-            let resetPart = Fmt.resetCountdown(until: resetDate, now: now)
+            let percentPart = primaryPercentText(for: primary, quotaOrientation: quotaOrientation)
+            let resetPart = primaryResetCountdownText(for: primary, now: now)
             switch (percentPart, resetPart) {
             case let (pct?, reset?):
                 return "\(pct) · \(reset)"
@@ -327,6 +333,24 @@ struct StatusBarView: View {
                 return "—"
             }
         }
+    }
+
+    private static func primaryPercentText(
+        for primary: ProviderQuota?,
+        quotaOrientation: StatusBarQuotaOrientation
+    ) -> String? {
+        let rawPercent = primary?.sessionRemainingPercent ?? primary?.weeklyRemainingPercent
+        return quotaOrientation.displayedPercent(fromRemaining: rawPercent)
+            .flatMap(SafeNumerics.clampedRoundedPercent)
+            .map { "\($0)%" }
+    }
+
+    private static func primaryResetCountdownText(
+        for primary: ProviderQuota?,
+        now: Date
+    ) -> String? {
+        let resetDate = primary?.sessionResetsAt ?? primary?.weeklyResetsAt
+        return Fmt.resetCountdown(until: resetDate, now: now)
     }
 
     static func accessibilityText(
@@ -360,39 +384,24 @@ struct StatusBarView: View {
     ) -> String {
         var parts = [chinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
         for quota in quotas {
-            var qParts: [String] = []
-            if let pct = quotaOrientation.displayedPercent(fromRemaining: quota.sessionRemainingPercent)
-                .flatMap(SafeNumerics.clampedRoundedPercent)
-            {
-                var text: String = switch quotaOrientation {
-                case .remaining:
-                    chinese ? "5小时剩余 \(pct)%" : "5h \(pct)% remaining"
-                case .used:
-                    chinese ? "5小时已用 \(pct)%" : "5h \(pct)% used"
+            let qParts = [
+                windowAccessibilityText(
+                    remainingPercent: quota.sessionRemainingPercent,
+                    label: (english: "5h", chinese: "5小时"),
+                    quotaOrientation: quotaOrientation,
+                    chinese: chinese
+                ) {
+                    QuotaPaceCalculator.evaluateSession(for: quota, now: now)
+                },
+                windowAccessibilityText(
+                    remainingPercent: quota.weeklyRemainingPercent,
+                    label: (english: "weekly", chinese: "本周"),
+                    quotaOrientation: quotaOrientation,
+                    chinese: chinese
+                ) {
+                    QuotaPaceCalculator.evaluateWeekly(for: quota, now: now)
                 }
-                if let pace = QuotaPaceCalculator.evaluateSession(for: quota, now: now),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
-                {
-                    text += chinese ? "（\(summary)）" : " (\(summary))"
-                }
-                qParts.append(text)
-            }
-            if let pct = quotaOrientation.displayedPercent(fromRemaining: quota.weeklyRemainingPercent)
-                .flatMap(SafeNumerics.clampedRoundedPercent)
-            {
-                var text: String = switch quotaOrientation {
-                case .remaining:
-                    chinese ? "本周剩余 \(pct)%" : "weekly \(pct)% remaining"
-                case .used:
-                    chinese ? "本周已用 \(pct)%" : "weekly \(pct)% used"
-                }
-                if let pace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
-                {
-                    text += chinese ? "（\(summary)）" : " (\(summary))"
-                }
-                qParts.append(text)
-            }
+            ].compactMap { $0 }
             if !qParts.isEmpty {
                 parts.append("\(quota.provider) " + qParts.joined(separator: ", "))
             }
@@ -408,5 +417,27 @@ struct StatusBarView: View {
             parts.append(statusParts.joined(separator: ", "))
         }
         return parts.joined(separator: ", ")
+    }
+
+    private static func windowAccessibilityText(
+        remainingPercent: Double?,
+        label: (english: String, chinese: String),
+        quotaOrientation: StatusBarQuotaOrientation,
+        chinese: Bool,
+        evaluatePace: () -> QuotaPaceAssessment?
+    ) -> String? {
+        let clampedPercent = quotaOrientation.displayedPercent(fromRemaining: remainingPercent)
+            .flatMap(SafeNumerics.clampedRoundedPercent)
+        guard let pct = clampedPercent else { return nil }
+        var text: String = switch quotaOrientation {
+        case .remaining:
+            chinese ? "\(label.chinese)剩余 \(pct)%" : "\(label.english) \(pct)% remaining"
+        case .used:
+            chinese ? "\(label.chinese)已用 \(pct)%" : "\(label.english) \(pct)% used"
+        }
+        if let pace = evaluatePace(), let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese) {
+            text += chinese ? "（\(summary)）" : " (\(summary))"
+        }
+        return text
     }
 }

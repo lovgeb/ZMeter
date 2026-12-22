@@ -199,24 +199,6 @@ public enum SubscriptionAttribution {
         excludedRelayProviders.contains(p)
     }
 
-    private static func trimmedSlice(_ slice: Substring) -> Substring {
-        let scalars = slice.unicodeScalars
-        var start = scalars.startIndex
-        var end = scalars.endIndex
-        while start < end, CharacterSet.whitespacesAndNewlines.contains(scalars[start]) {
-            start = scalars.index(after: start)
-        }
-        while end > start {
-            let prev = scalars.index(before: end)
-            if CharacterSet.whitespacesAndNewlines.contains(scalars[prev]) {
-                end = prev
-            } else {
-                break
-            }
-        }
-        return slice[start ..< end]
-    }
-
     private static func isGoogleProvider(_ p: String) -> Bool {
         p == "google"
             || p == "google-antigravity"
@@ -345,18 +327,12 @@ public struct SubscriptionSourceUsage: Identifiable {
     public let bucket: Bucket
     /// Sorted by tokens descending; `model` holds the client/agent ID.
     public let agents: [ModelSegment]
-    /// Sorted by tokens descending; canonical model names.
-    public let models: [ModelSegment]
-    /// clientID -> top canonical model names sorted by tokens descending under this provider.
-    public let agentModels: [String: [String]]
 
     public static func empty(_ providerKey: String) -> SubscriptionSourceUsage {
         SubscriptionSourceUsage(
             providerKey: providerKey,
             bucket: Bucket(),
-            agents: [],
-            models: [],
-            agentModels: [:]
+            agents: []
         )
     }
 }
