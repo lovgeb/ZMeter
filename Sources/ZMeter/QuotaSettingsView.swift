@@ -2,24 +2,29 @@ import AppKit
 import SwiftUI
 import ZMeterCore
 
-/// Inline quota display configuration panel embedded at the top of the popover.
-/// Lets the user pick 1–3 tracked window providers for the macOS menu bar,
-/// switch between Rings and tightly paired vertical Bars with a live preview,
-/// and opt supplementary providers into the Today card (deduplicated against
-/// whatever is already shown in the menu bar).
+/// Tabbed settings content rendered inside the detached Settings macOS window.
+/// Organizes General, Menu Bar & Top Bar, Providers & Keys, and Alerts & CLI
+/// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var apiKeyInput = ""
+    var selectedTab: SettingsTab = .menuBar
+    var apiKeyInputBinding: Binding<String>?
+
+    @State private var localApiKeyInput = ""
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
+    @State private var copiedCLIPathSnippet = false
+    @State private var copiedCLIQuickStart = false
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
-    var onDone: (() -> Void)?
+    private var apiKeyInput: Binding<String> {
+        apiKeyInputBinding ?? $localApiKeyInput
+    }
 
     private struct MenuBarCandidate: Identifiable {
         var id: String { key }
@@ -36,6 +41,65 @@ struct QuotaSettingsView: View {
     }
 
     var body: some View {
+        let settings = store.quotaSettings
+        VStack(alignment: .leading, spacing: 10) {
+            switch selectedTab {
+            case .general:
+                generalTabContent
+            case .menuBar:
+                menuBarTabContent
+            case .providers:
+                providersTabContent
+            case .alerts:
+                alertsTabContent
+            }
+        }
+        .cardSurface(.elevated)
+        .onAppear {
+            store.refreshLaunchAtLoginStatus()
+            store.refreshNotificationAuthorizationStatus()
+            store.refreshCLIInstallPath()
+        }
+        .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
+            if isEmpty {
+                showHiddenProviders = false
+            }
+        }
+    }
+
+    private var generalTabContent: some View {
+        let settings = store.quotaSettings
+        let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
+        return VStack(alignment: .leading, spacing: 10) {
+            launchAtLoginSection()
+            refreshCadenceSection()
+            CardHairline()
+            portablePreferencesSection()
+            CardHairline()
+            diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)
+        }
+    }
+
+    private var providersTabContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            providersAndKeysSection()
+            CardHairline()
+            Text(L("Keys are stored securely in macOS Keychain."))
+                .font(ZType.micro)
+                .foregroundStyle(Color.secondary.opacity(0.82))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var alertsTabContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            alertsSection(settings: store.quotaSettings)
+            CardHairline()
+            commandLineSection()
+        }
+    }
+
+    private var menuBarTabContent: some View {
         let detected = store.quotas
         let settings = store.quotaSettings
         let shownStatusBar = store.statusBarQuotas
@@ -62,19 +126,19 @@ struct QuotaSettingsView: View {
             var seen = Set<String>()
             var rows: [MenuBarCandidate] = []
             for key in effectiveSelectedKeys where seen.insert(key).inserted {
-                let q = windowByKey[key]
+                let quota = windowByKey[key]
                 rows.append(MenuBarCandidate(
                     key: key,
-                    displayName: q?.provider ?? QuotaParser.displayName(forProvider: key),
-                    quota: q,
+                    displayName: quota?.provider ?? QuotaParser.displayName(forProvider: key),
+                    quota: quota,
                     isSelected: true
                 ))
             }
-            for q in windowDetected where seen.insert(q.canonicalKey).inserted {
+            for quota in windowDetected where seen.insert(quota.canonicalKey).inserted {
                 rows.append(MenuBarCandidate(
-                    key: q.canonicalKey,
-                    displayName: q.provider,
-                    quota: q,
+                    key: quota.canonicalKey,
+                    displayName: quota.provider,
+                    quota: quota,
                     isSelected: false
                 ))
             }
@@ -117,72 +181,12 @@ struct QuotaSettingsView: View {
             hasAnyDetectedWindowQuota: hasAnyDetectedWindowQuota,
             hasVisibleWindowQuota: !windowDetected.isEmpty,
             settings: settings,
-            now: previewNow
+            now: store.statusBarNow
         )
         let previewMode = preview.mode
         let previewTokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "123.5K"
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(L("SETTINGS"))
-                    .font(ZType.section)
-                    .tracking(ZType.sectionTracking)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                        if let onDone {
-                            onDone()
-                        } else {
-                            store.showQuotaSettings = false
-                        }
-                    }
-                } label: {
-                    Text(L("Done"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.92), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-
-            launchAtLoginSection()
-
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Refresh"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 6)
-                Picker(
-                    L("Refresh"),
-                    selection: Binding(
-                        get: { store.quotaSettings.refreshInterval },
-                        set: { store.setRefreshInterval($0) }
-                    )
-                ) {
-                    ForEach(RefreshInterval.allCases) { interval in
-                        Text(interval.displayTitle()).tag(interval)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-            }
-            .hoverRowHighlight()
-            .accessibilityElement(children: .combine)
-
-            CardHairline()
-
-            // Section 0: Providers & Keys (Keychain-backed API key)
-            providersAndKeysSection()
-
-            CardHairline()
-
-            // Section 1: Menu Bar
+        return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(L("MENU BAR"))
@@ -216,13 +220,19 @@ struct QuotaSettingsView: View {
                             }
                         )
                     )
-                    previewWell(
-                        mode: previewMode,
+                    QuotaSettingsPreviewWell(
+                        statusBarState: store.statusBarState,
+                        shownStatusBar: shownStatusBar,
+                        hasAnyDetectedWindowQuota: hasAnyDetectedWindowQuota,
+                        hasVisibleWindowQuota: !windowDetected.isEmpty,
+                        settings: settings,
                         tokens: previewTokens,
-                        readoutMode: settings.readoutMode,
-                        quotaOrientation: settings.quotaOrientation,
-                        isSample: preview.isSample,
-                        now: previewNow
+                        reduceMotion: reduceMotion,
+                        tooltip: styleTooltip(
+                            mode: previewMode,
+                            orientation: settings.quotaOrientation,
+                            isSample: preview.isSample
+                        )
                     )
                 }
 
@@ -280,7 +290,6 @@ struct QuotaSettingsView: View {
 
             CardHairline()
 
-            // Section 2: Top Bar supplementary providers
             topBarSection(
                 enabledSupplementary: enabledSupplementary,
                 availableSupplementary: availableSupplementary,
@@ -293,90 +302,94 @@ struct QuotaSettingsView: View {
                     detectedByKey: detectedByKey
                 )
             }
-
             CardHairline()
 
-            // Section 3: Notch Live Activity HUD
             notchHUDSection(settings: settings)
-
-            CardHairline()
-
-            // Section 4: Quota Alerts
-            alertsSection(settings: settings)
-
-            CardHairline()
-
-            // Section 4: Command Line Tool
-            commandLineSection()
-
-            CardHairline()
-
-            // Section 5: Portable Preferences
-            portablePreferencesSection()
-
-            CardHairline()
-
-            // Discovery footer (non-PII)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(L("Keys are stored securely in macOS Keychain. Auto-detected via tokscale & omp."))
-                        .font(ZType.micro)
-                        .foregroundStyle(Color.secondary.opacity(0.82))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button {
-                        store.openLogs()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 9, weight: .medium))
-                            Text(L("Open Logs"))
-                                .font(ZType.microSemibold)
-                        }
-                        .foregroundStyle(Color.accentColor)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(
-                        horizontalPadding: 5,
-                        verticalPadding: 2,
-                        cornerRadius: 4,
-                        baseOpacity: 0.06
-                    ))
-                }
-                if store.quotaHealth.hasFailure {
-                    Text(store.quotaHealth.failureSummary())
-                        .font(ZType.micro)
-                        .foregroundStyle(ZColor.warning(for: colorScheme))
-                        .lineLimit(2)
-                }
-                if !visibleUnavailable.isEmpty {
-                    let list = visibleUnavailable.joined(separator: " · ")
-                    Text(prefersChinese
-                        ? "\(list)：omp 暂无实时配额数据"
-                        : "\(list): no live quota from omp")
-                        .font(ZType.micro)
-                        .foregroundStyle(Color.secondary.opacity(0.76))
-                }
-                if !visibleUnavailable.isEmpty || store.quotaHealth.hasFailure {
-                    Text(L("Check CLI login or open logs for details"))
-                        .font(ZType.micro)
-                        .foregroundStyle(Color.secondary.opacity(0.76))
-                }
-            }
-        }
-        .cardSurface(.elevated)
-        .onAppear {
-            store.refreshLaunchAtLoginStatus()
-            store.refreshNotificationAuthorizationStatus()
-            store.refreshCLIInstallPath()
-        }
-        .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
-            if isEmpty {
-                showHiddenProviders = false
-            }
         }
         .onChange(of: availableSupplementary.isEmpty) { isEmpty in
             if isEmpty {
                 showAvailableTopBarProviders = false
+            }
+        }
+    }
+
+    private func refreshCadenceSection() -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Refresh"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 6)
+                Picker(
+                    L("Refresh"),
+                    selection: Binding(
+                        get: { store.quotaSettings.refreshInterval },
+                        set: { store.setRefreshInterval($0) }
+                    )
+                ) {
+                    ForEach(RefreshInterval.allCases) { interval in
+                        Text(interval.displayTitle()).tag(interval)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            .hoverRowHighlight()
+            .accessibilityElement(children: .combine)
+
+            Text(L("Auto: 1 min on power, 3 min on battery (3× slower when idle)"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func diagnosticsFooterSection(visibleUnavailable: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 6) {
+                Text(L("Keys are stored securely in macOS Keychain. Auto-detected via tokscale & omp."))
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.82))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button {
+                    store.openLogs()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 9, weight: .medium))
+                        Text(L("Open Logs"))
+                            .font(ZType.microSemibold)
+                    }
+                    .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 5,
+                    verticalPadding: 2,
+                    cornerRadius: 4,
+                    baseOpacity: 0.06
+                ))
+            }
+            if store.quotaHealth.hasFailure {
+                Text(store.quotaHealth.failureSummary())
+                    .font(ZType.micro)
+                    .foregroundStyle(ZColor.warning(for: colorScheme))
+                    .lineLimit(2)
+            }
+            if !visibleUnavailable.isEmpty {
+                let list = visibleUnavailable.joined(separator: " · ")
+                Text(prefersChinese
+                    ? "\(list)：omp 暂无实时配额数据"
+                    : "\(list): no live quota from omp")
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.76))
+            }
+            if !visibleUnavailable.isEmpty || store.quotaHealth.hasFailure {
+                Text(L("Check CLI login or open logs for details"))
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.76))
             }
         }
     }
@@ -388,13 +401,7 @@ struct QuotaSettingsView: View {
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Text(store.cliInstallPath != nil ? L("Installed") : L("Not installed"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(
-                        store.cliInstallPath != nil
-                            ? ZColor.positive(for: colorScheme)
-                            : Color.secondary
-                    )
+                cliStatusBadge()
             }
 
             HStack(alignment: .center, spacing: 8) {
@@ -412,7 +419,7 @@ struct QuotaSettingsView: View {
                 Button {
                     _ = store.installCLI()
                 } label: {
-                    Text(store.cliInstallPath != nil ? L("Reinstall CLI…") : L("Install CLI…"))
+                    Text(store.cliInstallPath != nil ? L("Reinstall CLI") : L("Install CLI"))
                         .font(ZType.microSemibold)
                         .foregroundStyle(Color.accentColor)
                 }
@@ -424,18 +431,115 @@ struct QuotaSettingsView: View {
                         baseOpacity: 0.08
                     )
                 )
+                .fixedSize()
             }
             .hoverRowHighlight()
 
             if let notice = store.cliInstallNotice {
                 Text(notice.message)
                     .font(ZType.micro)
-                    .foregroundStyle(
-                        notice.kind == .error
-                            ? ZColor.warning(for: colorScheme)
-                            : ZColor.positive(for: colorScheme)
-                    )
+                    .foregroundStyle(cliNoticeColor(for: notice.kind))
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            cliSnippetRows()
+        }
+    }
+
+    @ViewBuilder
+    private func cliSnippetRows() -> some View {
+        if store.cliNeedsPathSetup {
+            let snippet = CLIInstaller.pathExportSnippet()
+            cliCommandRow(
+                label: L("Add to PATH"),
+                command: snippet,
+                copied: copiedCLIPathSnippet
+            ) {
+                store.copyToPasteboard(snippet)
+                copiedCLIPathSnippet = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    copiedCLIPathSnippet = false
+                }
+            }
+        }
+
+        if store.cliInstallPath != nil {
+            cliCommandRow(
+                label: L("Quick start"),
+                command: CLIInstaller.quickStartCommand,
+                copied: copiedCLIQuickStart
+            ) {
+                store.copyToPasteboard(CLIInstaller.quickStartCommand)
+                copiedCLIQuickStart = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    copiedCLIQuickStart = false
+                }
+            }
+        }
+    }
+
+    private func cliStatusBadge() -> some View {
+        let title: String
+        let color: Color
+        if store.cliInstallPath == nil {
+            title = L("Not installed")
+            color = Color.secondary
+        } else if store.cliNeedsPathSetup {
+            title = L("Not on PATH")
+            color = ZColor.warning(for: colorScheme)
+        } else {
+            title = L("Installed")
+            color = ZColor.positive(for: colorScheme)
+        }
+        return Text(title)
+            .font(ZType.microMedium)
+            .foregroundStyle(color)
+    }
+
+    private func cliNoticeColor(for kind: Store.QuotaStatusNotice.Kind) -> Color {
+        switch kind {
+        case .success:
+            ZColor.positive(for: colorScheme)
+        case .warning:
+            ZColor.warning(for: colorScheme)
+        case .error:
+            ZColor.critical(for: colorScheme)
+        }
+    }
+
+    private func cliCommandRow(
+        label: String,
+        command: String,
+        copied: Bool,
+        onCopy: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(ZType.microMedium)
+                .foregroundStyle(.secondary)
+            MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(command)
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(Color.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
+                    Button(action: onCopy) {
+                        Text(copied ? L("Copied") : L("Copy"))
+                            .font(ZType.microSemibold)
+                            .foregroundStyle(copied ? ZColor.positive(for: colorScheme) : Color.primary)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 2.5,
+                        cornerRadius: 5,
+                        baseOpacity: 0.11
+                    ))
+                    .fixedSize()
+                }
             }
         }
     }
@@ -522,21 +626,44 @@ struct QuotaSettingsView: View {
         case .error:
             ZColor.critical(for: colorScheme)
         }
+        let iconName = switch notice.kind {
+        case .success:
+            "checkmark.circle.fill"
+        case .warning:
+            "exclamationmark.triangle.fill"
+        case .error:
+            "exclamationmark.circle.fill"
+        }
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return HStack(alignment: .center, spacing: 6) {
-            Circle()
-                .fill(tint)
-                .frame(width: 5.5, height: 5.5)
+            Image(systemName: iconName)
+                .font(.system(size: 11))
+                .foregroundStyle(tint)
             Text(notice.message)
                 .font(ZType.micro)
                 .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            Button {
+                store.dismissPortablePreferencesNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(tint.opacity(0.85))
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                cornerRadius: 4,
+                baseOpacity: 0.08
+            ))
+            .accessibleIconButton(L("Dismiss"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+        .overlay { shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func launchAtLoginSection() -> some View {
@@ -614,7 +741,7 @@ struct QuotaSettingsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+        .overlay { shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func launchAtLoginFailureStrip(message: String) -> some View {
@@ -660,7 +787,7 @@ struct QuotaSettingsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(criticalColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+        .overlay { shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func performMicroAction(_ action: () -> Void) {
@@ -785,27 +912,34 @@ struct QuotaSettingsView: View {
     }
 
     private func alertsThresholdRow(settings: QuotaDisplaySettings) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(L("Low threshold"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
-            Spacer(minLength: 6)
-            HStack(spacing: 4) {
-                ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
-                    let selected = settings.lowThresholdPercent == percent
-                    Button {
-                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                            store.setQuotaAlertThreshold(percent)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Low threshold"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+                Spacer(minLength: 6)
+                HStack(spacing: 4) {
+                    ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
+                        let selected = settings.lowThresholdPercent == percent
+                        Button {
+                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                                store.setQuotaAlertThreshold(percent)
+                            }
+                        } label: {
+                            Text("\(percent)%")
+                                .font((selected ? ZType.microSemibold : ZType.microMedium).monospacedDigit())
                         }
-                    } label: {
-                        Text("\(percent)%")
-                            .font((selected ? ZType.microSemibold : ZType.microMedium).monospacedDigit())
+                        .buttonStyle(FilterPillButtonStyle(isSelected: selected))
                     }
-                    .buttonStyle(FilterPillButtonStyle(isSelected: selected))
                 }
+                .disabled(!settings.alertsEnabled)
+                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
             }
-            .disabled(!settings.alertsEnabled)
-            .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+
+            Text(L("Triggers when remaining quota drops to or below this level"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -906,9 +1040,10 @@ struct QuotaSettingsView: View {
     @ViewBuilder
     private func providersAndKeysSection() -> some View {
         let source = store.apiKeySource
-        let trimmedInput = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentInput = apiKeyInput.wrappedValue
+        let trimmedInput = currentInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let canSave = !trimmedInput.isEmpty && !store.isTestingAPIKey
-        let canClear = (store.hasKeychainAPIKey || !apiKeyInput.isEmpty) && !store.isTestingAPIKey
+        let canClear = (store.hasKeychainAPIKey || !currentInput.isEmpty) && !store.isTestingAPIKey
         let positiveColor = ZColor.positive(for: colorScheme)
         let inputShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
@@ -947,7 +1082,7 @@ struct QuotaSettingsView: View {
                     store.hasKeychainAPIKey
                         ? L("Saved in Keychain — enter to replace")
                         : L("Enter GLM or Z.ai API key"),
-                    text: $apiKeyInput
+                    text: apiKeyInput
                 )
                 .textFieldStyle(.plain)
                 .font(ZType.caption)
@@ -1004,7 +1139,7 @@ struct QuotaSettingsView: View {
                 .disabled(!canSave)
 
                 Button {
-                    apiKeyInput = ""
+                    apiKeyInput.wrappedValue = ""
                     if store.hasKeychainAPIKey {
                         store.clearSavedAPIKey()
                     }
@@ -1049,50 +1184,10 @@ struct QuotaSettingsView: View {
     }
 
     private func submitAPIKey() {
-        let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = apiKeyInput.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
-        apiKeyInput = ""
+        apiKeyInput.wrappedValue = ""
         store.saveAndTestAPIKey(key)
-    }
-
-    private func previewWell(
-        mode: StatusBarQuotaMode,
-        tokens: String,
-        readoutMode: StatusBarReadoutMode,
-        quotaOrientation: StatusBarQuotaOrientation,
-        isSample: Bool,
-        now: Date
-    ) -> some View {
-        let readout = StatusBarView.readoutText(
-            mode: mode,
-            tokens: tokens,
-            readoutMode: readoutMode,
-            quotaOrientation: quotaOrientation,
-            now: now
-        )
-        return MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
-            HStack(alignment: .center, spacing: 4) {
-                StatusBarQuotaGauge(
-                    mode: mode,
-                    quotaOrientation: quotaOrientation,
-                    now: now
-                )
-                if let readout {
-                    Text(readout)
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-            }
-            .frame(minWidth: 56, minHeight: 18, maxHeight: 18, alignment: .center)
-            .opacity(isSample ? 0.5 : 1.0)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: readoutMode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: quotaOrientation)
-        }
-        .fixedSize()
-        .help(styleTooltip(mode: mode, orientation: quotaOrientation, isSample: isSample))
     }
 
     private func styleLegendStrip(
@@ -1835,7 +1930,7 @@ struct QuotaSettingsView: View {
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(metricsSummary(for: quota))
+                Text(Self.metricsSummary(for: quota, orientation: store.quotaSettings.quotaOrientation))
                     .font(ZType.micro.monospacedDigit())
                     .foregroundStyle(Color.secondary.opacity(0.9))
                     .lineLimit(1)
@@ -1864,32 +1959,42 @@ struct QuotaSettingsView: View {
     ) -> String {
         guard let quota else { return L("Unavailable") }
         var parts: [String] = []
-        if let sessionPct = orientation.displayedPercent(fromRemaining: quota.sessionRemainingPercent)
-            .flatMap(SafeNumerics.clampedRoundedPercent)
-        {
+        if let sessionPct = QuotaOrientationFormatter.roundedPercent(
+            fromRemaining: quota.sessionRemainingPercent,
+            orientation: orientation
+        ) {
             parts.append("5h \(sessionPct)%")
         }
-        if let weeklyPct = orientation.displayedPercent(fromRemaining: quota.weeklyRemainingPercent)
-            .flatMap(SafeNumerics.clampedRoundedPercent)
-        {
+        if let weeklyPct = QuotaOrientationFormatter.roundedPercent(
+            fromRemaining: quota.weeklyRemainingPercent,
+            orientation: orientation
+        ) {
             parts.append((prefersChinese ? "周 " : "weekly ") + "\(weeklyPct)%")
         }
         return parts.joined(separator: " · ")
     }
 
-    private func metricsSummary(for quota: ProviderQuota) -> String {
-        quota.metrics.prefix(3).compactMap { m in
-            if let pct = m.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                return "\(m.label) \(pct)%"
+    static func metricsSummary(
+        for quota: ProviderQuota,
+        orientation: StatusBarQuotaOrientation,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        quota.metrics.prefix(3).compactMap { metric in
+            if let labeled = QuotaOrientationFormatter.labeledPercent(
+                fromRemaining: metric.remainingPercent,
+                orientation: orientation,
+                chinese: chinese
+            ) {
+                return "\(metric.label) \(labeled)"
             }
-            if let label = m.remainingLabel, !label.isEmpty {
-                return "\(m.label) \(label)"
+            if let label = metric.remainingLabel, !label.isEmpty {
+                return "\(metric.label) \(label)"
             }
             return nil
         }.joined(separator: " · ")
     }
 
-    private static func samplePreviewQuotas(now: Date) -> [ProviderQuota] {
+    fileprivate static func samplePreviewQuotas(now: Date) -> [ProviderQuota] {
         [
             ProviderQuota(
                 provider: "Sample",
@@ -1901,6 +2006,61 @@ struct QuotaSettingsView: View {
                 metrics: []
             )
         ]
+    }
+}
+
+private struct QuotaSettingsPreviewWell: View {
+    @ObservedObject var statusBarState: StatusBarState
+    let shownStatusBar: [ProviderQuota]
+    let hasAnyDetectedWindowQuota: Bool
+    let hasVisibleWindowQuota: Bool
+    let settings: QuotaDisplaySettings
+    let tokens: String
+    let reduceMotion: Bool
+    let tooltip: String
+
+    var body: some View {
+        let referenceDate = statusBarState.content.paceReferenceDate
+        let previewNow = referenceDate == .distantPast ? Date() : referenceDate
+        let preview = QuotaSettingsView.previewQuotaMode(
+            shownStatusBar: shownStatusBar,
+            hasAnyDetectedWindowQuota: hasAnyDetectedWindowQuota,
+            hasVisibleWindowQuota: hasVisibleWindowQuota,
+            settings: settings,
+            now: previewNow
+        )
+        let mode = preview.mode
+        let isSample = preview.isSample
+        let readout = StatusBarView.readoutText(
+            mode: mode,
+            tokens: tokens,
+            readoutMode: settings.readoutMode,
+            quotaOrientation: settings.quotaOrientation,
+            now: previewNow
+        )
+        MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
+            HStack(alignment: .center, spacing: 4) {
+                StatusBarQuotaGauge(
+                    mode: mode,
+                    quotaOrientation: settings.quotaOrientation,
+                    now: previewNow
+                )
+                if let readout {
+                    Text(readout)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            .frame(minWidth: 56, minHeight: 18, maxHeight: 18, alignment: .center)
+            .opacity(isSample ? 0.5 : 1.0)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
+        }
+        .fixedSize()
+        .help(tooltip)
     }
 }
 

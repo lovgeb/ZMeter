@@ -48,14 +48,6 @@ final class PopoverGeometryTests: XCTestCase {
         XCTAssertTrue(delegate.popover.isShown)
         try check("1st open")
 
-        delegate.store.showQuotaSettings = true
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-        try check("settings open")
-
-        delegate.store.showQuotaSettings = false
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-        try check("settings closed")
-
         delegate.popover.performClose(nil)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
         XCTAssertFalse(delegate.popover.isShown)
