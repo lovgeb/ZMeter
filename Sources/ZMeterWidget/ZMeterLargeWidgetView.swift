@@ -137,7 +137,10 @@ struct ZMeterWidgetHeaderView: View {
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
                 if showsOrientation {
-                    Text("· \(QuotaOrientationFormatter.suffixLabel(orientation: snapshot.displaySettings.quotaOrientation))")
+                    let suffix = QuotaOrientationFormatter.suffixLabel(
+                        orientation: snapshot.displaySettings.quotaOrientation
+                    )
+                    Text("· \(suffix)")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
