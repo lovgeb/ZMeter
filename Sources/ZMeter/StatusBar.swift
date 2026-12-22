@@ -163,7 +163,9 @@ struct StatusBarContent: Equatable {
     let formattedTodayTokens: String
     let readoutMode: StatusBarReadoutMode
     let quotaOrientation: StatusBarQuotaOrientation
-    let statusBarNow: Date
+    let readoutText: String?
+    let accessibilityText: String
+    let paceReferenceDate: Date
     let quotaHealth: QuotaHealthState
     let lastSuccessfulQuotaFetch: Date?
     let providerStatuses: [String: ProviderServiceStatus]
@@ -182,19 +184,21 @@ struct StatusBarContent: Equatable {
         self.formattedTodayTokens = formattedTodayTokens
         self.readoutMode = readoutMode
         self.quotaOrientation = quotaOrientation
-        self.statusBarNow = statusBarNow
+        paceReferenceDate = statusBarNow
+        let normalizedHealth: QuotaHealthState
+        let normalizedLastFetch: Date?
         if quotaHealth.isDegraded {
             // Normalize out popover-only `isDismissed` and healthy source timestamps so
             // dismissing the popover banner or unrelated refreshes never invalidate the menu bar.
-            self.quotaHealth = QuotaHealthState(
+            normalizedHealth = QuotaHealthState(
                 sources: quotaHealth.failedSources,
                 isStale: quotaHealth.isStale,
                 isDismissed: false
             )
-            self.lastSuccessfulQuotaFetch = lastSuccessfulQuotaFetch
+            normalizedLastFetch = lastSuccessfulQuotaFetch
         } else {
-            self.quotaHealth = QuotaHealthState()
-            self.lastSuccessfulQuotaFetch = nil
+            normalizedHealth = QuotaHealthState()
+            normalizedLastFetch = nil
         }
         var activeIncidents: [String: ProviderServiceStatus] = [:]
         for (rawKey, status) in providerStatuses where status.isIncident {
@@ -209,7 +213,37 @@ struct StatusBarContent: Equatable {
                 statusPageURL: status.statusPageURL
             )
         }
+        self.quotaHealth = normalizedHealth
+        self.lastSuccessfulQuotaFetch = normalizedLastFetch
         self.providerStatuses = activeIncidents
+        readoutText = StatusBarView.readoutText(
+            mode: mode,
+            tokens: formattedTodayTokens,
+            readoutMode: readoutMode,
+            quotaOrientation: quotaOrientation,
+            now: statusBarNow
+        )
+        accessibilityText = StatusBarView.accessibilityText(
+            tokens: formattedTodayTokens,
+            mode: mode,
+            quotaOrientation: quotaOrientation,
+            quotaHealth: normalizedHealth,
+            lastSuccessfulQuotaFetch: normalizedLastFetch,
+            providerStatuses: activeIncidents,
+            now: statusBarNow
+        )
+    }
+
+    static func == (lhs: StatusBarContent, rhs: StatusBarContent) -> Bool {
+        lhs.mode == rhs.mode
+            && lhs.formattedTodayTokens == rhs.formattedTodayTokens
+            && lhs.readoutMode == rhs.readoutMode
+            && lhs.quotaOrientation == rhs.quotaOrientation
+            && lhs.readoutText == rhs.readoutText
+            && lhs.accessibilityText == rhs.accessibilityText
+            && lhs.quotaHealth == rhs.quotaHealth
+            && lhs.lastSuccessfulQuotaFetch == rhs.lastSuccessfulQuotaFetch
+            && lhs.providerStatuses == rhs.providerStatuses
     }
 }
 
@@ -226,6 +260,7 @@ final class StatusBarState: ObservableObject {
         self.content = content
     }
 
+    @discardableResult
     func update(
         snapshot: UsageSnapshot?,
         quotas: [ProviderQuota],
@@ -235,7 +270,7 @@ final class StatusBarState: ObservableObject {
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
         statusBarNow: Date = .distantPast
-    ) {
+    ) -> Bool {
         let next = StatusBarContent(
             mode: StatusBarQuotaMode.resolve(
                 from: quotas,
@@ -250,9 +285,9 @@ final class StatusBarState: ObservableObject {
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: providerStatuses
         )
-        if next != content {
-            content = next
-        }
+        guard next != content else { return false }
+        content = next
+        return true
     }
 }
 
@@ -264,22 +299,15 @@ struct StatusBarView: View {
 
     var body: some View {
         let content = state.content
-        let readout = Self.readoutText(
-            mode: content.mode,
-            tokens: content.formattedTodayTokens,
-            readoutMode: content.readoutMode,
-            quotaOrientation: content.quotaOrientation,
-            now: content.statusBarNow
-        )
         HStack(alignment: .center, spacing: 5) {
             StatusBarQuotaGauge(
                 mode: content.mode,
                 isStale: content.quotaHealth.isDegraded,
                 quotaOrientation: content.quotaOrientation,
-                now: content.statusBarNow,
+                now: content.paceReferenceDate,
                 providerSeverities: content.providerStatuses.mapValues(\.severity)
             )
-            if let readout {
+            if let readout = content.readoutText {
                 Text(readout)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .lineLimit(1)
@@ -292,15 +320,7 @@ struct StatusBarView: View {
         .animation(nil, value: content.readoutMode)
         .animation(nil, value: content.quotaOrientation)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Self.accessibilityText(
-            tokens: content.formattedTodayTokens,
-            mode: content.mode,
-            quotaOrientation: content.quotaOrientation,
-            quotaHealth: content.quotaHealth,
-            lastSuccessfulQuotaFetch: content.lastSuccessfulQuotaFetch,
-            providerStatuses: content.providerStatuses,
-            now: content.statusBarNow
-        ))
+        .accessibilityLabel(content.accessibilityText)
     }
 
     static func readoutText(

@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 import ZMeterCore
+import ZMeterShared
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, ModalPanelSuspending {
     nonisolated static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
 
     let store: Store
@@ -17,12 +18,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
+    private(set) lazy var settingsWindowController = SettingsWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
     private var popoverAnchorWindow: NSWindow?
     private var suppressedToggleEventNumber: Int?
     private var appearanceObservation: NSKeyValueObservation?
+    private var widgetRefreshObserver: WidgetRefreshObserver?
     private var didAutoOpenSetupPopover = false
+    private(set) var activeModalPanelCount = 0
+    private var shouldRestorePopoverFocusAfterModal = false
     private(set) var fitStatusItemCount = 0
     private var lastFittedStatusBarContent: StatusBarContent?
     private var isFitStatusItemScheduled = false
@@ -65,14 +70,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.onOpenSubscriptionLedger = { [weak self] year in
             self?.openSubscriptionLedgerWindow(year: year)
         }
+        store.onOpenSettings = { [weak self] tab in
+            self?.openSettingsWindow(tab: tab)
+        }
         setupStatusItem()
         setupPopover()
+        widgetRefreshObserver = WidgetRefreshObserver { [weak self] in
+            self?.handleWidgetRefreshSignal()
+        }
 
         store.startScheduler()
         checkFirstRunPrerequisites()
 
         if ProcessInfo.processInfo.environment["ZMETER_WINDOW"] == "1" {
             openDebugWindow()
+        }
+
+        if ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1" {
+            openSettingsWindow()
         }
 
         if ProcessInfo.processInfo.environment["ZMETER_POPOVER"] == "1" {
@@ -94,11 +109,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        if ModalPanelCoordinator.suspender === self {
+            ModalPanelCoordinator.suspender = nil
+        }
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
         ledgerWindowController.close()
+        settingsWindowController.close()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
+        widgetRefreshObserver?.invalidate()
+        widgetRefreshObserver = nil
     }
 
     func application(_: NSApplication, open urls: [URL]) {
@@ -112,25 +133,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let route = WidgetDeepLink.parse(url) else { return false }
         switch route {
         case .dashboard:
-            if !popover.isShown, statusItem?.button != nil {
-                activateApp()
-                showPopover()
-            }
-        case .refresh:
-            let currentTime = now()
-            let isThrottled = isDeepLinkRefreshThrottled(at: currentTime)
-            if !isThrottled {
-                lastDeepLinkRefreshAt = currentTime
-                store.refreshFromDeepLink()
-            }
-            if !popover.isShown, let button = statusItem?.button {
-                if !isThrottled {
-                    activateApp()
-                }
-                presentPopover(relativeTo: button)
-            }
+            presentInteractivePopover()
+        case let .refresh(silent):
+            handleRefreshDeepLink(silent: silent)
+        case .settings:
+            openSettingsWindow()
+        case let .subscriptions(year):
+            activateApp()
+            store.openSubscriptionLedger(year: year)
         }
         return true
+    }
+
+    func handleWidgetRefreshSignal() {
+        handleRefreshDeepLink(silent: true)
+    }
+
+    private func presentInteractivePopover() {
+        activateApp()
+        if !popover.isShown, statusItem?.button != nil {
+            showPopover()
+        }
+    }
+
+    private func handleRefreshDeepLink(silent: Bool) {
+        let currentTime = now()
+        let isThrottled = isDeepLinkRefreshThrottled(at: currentTime)
+        if !isThrottled {
+            lastDeepLinkRefreshAt = currentTime
+            store.refreshFromDeepLink()
+        }
+        guard !silent, !popover.isShown, let button = statusItem?.button else { return }
+        if !isThrottled {
+            activateApp()
+        }
+        presentPopover(relativeTo: button)
     }
 
     private func isDeepLinkRefreshThrottled(at currentTime: Date) -> Bool {
@@ -254,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func showPopover() {
         guard let button = statusItem?.button else { return }
-        store.refresh()
+        store.performPopoverRefreshIfAllowed(.show)
         presentPopover(relativeTo: button)
     }
 
@@ -321,9 +358,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    static func cliMenuTitle(
+        installPath: String?,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        installPath != nil
+            ? L("Reinstall CLI", chinese: chinese)
+            : L("Install CLI", chinese: chinese)
+    }
+
     private func showContextMenu() {
         if popover.isShown { popover.performClose(nil) }
         store.refreshLaunchAtLoginStatus()
+        store.refreshCLIInstallPath()
         let menu = NSMenu()
         menu.autoenablesItems = false
 
@@ -352,7 +399,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         tui.isEnabled = true
         menu.addItem(tui)
 
-        let installCLIItem = NSMenuItem(title: L("Install CLI…"), action: #selector(installCLI), keyEquivalent: "")
+        let installCLIItem = NSMenuItem(
+            title: Self.cliMenuTitle(installPath: store.cliInstallPath),
+            action: #selector(installCLI),
+            keyEquivalent: ""
+        )
         installCLIItem.target = self
         installCLIItem.isEnabled = true
         menu.addItem(installCLIItem)
@@ -411,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+        ModalPanelCoordinator.suspender = self
         syncPopoverContentAppearance()
         if appearanceObservation == nil {
             appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
@@ -433,11 +485,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    func popoverShouldClose(_: NSPopover) -> Bool {
+        activeModalPanelCount == 0
+    }
+
+    func beginModalPanelSession() {
+        if activeModalPanelCount == 0 {
+            shouldRestorePopoverFocusAfterModal = popover.isShown
+            popover.behavior = .applicationDefined
+        }
+        activeModalPanelCount += 1
+    }
+
+    func endModalPanelSession() {
+        activeModalPanelCount = max(0, activeModalPanelCount - 1)
+        if activeModalPanelCount == 0 {
+            popover.behavior = .transient
+            if shouldRestorePopoverFocusAfterModal, popover.isShown {
+                popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+            }
+            shouldRestorePopoverFocusAfterModal = false
+        }
+    }
+
+    func activateForModalPanel() {
+        activateApp()
+    }
+
+    @discardableResult
+    func withModalPanelSuspended<T>(_ body: () throws -> T) rethrows -> T {
+        beginModalPanelSession()
+        defer { endModalPanelSession() }
+        activateForModalPanel()
+        return try body()
+    }
+
     func popoverWillShow(_: Notification) {
         syncPopoverContentAppearance()
         store.isPopoverOpen = true
         store.refreshLaunchAtLoginStatus()
-        store.refreshInstalledAgentsIfNeeded(force: false)
+        store.performPopoverRefreshIfAllowed(.willShow)
         installOutsideClickDismiss()
     }
 
@@ -468,11 +555,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.popover.isShown else { return }
-                self.debugLog("outside click → dismiss popover")
-                self.popover.performClose(nil)
+                self?.handleOutsideClick()
             }
         }
+    }
+
+    func handleOutsideClick() {
+        guard popover.isShown, activeModalPanelCount == 0 else { return }
+        debugLog("outside click → dismiss popover")
+        popover.performClose(nil)
     }
 
     private func removeOutsideClickMonitor() {
@@ -710,19 +801,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func openQuotaSettings() {
-        store.showQuotaSettings = true
-        if !popover.isShown {
-            showPopover()
-        }
+        openSettingsWindow()
     }
 
     @objc private func toggleLogin() {
         store.toggleLaunchAtLogin()
         if store.launchAtLoginState.needsUserAttention {
-            store.showQuotaSettings = true
-            if !popover.isShown {
-                showPopover()
-            }
+            openSettingsWindow(tab: .general)
         }
     }
 
@@ -732,20 +817,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func installCLI() {
         let result = store.installCLI()
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        switch result {
-        case let .success(installed):
-            alert.alertStyle = .informational
-            alert.messageText = L("CLI Installation")
-            alert.informativeText = String(format: L("CLI installed at %@"), installed.destinationPath)
-        case let .failure(error):
-            alert.alertStyle = .warning
-            alert.messageText = L("CLI Installation Failed")
-            alert.informativeText = error.localizedDescription
+        withModalPanelSuspended {
+            let alert = NSAlert()
+            var copySnippet: String?
+            switch result {
+            case let .success(installed):
+                alert.alertStyle = .informational
+                alert.messageText = L("CLI Installation")
+                let quickStartLine = "\(L("Quick start")): \(CLIInstaller.quickStartCommand)"
+                if store.cliNeedsPathSetup {
+                    let snippet = CLIInstaller.pathExportSnippet()
+                    copySnippet = snippet
+                    let guidance = String(
+                        format: L("CLI installed at %@. Add %@ to PATH to run zmeter from Terminal."),
+                        installed.destinationPath,
+                        "~/.local/bin"
+                    )
+                    alert.informativeText = "\(guidance)\n\n\(snippet)\n\n\(quickStartLine)"
+                } else {
+                    let installedLine = String(format: L("CLI installed at %@"), installed.destinationPath)
+                    alert.informativeText = "\(installedLine)\n\n\(quickStartLine)"
+                }
+            case let .failure(error):
+                alert.alertStyle = .warning
+                alert.messageText = L("CLI Installation Failed")
+                alert.informativeText = error.localizedDescription
+            }
+            alert.addButton(withTitle: L("Done"))
+            if copySnippet != nil {
+                alert.addButton(withTitle: L("Copy PATH Command"))
+            }
+            let response = alert.runModal()
+            if response == .alertSecondButtonReturn, let copySnippet {
+                store.copyToPasteboard(copySnippet)
+            }
         }
-        alert.addButton(withTitle: L("Done"))
-        alert.runModal()
     }
 
     @objc private func openLogs() {
@@ -765,5 +871,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             popover.performClose(nil)
         }
         ledgerWindowController.show(year: year)
+    }
+
+    func openSettingsWindow(tab: SettingsTab? = nil) {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+        settingsWindowController.show(tab: tab)
     }
 }
