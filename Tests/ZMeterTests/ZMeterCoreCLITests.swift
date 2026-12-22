@@ -453,4 +453,64 @@ final class ZMeterCoreCLITests: XCTestCase {
             )
         }
     }
+
+    func testCLIInstallerIsDirectoryOnPATH() {
+        let home = URL(filePath: "/Users/alice", directoryHint: .isDirectory)
+        let localBin = URL(filePath: "/Users/alice/.local/bin", directoryHint: .isDirectory)
+        let localBinTrailing = URL(filePath: "/Users/alice/.local/bin/", directoryHint: .isDirectory)
+
+        let presentCases = [
+            "/usr/local/bin:/Users/alice/.local/bin:/usr/bin",
+            "/usr/bin:/Users/alice/.local/bin/",
+            "~/.local/bin:/usr/bin",
+            "$HOME/.local/bin/:/usr/bin",
+            "${HOME}/.local/bin:/usr/bin"
+        ]
+        for pathEnv in presentCases {
+            XCTAssertTrue(
+                CLIInstaller.isDirectoryOnPATH(localBin, pathEnvironment: pathEnv, homeDirectory: home),
+                "Expected PATH '\(pathEnv)' to contain \(localBin.path(percentEncoded: false))"
+            )
+        }
+        XCTAssertTrue(
+            CLIInstaller.isDirectoryOnPATH(
+                localBinTrailing,
+                pathEnvironment: "/usr/bin:/Users/alice/.local/bin",
+                homeDirectory: home
+            )
+        )
+        XCTAssertFalse(
+            CLIInstaller.isDirectoryOnPATH(
+                localBin,
+                pathEnvironment: "/usr/local/bin:/usr/bin:/bin",
+                homeDirectory: home
+            )
+        )
+        XCTAssertFalse(CLIInstaller.isDirectoryOnPATH(localBin, pathEnvironment: "", homeDirectory: home))
+        XCTAssertFalse(CLIInstaller.isDirectoryOnPATH(localBin, pathEnvironment: nil, homeDirectory: home))
+    }
+
+    func testCLIInstallerPathExportSnippetAndFallbackHelpers() {
+        let home = URL(filePath: "/Users/alice", directoryHint: .isDirectory)
+        let localBin = URL(filePath: "/Users/alice/.local/bin", directoryHint: .isDirectory)
+        let externalBin = URL(filePath: "/opt/zmeter/bin/", directoryHint: .isDirectory)
+
+        XCTAssertEqual(CLIInstaller.quickStartCommand, "zmeter statusline")
+        XCTAssertEqual(
+            CLIInstaller.pathExportSnippet(for: localBin, homeDirectory: home),
+            "export PATH=\"$HOME/.local/bin:$PATH\""
+        )
+        XCTAssertEqual(
+            CLIInstaller.pathExportSnippet(for: home, homeDirectory: home),
+            "export PATH=\"$HOME:$PATH\""
+        )
+        XCTAssertEqual(
+            CLIInstaller.pathExportSnippet(for: externalBin, homeDirectory: home),
+            "export PATH=\"/opt/zmeter/bin:$PATH\""
+        )
+
+        XCTAssertFalse(CLIInstaller.isFallbackInstallPath(nil, fallbackDir: localBin))
+        XCTAssertFalse(CLIInstaller.isFallbackInstallPath("/usr/local/bin/zmeter", fallbackDir: localBin))
+        XCTAssertTrue(CLIInstaller.isFallbackInstallPath("/Users/alice/.local/bin/zmeter", fallbackDir: localBin))
+    }
 }

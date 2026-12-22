@@ -10,11 +10,20 @@
 
 ## 本地发布打包
 
-- 使用以下命令在本地打包发布归档并生成 SHA-256 校验文件（与 `.github/workflows/release.yml` 一致）：
-  1. `make dist`：基于 `make bundle` 构建 `.build/ZMeter.app` 并通过 `ditto` 打包为 `.build/ZMeter.app.zip`。
-  2. `make checksum`：对 `.build/ZMeter.app.zip` 计算 SHA-256 摘要并写入 `.build/SHA256SUMS.txt`。
-  3. 校验生成的摘要：`cd .build && shasum -a 256 -c SHA256SUMS.txt`。
-- 推送 `v*` 标签触发发布前，确保 `Resources/Info.plist` 中的 `CFBundleShortVersionString` 与标签版本号（去掉前缀 `v`）一致，且 `CFBundleVersion` 为非空整数。
+- 打包统一基于 XcodeGen（`project.yml`），产出的 `.build/ZMeter.app` 同时包含主程序（`Contents/MacOS/ZMeter`）、内置 CLI（`Contents/Helpers/zmeter`）与 WidgetKit 扩展（`Contents/PlugIns/ZMeterWidget.appex`）；本地需先安装 `xcodegen`（`brew install xcodegen`）。
+- 使用以下命令在本地完成版本校验、发布前测试、打包发布归档并生成 SHA-256 校验文件（与 `.github/workflows/release.yml` 一致）：
+  1. `make check-version`（或在打标前执行 `RELEASE_TAG=vX.Y.Z make check-version`）：校验 `Resources/Info.plist`、`Resources/ZMeterWidget-Info.plist` 与 `project.yml` 中的版本号与构建号一致；传入 `RELEASE_TAG` 时校验其基础版本号 `MAJOR.MINOR.PATCH`（去掉前缀 `v` 和预发布后缀）与上述文件匹配。
+  2. `make test`：运行 `swift test` 执行全部单元测试。
+  3. `make dist`：基于统一的 XcodeGen `make bundle` 构建 `.build/ZMeter.app` 并通过 `ditto` 打包为 `.build/ZMeter.app.zip`。
+     - **签名模式（`SIGNING_MODE`）**：
+       - `SIGNING_MODE=auto`（默认）：自动检测本机钥匙串中的 Apple 签名身份与 `DEVELOPMENT_TEAM`；未找到时回退到显式 ad-hoc 未签名模式并剥离 App Group entitlements。
+       - `SIGNING_MODE=signed`（或 `make bundle-widget`）：强制要求 Apple 签名（可显式传入 `CODESIGN_IDENTITY="Developer ID Application: ..."` 与 `DEVELOPMENT_TEAM=XXXXXXXXXX`），保留主程序与 WidgetKit 扩展的 App Group entitlements。
+       - `SIGNING_MODE=adhoc`（或 `CODESIGN_IDENTITY=-`）：显式执行 ad-hoc 未签名打包，剥离 App Group entitlements，但仍完整打包 `Contents/Helpers/zmeter` 与 `Contents/PlugIns/ZMeterWidget.appex` 并启用 Hardened Runtime。
+  4. `make checksum`：对 `.build/ZMeter.app.zip` 计算 SHA-256 摘要并写入 `.build/SHA256SUMS.txt`。
+  5. 校验生成的摘要：`cd .build && shasum -a 256 -c SHA256SUMS.txt`。
+- `.github/workflows/release.yml` 通过以下可选 GitHub Actions Secrets 启用签名发布；全部未配置时自动走 `SIGNING_MODE=adhoc` 显式未签名回退（不涉及 Apple 公证或 Sparkle）：
+  - `MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD`、`MACOS_SIGNING_IDENTITY`、`MACOS_DEVELOPMENT_TEAM`。
+- 推送 `v*` 标签触发发布前，务必运行 `RELEASE_TAG=vX.Y.Z make check-version`，确保 `Resources/Info.plist`、`Resources/ZMeterWidget-Info.plist` 与 `project.yml` 保持同步；推送带预发布后缀的 `v*` 标签（例如 `v0.2.0-rc.1`）会自动以 GitHub prerelease（`--prerelease`）形式发布，不会覆盖 Latest release。
 
 ## 提交前代码格式与静态检查
 
@@ -33,5 +42,6 @@
 ## 提交前构建与测试校验
 
 - 提交或发起 Pull Request 前，**必须运行以下与 `.github/workflows/ci.yml` 一致的本地构建与测试命令并全部通过**：
-  1. 运行 `make test`（`swift test`）执行全部单元测试。
-  2. 运行 `make bundle` 构建 Release 二进制并打包验证 `.build/ZMeter.app`。
+  1. 运行 `make check-version` 校验 `Resources/Info.plist`、`Resources/ZMeterWidget-Info.plist` 与 `project.yml` 的版本号和构建号一致。
+  2. 运行 `make test`（`swift test`）执行全部单元测试。
+  3. 运行 `make bundle SIGNING_MODE=adhoc`（或本机带签名运行 `make bundle`）通过 XcodeGen 构建并验证 `.build/ZMeter.app`（含 `Contents/Helpers/zmeter` 与 `Contents/PlugIns/ZMeterWidget.appex`）。
