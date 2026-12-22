@@ -443,7 +443,15 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "Global Shortcut": "全局快捷键",
+    "Toggle popover from anywhere": "在任意应用中呼出或收起面板",
+    "Record shortcut": "录制快捷键",
+    "Press shortcut…": "请按下快捷键…",
+    "Clear shortcut": "清除快捷键",
+    "Cancel shortcut recording": "取消录制快捷键",
+    "Include ⌘, ⌥, ⌃, or ⇧": "请至少包含 ⌘、⌥、⌃ 或 ⇧ 修饰键",
+    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

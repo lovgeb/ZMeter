@@ -153,6 +153,8 @@ struct QuotaSettingsView: View {
 
             launchAtLoginSection()
 
+            GlobalHotkeyRecorderRow()
+
             HStack(alignment: .center, spacing: 8) {
                 Text(L("Refresh"))
                     .font(ZType.rowTitle)

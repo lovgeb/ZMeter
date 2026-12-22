@@ -177,6 +177,8 @@ final class Store: ObservableObject {
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
+    @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
+    @Published var isRecordingGlobalHotkey = false
 
     let statusBarState = StatusBarState()
     let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
@@ -277,6 +279,9 @@ final class Store: ObservableObject {
 
     var onUpdate: (() -> Void)?
     var onOpenSubscriptionLedger: ((Int) -> Void)?
+    var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?
+    var onGlobalHotkeyCaptureChange: ((Bool) -> Void)?
+    var onDismissPopover: (() -> Void)?
 
     func openSubscriptionLedger(year: Int? = nil) {
         let resolvedYear = year
@@ -989,6 +994,23 @@ final class Store: ObservableObject {
         scheduleNextRefresh()
     }
 
+    func setGlobalHotkey(_ hotkey: GlobalHotkey?) {
+        var next = quotaSettings
+        next.setGlobalHotkey(hotkey)
+        applyQuotaSettings(next)
+        onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+    }
+
+    func setGlobalHotkeyCaptureActive(_ capturing: Bool) {
+        guard isRecordingGlobalHotkey != capturing else { return }
+        isRecordingGlobalHotkey = capturing
+        onGlobalHotkeyCaptureChange?(capturing)
+    }
+
+    func dismissPopover() {
+        onDismissPopover?()
+    }
+
     func refreshNotificationAuthorizationStatus() {
         notificationManager.refreshAuthorizationStatus { [weak self] status in
             self?.notificationAuthStatus = status
@@ -1684,6 +1706,7 @@ final class Store: ObservableObject {
             subscriptions = SubscriptionPersistence.load(from: defaults)
             scheduleNextRefresh()
             updateReadoutCountdownTimer()
+            onGlobalHotkeyChange?(quotaSettings.globalHotkey)
             persistSnapshotCache()
             syncWidgetSnapshot()
             onUpdate?()

@@ -205,6 +205,28 @@ struct DashboardView: View {
                 selectedModelAgent = nil
             }
         }
+        .onExitCommand {
+            handleEscapeCommand()
+        }
+    }
+
+    private func handleEscapeCommand() {
+        guard !store.isRecordingGlobalHotkey, !KeyboardShortcutGuard.isTextInputActive() else { return }
+        if store.showQuotaSettings {
+            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                store.showQuotaSettings = false
+            }
+            return
+        }
+        store.dismissPopover()
+    }
+
+    private func selectPeriodFromShortcut(_ period: TimePeriod) {
+        guard !store.isRecordingGlobalHotkey, !KeyboardShortcutGuard.isTextInputActive() else { return }
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            selectedPeriod = period
+            periodOffset = 0
+        }
     }
 
     private func resetSelectionsAfterPeriodChange(period: TimePeriod, offset: Int) {
@@ -269,6 +291,31 @@ struct DashboardView: View {
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.top, extraTopEmpty ? 9 : 7)
         .padding(.bottom, 8)
+        .background {
+            periodKeyboardShortcuts(canGoBack: canGoBack, canGoForward: canGoForward)
+        }
+    }
+
+    private func periodKeyboardShortcuts(canGoBack: Bool, canGoForward: Bool) -> some View {
+        let recording = store.isRecordingGlobalHotkey
+        return ZStack {
+            PopoverShortcutTrigger("1", isDisabled: recording) { selectPeriodFromShortcut(.day) }
+            PopoverShortcutTrigger("2", isDisabled: recording) { selectPeriodFromShortcut(.week) }
+            PopoverShortcutTrigger("3", isDisabled: recording) { selectPeriodFromShortcut(.month) }
+            PopoverShortcutTrigger("4", isDisabled: recording) { selectPeriodFromShortcut(.year) }
+            PopoverShortcutTrigger("[", isDisabled: !canGoBack || recording) {
+                guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                stepPeriod(-1)
+            }
+            PopoverShortcutTrigger("]", isDisabled: !canGoForward || recording) {
+                guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                stepPeriod(1)
+            }
+            PopoverShortcutTrigger("0", isDisabled: recording) {
+                guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                jumpToCurrentPeriod()
+            }
+        }
     }
 
     private func canStepBackward(from period: PeriodSnapshot) -> Bool {
@@ -2786,6 +2833,20 @@ struct BottomDockBarView: View {
         }
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.vertical, 6.5)
+        .background {
+            ZStack {
+                PopoverShortcutTrigger("r", isDisabled: store.isRecordingGlobalHotkey) {
+                    guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                    store.refresh(force: true)
+                }
+                PopoverShortcutTrigger(",", isDisabled: store.isRecordingGlobalHotkey) {
+                    guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                        store.showQuotaSettings.toggle()
+                    }
+                }
+            }
+        }
     }
 
     private func idleLiveTooltip(snapshot: UsageSnapshot?, activeAgents: [AgentUsage]) -> String {
