@@ -318,6 +318,7 @@ struct DashboardView: View {
         VStack(spacing: ZMetrics.sectionSpacing) {
             if let notice = store.exportNotice {
                 exportSuccessBanner(notice)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
             if store.isBinaryMissing {
                 SetupCardView()
@@ -694,7 +695,9 @@ struct DashboardView: View {
                 baseOpacity: 0.08
             ))
             Button {
-                store.dismissExportNotice()
+                withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                    store.dismissExportNotice()
+                }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .bold))

@@ -3,6 +3,36 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ZMeterCore
 
+// MARK: - Modal Panel Coordinator
+
+/// Implemented by `AppDelegate` to suspend transient popover dismissal while
+/// modal file panels or alerts are running.
+@MainActor
+protocol ModalPanelSuspending: AnyObject {
+    func beginModalPanelSession()
+    func endModalPanelSession()
+    func activateForModalPanel()
+}
+
+/// Coordinates modal `NSSavePanel`, `NSOpenPanel`, and `NSAlert` presentations
+/// so the transient menu bar popover stays open until the dialog finishes.
+@MainActor
+enum ModalPanelCoordinator {
+    weak static var suspender: (any ModalPanelSuspending)?
+
+    @discardableResult
+    static func runModal<T>(_ present: () throws -> T) rethrows -> T {
+        if let suspender {
+            suspender.beginModalPanelSession()
+            defer { suspender.endModalPanelSession() }
+            suspender.activateForModalPanel()
+            return try present()
+        }
+        NSApp?.activate(ignoringOtherApps: true)
+        return try present()
+    }
+}
+
 // MARK: - Shared Export Pipeline
 
 @MainActor
@@ -37,28 +67,29 @@ enum ExportPipeline {
         try? renderPNGResult(content, scale: scale).get()
     }
 
-    /// Presents a macOS save panel, activating the accessory app so the sheet
-    /// appears in front of other windows.
+    /// Presents a macOS save panel, suspending transient popover dismissal and
+    /// activating the accessory app so the sheet appears in front of other windows.
     static func savePanel(name: String, type: UTType) -> URL? {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        panel.allowedContentTypes = [type]
-        panel.canCreateDirectories = true
-        // accessory apps are never active; without this the panel lands behind
-        NSApp.activate(ignoringOtherApps: true)
-        return panel.runModal() == .OK ? panel.url : nil
+        ModalPanelCoordinator.runModal {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.allowedContentTypes = [type]
+            panel.canCreateDirectories = true
+            return panel.runModal() == .OK ? panel.url : nil
+        }
     }
 
     /// Logs the export error with the caller's context prefix and shows a
     /// modal warning alert.
     static func presentError(_ error: Error, logPrefix: String) {
         print("\(logPrefix) \(error)")
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L("Export failed")
-        alert.informativeText = error.localizedDescription
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        ModalPanelCoordinator.runModal {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("Export failed")
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
     }
 
     /// Writes exported bytes to disk, presenting an error dialog on failure.

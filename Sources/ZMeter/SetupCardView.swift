@@ -143,18 +143,11 @@ struct SetupCardView: View {
                 }
 
                 if let notice = store.setupNotice, !notice.isEmpty {
-                    HStack(alignment: .top, spacing: 4) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(warningColor)
-                            .padding(.top, 1)
-                        Text(notice)
-                            .font(ZType.micro)
-                            .foregroundStyle(warningColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    setupNoticeRow(notice, warningColor: warningColor)
+                        .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
                 }
             }
+            .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.setupNotice)
 
             CardHairline()
 
@@ -194,6 +187,36 @@ struct SetupCardView: View {
         .onDisappear {
             copyResetWorkItem?.cancel()
             copyResetWorkItem = nil
+        }
+    }
+
+    private func setupNoticeRow(_ notice: String, warningColor: Color) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(warningColor)
+            Text(notice)
+                .font(ZType.micro)
+                .foregroundStyle(warningColor)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                    store.dismissSetupNotice()
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(warningColor.opacity(0.85))
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                cornerRadius: 4,
+                baseOpacity: 0.08
+            ))
+            .accessibleIconButton(L("Dismiss"))
         }
     }
 

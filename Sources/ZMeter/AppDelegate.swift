@@ -3,7 +3,7 @@ import SwiftUI
 import ZMeterCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, ModalPanelSuspending {
     nonisolated static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
 
     let store: Store
@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var suppressedToggleEventNumber: Int?
     private var appearanceObservation: NSKeyValueObservation?
     private var didAutoOpenSetupPopover = false
+    private(set) var activeModalPanelCount = 0
+    private var shouldRestorePopoverFocusAfterModal = false
     private(set) var fitStatusItemCount = 0
     private var lastFittedStatusBarContent: StatusBarContent?
     private var isFitStatusItemScheduled = false
@@ -94,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        if ModalPanelCoordinator.suspender === self {
+            ModalPanelCoordinator.suspender = nil
+        }
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
         ledgerWindowController.close()
@@ -411,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+        ModalPanelCoordinator.suspender = self
         syncPopoverContentAppearance()
         if appearanceObservation == nil {
             appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
@@ -431,6 +437,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if contentView.appearance?.name != targetName {
             contentView.appearance = NSAppearance(named: targetName)
         }
+    }
+
+    func popoverShouldClose(_: NSPopover) -> Bool {
+        activeModalPanelCount == 0
+    }
+
+    func beginModalPanelSession() {
+        if activeModalPanelCount == 0 {
+            shouldRestorePopoverFocusAfterModal = popover.isShown
+            popover.behavior = .applicationDefined
+        }
+        activeModalPanelCount += 1
+    }
+
+    func endModalPanelSession() {
+        activeModalPanelCount = max(0, activeModalPanelCount - 1)
+        if activeModalPanelCount == 0 {
+            popover.behavior = .transient
+            if shouldRestorePopoverFocusAfterModal, popover.isShown {
+                popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+            }
+            shouldRestorePopoverFocusAfterModal = false
+        }
+    }
+
+    func activateForModalPanel() {
+        activateApp()
+    }
+
+    @discardableResult
+    func withModalPanelSuspended<T>(_ body: () throws -> T) rethrows -> T {
+        beginModalPanelSession()
+        defer { endModalPanelSession() }
+        activateForModalPanel()
+        return try body()
     }
 
     func popoverWillShow(_: Notification) {
@@ -468,11 +509,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.popover.isShown else { return }
-                self.debugLog("outside click → dismiss popover")
-                self.popover.performClose(nil)
+                self?.handleOutsideClick()
             }
         }
+    }
+
+    func handleOutsideClick() {
+        guard popover.isShown, activeModalPanelCount == 0 else { return }
+        debugLog("outside click → dismiss popover")
+        popover.performClose(nil)
     }
 
     private func removeOutsideClickMonitor() {
@@ -711,20 +756,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func installCLI() {
         let result = store.installCLI()
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        switch result {
-        case let .success(installed):
-            alert.alertStyle = .informational
-            alert.messageText = L("CLI Installation")
-            alert.informativeText = String(format: L("CLI installed at %@"), installed.destinationPath)
-        case let .failure(error):
-            alert.alertStyle = .warning
-            alert.messageText = L("CLI Installation Failed")
-            alert.informativeText = error.localizedDescription
+        withModalPanelSuspended {
+            let alert = NSAlert()
+            switch result {
+            case let .success(installed):
+                alert.alertStyle = .informational
+                alert.messageText = L("CLI Installation")
+                alert.informativeText = String(format: L("CLI installed at %@"), installed.destinationPath)
+            case let .failure(error):
+                alert.alertStyle = .warning
+                alert.messageText = L("CLI Installation Failed")
+                alert.informativeText = error.localizedDescription
+            }
+            alert.addButton(withTitle: L("Done"))
+            alert.runModal()
         }
-        alert.addButton(withTitle: L("Done"))
-        alert.runModal()
     }
 
     @objc private func openLogs() {

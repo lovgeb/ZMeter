@@ -519,16 +519,39 @@ struct QuotaSettingsView: View {
         case .error:
             ZColor.critical(for: colorScheme)
         }
+        let iconName = switch notice.kind {
+        case .success:
+            "checkmark.circle.fill"
+        case .warning:
+            "exclamationmark.triangle.fill"
+        case .error:
+            "exclamationmark.circle.fill"
+        }
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return HStack(alignment: .center, spacing: 6) {
-            Circle()
-                .fill(tint)
-                .frame(width: 5.5, height: 5.5)
+            Image(systemName: iconName)
+                .font(.system(size: 11))
+                .foregroundStyle(tint)
             Text(notice.message)
                 .font(ZType.micro)
                 .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            Button {
+                store.dismissPortablePreferencesNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(tint.opacity(0.85))
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 0,
+                verticalPadding: 0,
+                cornerRadius: 4,
+                baseOpacity: 0.08
+            ))
+            .accessibleIconButton(L("Dismiss"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)

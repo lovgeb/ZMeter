@@ -124,6 +124,9 @@ final class Store: ObservableObject {
             if isPopoverOpen {
                 if !oldValue {
                     requestHourlyBreakdownIfNeeded()
+                    if let notice = exportNotice, exportNoticeWorkItem == nil {
+                        scheduleExportNoticeDismiss(for: notice.id)
+                    }
                 }
             } else {
                 pendingHourlyBreakdown = false
@@ -327,6 +330,7 @@ final class Store: ObservableObject {
     private var installedScanArrived = false
     private var flushWorkItem: DispatchWorkItem?
     private var exportNoticeWorkItem: DispatchWorkItem?
+    var exportNoticeDismissDelay: TimeInterval = 4
     private var pendingSnapshotRebuild = false
     private var pendingInventoryUpdate = false
     var hasPendingFlush: Bool { flushWorkItem != nil }
@@ -657,22 +661,24 @@ final class Store: ObservableObject {
     }
 
     func chooseTokscaleBinary() {
-        let panel = NSOpenPanel()
-        panel.title = L("Choose tokscale Binary")
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.showsHiddenFiles = true
-        let fm = FileManager.default
-        if fm.fileExists(atPath: "/opt/homebrew/bin") {
-            panel.directoryURL = URL(filePath: "/opt/homebrew/bin", directoryHint: .isDirectory)
-        } else if fm.fileExists(atPath: "/usr/local/bin") {
-            panel.directoryURL = URL(filePath: "/usr/local/bin", directoryHint: .isDirectory)
-        } else {
-            panel.directoryURL = fm.homeDirectoryForCurrentUser
+        let selectedURL: URL? = ModalPanelCoordinator.runModal {
+            let panel = NSOpenPanel()
+            panel.title = L("Choose tokscale Binary")
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.showsHiddenFiles = true
+            let fileManager = FileManager.default
+            if fileManager.fileExists(atPath: "/opt/homebrew/bin") {
+                panel.directoryURL = URL(filePath: "/opt/homebrew/bin", directoryHint: .isDirectory)
+            } else if fileManager.fileExists(atPath: "/usr/local/bin") {
+                panel.directoryURL = URL(filePath: "/usr/local/bin", directoryHint: .isDirectory)
+            } else {
+                panel.directoryURL = fileManager.homeDirectoryForCurrentUser
+            }
+            return panel.runModal() == .OK ? panel.url : nil
         }
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = selectedURL else { return }
         selectCustomTokscaleBinary(at: url.path(percentEncoded: false))
     }
 
@@ -820,17 +826,35 @@ final class Store: ObservableObject {
         let notice = ExportNotice(url: url)
         exportNotice = notice
         exportNoticeWorkItem?.cancel()
+        exportNoticeWorkItem = nil
+        if isPopoverOpen {
+            scheduleExportNoticeDismiss(for: notice.id)
+        }
+    }
+
+    private func scheduleExportNoticeDismiss(for noticeID: UUID) {
+        exportNoticeWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self, exportNotice?.id == notice.id else { return }
+            guard let self, exportNotice?.id == noticeID else { return }
             exportNotice = nil
+            exportNoticeWorkItem = nil
         }
         exportNoticeWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + exportNoticeDismissDelay, execute: item)
     }
 
     func dismissExportNotice() {
         exportNoticeWorkItem?.cancel()
+        exportNoticeWorkItem = nil
         exportNotice = nil
+    }
+
+    func dismissPortablePreferencesNotice() {
+        portablePreferencesNotice = nil
+    }
+
+    func dismissSetupNotice() {
+        setupNotice = nil
     }
 
     func addSubscription(_ item: AgentSubscription, for agentID: String) {
@@ -1665,14 +1689,16 @@ final class Store: ObservableObject {
     }
 
     func importPortablePreferences() {
-        let panel = NSOpenPanel()
-        panel.title = L("Import Portable Preferences")
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.json]
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let selectedURL: URL? = ModalPanelCoordinator.runModal {
+            let panel = NSOpenPanel()
+            panel.title = L("Import Portable Preferences")
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.allowedContentTypes = [.json]
+            return panel.runModal() == .OK ? panel.url : nil
+        }
+        guard let url = selectedURL else { return }
         _ = importPortablePreferences(from: url)
     }
 
