@@ -44,13 +44,39 @@ public final class T3Reader {
     /// Activity within this window counts the host as "working now".
     public static let activeWindow: TimeInterval = 15 * 60
 
-    private struct CachedDaily: Codable {
+    private struct ColdDaily: Codable, Equatable {
+        var finalizedDaily: DailyUsageTable
+    }
+
+    private struct HotDaily: Codable, Equatable {
+        var count: Int
+        var maxWatermark: String
+        var completedCount: Int
+        var finalizedUpToRowID: Int64
+        var pendingRowIDs: [Int64]
+        var pendingDaily: DailyUsageTable
+        var timeZoneID: String
+    }
+
+    private struct LegacyCachedDaily: Decodable {
         var count: Int
         var maxWatermark: String
         var completedCount: Int
         var finalizedUpToRowID: Int64
         var pendingRowIDs: [Int64]
         var finalizedDaily: DailyUsageTable
+        var daily: DailyUsageTable
+        var timeZoneID: String
+    }
+
+    private struct CachedDaily {
+        var count: Int
+        var maxWatermark: String
+        var completedCount: Int
+        var finalizedUpToRowID: Int64
+        var pendingRowIDs: [Int64]
+        var finalizedDaily: DailyUsageTable
+        var pendingDaily: DailyUsageTable
         var daily: DailyUsageTable
         var timeZoneID: String
     }
@@ -86,14 +112,21 @@ public final class T3Reader {
     private let queue = DispatchQueue(label: "zmeter.t3", qos: .utility)
     private let customDBURL: URL?
     private let cacheName: String?
+    private let cacheDir: URL
     private var dailyCache: CachedDaily?
     private var cacheLoaded = false
+    private var pendingLegacyRemoval = false
 
     private let dates = ReaderDateParsers()
 
-    public init(dbURL: URL? = nil, cacheName: String? = "t3-v2.json") {
+    public init(
+        dbURL: URL? = nil,
+        cacheName: String? = "t3-v2.json",
+        cacheDir: URL = ReaderDiskCache.cacheDir
+    ) {
         customDBURL = dbURL
         self.cacheName = cacheName
+        self.cacheDir = cacheDir
     }
 
     private var dbURL: URL {
@@ -108,23 +141,15 @@ public final class T3Reader {
     }
 
     public func summarySync() -> T3Summary {
-        if !cacheLoaded {
-            cacheLoaded = true
-            if let cacheName,
-               let loaded = ReaderDiskCache.load(CachedDaily.self, name: cacheName)
-            {
-                dailyCache = loaded
-            }
-        }
+        loadCacheIfNeeded()
 
         let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
-            if dailyCache != nil {
+            if dailyCache != nil || pendingLegacyRemoval {
                 dailyCache = nil
+                pendingLegacyRemoval = false
                 if let cacheName {
-                    try? FileManager.default.removeItem(
-                        at: ReaderDiskCache.cacheDir.appending(component: cacheName)
-                    )
+                    ReaderDiskCache.removePartitioned(name: cacheName, in: cacheDir)
                 }
             }
             return T3Summary()
@@ -341,6 +366,9 @@ public final class T3Reader {
            cached.completedCount == watermark.completedCount,
            !watermark.supportsRowID || cached.finalizedUpToRowID == watermark.maxRowID
         {
+            if pendingLegacyRemoval, let cacheName {
+                persistDailyCache(cached, writeCold: true, name: cacheName)
+            }
             return cached.daily
         }
 
@@ -424,12 +452,9 @@ public final class T3Reader {
                 fullDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
             }
         }
-        let daily: DailyUsageTable
         let updated: CachedDaily
         if watermark.supportsRowID {
-            var merged = finalizedDaily
-            DayModelUsage.merge(pendingDaily, into: &merged)
-            daily = merged
+            let merged = Self.mergedDaily(finalized: finalizedDaily, pending: pendingDaily)
             updated = CachedDaily(
                 count: watermark.count,
                 maxWatermark: watermark.maxWatermark,
@@ -437,27 +462,32 @@ public final class T3Reader {
                 finalizedUpToRowID: watermark.maxRowID,
                 pendingRowIDs: nextPendingRowIDs.sorted(),
                 finalizedDaily: finalizedDaily,
-                daily: daily,
+                pendingDaily: pendingDaily,
+                daily: merged,
                 timeZoneID: timeZoneID
             )
         } else {
-            daily = fullDaily
             updated = CachedDaily(
                 count: watermark.count,
                 maxWatermark: watermark.maxWatermark,
                 completedCount: watermark.completedCount,
                 finalizedUpToRowID: 0,
                 pendingRowIDs: [],
-                finalizedDaily: [:],
-                daily: daily,
+                finalizedDaily: fullDaily,
+                pendingDaily: [:],
+                daily: fullDaily,
                 timeZoneID: timeZoneID
             )
         }
+        let writeCold = pendingLegacyRemoval
+            || dailyCache == nil
+            || dailyCache?.finalizedDaily != updated.finalizedDaily
+            || dailyCache?.timeZoneID != updated.timeZoneID
         dailyCache = updated
         if let cacheName {
-            ReaderDiskCache.save(updated, name: cacheName)
+            persistDailyCache(updated, writeCold: writeCold, name: cacheName)
         }
-        return daily
+        return updated.daily
     }
 
     private static func isTokscaleVisible(_ provider: String) -> Bool {
@@ -469,5 +499,117 @@ public final class T3Reader {
     private func date(_ stmt: OpaquePointer, _ index: Int32) -> Date? {
         guard let stamp = ReadOnlySQLite.text(stmt, index) else { return nil }
         return dates.parseISO8601(stamp)
+    }
+}
+
+private extension T3Reader {
+    static func mergedDaily(
+        finalized: DailyUsageTable,
+        pending: DailyUsageTable
+    ) -> DailyUsageTable {
+        var merged = finalized
+        DayModelUsage.merge(pending, into: &merged)
+        return merged
+    }
+
+    static func subtractTable(
+        _ subtrahend: DailyUsageTable,
+        from minuend: DailyUsageTable
+    ) -> DailyUsageTable {
+        var result: DailyUsageTable = [:]
+        for (day, models) in minuend {
+            var dayResult: [String: DayModelUsage] = [:]
+            for (model, usage) in models {
+                var remaining = usage
+                if let sub = subtrahend[day]?[model] {
+                    remaining.subtract(sub)
+                }
+                if remaining.messages > 0 || remaining.tokens > 0 {
+                    dayResult[model] = remaining
+                }
+            }
+            if !dayResult.isEmpty {
+                result[day] = dayResult
+            }
+        }
+        return result
+    }
+
+    func loadCacheIfNeeded() {
+        guard !cacheLoaded else { return }
+        cacheLoaded = true
+        guard let cacheName else { return }
+
+        let loaded = ReaderDiskCache.loadPartitioned(
+            coldType: ColdDaily.self,
+            hotType: HotDaily.self,
+            name: cacheName,
+            in: cacheDir
+        )
+        if loaded.hasPartitionedFiles {
+            guard let cold = loaded.cold, let hot = loaded.hot else { return }
+            let merged = Self.mergedDaily(finalized: cold.finalizedDaily, pending: hot.pendingDaily)
+            dailyCache = CachedDaily(
+                count: hot.count,
+                maxWatermark: hot.maxWatermark,
+                completedCount: hot.completedCount,
+                finalizedUpToRowID: hot.finalizedUpToRowID,
+                pendingRowIDs: hot.pendingRowIDs,
+                finalizedDaily: cold.finalizedDaily,
+                pendingDaily: hot.pendingDaily,
+                daily: merged,
+                timeZoneID: hot.timeZoneID
+            )
+            return
+        }
+
+        guard let legacy = ReaderDiskCache.load(LegacyCachedDaily.self, name: cacheName, in: cacheDir) else {
+            return
+        }
+        let finalized: DailyUsageTable
+        let pending: DailyUsageTable
+        if legacy.finalizedUpToRowID == 0, legacy.finalizedDaily.isEmpty, !legacy.daily.isEmpty {
+            finalized = legacy.daily
+            pending = [:]
+        } else {
+            finalized = legacy.finalizedDaily
+            pending = Self.subtractTable(legacy.finalizedDaily, from: legacy.daily)
+        }
+        let merged = Self.mergedDaily(finalized: finalized, pending: pending)
+        dailyCache = CachedDaily(
+            count: legacy.count,
+            maxWatermark: legacy.maxWatermark,
+            completedCount: legacy.completedCount,
+            finalizedUpToRowID: legacy.finalizedUpToRowID,
+            pendingRowIDs: legacy.pendingRowIDs,
+            finalizedDaily: finalized,
+            pendingDaily: pending,
+            daily: merged,
+            timeZoneID: legacy.timeZoneID
+        )
+        pendingLegacyRemoval = true
+    }
+
+    func persistDailyCache(_ cached: CachedDaily, writeCold: Bool, name: String) {
+        let coldPayload: ColdDaily? = writeCold ? ColdDaily(finalizedDaily: cached.finalizedDaily) : nil
+        let hotPayload = HotDaily(
+            count: cached.count,
+            maxWatermark: cached.maxWatermark,
+            completedCount: cached.completedCount,
+            finalizedUpToRowID: cached.finalizedUpToRowID,
+            pendingRowIDs: cached.pendingRowIDs,
+            pendingDaily: cached.pendingDaily,
+            timeZoneID: cached.timeZoneID
+        )
+        let result = ReaderDiskCache.savePartitioned(
+            cold: coldPayload,
+            hot: hotPayload,
+            name: name,
+            in: cacheDir,
+            removeLegacyIfMigrated: pendingLegacyRemoval
+        )
+        if pendingLegacyRemoval, result.coldSaved, result.hotSaved {
+            pendingLegacyRemoval = false
+        }
     }
 }

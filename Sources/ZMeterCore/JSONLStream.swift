@@ -174,13 +174,22 @@ public enum ReaderDiskCache {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    public static func save(_ value: some Encodable, name: String) {
-        let dir = cacheDir
+    @discardableResult
+    public static func save(
+        _ value: some Encodable,
+        name: String,
+        in directory: URL = ReaderDiskCache.cacheDir
+    ) -> Bool {
         let fm = FileManager.default
-        if !fm.fileExists(atPath: dir.path(percentEncoded: false)) {
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: directory.path(percentEncoded: false)) {
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: dir.appending(component: name), options: .atomic)
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        do {
+            try data.write(to: directory.appending(component: name), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

@@ -50,14 +50,26 @@ public final class AutoClawReader {
     private let queue = DispatchQueue(label: "zmeter.autoclaw", qos: .utility)
     private let customTraceRoots: [URL]?
     private let cacheName: String?
-    private var cache: [String: CachedFile] = [:]
+    private let cacheDir: URL
+    private var cache: PartitionedDictionaryCache<CachedFile>
     private var cacheLoaded = false
 
     private let dates = ReaderDateParsers()
 
-    public init(traceRoots: [URL]? = nil, cacheName: String? = "autoclaw-v1.json") {
+    public init(
+        traceRoots: [URL]? = nil,
+        cacheName: String? = "autoclaw-v1.json",
+        cacheDir: URL = ReaderDiskCache.cacheDir,
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
+    ) {
         customTraceRoots = traceRoots
         self.cacheName = cacheName
+        self.cacheDir = cacheDir
+        cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
+    }
+
+    private static func activityDate(for entry: CachedFile) -> Date {
+        Date(timeIntervalSince1970: max(entry.mtime, entry.last ?? entry.mtime))
     }
 
     private var traceRoots: [URL] {
@@ -76,26 +88,24 @@ public final class AutoClawReader {
     }
 
     public func summarySync() -> AutoClawSummary {
+        let now = Date()
         if !cacheLoaded {
             cacheLoaded = true
-            if let cacheName,
-               let loaded = ReaderDiskCache.load([String: CachedFile].self, name: cacheName)
-            {
-                cache = loaded
+            if let cacheName {
+                cache.load(name: cacheName, in: cacheDir, now: now, activityDate: Self.activityDate(for:))
             }
         }
 
         let calendar = Calendar.current
         dates.syncTimeZone(calendar.timeZone)
 
-        let now = Date()
         let nowHourStamp = dates.hourStamp(for: now)
         let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
         let cacheWindow = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: nowHourStamp)
 
         var merged = AutoClawSummary()
         var seenPaths = Set<String>()
-        var dirty = false
+        var updatedPaths = Set<String>()
         let fm = FileManager.default
 
         for root in traceRoots {
@@ -122,8 +132,9 @@ public final class AutoClawReader {
                         seenPaths.insert(key)
 
                         let stat = TranscriptFileStat(mtime: mtime, size: size)
+                        let existingEntry = cache[key]
                         guard let resolved = ReaderTranscriptCache.resolve(
-                            cached: cache[key],
+                            cached: existingEntry,
                             stat: stat,
                             window: cacheWindow,
                             parse: { existing in
@@ -139,8 +150,14 @@ public final class AutoClawReader {
                             }
                         ) else { continue }
                         if resolved.updated {
-                            cache[key] = resolved.entry
-                            dirty = true
+                            cache.set(
+                                resolved.entry,
+                                forKey: key,
+                                wasCached: existingEntry != nil,
+                                now: now,
+                                activityDate: Self.activityDate(for:)
+                            )
+                            updatedPaths.insert(key)
                         }
 
                         merged.merge(resolved.entry, mtime: mtime, nowHourStamp: nowHourStamp)
@@ -149,13 +166,10 @@ public final class AutoClawReader {
             }
         }
 
-        for key in cache.keys where !seenPaths.contains(key) {
-            cache.removeValue(forKey: key)
-            dirty = true
-        }
-
-        if dirty, let cacheName {
-            ReaderDiskCache.save(cache, name: cacheName)
+        cache.prune(keeping: seenPaths)
+        cache.compactStaleHot(now: now, recentlyUpdated: updatedPaths, activityDate: Self.activityDate(for:))
+        if let cacheName {
+            cache.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
         }
 
         return merged

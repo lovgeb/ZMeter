@@ -10,7 +10,7 @@ final class DevecoReaderTests: XCTestCase {
         let dbURL = dir.appending(component: "deveco.db")
         let cacheName = "test-deveco-wal-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
+            ReaderDiskCache.removePartitioned(name: cacheName)
         }
 
         let database = try makeTestDB(at: dbURL, walMode: true)
