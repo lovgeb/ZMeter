@@ -267,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     private func showPopover() {
         guard let button = statusItem?.button else { return }
-        store.refresh()
+        store.performPopoverRefreshIfAllowed(.show)
         presentPopover(relativeTo: button)
     }
 
@@ -500,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         syncPopoverContentAppearance()
         store.isPopoverOpen = true
         store.refreshLaunchAtLoginStatus()
-        store.refreshInstalledAgentsIfNeeded(force: false)
+        store.performPopoverRefreshIfAllowed(.willShow)
         installOutsideClickDismiss()
     }
 

@@ -143,7 +143,7 @@ final class Store: ObservableObject {
         didSet {
             if isPopoverOpen {
                 if !oldValue {
-                    requestHourlyBreakdownIfNeeded()
+                    performPopoverRefreshIfAllowed(.hourlyBreakdown)
                     if let notice = exportNotice, exportNoticeWorkItem == nil {
                         scheduleExportNoticeDismiss(for: notice.id)
                     }
@@ -155,6 +155,7 @@ final class Store: ObservableObject {
     }
 
     @Published var loading = false
+    @Published private(set) var isQuotaRefreshing = false
     @Published var lastError: ScanError? {
         didSet {
             guard !isSyncingError else { return }
@@ -330,7 +331,6 @@ final class Store: ObservableObject {
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
-    private var quotaInflight = false
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
@@ -367,10 +367,16 @@ final class Store: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
-    /// Hourly activity and per-client breakdown cache window.
-    private let hourlyTTL: TimeInterval = 120
-    /// Quota comes from a network call; don't hit the provider every token refresh.
-    private let quotaTTL: TimeInterval = 300
+    /// Hourly activity and per-client breakdown cache window derived from the active refresh interval.
+    var hourlyTTL: TimeInterval {
+        quotaSettings.refreshInterval.hourlyCacheTTL
+    }
+
+    /// Quota network fetch cache window derived from the active refresh interval.
+    var quotaTTL: TimeInterval {
+        quotaSettings.refreshInterval.quotaCacheTTL
+    }
+
     /// Minimum interval between deep-link-triggered forced quota fetches.
     private let deepLinkQuotaCooldown: TimeInterval = 60
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
@@ -444,7 +450,7 @@ final class Store: ObservableObject {
 
     // MARK: - Energy-aware scheduling
 
-    private var refreshTimer: Timer?
+    private(set) var refreshTimer: Timer?
     private var readoutCountdownTimer: Timer?
     private(set) var scheduledCountdownDelay: TimeInterval?
 
@@ -529,7 +535,7 @@ final class Store: ObservableObject {
 
     func handleSystemWake() {
         refreshReadoutCountdownAfterLifecycleEvent()
-        guard quotaSettings.refreshInterval != .manual else { return }
+        guard allowsAutomaticRefresh else { return }
         lastActiveSeen = now()
         scheduleNextRefresh()
         refresh(force: true)
@@ -537,7 +543,7 @@ final class Store: ObservableObject {
 
     func handleCalendarDayChanged() {
         refreshReadoutCountdownAfterLifecycleEvent()
-        guard quotaSettings.refreshInterval != .manual else { return }
+        guard allowsAutomaticRefresh else { return }
         lastActiveSeen = now()
         scheduleNextRefresh()
         refresh(force: true)
@@ -611,6 +617,32 @@ final class Store: ObservableObject {
         refreshTimer = timer
     }
 
+    enum PopoverRefreshScope {
+        case show
+        case willShow
+        case hourlyBreakdown
+    }
+
+    /// Whether automatic/background triggers (scheduled timers, wake, day change, popover open)
+    /// are allowed under the user's configured refresh policy.
+    var allowsAutomaticRefresh: Bool {
+        quotaSettings.refreshInterval.allowsAutomaticRefresh
+    }
+
+    /// Single refresh policy entry point for popover-triggered updates.
+    /// Skips all automatic scans when `quotaSettings.refreshInterval == .manual`.
+    func performPopoverRefreshIfAllowed(_ scope: PopoverRefreshScope) {
+        guard allowsAutomaticRefresh else { return }
+        switch scope {
+        case .show:
+            refresh()
+        case .willShow:
+            refreshInstalledAgentsIfNeeded(force: false)
+        case .hourlyBreakdown:
+            requestHourlyBreakdownIfNeeded()
+        }
+    }
+
     func refresh(force: Bool = false) {
         performRefresh(
             forceGraph: force,
@@ -649,6 +681,7 @@ final class Store: ObservableObject {
         if immediateWidgetReload {
             pendingImmediateWidgetReloadOnRebuild = true
         }
+        scheduleNextRefresh()
         service.fetchGraph { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -1634,7 +1667,7 @@ final class Store: ObservableObject {
         if pendingHourlyBreakdown {
             pendingHourlyBreakdown = false
             if isPopoverOpen {
-                requestHourlyBreakdownIfNeeded()
+                performPopoverRefreshIfAllowed(.hourlyBreakdown)
             }
         }
     }
@@ -1685,14 +1718,14 @@ final class Store: ObservableObject {
     }
 
     private func maybeFetchQuota(force: Bool, immediateWidgetReload: Bool = false) {
-        if quotaInflight { return }
+        if isQuotaRefreshing { return }
         if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
-        quotaInflight = true
+        isQuotaRefreshing = true
         let keyRevision = apiKeyStateRevision
         service.fetchQuota { [weak self] result, keyState in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.quotaInflight = false
+                self.isQuotaRefreshing = false
                 self.lastQuotaFetch = self.now()
                 self.applyAPIKeyState(keyState, ifRevisionMatches: keyRevision)
                 self.applyQuotaFetchResult(result)

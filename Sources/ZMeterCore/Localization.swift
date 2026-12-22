@@ -376,6 +376,7 @@ private let zhMap: [String: String] = [
     "Install command": "安装命令",
     "Retry scan": "重新扫描",
     "Scanning…": "正在扫描…",
+    "Refreshing…": "正在刷新…",
     "No usage data yet": "暂无用量数据",
     "Run a scan to inspect your local agent sessions.": "点击开始扫描以查看本地 Agent 会话用量。",
     "Scan now": "立即扫描",
