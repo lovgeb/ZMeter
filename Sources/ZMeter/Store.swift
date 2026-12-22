@@ -317,6 +317,11 @@ final class Store: ObservableObject {
     private let snapshotBuilder: SnapshotBuildHandler
     private let widgetSnapshotStore: WidgetSnapshotStore
     private let widgetReloader: DebouncedWidgetReloader
+    private var lastSyncedWidgetFingerprint: WidgetSnapshot.RenderFingerprint?
+    private var pendingWidgetWriteGeneration: UInt64 = 0
+    private var pendingWidgetImmediateReload = false
+    private var isWidgetWriteInFlight = false
+    private var pendingImmediateWidgetReloadOnRebuild = false
     private let launchAtLoginManager: LaunchAtLoginManaging
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var alertEvaluator = QuotaAlertEvaluator()
@@ -604,7 +609,8 @@ final class Store: ObservableObject {
         performRefresh(
             forceGraph: force,
             forceQuota: force,
-            forceInstalledAgents: force
+            forceInstalledAgents: force,
+            immediateWidgetReload: force
         )
     }
 
@@ -619,19 +625,24 @@ final class Store: ObservableObject {
         performRefresh(
             forceGraph: true,
             forceQuota: shouldForceQuota,
-            forceInstalledAgents: false
+            forceInstalledAgents: false,
+            immediateWidgetReload: true
         )
     }
 
     private func performRefresh(
         forceGraph: Bool,
         forceQuota: Bool,
-        forceInstalledAgents: Bool
+        forceInstalledAgents: Bool,
+        immediateWidgetReload: Bool = false
     ) {
         if inflight { return }
         if !forceGraph, let lastRefresh, now().timeIntervalSince(lastRefresh) < 15 { return }
         inflight = true
         loading = true
+        if immediateWidgetReload {
+            pendingImmediateWidgetReloadOnRebuild = true
+        }
         service.fetchGraph { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -641,6 +652,7 @@ final class Store: ObservableObject {
                 case let .success(json):
                     self.applyBaseJSON(json)
                 case let .failure(error):
+                    self.pendingImmediateWidgetReloadOnRebuild = false
                     if let tokError = error as? TokscaleError, tokError == .binaryNotFound {
                         self.isBinaryMissing = true
                     }
@@ -659,7 +671,7 @@ final class Store: ObservableObject {
                 }
             }
         }
-        maybeFetchQuota(force: forceQuota)
+        maybeFetchQuota(force: forceQuota, immediateWidgetReload: immediateWidgetReload)
         fetchWorkingAgents()
         refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
     }
@@ -885,7 +897,7 @@ final class Store: ObservableObject {
             )
         }
         persistSnapshotCache()
-        syncWidgetSnapshot()
+        syncWidgetSnapshot(immediateReload: true)
         onUpdate?()
     }
 
@@ -898,7 +910,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, revision == self.apiKeyStateRevision else { return }
                 self.applyAPIKeyState(state)
-                self.maybeFetchQuota(force: true)
+                self.maybeFetchQuota(force: true, immediateWidgetReload: true)
                 self.onUpdate?()
             }
         }
@@ -1135,10 +1147,19 @@ final class Store: ObservableObject {
     private func applyQuotaSettings(_ next: QuotaDisplaySettings) {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
+        let previous = quotaSettings
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized, to: defaults)
         persistSnapshotCache()
-        syncWidgetSnapshot()
+        let context = quotaDefaultContext
+        let previousMode = StatusBarQuotaMode.resolve(from: quotas, settings: previous, context: context)
+        let nextMode = StatusBarQuotaMode.resolve(from: quotas, settings: sanitized, context: context)
+        let widgetDisplayChanged = previousMode != nextMode
+            || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
+            || previous.providerStyles != sanitized.providerStyles
+        if widgetDisplayChanged {
+            syncWidgetSnapshot(immediateReload: true)
+        }
         onUpdate?()
     }
 
@@ -1165,10 +1186,33 @@ final class Store: ObservableObject {
         )
     }
 
-    func syncWidgetSnapshot(now: Date = Date()) {
+    func syncWidgetSnapshot(now: Date = Date(), immediateReload: Bool = false) {
         let widgetSnapshot = makeWidgetSnapshot(now: now)
-        if widgetSnapshotStore.save(widgetSnapshot) {
-            widgetReloader.scheduleReload()
+        let fingerprint = widgetSnapshot.renderFingerprint
+        if fingerprint == lastSyncedWidgetFingerprint {
+            if immediateReload, isWidgetWriteInFlight {
+                pendingWidgetImmediateReload = true
+            }
+            return
+        }
+        lastSyncedWidgetFingerprint = fingerprint
+        pendingWidgetWriteGeneration &+= 1
+        let generation = pendingWidgetWriteGeneration
+        pendingWidgetImmediateReload = pendingWidgetImmediateReload || immediateReload
+        isWidgetWriteInFlight = true
+
+        widgetSnapshotStore.saveAsync(widgetSnapshot) { [weak self] saved in
+            DispatchQueue.main.async {
+                guard let self, self.pendingWidgetWriteGeneration == generation else { return }
+                self.isWidgetWriteInFlight = false
+                let shouldReloadImmediately = self.pendingWidgetImmediateReload
+                self.pendingWidgetImmediateReload = false
+                if saved {
+                    self.widgetReloader.scheduleReload(immediate: shouldReloadImmediately)
+                } else if self.lastSyncedWidgetFingerprint == fingerprint {
+                    self.lastSyncedWidgetFingerprint = nil
+                }
+            }
         }
     }
 
@@ -1278,8 +1322,10 @@ final class Store: ObservableObject {
         }
         checkDebugExport()
         if applied {
+            let immediateReload = pendingImmediateWidgetReloadOnRebuild
+            pendingImmediateWidgetReloadOnRebuild = false
             persistSnapshotCache()
-            syncWidgetSnapshot()
+            syncWidgetSnapshot(immediateReload: immediateReload)
         }
         if applied || inventoryChanged {
             onUpdate?()
@@ -1608,7 +1654,7 @@ final class Store: ObservableObject {
         }
     }
 
-    private func maybeFetchQuota(force: Bool) {
+    private func maybeFetchQuota(force: Bool, immediateWidgetReload: Bool = false) {
         if quotaInflight { return }
         if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
         quotaInflight = true
@@ -1636,7 +1682,7 @@ final class Store: ObservableObject {
                     }
                 }
                 self.persistSnapshotCache()
-                self.syncWidgetSnapshot()
+                self.syncWidgetSnapshot(immediateReload: immediateWidgetReload)
                 self.onUpdate?()
             }
         }

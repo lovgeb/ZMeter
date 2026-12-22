@@ -1,7 +1,8 @@
 import Foundation
 import XCTest
 @testable import ZMeter
-import ZMeterShared
+import ZMeterCore
+@testable import ZMeterShared
 
 final class WidgetSnapshotTests: XCTestCase {
     private func makeTempDir() throws -> URL {
@@ -191,7 +192,23 @@ final class WidgetSnapshotTests: XCTestCase {
     }
 
     @MainActor
+    private func waitUntil(
+        timeout: TimeInterval = 2.0,
+        condition: () -> Bool
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+
+    @MainActor
     func testStoreSyncsWidgetSnapshotOnFlushAndSettingsChange() throws {
+        let originalSettings = QuotaDisplayPersistence.load()
+        addTeardownBlock {
+            QuotaDisplayPersistence.save(originalSettings)
+        }
+
         let dir = try makeTempDir()
         let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
         let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
@@ -202,14 +219,18 @@ final class WidgetSnapshotTests: XCTestCase {
         let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
 
         store.flushUpdates()
+        waitUntil { reloadCount == 1 }
         let afterFlush = try XCTUnwrap(snapshotStore.load())
         XCTAssertEqual(afterFlush.schemaVersion, WidgetSnapshot.currentSchemaVersion)
         XCTAssertEqual(reloadCount, 1)
 
-        let nextReadoutMode: StatusBarReadoutMode = store.quotaSettings.readoutMode == .tokens ? .percent : .tokens
-        store.setStatusBarReadoutMode(nextReadoutMode)
-        let afterReadoutMode = try XCTUnwrap(snapshotStore.load())
-        XCTAssertEqual(afterReadoutMode.displaySettings.readoutMode, nextReadoutMode)
+        let nextStyle: StatusBarProviderStyle = store.quotaSettings.providerStyles["z.ai"] == .bars
+            ? .monochromeRings
+            : .bars
+        store.setStatusBarProviderStyle(nextStyle, forProvider: "z.ai")
+        waitUntil { reloadCount == 2 }
+        let afterStyle = try XCTUnwrap(snapshotStore.load())
+        XCTAssertEqual(afterStyle.displaySettings.providerStyles["z.ai"], nextStyle)
         XCTAssertEqual(reloadCount, 2)
     }
 
@@ -227,5 +248,88 @@ final class WidgetSnapshotTests: XCTestCase {
             WidgetSnapshotStore.resolveAppGroupIdentifier(entitledGroups: []),
             WidgetSnapshotStore.appGroupIdentifier
         )
+    }
+}
+
+final class WidgetSnapshotRegressionTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "ZMeterWidgetRegTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    @MainActor
+    private func waitUntil(timeout: TimeInterval = 2.0, condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+
+    @MainActor
+    func testSyncWidgetSnapshotOffloadsMainActorAndBoundsReloadsRegression() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
+        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        var reloadCount = 0
+        let reloader = DebouncedWidgetReloader(
+            debounceInterval: 0,
+            minimumReloadInterval: 60,
+            now: { baseDate },
+            reloadHandler: { reloadCount += 1 }
+        )
+        defer { reloader.cancel() }
+
+        let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
+
+        // Block background writeQueue to prove syncWidgetSnapshot performs zero synchronous I/O on @MainActor.
+        let gate = DispatchSemaphore(value: 0)
+        snapshotStore.writeQueue.async {
+            gate.wait()
+        }
+
+        // 10 identical calls with advancing timestamps should diff down to a single queued write.
+        for offset in 0 ..< 10 {
+            store.syncWidgetSnapshot(now: baseDate.addingTimeInterval(Double(offset * 5)))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)))
+        XCTAssertEqual(snapshotStore.writeAttemptCount, 0)
+
+        // Mutate visible quota state 3 times rapidly while background queue is still blocked.
+        for remaining in [80.0, 75.0, 70.0] {
+            store.quotas = [
+                ProviderQuota(
+                    provider: "Z.ai",
+                    canonicalKey: "z.ai",
+                    plan: "GLM Coding Plan",
+                    sessionRemainingPercent: remaining,
+                    sessionResetsAt: baseDate.addingTimeInterval(3600),
+                    sessionWindowDuration: QuotaWindowDuration.session,
+                    weeklyRemainingPercent: 50.0,
+                    weeklyResetsAt: baseDate.addingTimeInterval(86400),
+                    weeklyWindowDuration: QuotaWindowDuration.weekly,
+                    metrics: []
+                )
+            ]
+            store.syncWidgetSnapshot(now: baseDate.addingTimeInterval(60))
+        }
+
+        gate.signal()
+        snapshotStore.waitForPendingWrites()
+        waitUntil { reloadCount == 1 }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        // Coalescing wrote only the latest payload once, and throttling bounded reloads to 1.
+        XCTAssertEqual(snapshotStore.writeAttemptCount, 1)
+        XCTAssertEqual(
+            snapshotStore.load()?.statusBarQuotaMode.displayedQuotas.first?.sessionRemainingPercent,
+            70.0
+        )
+        XCTAssertEqual(reloadCount, 1)
     }
 }

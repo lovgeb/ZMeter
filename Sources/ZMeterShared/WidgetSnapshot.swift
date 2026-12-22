@@ -29,6 +29,33 @@ public struct WidgetTokenTotals: Codable, Equatable, Sendable {
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
 
+    /// Equatable fingerprint covering all fields read and rendered by ZMeterWidget
+    /// across small, medium, large, and provider-pinned configurations.
+    public struct RenderFingerprint: Equatable, Sendable {
+        public let statusBarQuotaMode: StatusBarQuotaMode
+        public let quotas: [ProviderQuota]
+        public let hiddenProviderKeys: [String]
+        public let providerStyles: [String: StatusBarProviderStyle]
+        public let isQuotaStale: Bool
+        public let tokenTotals: WidgetTokenTotals?
+
+        public init(
+            statusBarQuotaMode: StatusBarQuotaMode,
+            quotas: [ProviderQuota],
+            hiddenProviderKeys: [String],
+            providerStyles: [String: StatusBarProviderStyle],
+            isQuotaStale: Bool,
+            tokenTotals: WidgetTokenTotals?
+        ) {
+            self.statusBarQuotaMode = statusBarQuotaMode
+            self.quotas = quotas
+            self.hiddenProviderKeys = hiddenProviderKeys
+            self.providerStyles = providerStyles
+            self.isQuotaStale = isQuotaStale
+            self.tokenTotals = tokenTotals
+        }
+    }
+
     public let schemaVersion: Int
     public let generatedAt: Date
     public let tokenTotals: WidgetTokenTotals?
@@ -85,6 +112,17 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             from: quotas,
             settings: displaySettings,
             context: quotaDefaultContext
+        )
+    }
+
+    public var renderFingerprint: RenderFingerprint {
+        RenderFingerprint(
+            statusBarQuotaMode: statusBarQuotaMode,
+            quotas: quotas,
+            hiddenProviderKeys: displaySettings.hiddenProviderKeys,
+            providerStyles: displaySettings.providerStyles,
+            isQuotaStale: isQuotaStale,
+            tokenTotals: tokenTotals
         )
     }
 
