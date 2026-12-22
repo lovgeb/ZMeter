@@ -14666,4 +14666,103 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertLessThan(measureHeight(store: smallStore), copilotEnabledHeight)
     }
+
+    func testFmtTimeHHMMAndResetStampStyles() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+
+        let todayDate = try XCTUnwrap(calendar.date(bySettingHour: 7, minute: 5, second: 0, of: Date()))
+        XCTAssertEqual(Fmt.timeHHMM(todayDate), "07:05")
+        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .monthDayAmbient, calendar: calendar), "07:05")
+        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .monthDayPOSIX, calendar: calendar), "07:05")
+        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .numericMonthDay, calendar: calendar), "07:05")
+        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .numericMonthDayTime, calendar: calendar), "07:05")
+        XCTAssertEqual(
+            QuotaNotificationContentBuilder.formatResetStamp(todayDate, chinese: false, calendar: calendar),
+            "07:05"
+        )
+        XCTAssertEqual(
+            QuotaNotificationContentBuilder.formatResetStamp(todayDate, chinese: true, calendar: calendar),
+            "07:05"
+        )
+
+        let nonTodayDate = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2025, month: 4, day: 5, hour: 9, minute: 8))
+        )
+        let expectedAmbientFormatter = DateFormatter()
+        expectedAmbientFormatter.dateFormat = "MMM d"
+        XCTAssertEqual(
+            Fmt.resetStamp(nonTodayDate, style: .monthDayAmbient, calendar: calendar),
+            expectedAmbientFormatter.string(from: nonTodayDate)
+        )
+        XCTAssertEqual(Fmt.resetStamp(nonTodayDate, style: .monthDayPOSIX, calendar: calendar), "Apr 5")
+        XCTAssertEqual(Fmt.resetStamp(nonTodayDate, style: .numericMonthDay, calendar: calendar), "4/5")
+        XCTAssertEqual(Fmt.resetStamp(nonTodayDate, style: .numericMonthDayTime, calendar: calendar), "4/5 09:08")
+        XCTAssertEqual(
+            QuotaNotificationContentBuilder.formatResetStamp(nonTodayDate, chinese: false, calendar: calendar),
+            "Apr 5"
+        )
+        XCTAssertEqual(
+            QuotaNotificationContentBuilder.formatResetStamp(nonTodayDate, chinese: true, calendar: calendar),
+            "4/5"
+        )
+    }
+
+    func testFmtShortDayAndDashboardFormatDayKey() {
+        XCTAssertEqual(Fmt.shortDay("2026-04-05"), "4/5")
+        XCTAssertEqual(Fmt.shortDay("2026-12-31"), "12/31")
+        XCTAssertEqual(Fmt.shortDay("2026-01-09", includeYear: false), "1/9")
+        XCTAssertEqual(Fmt.shortDay("2026-04-05", includeYear: true), "2026/4/5")
+        XCTAssertEqual(Fmt.shortDay("2025-12-01", includeYear: true), "2025/12/1")
+        XCTAssertEqual(Fmt.shortDay("not-a-date"), "not-a-date")
+        XCTAssertEqual(Fmt.shortDay(""), "")
+        XCTAssertEqual(Fmt.shortDay("2026/04/05"), "2026/04/05")
+
+        XCTAssertEqual(DashboardView.formatDayKey("2026-04-05"), "4/5")
+        XCTAssertEqual(DashboardView.formatDayKey("2026-04-05", includeYear: true), "2026/4/5")
+        XCTAssertEqual(DashboardView.formatDayKey("invalid"), "invalid")
+    }
+
+    func testSnapshotBuilderSharedMondayWeekBoundarySetup() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        calendar.firstWeekday = 1 // Sunday-first input calendar must still produce Monday-first weeks.
+
+        let emptyJSON = GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: [])
+
+        func assertWeek(_ components: DateComponents, start: String, end: String, span: Int) throws {
+            let now = try XCTUnwrap(calendar.date(from: components))
+            let built = SnapshotBuilder.build(from: emptyJSON, now: now, calendar: calendar).period(.week)
+            let period = SnapshotBuilder.buildPeriodSnapshot(
+                period: .week, offset: 0, days: [], now: now, calendar: calendar
+            )
+            XCTAssertEqual(built.startKey, start)
+            XCTAssertEqual(built.endKey, end)
+            XCTAssertEqual(built.spanDays, span)
+            XCTAssertEqual(period.startKey, start)
+            XCTAssertEqual(period.endKey, end)
+            XCTAssertEqual(period.spanDays, span)
+        }
+
+        try assertWeek(
+            DateComponents(year: 2026, month: 4, day: 12, hour: 22, minute: 30),
+            start: "2026-04-06", end: "2026-04-12", span: 7
+        )
+        try assertWeek(
+            DateComponents(year: 2026, month: 4, day: 13, hour: 8, minute: 15),
+            start: "2026-04-13", end: "2026-04-19", span: 1
+        )
+        try assertWeek(
+            DateComponents(year: 2026, month: 4, day: 15, hour: 12, minute: 0),
+            start: "2026-04-13", end: "2026-04-19", span: 3
+        )
+
+        let wednesday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 15, hour: 12)))
+        let prev = SnapshotBuilder.buildPeriodSnapshot(
+            period: .week, offset: -1, days: [], now: wednesday, calendar: calendar
+        )
+        XCTAssertEqual(prev.startKey, "2026-04-06")
+        XCTAssertEqual(prev.endKey, "2026-04-12")
+        XCTAssertEqual(prev.spanDays, 7)
+    }
 }

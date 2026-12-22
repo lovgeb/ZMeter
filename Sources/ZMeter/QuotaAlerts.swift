@@ -201,34 +201,16 @@ struct QuotaAlertEvaluator {
 }
 
 enum QuotaNotificationContentBuilder {
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let resetDayFormatterEN: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
-
-    private static let resetDayFormatterZH: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d"
-        return formatter
-    }()
-
     static func formatResetStamp(
         _ date: Date,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
     ) -> String {
-        if calendar.isDateInToday(date) {
-            return timeFormatter.string(from: date)
-        }
-        return (chinese ? resetDayFormatterZH : resetDayFormatterEN).string(from: date)
+        Fmt.resetStamp(
+            date,
+            style: chinese ? .numericMonthDay : .monthDayPOSIX,
+            calendar: calendar
+        )
     }
 
     static func content(
