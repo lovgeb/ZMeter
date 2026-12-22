@@ -435,7 +435,13 @@ private let zhMap: [String: String] = [
     "Alerts & CLI": "提醒与命令行",
     "Auto: 1 min on power, 3 min on battery (3× slower when idle)": "自动：插电 1 分钟、电池 3 分钟（空闲时降至 3 倍间隔）",
     "Triggers when remaining quota drops to or below this level": "当剩余配额降至或低于该比例时触发提醒",
-    "Keys are stored securely in macOS Keychain.": "密钥安全存储在 macOS 钥匙串中。"
+    "Keys are stored securely in macOS Keychain.": "密钥安全存储在 macOS 钥匙串中。",
+    "Captured": "采集于",
+    "Even pace": "均匀消耗",
+    "Collecting samples…": "正在采集样本…",
+    "Waiting for samples": "等待样本",
+    "Show burndown chart": "展开消耗趋势图",
+    "Hide burndown chart": "收起消耗趋势图"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

@@ -15,6 +15,7 @@ struct DashboardView: View {
     @State private var footerHeight: CGFloat = 0
     @State private var scrollToAgentTrigger: Int = 0
     @State private var scrollToSubscriptionsTrigger: Int = 0
+    @State private var expandedQuotaProviders: Set<String> = []
 
     private let unclipped: Bool
     private let isSnapshot: Bool
@@ -1100,6 +1101,8 @@ struct DashboardView: View {
         let value: String
         let percent: Double?
         let resetsAt: Date?
+        let windowDuration: TimeInterval?
+        let window: QuotaHistoryWindow?
         let pace: QuotaPaceAssessment?
     }
 
@@ -1109,6 +1112,7 @@ struct DashboardView: View {
         let now = Date()
         let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
             let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now)
+            let window = QuotaHistoryWindow.from(metricLabel: metric.label)
             if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent),
                let displayedText = QuotaOrientationFormatter.percentText(
                    fromRemaining: pct,
@@ -1120,6 +1124,8 @@ struct DashboardView: View {
                     value: displayedText,
                     percent: pct,
                     resetsAt: metric.resetsAt,
+                    windowDuration: metric.windowDuration,
+                    window: window,
                     pace: pace
                 )
             }
@@ -1129,6 +1135,8 @@ struct DashboardView: View {
                     value: label,
                     percent: nil,
                     resetsAt: metric.resetsAt,
+                    windowDuration: metric.windowDuration,
+                    window: window,
                     pace: nil
                 )
             }
@@ -1146,6 +1154,16 @@ struct DashboardView: View {
         }
     }
 
+    private func toggleQuotaBurndown(for providerKey: String) {
+        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+            if expandedQuotaProviders.contains(providerKey) {
+                expandedQuotaProviders.remove(providerKey)
+            } else {
+                expandedQuotaProviders.insert(providerKey)
+            }
+        }
+    }
+
     private func windowQuotaPaceStrip(
         quota: ProviderQuota,
         items: [QuotaRowMetricItem],
@@ -1153,13 +1171,18 @@ struct DashboardView: View {
         now: Date
     ) -> some View {
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now)
+        let isExpanded = expandedQuotaProviders.contains(quota.canonicalKey)
+        let hasBurndownWindow = items.contains { $0.window != nil && $0.percent != nil }
         return VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(quota.provider)
-                        .font(ZType.rowTitleBold)
-                        .foregroundStyle(.primary)
-                        .fixedSize()
+                    quotaProviderHeaderButton(
+                        provider: quota.provider,
+                        providerKey: quota.canonicalKey,
+                        isExpanded: isExpanded,
+                        hasBurndownWindow: hasBurndownWindow
+                    )
+                    .fixedSize()
                     Spacer(minLength: 6)
                     if let dominantTier {
                         quotaPaceBadge(dominantTier)
@@ -1167,10 +1190,12 @@ struct DashboardView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(quota.provider)
-                        .font(ZType.rowTitleBold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                    quotaProviderHeaderButton(
+                        provider: quota.provider,
+                        providerKey: quota.canonicalKey,
+                        isExpanded: isExpanded,
+                        hasBurndownWindow: hasBurndownWindow
+                    )
                     if let dominantTier {
                         quotaPaceBadge(dominantTier)
                     }
@@ -1180,16 +1205,58 @@ struct DashboardView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    windowQuotaMetricRow(item, orientation: orientation)
+                    windowQuotaMetricRow(
+                        item,
+                        orientation: orientation,
+                        providerKey: quota.canonicalKey,
+                        isExpanded: isExpanded,
+                        now: now
+                    )
                 }
             }
         }
     }
 
     @ViewBuilder
+    private func quotaProviderHeaderButton(
+        provider: String,
+        providerKey: String,
+        isExpanded: Bool,
+        hasBurndownWindow: Bool
+    ) -> some View {
+        if hasBurndownWindow {
+            Button {
+                toggleQuotaBurndown(for: providerKey)
+            } label: {
+                HStack(alignment: .center, spacing: 4) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 9, alignment: .center)
+                    Text(provider)
+                        .font(ZType.rowTitleBold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? L("Hide burndown chart") : L("Show burndown chart"))
+        } else {
+            Text(provider)
+                .font(ZType.rowTitleBold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
     private func windowQuotaMetricRow(
         _ item: QuotaRowMetricItem,
-        orientation: StatusBarQuotaOrientation
+        orientation: StatusBarQuotaOrientation,
+        providerKey: String,
+        isExpanded: Bool,
+        now: Date
     ) -> some View {
         let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
         let statusText = QuotaOrientationFormatter.labeledPercent(
@@ -1197,30 +1264,35 @@ struct DashboardView: View {
             orientation: orientation
         )
         if let pct = item.percent, let statusText {
-            let subtitle = quotaMetricSubtitle(item)
-            let isLow = isQuotaLow(item.percent, pace: item.pace)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text(item.label)
-                        .font(ZType.microMedium)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(width: 46, alignment: .leading)
-                    quotaPaceBar(percent: pct, orientation: orientation, pace: item.pace, healthColor: healthColor)
-                    Text(statusText)
-                        .font(ZType.microSemibold.monospacedDigit())
-                        .foregroundStyle(isLow ? healthColor : Color.primary.opacity(0.88))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                if let subtitle {
-                    Text(subtitle)
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            let rowContent = windowQuotaBarContent(
+                item,
+                percent: pct,
+                orientation: orientation,
+                statusText: statusText,
+                healthColor: healthColor
+            )
+            VStack(alignment: .leading, spacing: 4) {
+                if let window = item.window {
+                    Button {
+                        toggleQuotaBurndown(for: providerKey)
+                    } label: {
+                        rowContent
+                    }
+                    .buttonStyle(.plain)
+
+                    if isExpanded {
+                        QuotaBurndownSparkline(
+                            series: store.quotaHistorySeries(providerKey: providerKey, window: window),
+                            resetsAt: item.resetsAt,
+                            windowDuration: item.windowDuration ?? window.defaultDuration,
+                            accentColor: healthColor,
+                            now: now
+                        )
                         .padding(.leading, 54)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    }
+                } else {
+                    rowContent
                 }
             }
         } else {
@@ -1234,6 +1306,42 @@ struct DashboardView: View {
                     .lineLimit(1)
             }
         }
+    }
+
+    private func windowQuotaBarContent(
+        _ item: QuotaRowMetricItem,
+        percent: Double,
+        orientation: StatusBarQuotaOrientation,
+        statusText: String,
+        healthColor: Color
+    ) -> some View {
+        let subtitle = quotaMetricSubtitle(item)
+        let isLow = isQuotaLow(item.percent, pace: item.pace)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(item.label)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: 46, alignment: .leading)
+                quotaPaceBar(percent: percent, orientation: orientation, pace: item.pace, healthColor: healthColor)
+                Text(statusText)
+                    .font(ZType.microSemibold.monospacedDigit())
+                    .foregroundStyle(isLow ? healthColor : Color.primary.opacity(0.88))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            if let subtitle {
+                Text(subtitle)
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, 54)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private func quotaPaceBar(
