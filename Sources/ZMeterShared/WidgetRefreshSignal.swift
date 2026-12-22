@@ -72,11 +72,45 @@ public enum WidgetRefreshSignal {
 /// Observes `WidgetRefreshSignal` Darwin notifications and invokes a `@MainActor` handler.
 @MainActor
 public final class WidgetRefreshObserver {
-    private let localToken: NSObjectProtocol
-    private var isDarwinRegistered = false
+    private final class Registration: @unchecked Sendable {
+        private let lock = NSLock()
+        private var localToken: NSObjectProtocol?
+        private var isDarwinRegistered: Bool
 
-    public init(onRefreshRequested: @escaping @MainActor () -> Void) {
-        localToken = NotificationCenter.default.addObserver(
+        init(localToken: NSObjectProtocol, isDarwinRegistered: Bool) {
+            self.localToken = localToken
+            self.isDarwinRegistered = isDarwinRegistered
+        }
+
+        func invalidate(observerPointer: UnsafeRawPointer) {
+            let (token, shouldRemoveDarwin): (NSObjectProtocol?, Bool) = lock.withLock {
+                let currentToken = localToken
+                localToken = nil
+                let wasRegistered = isDarwinRegistered
+                isDarwinRegistered = false
+                return (currentToken, wasRegistered)
+            }
+            if let token {
+                NotificationCenter.default.removeObserver(token)
+            }
+            #if os(macOS)
+                if shouldRemoveDarwin {
+                    let center = CFNotificationCenterGetDarwinNotifyCenter()
+                    CFNotificationCenterRemoveObserver(
+                        center,
+                        observerPointer,
+                        CFNotificationName(WidgetRefreshSignal.darwinNotificationName as CFString),
+                        nil
+                    )
+                }
+            #endif
+        }
+    }
+
+    private let registration: Registration
+
+    public init(onRefreshRequested: @escaping @MainActor @Sendable () -> Void) {
+        let localToken = NotificationCenter.default.addObserver(
             forName: WidgetRefreshSignal.localNotificationName,
             object: nil,
             queue: .main
@@ -85,6 +119,13 @@ public final class WidgetRefreshObserver {
                 onRefreshRequested()
             }
         }
+
+        #if os(macOS)
+            let isDarwinRegistered = true
+        #else
+            let isDarwinRegistered = false
+        #endif
+        registration = Registration(localToken: localToken, isDarwinRegistered: isDarwinRegistered)
 
         #if os(macOS)
             let center = CFNotificationCenterGetDarwinNotifyCenter()
@@ -101,38 +142,14 @@ public final class WidgetRefreshObserver {
                 nil,
                 .deliverImmediately
             )
-            isDarwinRegistered = true
         #endif
     }
 
     public func invalidate() {
-        NotificationCenter.default.removeObserver(localToken)
-        #if os(macOS)
-            if isDarwinRegistered {
-                let center = CFNotificationCenterGetDarwinNotifyCenter()
-                CFNotificationCenterRemoveObserver(
-                    center,
-                    Unmanaged.passUnretained(self).toOpaque(),
-                    CFNotificationName(WidgetRefreshSignal.darwinNotificationName as CFString),
-                    nil
-                )
-                isDarwinRegistered = false
-            }
-        #endif
+        registration.invalidate(observerPointer: Unmanaged.passUnretained(self).toOpaque())
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(localToken)
-        #if os(macOS)
-            if isDarwinRegistered {
-                let center = CFNotificationCenterGetDarwinNotifyCenter()
-                CFNotificationCenterRemoveObserver(
-                    center,
-                    Unmanaged.passUnretained(self).toOpaque(),
-                    CFNotificationName(WidgetRefreshSignal.darwinNotificationName as CFString),
-                    nil
-                )
-            }
-        #endif
+        registration.invalidate(observerPointer: Unmanaged.passUnretained(self).toOpaque())
     }
 }

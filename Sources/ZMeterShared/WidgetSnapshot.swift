@@ -88,10 +88,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    public var primaryQuota: ProviderQuota? {
-        statusBarQuotaMode.displayedQuotas.first
-    }
-
     /// Maximum number of provider rows displayed in `.systemLarge` before collapsing into `+N more`.
     public static let maxLargeWidgetProviders = 6
 

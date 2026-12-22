@@ -54,12 +54,8 @@ final class DeepLinkThrottleTests: XCTestCase {
         return dir
     }
 
-    private func makeMockService(clock: MockClock) throws -> TokscaleService {
-        let suiteName = "ZMeterTests.DeepLinkThrottle.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
-
-        return TokscaleService(
+    private func makeMockService(clock: MockClock, defaults: UserDefaults) -> TokscaleService {
+        TokscaleService(
             userDefaults: defaults,
             now: { clock.now() },
             tokscaleCandidatePaths: ["/mock/tokscale"],
@@ -86,7 +82,10 @@ final class DeepLinkThrottleTests: XCTestCase {
         activateApp: (@MainActor () -> Void)? = nil
     ) throws -> AppDelegate {
         let dir = try makeTempDir()
-        let service = try makeMockService(clock: clock)
+        let suiteName = "ZMeterTests.DeepLinkThrottle.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let service = makeMockService(clock: clock, defaults: defaults)
         let snapshotCache = SnapshotCache(
             cacheURL: dir.appending(component: "snapshot.json", directoryHint: .notDirectory)
         )
@@ -96,6 +95,7 @@ final class DeepLinkThrottleTests: XCTestCase {
         let widgetReloader = DebouncedWidgetReloader(debounceInterval: 0) {}
         let store = Store(
             service: service,
+            defaults: defaults,
             now: { clock.now() },
             snapshotCache: snapshotCache,
             widgetSnapshotStore: widgetSnapshotStore,

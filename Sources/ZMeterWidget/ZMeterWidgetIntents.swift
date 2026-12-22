@@ -16,7 +16,7 @@ import ZMeterShared
             TypeDisplayRepresentation(name: "Provider")
         }
 
-        static var defaultQuery = WidgetProviderEntityQuery()
+        static let defaultQuery = WidgetProviderEntityQuery()
 
         let id: String
         let displayName: String
@@ -72,8 +72,8 @@ import ZMeterShared
 
     @available(macOS 14.0, *)
     struct ZMeterWidgetConfigurationIntent: WidgetConfigurationIntent {
-        static var title: LocalizedStringResource = "Configure ZMeter Widget"
-        static var description = IntentDescription(
+        static let title: LocalizedStringResource = "Configure ZMeter Widget"
+        static let description = IntentDescription(
             "Pin a specific AI provider to this widget, or follow your menu bar selection."
         )
 
@@ -83,11 +83,11 @@ import ZMeterShared
 
     @available(macOS 14.0, *)
     struct RefreshQuotaIntent: AppIntent {
-        static var title: LocalizedStringResource = "Refresh ZMeter Quotas"
-        static var description = IntentDescription(
+        static let title: LocalizedStringResource = "Refresh ZMeter Quotas"
+        static let description = IntentDescription(
             "Signals the running ZMeter app to refresh quota data silently in the background."
         )
-        static var openAppWhenRun: Bool = false
+        static let openAppWhenRun: Bool = false
 
         func perform() async throws -> some IntentResult {
             WidgetRefreshSignal.post()

@@ -270,6 +270,19 @@ final class WidgetConfigurationTests: XCTestCase {
     }
 }
 
+private final class SilentRefreshFetchCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+
+    var value: Int {
+        lock.withLock { count }
+    }
+}
+
 @MainActor
 extension WidgetConfigurationTests {
     private func makeSilentRefreshDelegate(
@@ -307,6 +320,7 @@ extension WidgetConfigurationTests {
         )
         let store = Store(
             service: service,
+            defaults: defaults,
             now: { now },
             snapshotCache: SnapshotCache(
                 cacheURL: dir.appending(component: "snapshot.json", directoryHint: .notDirectory)
@@ -322,23 +336,24 @@ extension WidgetConfigurationTests {
     func testSilentRefreshDeepLinkAndWidgetSignalDoNotActivateAppOrOpenPopover() throws {
         _ = NSApplication.shared
         let now = Date(timeIntervalSince1970: 1_760_000_000)
-        let lock = NSLock()
-        var quotaFetches = 0
+        let fetchCounter = SilentRefreshFetchCounter()
         var activationCount = 0
         let delegate = try makeSilentRefreshDelegate(
             now: now,
-            onQuotaFetch: { lock.withLock { quotaFetches += 1 } },
+            onQuotaFetch: { fetchCounter.increment() },
             onActivate: { activationCount += 1 }
         )
         delegate.setupStatusItem()
         delegate.setupPopover()
         delegate.popover.animates = false
+        delegate.popover.behavior = .applicationDefined
         defer {
             delegate.popover.performClose(nil)
             if let item = delegate.statusItem {
                 NSStatusBar.system.removeStatusItem(item)
                 delegate.statusItem = nil
             }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
 
         let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
@@ -351,9 +366,9 @@ extension WidgetConfigurationTests {
         XCTAssertFalse(delegate.popover.isShown)
 
         let deadline = Date().addingTimeInterval(2.0)
-        while lock.withLock({ quotaFetches }) < 1, Date() < deadline {
+        while fetchCounter.value < 1, Date() < deadline {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
-        XCTAssertGreaterThanOrEqual(lock.withLock { quotaFetches }, 1)
+        XCTAssertGreaterThanOrEqual(fetchCounter.value, 1)
     }
 }
