@@ -15308,6 +15308,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(colorAssignCalls, 1)
         XCTAssertEqual(layoutCache.recomputationCount, 1)
         window.close()
+    }
+
     private final class BackgroundOnlyAPIKeyStore: APIKeyStoring {
         private let lock = NSLock()
         private var storage: [String: String] = [:]
