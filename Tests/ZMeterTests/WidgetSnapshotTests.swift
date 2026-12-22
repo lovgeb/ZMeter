@@ -448,17 +448,16 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         XCTAssertEqual(runner.currentGraphCount(), 1)
         XCTAssertFalse(delegate.popover.isShown)
 
-        // Settings route activates app and switches popover to settings.
+        // Settings route opens the dedicated settings window.
         let settingsURL = try XCTUnwrap(URL(string: "zmeter://settings"))
         XCTAssertTrue(delegate.handleDeepLink(settingsURL))
-        XCTAssertTrue(delegate.store.showQuotaSettings)
-        XCTAssertEqual(activationCount, 1)
+        XCTAssertTrue(delegate.settingsWindowController.window?.isVisible == true)
+        delegate.settingsWindowController.close()
 
-        // Dashboard route activates app and resets showQuotaSettings to false.
+        // Dashboard route activates app and opens popover.
         let dashboardURL = try XCTUnwrap(URL(string: "zmeter://dashboard"))
         XCTAssertTrue(delegate.handleDeepLink(dashboardURL))
-        XCTAssertFalse(delegate.store.showQuotaSettings)
-        XCTAssertEqual(activationCount, 2)
+        XCTAssertEqual(activationCount, 1)
 
         // Subscriptions route activates app and forwards explicit or default year.
         var openedYears: [Int] = []
@@ -467,7 +466,7 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         let subsDefaultURL = try XCTUnwrap(URL(string: "zmeter://ledger"))
         XCTAssertTrue(delegate.handleDeepLink(subsYearURL))
         XCTAssertTrue(delegate.handleDeepLink(subsDefaultURL))
-        XCTAssertEqual(activationCount, 4)
+        XCTAssertEqual(activationCount, 3)
         XCTAssertEqual(openedYears.first, 2025)
         XCTAssertEqual(openedYears.count, 2)
     }

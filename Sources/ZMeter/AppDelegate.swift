@@ -133,13 +133,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         guard let route = WidgetDeepLink.parse(url) else { return false }
         switch route {
         case .dashboard:
-            store.showQuotaSettings = false
             presentInteractivePopover()
         case let .refresh(silent):
             handleRefreshDeepLink(silent: silent)
         case .settings:
-            store.showQuotaSettings = true
-            presentInteractivePopover()
+            openSettingsWindow()
         case let .subscriptions(year):
             activateApp()
             store.openSubscriptionLedger(year: year)
