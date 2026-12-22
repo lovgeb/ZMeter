@@ -4443,7 +4443,7 @@ final class ZMeterTests: XCTestCase {
             (ColorScheme.light, NSAppearance.Name.aqua)
         ] {
             let hosting = NSHostingView(
-                rootView: DashboardView(showSettingsOverride: true)
+                rootView: DashboardView()
                     .environmentObject(populatedStore)
                     .environment(\.colorScheme, scheme)
             )
@@ -13218,8 +13218,6 @@ final class ZMeterTests: XCTestCase {
         ]
         store.errorMessage = "temporary failure"
         store.errorMessage = nil
-        store.showQuotaSettings = true
-        store.showQuotaSettings = false
         store.unavailableQuotaProviders = ["Codex"]
         store.lastSuccessfulQuotaFetch = Date()
         store.notifyExported(url: URL(filePath: "/tmp/zmeter-test-export.csv"))
