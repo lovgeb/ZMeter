@@ -88,10 +88,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    public var primaryQuota: ProviderQuota? {
-        statusBarQuotaMode.displayedQuotas.first
-    }
-
     /// Sample snapshot used for Widget Gallery previews and placeholders.
     public static func placeholder(now: Date = Date()) -> WidgetSnapshot {
         let specs = [
