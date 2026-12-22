@@ -40,10 +40,10 @@ final class StatusBarCountdownTests: XCTestCase {
             statusBarStyle: .rings,
             ringStyle: .rainbowSegments,
             readoutMode: readoutMode,
-            refreshInterval: refreshInterval,
             statusBarProviderKeys: ["z.ai"],
             todayCardProviderKeys: [],
-            hasCustomized: true
+            hasCustomized: true,
+            refreshInterval: refreshInterval
         )
     }
 
