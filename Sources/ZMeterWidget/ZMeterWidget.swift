@@ -41,20 +41,29 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
     func getTimeline(in _: Context, completion: @escaping (Timeline<ZMeterWidgetEntry>) -> Void) {
         let now = Date()
         let stored = store.load()
-        let entry = ZMeterWidgetEntry(date: now, snapshot: stored, isPlaceholder: false)
+        let entries = Self.makeEntries(for: stored, now: now)
         let nextRefresh = Self.nextRefreshDate(for: stored, now: now)
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+    }
+
+    static func makeEntries(
+        for snapshot: WidgetSnapshot?,
+        now: Date = Date(),
+        maxAge: TimeInterval = WidgetSnapshot.defaultMaxAge,
+        calendar: Calendar = .current
+    ) -> [ZMeterWidgetEntry] {
+        WidgetTimelinePlanner.entryDates(
+            for: snapshot,
+            now: now,
+            maxAge: maxAge,
+            calendar: calendar
+        ).map { entryDate in
+            ZMeterWidgetEntry(date: entryDate, snapshot: snapshot, isPlaceholder: false)
+        }
     }
 
     static func nextRefreshDate(for snapshot: WidgetSnapshot?, now: Date = Date()) -> Date {
-        let defaultNext = now.addingTimeInterval(15 * 60)
-        guard let snapshot else { return defaultNext }
-        let displayed = snapshot.statusBarQuotaMode.displayedQuotas
-        guard let nextReset = WidgetResetFormatter.nextResetDate(in: displayed, after: now) else {
-            return defaultNext
-        }
-        let resetRefresh = nextReset.addingTimeInterval(5)
-        return min(defaultNext, max(now.addingTimeInterval(60), resetRefresh))
+        WidgetTimelinePlanner.nextRefreshDate(for: snapshot, now: now)
     }
 }
 

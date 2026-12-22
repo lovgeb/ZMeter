@@ -38,10 +38,24 @@ bundle: build
 	rm -rf "$(APP)/Contents/Resources/icons"
 	if [ -d Resources/icons ]; then cp -R Resources/icons "$(APP)/Contents/Resources/icons"; fi
 	codesign $(CODESIGN_FLAGS) --sign "$(CODESIGN_IDENTITY)" "$(APP)/Contents/Helpers/$(CLI_NAME)"
-	codesign $(CODESIGN_FLAGS) --entitlements "$(BUNDLE_ENTITLEMENTS)" --sign "$(CODESIGN_IDENTITY)" "$(APP)"
-	codesign --verify --deep --strict "$(APP)"
-	codesign -dv --verbose=4 "$(APP)/Contents/Helpers/$(CLI_NAME)" 2>&1 | grep -iq "flags=.*runtime" || { echo "Error: Hardened Runtime flag missing on $(APP)/Contents/Helpers/$(CLI_NAME)" >&2; exit 1; }
-	codesign -dv --verbose=4 "$(APP)" 2>&1 | grep -iq "flags=.*runtime" || { echo "Error: Hardened Runtime flag missing on $(APP)" >&2; exit 1; }
+	@set -e; \
+	TEAM="$(DEVELOPMENT_TEAM)"; \
+	if [ -z "$$TEAM" ] && [ -n "$(CODESIGN_IDENTITY)" ] && [ "$(CODESIGN_IDENTITY)" != "-" ]; then \
+		TEAM=$$(security find-certificate -c "$(CODESIGN_IDENTITY)" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -nE 's/.*OU=([A-Z0-9]+).*/\1/p'); \
+	fi; \
+	if [ -n "$$TEAM" ]; then \
+		APP_GROUP="$$TEAM.com.zmeter.menubar"; \
+	else \
+		APP_GROUP="group.com.zmeter.menubar"; \
+	fi; \
+	RESOLVED_ENTITLEMENTS="$$(mktemp .build/ZMeter-Bundle.entitlements.XXXXXX)"; \
+	trap 'rm -f "$$RESOLVED_ENTITLEMENTS"' EXIT; \
+	sed "s|group\.com\.zmeter\.menubar|$$APP_GROUP|g" "$(BUNDLE_ENTITLEMENTS)" > "$$RESOLVED_ENTITLEMENTS"; \
+	codesign $(CODESIGN_FLAGS) --entitlements "$$RESOLVED_ENTITLEMENTS" --sign "$(CODESIGN_IDENTITY)" "$(APP)"; \
+	codesign --verify --deep --strict "$(APP)"; \
+	codesign -dv --verbose=4 "$(APP)/Contents/Helpers/$(CLI_NAME)" 2>&1 | grep -iq "flags=.*runtime" || { echo "Error: Hardened Runtime flag missing on $(APP)/Contents/Helpers/$(CLI_NAME)" >&2; exit 1; }; \
+	codesign -dv --verbose=4 "$(APP)" 2>&1 | grep -iq "flags=.*runtime" || { echo "Error: Hardened Runtime flag missing on $(APP)" >&2; exit 1; }; \
+	codesign -d --entitlements :- "$(APP)" 2>/dev/null | grep -Fq "$$APP_GROUP" || { echo "Error: App Group entitlement ($$APP_GROUP) missing on $(APP)" >&2; exit 1; }
 	@echo "Bundled at $(APP)"
 
 install-cli: bundle

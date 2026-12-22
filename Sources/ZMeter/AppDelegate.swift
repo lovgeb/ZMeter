@@ -118,16 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         case .refresh:
             let currentTime = now()
-            let isThrottled = isDeepLinkRefreshThrottled(at: currentTime)
-            if !isThrottled {
+            if !isDeepLinkRefreshThrottled(at: currentTime) {
                 lastDeepLinkRefreshAt = currentTime
                 store.refreshFromDeepLink()
-            }
-            if !popover.isShown, let button = statusItem?.button {
-                if !isThrottled {
-                    activateApp()
-                }
-                presentPopover(relativeTo: button)
             }
         }
         return true

@@ -147,6 +147,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
     public struct StatusBarQuotaGauge: View {
         public let mode: StatusBarQuotaMode
         public var isStale: Bool
+        public var showsStaleBadge: Bool
         public var quotaOrientation: StatusBarQuotaOrientation
         public var now: Date
 
@@ -155,11 +156,13 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         public init(
             mode: StatusBarQuotaMode,
             isStale: Bool = false,
+            showsStaleBadge: Bool = true,
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
             now: Date = Date()
         ) {
             self.mode = mode
             self.isStale = isStale
+            self.showsStaleBadge = showsStaleBadge
             self.quotaOrientation = quotaOrientation
             self.now = now
         }
@@ -176,9 +179,9 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
 
         public var body: some View {
             gaugeContent
-                .opacity(isStale ? 0.45 : 1.0)
+                .opacity(isStale ? (showsStaleBadge ? 0.45 : 0.65) : 1.0)
                 .overlay(alignment: .bottomTrailing) {
-                    if isStale {
+                    if isStale, showsStaleBadge {
                         Circle()
                             .fill(SharedQuotaColors.warning(for: colorScheme))
                             .frame(width: 5.5, height: 5.5)
@@ -190,6 +193,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                                     )
                             )
                             .offset(x: 1.5, y: 1.5)
+                            .accessibilityLabel("Stale quota data")
                     }
                 }
         }

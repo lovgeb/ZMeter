@@ -28,6 +28,7 @@ public struct WidgetTokenTotals: Codable, Equatable, Sendable {
 /// container and read exclusively by the WidgetKit extension.
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
+    public static let defaultMaxAge: TimeInterval = 30 * 60
 
     public let schemaVersion: Int
     public let generatedAt: Date
@@ -90,6 +91,53 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public var primaryQuota: ProviderQuota? {
         statusBarQuotaMode.displayedQuotas.first
+    }
+
+    public var freshnessReferenceDate: Date {
+        if let lastSuccessfulQuotaFetch, lastSuccessfulQuotaFetch < generatedAt {
+            return lastSuccessfulQuotaFetch
+        }
+        return generatedAt
+    }
+
+    public func ageSeconds(relativeTo now: Date = Date()) -> TimeInterval {
+        max(0, now.timeIntervalSince(generatedAt))
+    }
+
+    public func hasCrossedLocalMidnight(
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        let generatedDay = calendar.startOfDay(for: generatedAt)
+        let currentDay = calendar.startOfDay(for: now)
+        return currentDay > generatedDay
+    }
+
+    public func isStale(
+        maxAge: TimeInterval = WidgetSnapshot.defaultMaxAge,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        isQuotaStale
+            || ageSeconds(relativeTo: now) >= max(0, maxAge)
+            || hasCrossedLocalMidnight(now: now, calendar: calendar)
+    }
+
+    /// Returns the earliest future date when this snapshot transitions to stale
+    /// due to max-age expiry or local-midnight rollover, or `nil` if already stale.
+    public func stalenessBoundaryDate(
+        maxAge: TimeInterval = WidgetSnapshot.defaultMaxAge,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Date? {
+        guard !isStale(maxAge: maxAge, now: now, calendar: calendar) else {
+            return nil
+        }
+        let ageExpiry = generatedAt.addingTimeInterval(max(0, maxAge))
+        let generatedDay = calendar.startOfDay(for: generatedAt)
+        let nextMidnight = calendar.date(byAdding: .day, value: 1, to: generatedDay)
+        let boundary = nextMidnight.map { min(ageExpiry, $0) } ?? ageExpiry
+        return boundary > now ? boundary : nil
     }
 
     /// Sample snapshot used for Widget Gallery previews and placeholders.
@@ -213,5 +261,40 @@ public enum WidgetDeepLink: Equatable, Sendable {
         default:
             return nil
         }
+    }
+}
+
+/// Computes WidgetKit timeline entry dates and refresh policies from a `WidgetSnapshot`.
+public enum WidgetTimelinePlanner {
+    public static let defaultRefreshInterval: TimeInterval = 15 * 60
+
+    public static func entryDates(
+        for snapshot: WidgetSnapshot?,
+        now: Date = Date(),
+        maxAge: TimeInterval = WidgetSnapshot.defaultMaxAge,
+        calendar: Calendar = .current
+    ) -> [Date] {
+        guard let boundary = snapshot?.stalenessBoundaryDate(
+            maxAge: maxAge,
+            now: now,
+            calendar: calendar
+        ) else {
+            return [now]
+        }
+        return [now, boundary]
+    }
+
+    public static func nextRefreshDate(
+        for snapshot: WidgetSnapshot?,
+        now: Date = Date()
+    ) -> Date {
+        let defaultNext = now.addingTimeInterval(defaultRefreshInterval)
+        guard let snapshot else { return defaultNext }
+        let displayed = snapshot.statusBarQuotaMode.displayedQuotas
+        guard let nextReset = WidgetResetFormatter.nextResetDate(in: displayed, after: now) else {
+            return defaultNext
+        }
+        let resetRefresh = nextReset.addingTimeInterval(5)
+        return min(defaultNext, max(now.addingTimeInterval(60), resetRefresh))
     }
 }
