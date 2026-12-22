@@ -48,19 +48,35 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift') }}-
             ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-
 
+      - name: Validate version metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          make check-version
+
       - name: Run unit tests
         shell: bash
         run: |
           set -euo pipefail
           make test
 
+      - name: Ensure XcodeGen is installed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
       - name: Build and verify app bundle
         shell: bash
         run: |
           set -euo pipefail
-          make bundle
+          make bundle SIGNING_MODE=adhoc
           test -x .build/ZMeter.app/Contents/MacOS/ZMeter
           test -x .build/ZMeter.app/Contents/Helpers/zmeter
+          test -d .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex
           test -f .build/ZMeter.app/Contents/Info.plist
           test -f .build/ZMeter.app/Contents/Resources/AppIcon.icns
           test -d .build/ZMeter.app/Contents/Resources/icons
