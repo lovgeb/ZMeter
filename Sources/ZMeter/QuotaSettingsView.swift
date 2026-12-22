@@ -536,7 +536,7 @@ struct QuotaSettingsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+        .overlay { shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func launchAtLoginSection() -> some View {
@@ -614,7 +614,7 @@ struct QuotaSettingsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+        .overlay { shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func launchAtLoginFailureStrip(message: String) -> some View {
@@ -660,7 +660,7 @@ struct QuotaSettingsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(criticalColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+        .overlay { shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func performMicroAction(_ action: () -> Void) {
