@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AntigravitySummary: Equatable {
+public struct AntigravitySummary: Equatable, Sendable {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
     public var daily: DailyUsageTable = [:]
     public var lastActivity: Date?

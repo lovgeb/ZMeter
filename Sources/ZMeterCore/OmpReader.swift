@@ -3,7 +3,7 @@ import Foundation
 /// Oh My Pi's session JSONL names the model every reply ran on, while
 /// tokscale's omp aggregation only carries token totals. ZMeter parses the
 /// sessions to tell the working card what an omp session is running now.
-public struct OmpSummary: Equatable {
+public struct OmpSummary: Equatable, Sendable {
     /// what the most recent sessions run, newest first: each session's
     /// latest token-spending reply, over sessions within `liveWindow` of
     /// the newest reply anywhere. omp switches models mid-session, so

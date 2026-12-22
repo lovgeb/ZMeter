@@ -206,10 +206,10 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(afterFlush.schemaVersion, WidgetSnapshot.currentSchemaVersion)
         XCTAssertEqual(reloadCount, 1)
 
-        let nextStyle: StatusBarQuotaStyle = store.quotaSettings.statusBarStyle == .rings ? .bars : .rings
-        store.setStatusBarStyle(nextStyle)
-        let afterStyle = try XCTUnwrap(snapshotStore.load())
-        XCTAssertEqual(afterStyle.displaySettings.statusBarStyle, nextStyle)
+        let nextReadoutMode: StatusBarReadoutMode = store.quotaSettings.readoutMode == .tokens ? .percent : .tokens
+        store.setStatusBarReadoutMode(nextReadoutMode)
+        let afterReadoutMode = try XCTUnwrap(snapshotStore.load())
+        XCTAssertEqual(afterReadoutMode.displaySettings.readoutMode, nextReadoutMode)
         XCTAssertEqual(reloadCount, 2)
     }
 

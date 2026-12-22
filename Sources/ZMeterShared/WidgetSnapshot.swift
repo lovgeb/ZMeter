@@ -88,10 +88,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    public var primaryQuota: ProviderQuota? {
-        statusBarQuotaMode.displayedQuotas.first
-    }
-
     /// Compares all semantic payload fields while ignoring `generatedAt`.
     public func hasSameSemanticContent(as other: WidgetSnapshot) -> Bool {
         schemaVersion == other.schemaVersion
