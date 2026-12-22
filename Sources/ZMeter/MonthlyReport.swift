@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import ZMeterCore
@@ -1168,30 +1167,11 @@ enum ReportExporter {
 
     @discardableResult
     static func saveImage(_ data: some ReportData, subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        saveImage(
-            data,
-            subscriptions: subscriptions,
+        ExportPipeline.saveImage(
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-\(data.key).png", type: .png) },
             renderPNG: { renderPNGData(for: data, subscriptions: subscriptions) },
             writeData: { try $0.write(to: $1) },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
-        )
-    }
-
-    @discardableResult
-    static func saveImage(
-        _: some ReportData,
-        subscriptions _: [String: [AgentSubscription]] = [:],
-        chooseURL: () -> URL?,
-        renderPNG: () -> Result<Data, ReportExportError>,
-        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
-        onError: (Error) -> Void
-    ) -> URL? {
-        ExportPipeline.saveImage(
-            chooseURL: chooseURL,
-            renderPNG: renderPNG,
-            writeData: writeData,
-            onError: onError
         )
     }
 
