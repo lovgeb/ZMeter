@@ -149,6 +149,10 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
     public var hasWindowQuota: Bool {
         sessionRemainingPercent != nil || weeklyRemainingPercent != nil
     }
+
+    public var monogram: String {
+        QuotaParser.monogram(forProvider: canonicalKey.isEmpty ? provider : canonicalKey)
+    }
 }
 
 public enum QuotaParser {
@@ -208,6 +212,28 @@ public enum QuotaParser {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? raw : trimmed
         }
+    }
+
+    private static let canonicalMonograms: [String: String] = [
+        "z.ai": "Z",
+        "google-one": "G",
+        "claude": "C",
+        "codex": "X",
+        "kimi": "K",
+        "minimax": "M",
+        "opencode-go": "O"
+    ]
+
+    public static func monogram(forProvider raw: String) -> String {
+        let key = canonicalKey(for: raw)
+        if let mapped = canonicalMonograms[key] {
+            return mapped
+        }
+        let candidate = displayName(forProvider: raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = candidate.first(where: { $0.isLetter || $0.isNumber }) ?? candidate.first else {
+            return ""
+        }
+        return String(first).uppercased()
     }
 
     public static func build(from entries: [UsageEntry]) -> ProviderQuota? {

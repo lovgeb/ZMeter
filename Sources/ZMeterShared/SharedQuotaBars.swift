@@ -18,6 +18,7 @@ import Foundation
         public var weeklyPace: QuotaPaceAssessment?
         public var quotaOrientation: StatusBarQuotaOrientation
         public var monochrome: Bool
+        public var monogram: String?
 
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,7 +29,8 @@ import Foundation
             weekly: Double?,
             weeklyPace: QuotaPaceAssessment? = nil,
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
-            monochrome: Bool = false
+            monochrome: Bool = false,
+            monogram: String? = nil
         ) {
             self.session = session
             self.sessionPace = sessionPace
@@ -36,6 +38,7 @@ import Foundation
             self.weeklyPace = weeklyPace
             self.quotaOrientation = quotaOrientation
             self.monochrome = monochrome
+            self.monogram = monogram
         }
 
         public static func fillTone(
@@ -65,6 +68,16 @@ import Foundation
 
         public var body: some View {
             HStack(alignment: .bottom, spacing: 1.5) {
+                if let monogram, !monogram.isEmpty {
+                    Text(monogram)
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(height: QuotaBars.barHeight, alignment: .center)
+                        .padding(.trailing, 0.5)
+                        .allowsHitTesting(false)
+                }
                 verticalBar(percent: session, pace: sessionPace)
                 verticalBar(percent: weekly, pace: weeklyPace)
             }
@@ -167,14 +180,17 @@ import Foundation
                         monochrome: monochrome
                     )
                 } else {
-                    ForEach(Array(quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders))) { quota in
+                    let displayed = Array(quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+                    let showMonogram = displayed.count > 1
+                    ForEach(displayed) { quota in
                         QuotaBarPair(
                             session: quota.sessionRemainingPercent,
                             sessionPace: QuotaPaceCalculator.evaluateSession(for: quota, now: now),
                             weekly: quota.weeklyRemainingPercent,
                             weeklyPace: QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
                             quotaOrientation: quotaOrientation,
-                            monochrome: monochrome
+                            monochrome: monochrome,
+                            monogram: showMonogram ? quota.monogram : nil
                         )
                     }
                 }
