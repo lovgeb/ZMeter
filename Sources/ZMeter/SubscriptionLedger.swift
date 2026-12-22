@@ -229,7 +229,9 @@ enum SubscriptionLedgerBuilder {
             let key = "\(yearPrefix)\(month < 10 ? "0" : "")\(month)-\(dayNum < 10 ? "0" : "")\(dayNum)"
             let dayModel: SubscriptionHeatmapDay
             if let rawDayEntries = datedByDay[key], !rawDayEntries.isEmpty {
-                let dayEntries = rawDayEntries.count > 1 ? rawDayEntries.sorted(by: sortEntries) : rawDayEntries
+                let dayEntries = rawDayEntries.count > 1
+                    ? rawDayEntries.sorted(by: SubscriptionLedgerEntry.sortOrder)
+                    : rawDayEntries
                 let expenses = dayEntries.filter { $0.subscription.amount > 0 }
                 let rentals = dayEntries.filter { $0.subscription.amount < 0 }
 

@@ -3727,7 +3727,7 @@
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
         "line": 149
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 203 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 205 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -3755,7 +3755,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 754
+        "line": 756
       },
       "reason": "Variable name 'w' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -3770,7 +3770,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 755
+        "line": 757
       },
       "reason": "Variable name 'h' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -3785,7 +3785,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 780
+        "line": 782
       },
       "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 292 lines",
       "ruleDescription": "Type bodies should not span too many lines",
@@ -3800,7 +3800,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1094
+        "line": 1096
       },
       "reason": "Line should be 120 characters or less; currently it has 129 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -3815,7 +3815,7 @@
       "location": {
         "character": 5,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1189
+        "line": 1191
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 12",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -3830,7 +3830,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1189
+        "line": 1191
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 130 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3845,7 +3845,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1194
+        "line": 1196
       },
       "reason": "Variable name 'zh' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -3860,7 +3860,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1263
+        "line": 1265
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3875,9 +3875,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1350
+        "line": 1352
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1350",
+      "reason": "File should contain 1000 lines or less: currently contains 1352",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
