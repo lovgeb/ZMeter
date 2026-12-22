@@ -179,7 +179,7 @@ final class SubscriptionLedgerHeatmapCacheTests: XCTestCase {
         XCTAssertEqual(state.heatmapCache.hitCount, 0)
 
         store.loading = true
-        store.showQuotaSettings.toggle()
+        store.isPopoverOpen.toggle()
         _ = state.heatmapYear(for: store.subscriptions, calendar: utcCalendar)
         _ = state.heatmapYear(for: store.subscriptions, calendar: utcCalendar)
         XCTAssertEqual(state.heatmapCache.missCount, 1)
