@@ -2812,8 +2812,11 @@ struct BottomDockBarView: View {
                 Section(L("Monthly image")) {
                     ForEach(Array(snapshot.months.prefix(12))) { month in
                         Button(month.title) {
-                            if let url = ReportExporter.saveImage(month, subscriptions: store.subscriptions) {
-                                store.notifyExported(url: url)
+                            let subscriptions = store.subscriptions
+                            Task {
+                                if let url = await ReportExporter.saveImage(month, subscriptions: subscriptions) {
+                                    store.notifyExported(url: url)
+                                }
                             }
                         }
                     }
@@ -2821,8 +2824,11 @@ struct BottomDockBarView: View {
                 Section(L("Yearly image")) {
                     ForEach(Array(snapshot.years.prefix(5))) { year in
                         Button(year.title) {
-                            if let url = ReportExporter.saveImage(year, subscriptions: store.subscriptions) {
-                                store.notifyExported(url: url)
+                            let subscriptions = store.subscriptions
+                            Task {
+                                if let url = await ReportExporter.saveImage(year, subscriptions: subscriptions) {
+                                    store.notifyExported(url: url)
+                                }
                             }
                         }
                     }
@@ -2844,12 +2850,16 @@ struct BottomDockBarView: View {
                         Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " +
                             L("Cost heatmap image (PNG)"))
                         {
-                            if let url = SubscriptionLedgerExporter.saveImage(
-                                year: activeYear,
-                                subscriptions: store.subscriptions,
-                                calendar: snapshot.calendar
-                            ) {
-                                store.notifyExported(url: url)
+                            let subscriptions = store.subscriptions
+                            let calendar = snapshot.calendar
+                            Task {
+                                if let url = await SubscriptionLedgerExporter.saveImage(
+                                    year: activeYear,
+                                    subscriptions: subscriptions,
+                                    calendar: calendar
+                                ) {
+                                    store.notifyExported(url: url)
+                                }
                             }
                         }
                         Button(L("Cost table (CSV)")) {

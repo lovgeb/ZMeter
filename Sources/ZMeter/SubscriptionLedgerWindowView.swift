@@ -280,12 +280,17 @@ struct SubscriptionLedgerWindowView: View {
             let exportDisabled = !Self.canExport(model: model)
             HStack(spacing: 6) {
                 Button {
-                    if let url = SubscriptionLedgerExporter.saveImage(
-                        year: model.year,
-                        subscriptions: store.subscriptions,
-                        calendar: calendar
-                    ) {
-                        store.notifyExported(url: url)
+                    let year = model.year
+                    let subscriptions = store.subscriptions
+                    let exportCalendar = calendar
+                    Task {
+                        if let url = await SubscriptionLedgerExporter.saveImage(
+                            year: year,
+                            subscriptions: subscriptions,
+                            calendar: exportCalendar
+                        ) {
+                            store.notifyExported(url: url)
+                        }
                     }
                 } label: {
                     HStack(spacing: 4) {

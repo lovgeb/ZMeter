@@ -1130,14 +1130,10 @@ enum SubscriptionLedgerExporter {
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current
-    ) -> URL? {
-        saveImage(
-            year: year,
-            subscriptions: subscriptions,
-            calendar: calendar,
+    ) async -> URL? {
+        await ExportPipeline.saveImage(
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) },
-            renderPNG: { renderPNGData(year: year, subscriptions: subscriptions, calendar: calendar) },
-            writeData: { try $0.write(to: $1) },
+            captureImage: { await captureCGImage(year: year, subscriptions: subscriptions, calendar: calendar) },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
         )
     }
@@ -1393,5 +1389,25 @@ enum SubscriptionLedgerExporter {
 
     nonisolated static func csvRow(_ cells: [CSVCell]) -> String {
         CSVEncoding.row(cells)
+    }
+}
+
+extension SubscriptionLedgerExporter {
+    static func captureCGImage(
+        year: Int,
+        subscriptions: [String: [AgentSubscription]],
+        calendar: Calendar = .current,
+        generatedAt: Date = Date()
+    ) async -> Result<CGImage, ReportExportError> {
+        let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
+        let clientIDs = Array(
+            Set(model.agentSummaries.map(\.agentID))
+                .union(model.entries.map(\.agentID))
+                .union(model.undatedEntries.map(\.agentID))
+        )
+        await AgentIcon.prewarmAsync(clientIDs: clientIDs)
+        return ExportPipeline.renderCGImage(
+            SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
+        )
     }
 }
