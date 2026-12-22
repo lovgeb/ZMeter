@@ -85,12 +85,12 @@ struct QuotaWebhookSettingsSection: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035), in: shape)
-        .overlay(
+        .overlay {
             shape.strokeBorder(
                 Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
                 lineWidth: 0.5
             )
-        )
+        }
     }
 
     private func destinationCard(_ destination: WebhookDestination) -> some View {
@@ -114,12 +114,12 @@ struct QuotaWebhookSettingsSection: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.03), in: shape)
-        .overlay(
+        .overlay {
             shape.strokeBorder(
                 Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07),
                 lineWidth: 0.5
             )
-        )
+        }
     }
 
     private func destinationHeader(destination: WebhookDestination, hasURL: Bool) -> some View {

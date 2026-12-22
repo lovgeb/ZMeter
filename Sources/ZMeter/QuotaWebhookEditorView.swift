@@ -40,12 +40,12 @@ struct QuotaWebhookEditorView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: inputShape)
-            .overlay(
+            .overlay {
                 inputShape.strokeBorder(
                     Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
                     lineWidth: 0.5
                 )
-            )
+            }
     }
 
     private var formatAndScopeRow: some View {
@@ -124,12 +124,12 @@ struct QuotaWebhookEditorView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: inputShape)
-        .overlay(
+        .overlay {
             inputShape.strokeBorder(
                 Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
                 lineWidth: 0.5
             )
-        )
+        }
     }
 
     private func errorRow(_ error: WebhookURLValidationError) -> some View {

@@ -19,53 +19,166 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    outputs:
+      is_prerelease: ${{ steps.validate-tag.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Validate release tag and Info.plist metadata
+      - name: Validate release tag and version metadata
+        id: validate-tag
         shell: bash
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          make check-version
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "is_prerelease=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "is_prerelease=false" >> "${GITHUB_OUTPUT}"
+          fi
 
-          if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
-            echo "::error::Tag '$RELEASE_TAG' is not a valid semantic version tag (expected vMAJOR.MINOR.PATCH)."
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          make test
+
+      - name: Cache pinned XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/xcodegen
+          key: ${{ runner.os }}-${{ runner.arch }}-xcodegen-${{ env.XCODEGEN_VERSION }}-${{ env.XCODEGEN_SHA256 }}
+
+      - name: Install pinned XcodeGen
+        if: steps.xcodegen-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          INSTALL_DIR="$HOME/.local/xcodegen"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          mkdir -p "${INSTALL_DIR}"
+
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" \
+            -o "${TMP_DIR}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  ${TMP_DIR}/xcodegen.zip" | shasum -a 256 -c -
+          unzip -qo "${TMP_DIR}/xcodegen.zip" -d "${TMP_DIR}"
+          cp -R "${TMP_DIR}/xcodegen/bin" "${INSTALL_DIR}/"
+          cp -R "${TMP_DIR}/xcodegen/share" "${INSTALL_DIR}/"
+          chmod +x "${INSTALL_DIR}/bin/xcodegen"
+
+      - name: Add XcodeGen to PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/xcodegen/bin" >> "${GITHUB_PATH}"
+          "$HOME/.local/xcodegen/bin/xcodegen" --version
+
+      - name: Configure ephemeral signing keychain
+        id: signing
+        shell: bash
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_DEVELOPMENT_TEAM: ${{ secrets.MACOS_DEVELOPMENT_TEAM }}
+        run: |
+          set -euo pipefail
+
+          HAS_CERT=0
+          HAS_PASS=0
+          HAS_IDENTITY=0
+          HAS_TEAM=0
+          [[ -n "$MACOS_CERT_P12_BASE64" ]] && HAS_CERT=1
+          [[ -n "$MACOS_CERT_PASSWORD" ]] && HAS_PASS=1
+          [[ -n "$MACOS_SIGNING_IDENTITY" ]] && HAS_IDENTITY=1
+          [[ -n "$MACOS_DEVELOPMENT_TEAM" ]] && HAS_TEAM=1
+
+          SECRET_COUNT=$((HAS_CERT + HAS_PASS + HAS_IDENTITY + HAS_TEAM))
+          if [[ "$SECRET_COUNT" -eq 0 ]]; then
+            echo "::notice::Apple signing secrets are absent; using explicit ad-hoc unsigned fallback. App Group entitlements will be stripped because WidgetKit App Groups require Apple code signing."
+            echo "signing_mode=adhoc" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if [[ "$SECRET_COUNT" -ne 4 ]]; then
+            echo "::error::Incomplete Apple signing secret configuration. Set all of MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, MACOS_SIGNING_IDENTITY, and MACOS_DEVELOPMENT_TEAM, or leave all unset for ad-hoc unsigned builds."
             exit 1
           fi
 
-          TAG_VERSION="${BASH_REMATCH[1]}"
-          PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
-          BUNDLE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
+          KEYCHAIN_PATH="${RUNNER_TEMP}/zmeter-signing.keychain-db"
+          CERT_PATH="${RUNNER_TEMP}/zmeter-cert.p12"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
 
-          if [[ "$TAG_VERSION" != "$PLIST_VERSION" ]]; then
-            echo "::error::Tag version '$TAG_VERSION' does not match CFBundleShortVersionString '$PLIST_VERSION' in Resources/Info.plist."
-            exit 1
-          fi
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$MACOS_CERT_PASSWORD" \
+            -A \
+            -t cert \
+            -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-          if [[ ! "$BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
-            echo "::error::CFBundleVersion '$BUNDLE_VERSION' in Resources/Info.plist must be a non-empty integer."
-            exit 1
-          fi
+          EXISTING_KEYCHAINS=()
+          while IFS= read -r line; do
+            trimmed="$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/^"//' -e 's/"$//')"
+            if [[ -n "$trimmed" ]]; then
+              EXISTING_KEYCHAINS+=("$trimmed")
+            fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
 
-          echo "Verified tag $RELEASE_TAG matches Resources/Info.plist (version $PLIST_VERSION, build $BUNDLE_VERSION)."
+          echo "KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "${GITHUB_ENV}"
+          echo "signing_mode=signed" >> "${GITHUB_OUTPUT}"
+          echo "Configured ephemeral signing keychain for team ${MACOS_DEVELOPMENT_TEAM}."
 
       - name: Build release archive and checksums
         shell: bash
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+          CODESIGN_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          DEVELOPMENT_TEAM: ${{ secrets.MACOS_DEVELOPMENT_TEAM }}
         run: |
           set -euo pipefail
-          make dist
+          if [[ "$SIGNING_MODE" == "signed" ]]; then
+            make dist SIGNING_MODE=signed
+          else
+            make dist SIGNING_MODE=adhoc CODESIGN_IDENTITY=- DEVELOPMENT_TEAM=
+          fi
           make checksum
           (cd .build && shasum -a 256 -c SHA256SUMS.txt)
 
-      - name: Verify Hardened Runtime and entitlements
+      - name: Verify bundle components, Hardened Runtime, and entitlements
         shell: bash
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+          DEVELOPMENT_TEAM: ${{ secrets.MACOS_DEVELOPMENT_TEAM }}
         run: |
           set -euo pipefail
+          test -x .build/ZMeter.app/Contents/MacOS/ZMeter
+          test -x .build/ZMeter.app/Contents/Helpers/zmeter
+          test -d .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex
+          test -x .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex/Contents/MacOS/ZMeterWidget
+          test -f .build/ZMeter.app/Contents/Info.plist
+          test -f .build/ZMeter.app/Contents/Resources/AppIcon.icns
+          test -d .build/ZMeter.app/Contents/Resources/icons
+
           codesign --verify --deep --strict .build/ZMeter.app
 
-          for target in .build/ZMeter.app .build/ZMeter.app/Contents/Helpers/zmeter; do
+          for target in \
+            .build/ZMeter.app \
+            .build/ZMeter.app/Contents/Helpers/zmeter \
+            .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex; do
             CODESIGN_INFO="$(codesign -dv --verbose=4 "$target" 2>&1)"
             if ! grep -iq "flags=.*runtime" <<< "$CODESIGN_INFO"; then
               echo "::error::Hardened Runtime flag missing on $target"
@@ -75,19 +188,56 @@ jobs:
             echo "Verified Hardened Runtime flag on $target"
           done
 
-          ENTITLEMENTS_XML="$(codesign -d --entitlements :- .build/ZMeter.app 2>/dev/null)"
-          python3 -c '
-          import plistlib, sys
-          data = plistlib.loads(sys.stdin.read().encode("utf-8"))
-          expected = {"com.apple.security.automation.apple-events": True}
-          if data != expected:
-              print(f"::error::Unexpected entitlements on ZMeter.app: {data!r} (expected {expected!r})", file=sys.stderr)
-              sys.exit(1)
-          print("Verified ZMeter.app entitlements:", data)
-          ' <<< "$ENTITLEMENTS_XML"
+          APP_ENTITLEMENTS_XML="$(codesign -d --entitlements :- .build/ZMeter.app 2>/dev/null)"
+          WIDGET_ENTITLEMENTS_XML="$(codesign -d --entitlements :- .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex 2>/dev/null)"
+          python3 - "$APP_ENTITLEMENTS_XML" "$WIDGET_ENTITLEMENTS_XML" <<'PY'
+          import os, plistlib, sys
+
+          mode = os.environ["SIGNING_MODE"]
+          team = os.environ.get("DEVELOPMENT_TEAM", "")
+          app_ent = plistlib.loads(sys.argv[1].encode("utf-8"))
+          widget_ent = plistlib.loads(sys.argv[2].encode("utf-8"))
+
+          if mode == "signed":
+              expected_group = [f"{team}.com.zmeter.menubar"]
+              if app_ent.get("com.apple.security.automation.apple-events") is not True:
+                  print(f"::error::Missing apple-events entitlement on signed ZMeter.app: {app_ent!r}", file=sys.stderr)
+                  sys.exit(1)
+              if app_ent.get("com.apple.security.application-groups") != expected_group:
+                  print(f"::error::Unexpected App Group on signed ZMeter.app: {app_ent!r} (expected {expected_group!r})", file=sys.stderr)
+                  sys.exit(1)
+              if widget_ent.get("com.apple.security.app-sandbox") is not True:
+                  print(f"::error::Missing app-sandbox entitlement on signed ZMeterWidget.appex: {widget_ent!r}", file=sys.stderr)
+                  sys.exit(1)
+              if widget_ent.get("com.apple.security.application-groups") != expected_group:
+                  print(f"::error::Unexpected App Group on signed ZMeterWidget.appex: {widget_ent!r} (expected {expected_group!r})", file=sys.stderr)
+                  sys.exit(1)
+          else:
+              expected_app = {"com.apple.security.automation.apple-events": True}
+              expected_widget = {"com.apple.security.app-sandbox": True}
+              if app_ent != expected_app:
+                  print(f"::error::Unexpected entitlements on ad-hoc ZMeter.app: {app_ent!r} (expected {expected_app!r})", file=sys.stderr)
+                  sys.exit(1)
+              if widget_ent != expected_widget:
+                  print(f"::error::Unexpected entitlements on ad-hoc ZMeterWidget.appex: {widget_ent!r} (expected {expected_widget!r})", file=sys.stderr)
+                  sys.exit(1)
+
+          print(f"Verified ZMeter.app entitlements ({mode}):", app_ent)
+          print(f"Verified ZMeterWidget.appex entitlements ({mode}):", widget_ent)
+          PY
+
+      - name: Clean up ephemeral signing keychain
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${KEYCHAIN_PATH:-}" ]] && [[ -f "${KEYCHAIN_PATH}" ]]; then
+            security delete-keychain "${KEYCHAIN_PATH}" || true
+          fi
+          rm -f "${RUNNER_TEMP}/zmeter-cert.p12" "${RUNNER_TEMP}/zmeter-signing.keychain-db"
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zmeter-release-arm64-${{ github.ref_name }}
           path: |
@@ -107,7 +257,7 @@ jobs:
       attestations: write
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: zmeter-release-arm64-${{ github.ref_name }}
           path: dist
@@ -120,7 +270,7 @@ jobs:
           sha256sum -c SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/ZMeter.app.zip
@@ -132,12 +282,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" \
-            dist/ZMeter.app.zip \
-            dist/SHA256SUMS.txt \
-            --repo "$GH_REPO" \
-            --title "$RELEASE_TAG" \
-            --verify-tag \
+          gh_args=(
+            "$RELEASE_TAG"
+            dist/ZMeter.app.zip
+            dist/SHA256SUMS.txt
+            --repo "$GH_REPO"
+            --title "$RELEASE_TAG"
+            --verify-tag
             --generate-notes
+          )
+          case "$IS_PRERELEASE" in
+            true)
+              gh_args+=(--prerelease)
+              ;;
+            false)
+              ;;
+            *)
+              echo "::error::Invalid is_prerelease value '$IS_PRERELEASE' (expected 'true' or 'false')."
+              exit 1
+              ;;
+          esac
+          gh release create "${gh_args[@]}"

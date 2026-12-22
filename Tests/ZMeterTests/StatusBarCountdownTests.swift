@@ -1,0 +1,221 @@
+import AppKit
+import Combine
+import Foundation
+import XCTest
+@testable import ZMeter
+import ZMeterCore
+
+final class StatusBarCountdownTests: XCTestCase {
+    private func makeAnchorDate() -> Date {
+        Date(timeIntervalSince1970: 1_776_254_400) // 2026-04-15T12:00:00Z
+    }
+
+    private func makeIsolatedDefaults() throws -> (defaults: UserDefaults, suiteName: String) {
+        let suiteName = "com.zmeter.tests.countdown.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        return (defaults, suiteName)
+    }
+
+    private func makeQuota(sessionResetsAt: Date?, weeklyResetsAt: Date? = nil) -> ProviderQuota {
+        ProviderQuota(
+            provider: "Z.ai",
+            plan: "Pro",
+            sessionRemainingPercent: 80,
+            sessionResetsAt: sessionResetsAt,
+            weeklyRemainingPercent: 60,
+            weeklyResetsAt: weeklyResetsAt,
+            metrics: [
+                QuotaMetricItem(label: "Session", remainingPercent: 80, remainingLabel: nil, resetsAt: sessionResetsAt),
+                QuotaMetricItem(label: "Weekly", remainingPercent: 60, remainingLabel: nil, resetsAt: weeklyResetsAt)
+            ]
+        )
+    }
+
+    private func makeCountdownSettings(
+        readoutMode: StatusBarReadoutMode = .resetCountdown,
+        refreshInterval: RefreshInterval = .manual
+    ) -> QuotaDisplaySettings {
+        QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            readoutMode: readoutMode,
+            statusBarProviderKeys: ["z.ai"],
+            todayCardProviderKeys: [],
+            hasCustomized: true,
+            refreshInterval: refreshInterval
+        )
+    }
+
+    func testNextResetCountdownBoundaryDelayAcrossRanges() throws {
+        let now = makeAnchorDate()
+        XCTAssertNil(Fmt.nextResetCountdownBoundaryDelay(until: nil, now: now))
+        XCTAssertNil(Fmt.nextResetCountdownBoundaryDelay(until: now, now: now))
+        XCTAssertNil(Fmt.nextResetCountdownBoundaryDelay(until: now.addingTimeInterval(-120), now: now))
+
+        // Under 1 minute -> transitions to 0m at exact reset date
+        let delay35s = try XCTUnwrap(
+            Fmt.nextResetCountdownBoundaryDelay(until: now.addingTimeInterval(35), now: now)
+        )
+        XCTAssertEqual(delay35s, 35, accuracy: 0.001)
+        XCTAssertEqual(Fmt.resetCountdown(until: now.addingTimeInterval(35), now: now), "1m")
+        XCTAssertEqual(Fmt.resetCountdown(until: now.addingTimeInterval(35), now: now.addingTimeInterval(35)), "0m")
+
+        // Under 24 hours -> aligns to next minute boundary
+        let reset4h20m35s = now.addingTimeInterval(4 * 3600 + 20 * 60 + 35)
+        let delayMinute = try XCTUnwrap(Fmt.nextResetCountdownBoundaryDelay(until: reset4h20m35s, now: now))
+        XCTAssertEqual(delayMinute, 35, accuracy: 0.001)
+        XCTAssertEqual(Fmt.resetCountdown(until: reset4h20m35s, now: now), "4h21m")
+        XCTAssertEqual(Fmt.resetCountdown(until: reset4h20m35s, now: now.addingTimeInterval(delayMinute)), "4h20m")
+
+        // 24 hours or more -> aligns to next hour boundary (1d -> 23h59m after 1 hour from 24h59m)
+        let reset24h59m = now.addingTimeInterval(24 * 3600 + 59 * 60)
+        let delayHour = try XCTUnwrap(Fmt.nextResetCountdownBoundaryDelay(until: reset24h59m, now: now))
+        XCTAssertEqual(delayHour, 3600, accuracy: 0.001)
+        XCTAssertEqual(Fmt.resetCountdown(until: reset24h59m, now: now), "1d")
+        XCTAssertEqual(Fmt.resetCountdown(until: reset24h59m, now: now.addingTimeInterval(delayHour)), "23h59m")
+
+        // Multi-day hour boundary (25h30m -> 1d1h transitions to 1d after 31 minutes)
+        let reset25h30m = now.addingTimeInterval(25 * 3600 + 30 * 60)
+        let delayMultiDay = try XCTUnwrap(Fmt.nextResetCountdownBoundaryDelay(until: reset25h30m, now: now))
+        XCTAssertEqual(delayMultiDay, 31 * 60, accuracy: 0.001)
+        XCTAssertEqual(Fmt.resetCountdown(until: reset25h30m, now: now), "1d1h")
+        XCTAssertEqual(Fmt.resetCountdown(until: reset25h30m, now: now.addingTimeInterval(delayMultiDay)), "1d")
+    }
+
+    @MainActor
+    func testStatusBarStateDeduplicatesUnchangedCountdownDisplay() {
+        let now = makeAnchorDate()
+        let resetDate = now.addingTimeInterval(4 * 3600 + 20 * 60 + 45)
+        let quotas = [makeQuota(sessionResetsAt: resetDate)]
+        let settings = makeCountdownSettings(readoutMode: .percentAndReset)
+        let state = StatusBarState()
+
+        let initialChanged = state.update(
+            snapshot: nil,
+            quotas: quotas,
+            quotaSettings: settings,
+            statusBarNow: now
+        )
+        XCTAssertTrue(initialChanged)
+        XCTAssertEqual(state.content.readoutText, "80% · 4h21m")
+
+        var emissions = 0
+        let cancellable = state.objectWillChange.sink { emissions += 1 }
+        defer { cancellable.cancel() }
+
+        // 30 seconds later is still 4h21m -> no publish
+        let sameDisplayChanged = state.update(
+            snapshot: nil,
+            quotas: quotas,
+            quotaSettings: settings,
+            statusBarNow: now.addingTimeInterval(30)
+        )
+        XCTAssertFalse(sameDisplayChanged)
+        XCTAssertEqual(emissions, 0)
+
+        // Crossing the 45-second boundary changes 4h21m -> 4h20m -> publishes once
+        let boundaryChanged = state.update(
+            snapshot: nil,
+            quotas: quotas,
+            quotaSettings: settings,
+            statusBarNow: now.addingTimeInterval(45)
+        )
+        XCTAssertTrue(boundaryChanged)
+        XCTAssertEqual(emissions, 1)
+        XCTAssertEqual(state.content.readoutText, "80% · 4h20m")
+    }
+
+    @MainActor
+    func testCountdownTicksEmitZeroStoreChangesAndFitOnlyOnDisplayChange() throws {
+        let (defaults, suiteName) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let anchor = makeAnchorDate()
+        var currentNow = anchor
+        let resetDate = anchor.addingTimeInterval(3600 + 40) // 1h1m -> transitions to 1h at +40s
+        let store = Store(defaults: defaults, now: { currentNow })
+        store.quotas = [makeQuota(sessionResetsAt: resetDate)]
+        store.quotaSettings = makeCountdownSettings(readoutMode: .resetCountdown)
+
+        let delegate = AppDelegate(store: store, now: { currentNow })
+        store.onUpdate = { [weak delegate] in delegate?.updateTitle() }
+        delegate.setupStatusItem()
+        defer {
+            if let item = delegate.statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+                delegate.statusItem = nil
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+
+        XCTAssertEqual(delegate.fitStatusItemCount, 1)
+        XCTAssertEqual(store.statusBarState.content.readoutText, "1h1m")
+
+        // Let Store.init's async API key state refresh settle before measuring countdown emissions.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        var storeEmissions = 0
+        let cancellable = store.objectWillChange.sink { storeEmissions += 1 }
+        defer { cancellable.cancel() }
+
+        // Mid-minute tick: display stays "1h1m" -> 0 Store emissions, 0 extra fitStatusItem passes
+        currentNow = anchor.addingTimeInterval(20)
+        store.handleReadoutCountdownTick()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(storeEmissions, 0)
+        XCTAssertEqual(delegate.fitStatusItemCount, 1)
+
+        // Boundary tick: "1h1m" -> "1h" -> 0 Store emissions, exactly 1 extra fitStatusItem pass
+        currentNow = anchor.addingTimeInterval(40)
+        store.handleReadoutCountdownTick()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(storeEmissions, 0)
+        XCTAssertEqual(store.statusBarState.content.readoutText, "1h")
+        XCTAssertEqual(delegate.fitStatusItemCount, 2)
+    }
+
+    @MainActor
+    func testTimerCancelsWhenDisabledMissingOrElapsedAndReschedulesOnUpdatesAndWake() throws {
+        let (defaults, suiteName) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let anchor = makeAnchorDate()
+        var currentNow = anchor
+        let store = Store(defaults: defaults, now: { currentNow })
+        store.quotaSettings = makeCountdownSettings(readoutMode: .resetCountdown, refreshInterval: .manual)
+
+        // Missing reset date -> no timer scheduled
+        store.quotas = [makeQuota(sessionResetsAt: nil)]
+        XCTAssertFalse(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertNil(store.scheduledCountdownDelay)
+
+        // Quota update with future reset date -> schedules boundary-aligned timer
+        let resetDate = anchor.addingTimeInterval(120 + 25) // 2m25s -> 3m, boundary in 25s
+        store.quotas = [makeQuota(sessionResetsAt: resetDate)]
+        XCTAssertTrue(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertEqual(try XCTUnwrap(store.scheduledCountdownDelay), 25, accuracy: 0.001)
+
+        // Wake after 1 minute -> refreshes display immediately and reschedules remaining 25s to 1m
+        currentNow = anchor.addingTimeInterval(60)
+        store.handleSystemWake()
+        XCTAssertEqual(store.statusBarState.content.readoutText, "2m")
+        XCTAssertEqual(try XCTUnwrap(store.scheduledCountdownDelay), 25, accuracy: 0.001)
+
+        // Calendar day change past reset -> shows 0m and cancels timer
+        currentNow = resetDate.addingTimeInterval(10)
+        store.handleCalendarDayChanged()
+        XCTAssertEqual(store.statusBarState.content.readoutText, "0m")
+        XCTAssertFalse(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertNil(store.scheduledCountdownDelay)
+
+        // Fresh quota data restarts timer; disabling countdown cancels it
+        store.quotas = [makeQuota(sessionResetsAt: currentNow.addingTimeInterval(26 * 3600))]
+        XCTAssertTrue(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertEqual(try XCTUnwrap(store.scheduledCountdownDelay), 60, accuracy: 0.001)
+
+        store.quotaSettings = makeCountdownSettings(readoutMode: .tokens, refreshInterval: .manual)
+        XCTAssertFalse(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertNil(store.scheduledCountdownDelay)
+    }
+}
