@@ -188,13 +188,19 @@ public final class ReadOnlySQLite {
             .appending(component: "zmeter-\(tempPrefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
         let dbFileName = URL(filePath: path).lastPathComponent
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try ReadOnlySQLiteFileSecurity.verifyAndTightenDirectory(at: dir)
             for suffix in ["", "-wal", "-shm"] {
                 let source = URL(filePath: path + suffix)
-                guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else { continue }
-                try FileManager.default.copyItem(
-                    at: source,
-                    to: dir.appending(component: dbFileName + suffix)
+                let destination = dir.appending(component: dbFileName + suffix)
+                try ReadOnlySQLiteFileSecurity.copyRegularFile(
+                    from: source,
+                    to: destination,
+                    ignoreMissingSource: !suffix.isEmpty
                 )
             }
             return (dir, dir.appending(component: dbFileName))
