@@ -12053,7 +12053,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testReportExporterCSVRowEscapesCarriageReturn() {
-        let row = ReportExporter.csvRow(["plain", "a\rb", "c\r\nd", "e,f", "g\"h"])
+        let row = CSVEncoding.row(["plain", "a\rb", "c\r\nd", "e,f", "g\"h"])
         XCTAssertEqual(row, "plain,\"a\rb\",\"c\r\nd\",\"e,f\",\"g\"\"h\"")
     }
 
@@ -12678,11 +12678,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(typedRow, "'=1+1,0,140,-60,-249.1,'-1+1,'+10,'=1,,12.")
 
         XCTAssertEqual(
-            ReportExporter.csvRow(["=1+1", "\rfoo"]),
+            CSVEncoding.row(["=1+1", "\rfoo"]),
             "'=1+1,\"'\rfoo\""
         )
         XCTAssertEqual(
-            SubscriptionLedgerExporter.csvRow([.text("@SUM(1,1)"), .numeric("-60")]),
+            CSVEncoding.row([.text("@SUM(1,1)"), .numeric("-60")]),
             "\"'@SUM(1,1)\",-60"
         )
     }

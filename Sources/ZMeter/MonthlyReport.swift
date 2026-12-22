@@ -220,16 +220,11 @@ enum ReportCardFormatting {
 /// The shareable report card (monthly and yearly). Rendered through
 /// ImageRenderer in a fixed light scheme so the exported PNG looks identical
 /// regardless of the system theme.
-struct ReportCardView<D: ReportData>: View {
+struct ReportCardView<D: ReportData>: View, ExportCardStyled {
     let data: D
     let generatedAt: Date
     var subscriptions: [String: [AgentSubscription]] = [:]
 
-    private var ink: Color { ExportCardStyle.ink }
-    private var sub: Color { ExportCardStyle.sub }
-    private var hairline: Color { ExportCardStyle.hairline }
-    private var headerRule: Color { ExportCardStyle.headerRule }
-    private var cardBorder: Color { ExportCardStyle.cardBorder }
     // brand accent for the report eyebrow; same blue as ModelColor rank #1
     private let accent = ModelColor.palette[0]
     private let positiveColor = Color(red: 0.08, green: 0.54, blue: 0.27)
@@ -277,30 +272,17 @@ struct ReportCardView<D: ReportData>: View {
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .center, spacing: 5) {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 6, height: 6)
-                    Text(prefersChinese ? "ZMeter · " + data.eyebrow : "ZMETER · " + data.eyebrow.uppercased())
-                        .font(.system(size: 9.5, weight: .bold))
-                        .tracking(prefersChinese ? 0 : 1.0)
-                        .foregroundStyle(accent)
-                }
-                Text(data.title)
-                    .font(.system(size: 27, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(ink)
-            }
-            Spacer()
-            Text(L("generated at") + " " + ExportCardStyle.formattedStamp(from: generatedAt))
-                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(sub)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.90), in: Capsule())
-                .overlay { Capsule().strokeBorder(cardBorder, lineWidth: 0.6) }
-        }
+        ExportCardHeader(
+            eyebrow: prefersChinese ? "ZMeter · " + data.eyebrow : "ZMETER · " + data.eyebrow.uppercased(),
+            title: data.title,
+            generatedAt: generatedAt,
+            accent: accent,
+            titleSize: 27
+        )
+    }
+
+    private var headerTracking: CGFloat {
+        prefersChinese ? 0 : 0.4
     }
 
     private var reportPeriodWindow: PeriodSnapshot? {
@@ -800,11 +782,11 @@ struct ReportCardView<D: ReportData>: View {
                     .tracking(prefersChinese ? 0 : 0.4)
                     .foregroundStyle(sub)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                tableHead(L("Tokens"), tokenWidth)
-                tableHead(L("msgs"), msgsWidth)
-                tableHead(L("active days"), daysWidth)
+                exportTableHead(L("Tokens"), width: tokenWidth, tracking: headerTracking)
+                exportTableHead(L("msgs"), width: msgsWidth, tracking: headerTracking)
+                exportTableHead(L("active days"), width: daysWidth, tracking: headerTracking)
                 if hasSubs {
-                    tableHead(L("Subscription"), subWidth)
+                    exportTableHead(L("Subscription"), width: subWidth, tracking: headerTracking)
                 }
             }
             .padding(.bottom, 4)
@@ -824,18 +806,23 @@ struct ReportCardView<D: ReportData>: View {
                                 .truncationMode(.tail)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        cell(
+                        exportTableCell(
                             isZeroSubOnly ? "—" : Fmt.tokens(agent.tokens),
-                            tokenWidth,
+                            width: tokenWidth,
                             color: isZeroSubOnly ? sub : nil
                         )
-                        cell(
+                        exportTableCell(
                             agent.messages.map(DashboardView.countString) ?? "—",
-                            msgsWidth,
+                            width: msgsWidth,
                             color: sub,
                             weight: .regular
                         )
-                        cell(isZeroSubOnly ? "—" : "\(agent.activeDays)", daysWidth, color: sub, weight: .regular)
+                        exportTableCell(
+                            isZeroSubOnly ? "—" : "\(agent.activeDays)",
+                            width: daysWidth,
+                            color: sub,
+                            weight: .regular
+                        )
                         if hasSubs {
                             agentSubscriptionCell(subs[agent.id] ?? [], isMonth: isMonth, width: subWidth)
                         }
@@ -871,7 +858,7 @@ struct ReportCardView<D: ReportData>: View {
             $0.startDate != nil || $0.cycle == .daily || $0.cycle == .weekly
         }
         if agentSubs.isEmpty {
-            cell("—", width, color: sub, weight: .regular)
+            exportTableCell("—", width: width, color: sub, weight: .regular)
         } else if agentSubs.count > 1 {
             let allocated: [AllocatedSubscription] = window.map { win in
                 agentSubs.compactMap { sub in
@@ -904,9 +891,9 @@ struct ReportCardView<D: ReportData>: View {
                 ?? (single.startDate == nil
                     && ((isMonth && single.cycle == .monthly) || (!isMonth && single.cycle == .yearly)))
             if matchesPeriod {
-                cell(
+                exportTableCell(
                     single.formatted,
-                    width,
+                    width: width,
                     color: single.isIncome ? positiveColor : ink,
                     weight: .semibold
                 )
@@ -964,9 +951,9 @@ struct ReportCardView<D: ReportData>: View {
                     .tracking(prefersChinese ? 0 : 0.4)
                     .foregroundStyle(sub)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                tableHead(L("token share"), 146)
-                tableHead(L("top agent"), 114, alignment: .leading)
-                tableHead(L("Tokens"), 74)
+                exportTableHead(L("token share"), width: 146, tracking: headerTracking)
+                exportTableHead(L("top agent"), width: 114, alignment: .leading, tracking: headerTracking)
+                exportTableHead(L("Tokens"), width: 74, tracking: headerTracking)
             }
             .padding(.bottom, 4)
             .overlay(alignment: .bottom) {
@@ -1000,7 +987,7 @@ struct ReportCardView<D: ReportData>: View {
                             }
                         }
                         .frame(width: 114, alignment: .leading)
-                        cell(Fmt.tokens(segment.tokens), 74)
+                        exportTableCell(Fmt.tokens(segment.tokens), width: 74)
                     }
                     .padding(.vertical, 5)
                     .overlay(alignment: .bottom) {
@@ -1049,24 +1036,6 @@ struct ReportCardView<D: ReportData>: View {
             }
         }
         return best.mapValues(\.agent)
-    }
-
-    private func tableHead(_ label: String, _ width: CGFloat, alignment: HorizontalAlignment = .trailing) -> some View {
-        Text(label)
-            .font(.system(size: 8.5, weight: .semibold))
-            .tracking(prefersChinese ? 0 : 0.4)
-            .foregroundStyle(sub)
-            .frame(width: width, alignment: alignment == .leading ? .leading : .trailing)
-    }
-
-    private func cell(_ text: String, _ width: CGFloat, color: Color? = nil,
-                      weight: Font.Weight = .semibold) -> some View
-    {
-        Text(text)
-            .font(.system(size: 11, weight: weight).monospacedDigit())
-            .foregroundStyle(color ?? ink)
-            .multilineTextAlignment(.trailing)
-            .frame(width: width, alignment: .trailing)
     }
 
     private func sectionLabel(_ title: String) -> some View {
@@ -1286,14 +1255,6 @@ enum ReportExporter {
         return CSVEncoding.encode(lines: lines)
     }
 
-    nonisolated static func csvRow(_ fields: [String]) -> String {
-        CSVEncoding.row(fields)
-    }
-
-    nonisolated static func csvRow(_ cells: [CSVCell]) -> String {
-        CSVEncoding.row(cells)
-    }
-
     nonisolated static func periodWindow(forReportKey key: String, calendar: Calendar = .current) -> PeriodSnapshot? {
         let period: TimePeriod
         let year: Int
@@ -1366,14 +1327,14 @@ enum ReportExporter {
         var lines: [String] = []
 
         lines.append(zh ? summarySection.zh : summarySection.en)
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
                 ? [periodCol, "总Token", "输入", "输出", "缓存读", "缓存写", "推理", "调用次数", "活跃天数"]
                 : [
                     periodCol, "Total tokens", "Input", "Output",
                     "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
                 ]))
         for report in reports {
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 .text(report.key), .numeric("\(report.tokens)"), .numeric("\(report.input)"),
                 .numeric("\(report.output)"), .numeric("\(report.cacheRead)"), .numeric("\(report.cacheWrite)"),
                 .numeric("\(report.reasoning)"), .numeric("\(report.messages)"), .numeric("\(report.activeDays)")
@@ -1389,7 +1350,7 @@ enum ReportExporter {
                 "Cache read", "Cache write", "Reasoning", "Messages", "Active days"
             ]
         if hasSubs { agentHeader.append(zh ? "订阅" : "Subscription") }
-        lines.append(csvRow(agentHeader))
+        lines.append(CSVEncoding.row(agentHeader))
         for (report, reportSubs) in zip(reports, subsByReport) {
             let rows = ReportSubscriptionScope.agentRows(
                 for: report,
@@ -1406,13 +1367,13 @@ enum ReportExporter {
                     let activeSubs = reportSubs[agent.id] ?? []
                     row.append(.text(SubscriptionFmt.combinedSummary(activeSubs)))
                 }
-                lines.append(csvRow(row))
+                lines.append(CSVEncoding.row(row))
             }
         }
 
         lines.append("")
         lines.append(zh ? "Agent×模型明细" : "AGENT×MODEL DETAIL")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
                 ? [periodCol, "Agent", "模型", "输入", "输出", "缓存读", "缓存写", "推理", "总Token"]
                 : [
                     periodCol,
@@ -1428,7 +1389,7 @@ enum ReportExporter {
         for report in reports {
             for agent in report.agents {
                 for model in agent.models {
-                    lines.append(csvRow([
+                    lines.append(CSVEncoding.row([
                         .text(report.key), .text(AgentStyle.displayName(for: agent.id)), .text(model.model),
                         .numeric("\(model.input)"), .numeric("\(model.output)"), .numeric("\(model.cacheRead)"),
                         .numeric("\(model.cacheWrite)"), .numeric("\(model.reasoning)"), .numeric("\(model.tokens)")

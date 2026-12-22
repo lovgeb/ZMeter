@@ -207,6 +207,107 @@ enum ExportCardStyle {
     }
 }
 
+protocol ExportCardStyled {}
+
+extension ExportCardStyled {
+    var ink: Color { ExportCardStyle.ink }
+    var sub: Color { ExportCardStyle.sub }
+    var hairline: Color { ExportCardStyle.hairline }
+    var headerRule: Color { ExportCardStyle.headerRule }
+    var cardBorder: Color { ExportCardStyle.cardBorder }
+
+    func exportTableHead(
+        _ label: String,
+        width: CGFloat,
+        alignment: HorizontalAlignment = .trailing,
+        tracking: CGFloat = 0
+    ) -> some View {
+        Text(label)
+            .font(.system(size: 8.5, weight: .semibold))
+            .tracking(tracking)
+            .foregroundStyle(sub)
+            .frame(width: width, alignment: alignment == .leading ? .leading : .trailing)
+    }
+
+    @ViewBuilder
+    func exportTableCell(
+        _ text: String,
+        width: CGFloat,
+        color: Color? = nil,
+        weight: Font.Weight = .semibold,
+        style: ExportTableCellStyle = .report
+    ) -> some View {
+        let base = Text(text)
+            .font(.system(size: style.fontSize, weight: weight, design: style.fontDesign).monospacedDigit())
+            .foregroundStyle(color ?? ink)
+        if let lineLimit = style.lineLimit, let minimumScaleFactor = style.minimumScaleFactor {
+            base
+                .lineLimit(lineLimit)
+                .minimumScaleFactor(minimumScaleFactor)
+                .frame(width: width, alignment: .trailing)
+        } else if let multilineAlignment = style.multilineAlignment {
+            base
+                .multilineTextAlignment(multilineAlignment)
+                .frame(width: width, alignment: .trailing)
+        } else {
+            base
+                .frame(width: width, alignment: .trailing)
+        }
+    }
+}
+
+struct ExportTableCellStyle {
+    var fontSize: CGFloat = 11
+    var fontDesign: Font.Design = .default
+    var multilineAlignment: TextAlignment? = .trailing
+    var lineLimit: Int?
+    var minimumScaleFactor: CGFloat?
+
+    static let report = ExportTableCellStyle()
+    static let ledger = ExportTableCellStyle(
+        fontSize: 10,
+        fontDesign: .rounded,
+        multilineAlignment: nil,
+        lineLimit: 1,
+        minimumScaleFactor: 0.8
+    )
+}
+
+struct ExportCardHeader: View, ExportCardStyled {
+    let eyebrow: String
+    let title: String
+    let generatedAt: Date
+    let accent: Color
+    let titleSize: CGFloat
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 5) {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 6, height: 6)
+                    Text(eyebrow)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(prefersChinese ? 0 : 1.0)
+                        .foregroundStyle(accent)
+                }
+                Text(title)
+                    .font(.system(size: titleSize, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(ink)
+            }
+            Spacer()
+            Text(L("generated at") + " " + ExportCardStyle.formattedStamp(from: generatedAt))
+                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(sub)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.90), in: Capsule())
+                .overlay { Capsule().strokeBorder(cardBorder, lineWidth: 0.6) }
+        }
+    }
+}
+
 private struct ExportCanvasModifier: ViewModifier {
     let width: CGFloat
     let padding: CGFloat

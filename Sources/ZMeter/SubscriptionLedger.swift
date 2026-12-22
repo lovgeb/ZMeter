@@ -10,6 +10,16 @@ struct SubscriptionLedgerEntry: Identifiable, Equatable {
     let agentID: String
     let subscription: AgentSubscription
     let dateKey: String?
+
+    static func sortOrder(_ lhs: SubscriptionLedgerEntry, _ rhs: SubscriptionLedgerEntry) -> Bool {
+        let lKey = lhs.dateKey ?? ""
+        let rKey = rhs.dateKey ?? ""
+        if lKey != rKey { return lKey > rKey }
+        let lName = AgentStyle.displayName(for: lhs.agentID)
+        let rName = AgentStyle.displayName(for: rhs.agentID)
+        if lName != rName { return lName < rName }
+        return lhs.subscription.amount > rhs.subscription.amount
+    }
 }
 
 struct SubscriptionHeatmapDay: Identifiable, Equatable {
@@ -167,17 +177,8 @@ enum SubscriptionLedgerBuilder {
             }
         }
 
-        let sortEntries: (SubscriptionLedgerEntry, SubscriptionLedgerEntry) -> Bool = { lhs, rhs in
-            let lKey = lhs.dateKey ?? ""
-            let rKey = rhs.dateKey ?? ""
-            if lKey != rKey { return lKey > rKey }
-            let lName = AgentStyle.displayName(for: lhs.agentID)
-            let rName = AgentStyle.displayName(for: rhs.agentID)
-            if lName != rName { return lName < rName }
-            return lhs.subscription.amount > rhs.subscription.amount
-        }
-        yearEntries.sort(by: sortEntries)
-        undatedEntries.sort(by: sortEntries)
+        yearEntries.sort(by: SubscriptionLedgerEntry.sortOrder)
+        undatedEntries.sort(by: SubscriptionLedgerEntry.sortOrder)
 
         var maxExpenseMag = 0.0
         var maxRentalMag = 0.0
@@ -228,7 +229,9 @@ enum SubscriptionLedgerBuilder {
             let key = "\(yearPrefix)\(month < 10 ? "0" : "")\(month)-\(dayNum < 10 ? "0" : "")\(dayNum)"
             let dayModel: SubscriptionHeatmapDay
             if let rawDayEntries = datedByDay[key], !rawDayEntries.isEmpty {
-                let dayEntries = rawDayEntries.count > 1 ? rawDayEntries.sorted(by: sortEntries) : rawDayEntries
+                let dayEntries = rawDayEntries.count > 1
+                    ? rawDayEntries.sorted(by: SubscriptionLedgerEntry.sortOrder)
+                    : rawDayEntries
                 let expenses = dayEntries.filter { $0.subscription.amount > 0 }
                 let rentals = dayEntries.filter { $0.subscription.amount < 0 }
 
@@ -776,15 +779,10 @@ private struct DiagonalSplitCell: View {
 
 // MARK: - Shareable PNG Ledger Card
 
-struct SubscriptionLedgerCardView: View {
+struct SubscriptionLedgerCardView: View, ExportCardStyled {
     let model: SubscriptionHeatmapYear
     let generatedAt: Date
 
-    private var ink: Color { ExportCardStyle.ink }
-    private var sub: Color { ExportCardStyle.sub }
-    private var hairline: Color { ExportCardStyle.hairline }
-    private var headerRule: Color { ExportCardStyle.headerRule }
-    private var cardBorder: Color { ExportCardStyle.cardBorder }
     private let accent = Color(red: 0.24, green: 0.45, blue: 0.86)
     private let expenseRed = SubscriptionHeatmapColor.expenseAccent(for: .light)
     private let rentalGreen = SubscriptionHeatmapColor.rentalAccent(for: .light)
@@ -805,30 +803,13 @@ struct SubscriptionLedgerCardView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .center, spacing: 5) {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 6, height: 6)
-                    Text(prefersChinese ? "ZMeter · 订阅与出租费用账本" : "ZMETER · SUBSCRIPTION LEDGER")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .tracking(prefersChinese ? 0 : 1.0)
-                        .foregroundStyle(accent)
-                }
-                Text(prefersChinese ? "\(String(model.year)) 年费用总览" : "\(String(model.year)) Cost Ledger")
-                    .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(ink)
-            }
-            Spacer()
-            Text(L("generated at") + " " + ExportCardStyle.formattedStamp(from: generatedAt))
-                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(sub)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.90), in: Capsule())
-                .overlay { Capsule().strokeBorder(cardBorder, lineWidth: 0.6) }
-        }
+        ExportCardHeader(
+            eyebrow: prefersChinese ? "ZMeter · 订阅与出租费用账本" : "ZMETER · SUBSCRIPTION LEDGER",
+            title: prefersChinese ? "\(String(model.year)) 年费用总览" : "\(String(model.year)) Cost Ledger",
+            generatedAt: generatedAt,
+            accent: accent,
+            titleSize: 26
+        )
     }
 
     private var heatmapCard: some View {
@@ -938,10 +919,10 @@ struct SubscriptionLedgerCardView: View {
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(sub)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                tableHead(L("Entries"), 52)
-                tableHead(L("Subscription expense"), 104)
-                tableHead(L("Rental income"), 104)
-                tableHead(L("Total cost"), 108)
+                exportTableHead(L("Entries"), width: 52)
+                exportTableHead(L("Subscription expense"), width: 104)
+                exportTableHead(L("Rental income"), width: 104)
+                exportTableHead(L("Total cost"), width: 108)
             }
             .padding(.bottom, 4)
             .overlay(alignment: .bottom) {
@@ -960,20 +941,28 @@ struct SubscriptionLedgerCardView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        cell("\(row.entryCount)", 52, color: sub, weight: .medium)
-                        cell(
+                        exportTableCell("\(row.entryCount)", width: 52, color: sub, weight: .medium, style: .ledger)
+                        exportTableCell(
                             row.expenseTotal ?? "—",
-                            104,
+                            width: 104,
                             color: row.expenseTotal == nil ? sub.opacity(0.6) : expenseRed,
-                            weight: .medium
+                            weight: .medium,
+                            style: .ledger
                         )
-                        cell(
+                        exportTableCell(
                             row.rentalTotal ?? "—",
-                            104,
+                            width: 104,
                             color: row.rentalTotal == nil ? sub.opacity(0.6) : rentalGreen,
-                            weight: .medium
+                            weight: .medium,
+                            style: .ledger
                         )
-                        cell(row.netTotal ?? "—", 108, color: row.isNetIncome ? rentalGreen : ink, weight: .semibold)
+                        exportTableCell(
+                            row.netTotal ?? "—",
+                            width: 108,
+                            color: row.isNetIncome ? rentalGreen : ink,
+                            weight: .semibold,
+                            style: .ledger
+                        )
                     }
                     .padding(.vertical, 5.5)
                     .overlay(alignment: .bottom) {
@@ -1008,14 +997,14 @@ struct SubscriptionLedgerCardView: View {
 
             if !visible.isEmpty {
                 HStack(spacing: 8) {
-                    tableHead(L("Date"), 78, alignment: .leading)
+                    exportTableHead(L("Date"), width: 78, alignment: .leading)
                     Text(L("Agent"))
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(sub)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    tableHead(L("Type"), 72, alignment: .leading)
-                    tableHead(L("Cycle"), 48)
-                    tableHead(L("Amount"), 92)
+                    exportTableHead(L("Type"), width: 72, alignment: .leading)
+                    exportTableHead(L("Cycle"), width: 48)
+                    exportTableHead(L("Amount"), width: 92)
                 }
                 .padding(.bottom, 4)
                 .overlay(alignment: .bottom) {
@@ -1051,12 +1040,19 @@ struct SubscriptionLedgerCardView: View {
                                 )
                                 .frame(width: 72, alignment: .leading)
 
-                            cell(entry.subscription.cycle.label, 48, color: sub, weight: .regular)
-                            cell(
+                            exportTableCell(
+                                entry.subscription.cycle.label,
+                                width: 48,
+                                color: sub,
+                                weight: .regular,
+                                style: .ledger
+                            )
+                            exportTableCell(
                                 entry.subscription.formatted,
-                                92,
+                                width: 92,
                                 color: isIncome ? rentalGreen : expenseRed,
-                                weight: .semibold
+                                weight: .semibold,
+                                style: .ledger
                             )
                         }
                         .padding(.vertical, 4.5)
@@ -1091,22 +1087,6 @@ struct SubscriptionLedgerCardView: View {
             }
         }
         .exportCardSurface()
-    }
-
-    private func tableHead(_ label: String, _ width: CGFloat, alignment: HorizontalAlignment = .trailing) -> some View {
-        Text(label)
-            .font(.system(size: 8.5, weight: .semibold))
-            .foregroundStyle(sub)
-            .frame(width: width, alignment: alignment == .leading ? .leading : .trailing)
-    }
-
-    private func cell(_ text: String, _ width: CGFloat, color: Color, weight: Font.Weight) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: weight, design: .rounded).monospacedDigit())
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(width: width, alignment: .trailing)
     }
 
     private var footer: some View {
@@ -1210,21 +1190,13 @@ enum SubscriptionLedgerExporter {
             }
         }
 
-        entries.sort { lhs, rhs in
-            let lKey = lhs.dateKey ?? ""
-            let rKey = rhs.dateKey ?? ""
-            if lKey != rKey { return lKey > rKey }
-            let lName = AgentStyle.displayName(for: lhs.agentID)
-            let rName = AgentStyle.displayName(for: rhs.agentID)
-            if lName != rName { return lName < rName }
-            return lhs.subscription.amount > rhs.subscription.amount
-        }
+        entries.sort(by: SubscriptionLedgerEntry.sortOrder)
 
         var lines: [String] = []
 
         // Section 1: Summary by Year & Currency
         lines.append(zh ? "费用汇总" : "COST SUMMARY")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
                 ? ["年份", "币种", "订阅支出", "出租收益", "费用总计", "订阅笔数", "出租笔数"]
                 : [
                     "Year",
@@ -1251,6 +1223,17 @@ enum SubscriptionLedgerExporter {
             var net = 0.0
             var expenseCount = 0
             var rentalCount = 0
+
+            mutating func record(_ amount: Double) {
+                if amount > 0 {
+                    expense += amount
+                    expenseCount += 1
+                } else {
+                    rental += abs(amount)
+                    rentalCount += 1
+                }
+                net += amount
+            }
         }
 
         var summaryMap: [SummaryKey: SummaryAcc] = [:]
@@ -1262,23 +1245,13 @@ enum SubscriptionLedgerExporter {
             } else {
                 zh ? "未设日期" : "Undated"
             }
-            let sk = SummaryKey(yearLabel: yearLabel, currency: entry.subscription.currency)
-            var acc = summaryMap[sk] ?? SummaryAcc()
-            let amt = entry.subscription.amount
-            if amt > 0 {
-                acc.expense += amt
-                acc.expenseCount += 1
-            } else {
-                acc.rental += abs(amt)
-                acc.rentalCount += 1
-            }
-            acc.net += amt
-            summaryMap[sk] = acc
+            let summaryKey = SummaryKey(yearLabel: yearLabel, currency: entry.subscription.currency)
+            summaryMap[summaryKey, default: SummaryAcc()].record(entry.subscription.amount)
         }
 
         for key in summaryMap.keys.sorted() {
             guard let acc = summaryMap[key] else { continue }
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 .text(key.yearLabel),
                 .text(key.currency.rawValue.uppercased()),
                 .numeric(SubscriptionFmt.plainNumber(acc.expense)),
@@ -1292,7 +1265,7 @@ enum SubscriptionLedgerExporter {
         // Section 2: Per-Agent Summary
         lines.append("")
         lines.append(zh ? "按Agent费用汇总" : "PER-AGENT COST SUMMARY")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
                 ? ["Agent", "币种", "订阅支出", "出租收益", "费用总计", "总笔数"]
                 : ["Agent", "Currency", "Subscription expense", "Rental income", "Net total", "Entries"]))
 
@@ -1302,18 +1275,8 @@ enum SubscriptionLedgerExporter {
         }
         var agentMap: [AgentCurrencyKey: SummaryAcc] = [:]
         for entry in entries {
-            let ak = AgentCurrencyKey(agentID: entry.agentID, currency: entry.subscription.currency)
-            var acc = agentMap[ak] ?? SummaryAcc()
-            let amt = entry.subscription.amount
-            if amt > 0 {
-                acc.expense += amt
-                acc.expenseCount += 1
-            } else {
-                acc.rental += abs(amt)
-                acc.rentalCount += 1
-            }
-            acc.net += amt
-            agentMap[ak] = acc
+            let agentKey = AgentCurrencyKey(agentID: entry.agentID, currency: entry.subscription.currency)
+            agentMap[agentKey, default: SummaryAcc()].record(entry.subscription.amount)
         }
 
         let sortedAgentKeys = agentMap.keys.sorted { lhs, rhs in
@@ -1324,7 +1287,7 @@ enum SubscriptionLedgerExporter {
         }
         for key in sortedAgentKeys {
             guard let acc = agentMap[key] else { continue }
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 .text(AgentStyle.displayName(for: key.agentID)),
                 .text(key.currency.rawValue.uppercased()),
                 .numeric(SubscriptionFmt.plainNumber(acc.expense)),
@@ -1337,14 +1300,14 @@ enum SubscriptionLedgerExporter {
         // Section 3: Entry Detail
         lines.append("")
         lines.append(zh ? "费用明细" : "COST ENTRIES")
-        lines.append(csvRow(zh
+        lines.append(CSVEncoding.row(zh
                 ? ["日期", "Agent", "类型", "金额", "币种", "周期", "原始显示"]
                 : ["Date", "Agent", "Type", "Amount", "Currency", "Cycle", "Formatted"]))
 
         for entry in entries {
             let sub = entry.subscription
             let typeLabel = sub.isIncome ? (zh ? "出租收益" : "Rental income") : (zh ? "订阅" : "Subscription")
-            lines.append(csvRow([
+            lines.append(CSVEncoding.row([
                 .text(entry.dateKey ?? (zh ? "未设日期" : "Undated")),
                 .text(AgentStyle.displayName(for: entry.agentID)),
                 .text(typeLabel),
@@ -1363,14 +1326,6 @@ enum SubscriptionLedgerExporter {
             return true
         }
         return calendar.component(.year, from: date) == year
-    }
-
-    nonisolated static func csvRow(_ fields: [String]) -> String {
-        CSVEncoding.row(fields)
-    }
-
-    nonisolated static func csvRow(_ cells: [CSVCell]) -> String {
-        CSVEncoding.row(cells)
     }
 }
 
