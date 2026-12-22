@@ -2579,12 +2579,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(zhipu.bucket.tokens, 700) // zcode (500) + autoclaw zai_auto (200)
         XCTAssertEqual(day.subscription(for: "zcode").bucket.tokens, 700)
         XCTAssertEqual(zhipu.agents.map(\.model), ["zcode", "autoclaw"])
-        XCTAssertEqual(zhipu.agentModels["zcode"], ["glm-5.4"])
-        XCTAssertEqual(zhipu.agentModels["autoclaw"], ["zai_auto"])
 
         XCTAssertEqual(google.bucket.tokens, 700) // antigravity (400) + omp google-antigravity (300); never T3 Claude
         XCTAssertEqual(google.agents.map(\.model), ["antigravity", "omp"])
-        XCTAssertEqual(google.models.map(\.model), ["gemini-4-neon", "claude-opus-5-5"])
 
         XCTAssertEqual(claude.bucket.tokens, 1200) // claude (600) + t3 (350) + opencode (250)
         XCTAssertEqual(claude.agents.map(\.model), ["claude", "t3", "opencode"])
@@ -2598,7 +2595,6 @@ final class ZMeterTests: XCTestCase {
             1900
         )
 
-        XCTAssertEqual(day.trackedSubscriptionTokens, 2600) // 700 + 700 + 1200
         XCTAssertEqual(day.bucket.tokens, 3600) // 2900 + 300 (autoclaw) + 400 (antigravity)
 
         // Zero-token rows keep subscriptionSource as nil
@@ -5577,8 +5573,7 @@ final class ZMeterTests: XCTestCase {
             modelClients: [:],
             agentTotals: [],
             modelsByAgent: [:],
-            subscriptionUsage: [:],
-            trackedSubscriptionTokens: 0
+            subscriptionUsage: [:]
         )
         let zeroSnap = SnapshotBuilder.build(
             from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: []),
@@ -5858,14 +5853,11 @@ final class ZMeterTests: XCTestCase {
                     "\(ctx) modelsByAgent[\(agentID)]"
                 )
             }
-            XCTAssertEqual(fromBuild.trackedSubscriptionTokens, fromPeriodBuilder.trackedSubscriptionTokens, ctx)
             for source in SubscriptionAttribution.knownProviderKeys {
                 let lSub = fromBuild.subscription(for: source)
                 let rSub = fromPeriodBuilder.subscription(for: source)
                 assertBucketsEqual(lSub.bucket, rSub.bucket, "\(ctx) sub[\(source)]")
                 assertSegmentsEqual(lSub.agents, rSub.agents, "\(ctx) sub[\(source)].agents")
-                assertSegmentsEqual(lSub.models, rSub.models, "\(ctx) sub[\(source)].models")
-                XCTAssertEqual(lSub.agentModels, rSub.agentModels, "\(ctx) sub[\(source)].agentModels")
             }
             XCTAssertEqual(fromBuild.peakDay, fromPeriodBuilder.peakDay, ctx)
         }
@@ -9179,7 +9171,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(currentMonth.bucket.reasoning, rebuiltMonth.bucket.reasoning)
         XCTAssertEqual(currentMonth.activeDays, rebuiltMonth.activeDays)
         XCTAssertEqual(currentMonth.previousTokens, rebuiltMonth.previousTokens)
-        XCTAssertEqual(currentMonth.trackedSubscriptionTokens, rebuiltMonth.trackedSubscriptionTokens)
         XCTAssertEqual(currentMonth.modelTotals.map(\.model), rebuiltMonth.modelTotals.map(\.model))
         XCTAssertEqual(currentMonth.modelTotals.map(\.tokens), rebuiltMonth.modelTotals.map(\.tokens))
         XCTAssertEqual(currentMonth.agentTotals.map(\.model), rebuiltMonth.agentTotals.map(\.model))
@@ -9193,10 +9184,6 @@ final class ZMeterTests: XCTestCase {
                 currentMonth.subscription(for: source).agents.map(\.model),
                 rebuiltMonth.subscription(for: source).agents.map(\.model)
             )
-            XCTAssertEqual(
-                currentMonth.subscription(for: source).models.map(\.model),
-                rebuiltMonth.subscription(for: source).models.map(\.model)
-            )
         }
 
         let expectedPrevMonth = baseline.period(.month, offset: -1)
@@ -9205,11 +9192,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertGreaterThan(expectedPrevMonth.bucket.tokens, 0)
         XCTAssertGreaterThan(expectedTwoMonthsAgo.bucket.tokens, 0)
         XCTAssertGreaterThan(expectedPrevWeek.bucket.tokens, 0)
-        XCTAssertEqual(
-            expectedPrevMonth.trackedSubscriptionTokens,
-            expectedPrevMonth.subscription(for: "z.ai").bucket.tokens
-                + expectedPrevMonth.subscription(for: "google-one").bucket.tokens
-        )
 
         measure {
             let built = SnapshotBuilder.build(from: json, now: now, calendar: calendar)
@@ -9217,7 +9199,6 @@ final class ZMeterTests: XCTestCase {
             let twoMonthsAgo = built.period(.month, offset: -2)
             let prevWeek = built.period(.week, offset: -1)
             XCTAssertEqual(prevMonth.bucket.tokens, expectedPrevMonth.bucket.tokens)
-            XCTAssertEqual(prevMonth.trackedSubscriptionTokens, expectedPrevMonth.trackedSubscriptionTokens)
             XCTAssertEqual(twoMonthsAgo.bucket.tokens, expectedTwoMonthsAgo.bucket.tokens)
             XCTAssertEqual(prevWeek.bucket.tokens, expectedPrevWeek.bucket.tokens)
         }
