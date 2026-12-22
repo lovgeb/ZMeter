@@ -590,7 +590,7 @@ private extension T3Reader {
         pendingLegacyRemoval = true
     }
 
-    func persistDailyCache(_ cached: CachedDaily, writeCold: Bool, name: String) {
+    private func persistDailyCache(_ cached: CachedDaily, writeCold: Bool, name: String) {
         let coldPayload: ColdDaily? = writeCold ? ColdDaily(finalizedDaily: cached.finalizedDaily) : nil
         let hotPayload = HotDaily(
             count: cached.count,
