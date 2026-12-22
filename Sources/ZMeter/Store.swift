@@ -194,6 +194,7 @@ final class Store: ObservableObject {
     @Published var isTestingAPIKey = false
     @Published var quotaStatusNotice: QuotaStatusNotice?
     @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
+    @Published var cliNeedsPathSetup = false
     @Published var cliInstallNotice: QuotaStatusNotice?
     @Published var portablePreferencesNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
@@ -404,6 +405,7 @@ final class Store: ObservableObject {
         self.launchAtLoginManager = launchAtLoginManager
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
         refreshAPIKeyState()
+        cliNeedsPathSetup = Self.computeCLINeedsPathSetup(installPath: cliInstallPath)
         notificationAuthStatus = notificationManager.authStatus
         notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
@@ -760,9 +762,13 @@ final class Store: ObservableObject {
     }
 
     func copyTokscaleInstallCommand() {
+        copyToPasteboard(Self.tokscaleInstallCommand)
+    }
+
+    func copyToPasteboard(_ text: String) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(Self.tokscaleInstallCommand, forType: .string)
+        pasteboard.setString(text, forType: .string)
     }
 
     func installTokscaleInTerminal() {
@@ -1726,8 +1732,21 @@ final class Store: ObservableObject {
         snapshotCache.writeAsync(cached)
     }
 
+    static func computeCLINeedsPathSetup(
+        installPath: String?,
+        fallbackDir: URL = CLIInstaller.fallbackInstallDirectory,
+        pathEnvironment: String? = ProcessInfo.processInfo.environment["PATH"]
+    ) -> Bool {
+        guard CLIInstaller.isFallbackInstallPath(installPath, fallbackDir: fallbackDir) else {
+            return false
+        }
+        return !CLIInstaller.isDirectoryOnPATH(fallbackDir, pathEnvironment: pathEnvironment)
+    }
+
     func refreshCLIInstallPath() {
-        cliInstallPath = CLIInstaller.existingInstallPath()
+        let installPath = CLIInstaller.existingInstallPath()
+        cliInstallPath = installPath
+        cliNeedsPathSetup = Self.computeCLINeedsPathSetup(installPath: installPath)
     }
 
     @discardableResult
@@ -1735,10 +1754,25 @@ final class Store: ObservableObject {
         do {
             let result = try CLIInstaller.installBundledCLI()
             cliInstallPath = result.destinationPath
-            cliInstallNotice = QuotaStatusNotice(
-                kind: .success,
-                message: String(format: L("CLI installed at %@"), result.destinationPath)
-            )
+            let fallbackDir = CLIInstaller.fallbackInstallDirectory
+            let needsPath = result.usedFallbackDirectory
+                && !CLIInstaller.isDirectoryOnPATH(fallbackDir)
+            cliNeedsPathSetup = needsPath
+            if needsPath {
+                cliInstallNotice = QuotaStatusNotice(
+                    kind: .warning,
+                    message: String(
+                        format: L("CLI installed at %@. Add %@ to PATH to run zmeter from Terminal."),
+                        result.destinationPath,
+                        "~/.local/bin"
+                    )
+                )
+            } else {
+                cliInstallNotice = QuotaStatusNotice(
+                    kind: .success,
+                    message: String(format: L("CLI installed at %@"), result.destinationPath)
+                )
+            }
             return .success(result)
         } catch {
             cliInstallNotice = QuotaStatusNotice(

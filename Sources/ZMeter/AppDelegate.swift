@@ -334,9 +334,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
+    static func cliMenuTitle(
+        installPath: String?,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        installPath != nil
+            ? L("Reinstall CLI", chinese: chinese)
+            : L("Install CLI", chinese: chinese)
+    }
+
     private func showContextMenu() {
         if popover.isShown { popover.performClose(nil) }
         store.refreshLaunchAtLoginStatus()
+        store.refreshCLIInstallPath()
         let menu = NSMenu()
         menu.autoenablesItems = false
 
@@ -365,7 +375,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         tui.isEnabled = true
         menu.addItem(tui)
 
-        let installCLIItem = NSMenuItem(title: L("Install CLI…"), action: #selector(installCLI), keyEquivalent: "")
+        let installCLIItem = NSMenuItem(
+            title: Self.cliMenuTitle(installPath: store.cliInstallPath),
+            action: #selector(installCLI),
+            keyEquivalent: ""
+        )
         installCLIItem.target = self
         installCLIItem.isEnabled = true
         menu.addItem(installCLIItem)
@@ -766,18 +780,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         let result = store.installCLI()
         withModalPanelSuspended {
             let alert = NSAlert()
+            var copySnippet: String?
             switch result {
             case let .success(installed):
                 alert.alertStyle = .informational
                 alert.messageText = L("CLI Installation")
-                alert.informativeText = String(format: L("CLI installed at %@"), installed.destinationPath)
+                let quickStartLine = "\(L("Quick start")): \(CLIInstaller.quickStartCommand)"
+                if store.cliNeedsPathSetup {
+                    let snippet = CLIInstaller.pathExportSnippet()
+                    copySnippet = snippet
+                    let guidance = String(
+                        format: L("CLI installed at %@. Add %@ to PATH to run zmeter from Terminal."),
+                        installed.destinationPath,
+                        "~/.local/bin"
+                    )
+                    alert.informativeText = "\(guidance)\n\n\(snippet)\n\n\(quickStartLine)"
+                } else {
+                    let installedLine = String(format: L("CLI installed at %@"), installed.destinationPath)
+                    alert.informativeText = "\(installedLine)\n\n\(quickStartLine)"
+                }
             case let .failure(error):
                 alert.alertStyle = .warning
                 alert.messageText = L("CLI Installation Failed")
                 alert.informativeText = error.localizedDescription
             }
             alert.addButton(withTitle: L("Done"))
-            alert.runModal()
+            if copySnippet != nil {
+                alert.addButton(withTitle: L("Copy PATH Command"))
+            }
+            let response = alert.runModal()
+            if response == .alertSecondButtonReturn, let copySnippet {
+                store.copyToPasteboard(copySnippet)
+            }
         }
     }
 
