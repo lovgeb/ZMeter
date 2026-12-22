@@ -157,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
         presentPopover(relativeTo: button)
     }
+
     private func isDeepLinkRefreshThrottled(at currentTime: Date) -> Bool {
         guard let lastDeepLinkRefreshAt else { return false }
         let elapsed = currentTime.timeIntervalSince(lastDeepLinkRefreshAt)
