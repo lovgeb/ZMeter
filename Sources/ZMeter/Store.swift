@@ -914,18 +914,6 @@ final class Store: ObservableObject {
         SubscriptionPersistence.save(subscriptions, to: defaults)
     }
 
-    func setStatusBarStyle(_ style: StatusBarQuotaStyle) {
-        var next = quotaSettings
-        next.setStyle(style)
-        applyQuotaSettings(next)
-    }
-
-    func setStatusBarRingStyle(_ style: StatusBarRingStyle) {
-        var next = quotaSettings
-        next.setRingStyle(style)
-        applyQuotaSettings(next)
-    }
-
     func setStatusBarReadoutMode(_ mode: StatusBarReadoutMode) {
         var next = quotaSettings
         next.setReadoutMode(mode)
@@ -941,12 +929,6 @@ final class Store: ObservableObject {
     func setStatusBarProviderStyle(_ style: StatusBarProviderStyle?, forProvider canonicalKey: String) {
         var next = quotaSettings
         next.setProviderStyle(style, forProvider: canonicalKey)
-        applyQuotaSettings(next)
-    }
-
-    func resetStatusBarProviderStyles() {
-        var next = quotaSettings
-        next.clearProviderStyles()
         applyQuotaSettings(next)
     }
 
@@ -970,7 +952,7 @@ final class Store: ObservableObject {
 
     func hideQuotaProvider(_ canonicalKey: String) {
         var next = quotaSettings
-        next.hideProvider(canonicalKey)
+        next.hideProvider(canonicalKey, detected: quotas, context: quotaDefaultContext)
         applyQuotaSettings(next)
     }
 
@@ -1430,10 +1412,7 @@ final class Store: ObservableObject {
         hourlyInflight = false
         let finishedAt = now()
         lastHourlyFetch = finishedAt
-        currentHourByClient = Dictionary(
-            entries.flatMap { entry in entry.clients.map { ($0, entry) } },
-            uniquingKeysWith: { first, _ in first }
-        )
+        currentHourByClient = LiveAgentResolver.currentHourByClient(from: entries)
         if includedBreakdown, entries.count > 1, entries.allSatisfy({ $0.clients.count == 1 }) {
             lastHourlyBreakdownFetch = finishedAt
         }
@@ -1468,131 +1447,27 @@ final class Store: ObservableObject {
     /// feeds both the working-now card and the energy backoff
     /// (lastActiveSeen).
     func recomputeWorking() {
-        var working = Set(currentHourByClient.keys)
-        if let ac = autoclaw {
-            // a run can outlast the window between model calls (long tool
-            // executions) while still appending transcript entries, so the
-            // newest of model-activity and transcript-write counts as its signal
-            let last = [ac.lastActivity, ac.lastWrite].compactMap { $0 }.max()
-            if let last, Date().timeIntervalSince(last) < AutoClawReader.activeWindow {
-                working.insert(AutoClawReader.clientID)
-            }
+        let currentTime = now()
+        let resolution = LiveAgentResolver.resolve(
+            snapshot: snapshot,
+            currentHourByClient: currentHourByClient,
+            readers: LiveAgentResolver.ReaderSummaries(
+                autoclaw: autoclaw,
+                omp: omp,
+                deveco: deveco,
+                antigravity: antigravity,
+                t3Summary: t3,
+                openchamber: openchamber
+            ),
+            now: currentTime,
+            isAgentInstalled: { self.isAgentInstalled($0) }
+        )
+        if resolution.hasActiveAgents {
+            lastActiveSeen = currentTime
         }
-        if let last = deveco?.lastActivity,
-           Date().timeIntervalSince(last) < DevecoReader.activeWindow
-        {
-            working.insert(DevecoReader.clientID)
+        if resolution.liveAgents != liveAgents {
+            liveAgents = resolution.liveAgents
         }
-        if let ag = antigravity {
-            let last = [ag.lastActivity, ag.lastWrite].compactMap { $0 }.max()
-            if let last, Date().timeIntervalSince(last) < AntigravityReader.activeWindow {
-                working.insert(AntigravityReader.clientID)
-            }
-        }
-        for (id, last) in [(T3Reader.clientID, t3?.lastActivity),
-                           (OpenChamberReader.clientID, openchamber?.lastActivity)]
-        {
-            if let last, Date().timeIntervalSince(last) < T3Reader.activeWindow {
-                working.insert(id)
-            }
-        }
-        if !working.isEmpty {
-            lastActiveSeen = now()
-        }
-        working = working.filter { isAgentInstalled($0) }
-
-        let live = working.map { id -> LiveAgent in
-            let agent = snapshot?.agentByID[id]
-            // the hour stats only feed the row when the entry names this
-            // one client (per-client splits do; a shared-hour fallback
-            // from a failed split query must not double count)
-            let hourEntry = currentHourByClient[id].flatMap { $0.clients == [id] ? $0 : nil }
-            var hour: LiveAgent.HourStat?
-            if id == AntigravityReader.clientID {
-                let agHour = antigravity?.currentHour
-                let totalTokens = (hourEntry?.tokens ?? 0).addingSaturating(agHour?.tokens ?? 0)
-                if totalTokens > 0 {
-                    let entryMessages = hourEntry?.messageCount ?? 0
-                    let totalMessages = entryMessages.addingSaturating(agHour?.messages ?? 0)
-                    hour = LiveAgent.HourStat(tokens: totalTokens, messages: totalMessages)
-                }
-            } else if let entry = hourEntry {
-                hour = LiveAgent.HourStat(
-                    tokens: entry.tokens,
-                    messages: entry.messageCount ?? 0
-                )
-            } else if id == AutoClawReader.clientID,
-                      let current = autoclaw?.currentHour, current.tokens > 0
-            {
-                // tokscale hourly cannot see this client; the reader counts
-                // the current local hour from transcripts itself
-                hour = LiveAgent.HourStat(
-                    tokens: current.tokens,
-                    messages: current.messages
-                )
-            }
-            var last: Date?
-            if id == AutoClawReader.clientID {
-                last = [autoclaw?.lastActivity, autoclaw?.lastWrite].compactMap { $0 }.max()
-            } else if id == DevecoReader.clientID {
-                last = deveco?.lastActivity
-            } else if id == AntigravityReader.clientID {
-                last = [antigravity?.lastActivity, antigravity?.lastWrite].compactMap { $0 }.max()
-            } else if id == T3Reader.clientID {
-                last = t3?.lastActivity
-            } else if id == OpenChamberReader.clientID {
-                last = openchamber?.lastActivity
-            }
-            return LiveAgent(
-                id: id,
-                hour: hour,
-                lastActivity: last,
-                today: agent?.today ?? Bucket(),
-                models: runningModels(id: id, agent: agent, hourModels: hourEntry?.models)
-            )
-        }
-        .sorted {
-            if $0.today.tokens != $1.today.tokens { return $0.today.tokens > $1.today.tokens }
-            return AgentStyle.displayName(for: $0.id) < AgentStyle.displayName(for: $1.id)
-        }
-        if live != liveAgents {
-            liveAgents = live
-        }
-    }
-
-    /// The working card names what an agent runs now, not today's token
-    /// leaders — omp swaps models mid-session, and the morning's model
-    /// would outrank the one in use. Best signal first: omp's live
-    /// sessions, then this hour's models, then today's leaders; today's
-    /// tokens order each set. Zero-token rows drop out: tokscale lists
-    /// omp's web-search engines ("brave", "exa", …) as models.
-    private func runningModels(id: String, agent: AgentUsage?, hourModels: [String]?) -> [String] {
-        // host rows describe their attached agents, not today's token
-        // leaders: "agent · model" where the host knows a model
-        switch id {
-        case T3Reader.clientID:
-            return (t3?.hosted ?? []).map(\.label)
-        case OpenChamberReader.clientID:
-            return (openchamber?.hosted ?? []).map(\.label)
-        default:
-            break
-        }
-        let ranked = (agent?.models ?? []).filter { $0.tokens > 0 }.map(\.model)
-        var current: [String] = []
-        if id == OmpReader.clientID, let live = omp?.liveModels, !live.isEmpty {
-            // a main session and its advisor reply in turns, so recency
-            // order would flip between refreshes; a live model the graph
-            // hasn't caught up on yet still shows, after the ranked ones
-            let liveSet = Set(live.map(ModelName.canonical))
-            current = ranked.filter(liveSet.contains) + liveSet.subtracting(ranked).sorted()
-        } else if id == AntigravityReader.clientID, let live = antigravity?.liveModels, !live.isEmpty {
-            let liveSet = Set(live.map(ModelName.canonical))
-            current = ranked.filter(liveSet.contains) + liveSet.subtracting(ranked).sorted()
-        } else if let hourModels {
-            let inHour = Set(hourModels.map(ModelName.canonical))
-            current = ranked.filter(inHour.contains)
-        }
-        return Array((current.isEmpty ? ranked : current).prefix(2))
     }
 
     func maybeFetchQuota(force: Bool) {
@@ -1739,29 +1614,20 @@ final class Store: ObservableObject {
     func applyQuotaFetchResult(_ result: Result<QuotaFetchResult, Error>, at now: Date = Date()) {
         switch result {
         case let .success(payload):
-            let hasFailures = payload.sourceHealth.contains { $0.status == .failed }
-            if hasFailures {
-                if !payload.quotas.isEmpty {
-                    let liveKeys = Set(payload.quotas.map(\.canonicalKey))
-                    let retained = quotas.filter { !liveKeys.contains($0.canonicalKey) }
-                    quotas = payload.quotas + retained
-                }
-                unavailableQuotaProviders = payload.unavailableProviders
-                quotaHealth = QuotaHealthState(
-                    sources: payload.sourceHealth,
-                    isStale: true,
-                    isDismissed: false
-                )
-            } else {
-                quotas = payload.quotas
-                unavailableQuotaProviders = payload.unavailableProviders
-                lastSuccessfulQuotaFetch = now
-                quotaHealth = QuotaHealthState(
-                    sources: payload.sourceHealth,
-                    isStale: false,
-                    isDismissed: false
-                )
-            }
+            let merged = DegradedQuotaMerger.merge(
+                payload: payload,
+                cachedQuotas: quotas,
+                cachedUpdatedAt: lastSuccessfulQuotaFetch,
+                now: now
+            )
+            quotas = merged.quotas
+            unavailableQuotaProviders = payload.unavailableProviders
+            lastSuccessfulQuotaFetch = merged.quotaUpdatedAt
+            quotaHealth = QuotaHealthState(
+                sources: payload.sourceHealth,
+                isStale: merged.isStale,
+                isDismissed: false
+            )
             evaluateAndDeliverAlerts(now: now)
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                 if payload.quotas.isEmpty {
@@ -1782,7 +1648,7 @@ final class Store: ObservableObject {
                         "[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))"
                     )
                 }
-                if hasFailures {
+                if merged.isStale {
                     print("[ZMeter] quota degraded: \(quotaHealth.failureSummary(chinese: false))")
                 }
             }
