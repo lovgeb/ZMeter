@@ -1834,6 +1834,7 @@ public enum SnapshotBuilder {
         var monthMessages: [String: Int] = [:]
 
         func accumulateMonth(_ row: GraphJSON.ClientRow, client: String, date: String) {
+            guard isValidCalendarDateKey(date, calendar: calendar) else { return }
             let monthKey = String(date.prefix(7))
             var agent = monthAgents[monthKey, default: [:]][client] ?? MonthlyAgentAcc()
             agent.tokens = agent.tokens.addingSaturating(row.tokens.total)
@@ -1870,9 +1871,11 @@ public enum SnapshotBuilder {
             if date == todayKey {
                 today.messages = today.messages.addingSaturating(contribution.totals.messages)
             }
-            let contributionMonth = String(date.prefix(7))
-            monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
-                .addingSaturating(contribution.totals.messages)
+            if isValidCalendarDateKey(date, calendar: calendar) {
+                let contributionMonth = String(date.prefix(7))
+                monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
+                    .addingSaturating(contribution.totals.messages)
+            }
             let matchingPeriods = periodAccumulators.filter { $0.includes(date) }
             var normalizedRows: [NormalizedClientRow] = []
             normalizedRows.reserveCapacity(contribution.clients.count)
@@ -2242,5 +2245,13 @@ public enum SnapshotBuilder {
             }
         }
         json.summary.totalTokens = json.summary.totalTokens.addingSaturating(totalTokens)
+    }
+
+    static func isValidCalendarDateKey(_ key: String, calendar: Calendar = .current) -> Bool {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2 else { return false }
+        let isDigits: (Substring) -> Bool = { $0.unicodeScalars.allSatisfy { (48 ... 57).contains($0.value) } }
+        guard parts.allSatisfy(isDigits) else { return false }
+        return SubscriptionFmt.date(from: key, calendar: calendar) != nil
     }
 }
