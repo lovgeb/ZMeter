@@ -133,7 +133,9 @@ struct SubscriptionLedgerWindowView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let notice = store.exportNotice {
-                        exportNoticeBanner(notice)
+                        ExportNoticeBanner(notice: notice) {
+                            store.dismissExportNotice()
+                        }
                     }
 
                     toolbarRow(model: model, calendar: calendar, expenseColor: expenseColor, rentalColor: rentalColor)
@@ -520,16 +522,9 @@ struct SubscriptionLedgerWindowView: View {
                                 .opacity(colorScheme == .dark ? 0.14 : 0.10),
                             in: Capsule()
                         )
-                    Button {
+                    BannerDismissButton {
                         selectedDayKey = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
                     }
-                    .buttonStyle(.plain)
-                    .accessibleIconButton(L("Dismiss"))
                 } else {
                     Text(L("Ledger entries"))
                         .font(ZType.rowTitleBold)
@@ -810,46 +805,6 @@ struct SubscriptionLedgerWindowView: View {
                     : Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.05),
                 lineWidth: isPendingDelete ? 0.75 : 0.5
             )
-        }
-    }
-
-    private func exportNoticeBanner(_ notice: Store.ExportNotice) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(ZColor.positive(for: colorScheme))
-            Text("\(L("Saved")) \(notice.url.lastPathComponent)")
-                .font(ZType.captionMedium)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 6)
-            Button(L("Reveal in Finder")) {
-                NSWorkspace.shared.activateFileViewerSelecting([notice.url])
-            }
-            .font(ZType.microSemibold)
-            .foregroundStyle(Color.accentColor)
-            .buttonStyle(.plain)
-            Button {
-                store.dismissExportNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(.plain)
-            .accessibleIconButton(L("Dismiss"))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            ZColor.positive(for: colorScheme).opacity(colorScheme == .dark ? 0.14 : 0.10),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(ZColor.positive(for: colorScheme).opacity(0.28), lineWidth: 0.5)
         }
     }
 
