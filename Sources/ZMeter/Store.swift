@@ -233,6 +233,7 @@ final class Store: ObservableObject {
     let notificationManager = QuotaNotificationManager()
 
     private var isSyncingError = false
+    private var apiKeyStateRevision: UInt64 = 0
 
     @discardableResult
     private func syncStatusBarState() -> Bool {
@@ -393,8 +394,7 @@ final class Store: ObservableObject {
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
-        apiKeySource = service.currentAPIKeySource()
-        hasKeychainAPIKey = service.hasKeychainAPIKey()
+        refreshAPIKeyState()
         notificationAuthStatus = notificationManager.authStatus
         notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
@@ -701,13 +701,23 @@ final class Store: ObservableObject {
         completion: ((PrerequisiteStatus) -> Void)? = nil
     ) {
         isCheckingPrerequisites = true
+        let keyRevision = apiKeyStateRevision
         service.checkPrerequisites(forceRefresh: forceRefresh) { [weak self] status in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isCheckingPrerequisites = false
-                self.prerequisites = status
-                self.apiKeySource = status.apiKeySource
-                self.hasKeychainAPIKey = self.service.hasKeychainAPIKey()
+                if keyRevision == self.apiKeyStateRevision {
+                    self.prerequisites = status
+                    self.applyAPIKeyState(status.apiKeyState)
+                } else {
+                    self.prerequisites = PrerequisiteStatus(
+                        tokscalePath: status.tokscalePath,
+                        hasNpx: status.hasNpx,
+                        ompPath: status.ompPath,
+                        apiKeySource: self.apiKeySource,
+                        hasKeychainAPIKey: self.hasKeychainAPIKey
+                    )
+                }
                 if status.needsTokscaleSetup {
                     if self.snapshot == nil {
                         self.isBinaryMissing = true
@@ -716,7 +726,7 @@ final class Store: ObservableObject {
                     self.isBinaryMissing = false
                     self.setupNotice = nil
                 }
-                completion?(status)
+                completion?(self.prerequisites ?? status)
                 self.onUpdate?()
             }
         }
@@ -777,71 +787,115 @@ final class Store: ObservableObject {
         return true
     }
 
-    func refreshAPIKeyState() {
-        apiKeySource = service.currentAPIKeySource()
-        hasKeychainAPIKey = service.hasKeychainAPIKey()
+    private func applyAPIKeyState(_ state: APIKeyState) {
+        apiKeySource = state.source
+        hasKeychainAPIKey = state.hasKeychainKey
         if let current = prerequisites {
             prerequisites = PrerequisiteStatus(
                 tokscalePath: current.tokscalePath,
                 hasNpx: current.hasNpx,
                 ompPath: current.ompPath,
-                apiKeySource: apiKeySource
+                apiKeySource: state.source,
+                hasKeychainAPIKey: state.hasKeychainKey
             )
+        }
+    }
+
+    private func applyAPIKeyState(_ state: APIKeyState, ifRevisionMatches revision: UInt64) {
+        guard revision == apiKeyStateRevision else { return }
+        applyAPIKeyState(state)
+    }
+
+    func refreshAPIKeyState() {
+        let revision = apiKeyStateRevision
+        service.loadAPIKeyState { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.applyAPIKeyState(state, ifRevisionMatches: revision)
+            }
         }
     }
 
     func saveAndTestAPIKey(_ rawKey: String) {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard service.saveAPIKeyToKeychain(trimmed) else {
-            quotaStatusNotice = QuotaStatusNotice(
-                kind: .error,
-                message: L("Failed to save API key to Keychain")
-            )
-            return
-        }
-        refreshAPIKeyState()
+        apiKeyStateRevision &+= 1
+        let revision = apiKeyStateRevision
         isTestingAPIKey = true
         quotaStatusNotice = nil
-        service.fetchQuota { [weak self] result in
+        service.saveAPIKeyToKeychain(trimmed) { [weak self] saved, state in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.isTestingAPIKey = false
-                self.lastQuotaFetch = self.now()
-                switch result {
-                case let .success(payload):
-                    self.applyQuotaFetchResult(.success(payload))
-                    if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
-                        self.quotaStatusNotice = QuotaStatusNotice(
-                            kind: .success,
-                            message: L("Connected — live quota updated")
-                        )
-                    } else {
-                        self.quotaStatusNotice = QuotaStatusNotice(
-                            kind: .warning,
-                            message: L("Key saved — no Z.ai quota returned yet")
-                        )
-                    }
-                case let .failure(error):
-                    self.applyQuotaFetchResult(.failure(error))
+                guard let self, revision == self.apiKeyStateRevision else { return }
+                guard saved else {
+                    self.isTestingAPIKey = false
                     self.quotaStatusNotice = QuotaStatusNotice(
                         kind: .error,
-                        message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
+                        message: L("Failed to save API key to Keychain")
                     )
+                    return
                 }
-                self.persistSnapshotCache()
-                self.syncWidgetSnapshot()
-                self.onUpdate?()
+                self.applyAPIKeyState(state)
+                self.service.fetchQuota { [weak self] result, fetchedKeyState in
+                    DispatchQueue.main.async {
+                        self?.handleSaveAndTestQuotaResult(
+                            result,
+                            keyState: fetchedKeyState,
+                            revision: revision
+                        )
+                    }
+                }
             }
         }
     }
 
-    func clearSavedAPIKey() {
-        service.deleteAPIKeyFromKeychain()
-        refreshAPIKeyState()
-        quotaStatusNotice = nil
-        maybeFetchQuota(force: true)
+    private func handleSaveAndTestQuotaResult(
+        _ result: Result<QuotaFetchResult, Error>,
+        keyState: APIKeyState,
+        revision: UInt64
+    ) {
+        guard revision == apiKeyStateRevision else { return }
+        isTestingAPIKey = false
+        lastQuotaFetch = now()
+        applyAPIKeyState(keyState)
+        switch result {
+        case let .success(payload):
+            applyQuotaFetchResult(.success(payload))
+            if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
+                quotaStatusNotice = QuotaStatusNotice(
+                    kind: .success,
+                    message: L("Connected — live quota updated")
+                )
+            } else {
+                quotaStatusNotice = QuotaStatusNotice(
+                    kind: .warning,
+                    message: L("Key saved — no Z.ai quota returned yet")
+                )
+            }
+        case let .failure(error):
+            applyQuotaFetchResult(.failure(error))
+            quotaStatusNotice = QuotaStatusNotice(
+                kind: .error,
+                message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: apiKeySource)
+            )
+        }
+        persistSnapshotCache()
+        syncWidgetSnapshot()
         onUpdate?()
+    }
+
+    func clearSavedAPIKey() {
+        apiKeyStateRevision &+= 1
+        let revision = apiKeyStateRevision
+        isTestingAPIKey = false
+        quotaStatusNotice = nil
+        service.deleteAPIKeyFromKeychain { [weak self] _, state in
+            DispatchQueue.main.async {
+                guard let self, revision == self.apiKeyStateRevision else { return }
+                self.applyAPIKeyState(state)
+                self.maybeFetchQuota(force: true)
+                self.onUpdate?()
+            }
+        }
     }
 
     static func conciseQuotaErrorMessage(
@@ -1552,12 +1606,13 @@ final class Store: ObservableObject {
         if quotaInflight { return }
         if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
         quotaInflight = true
-        service.fetchQuota { [weak self] result in
+        let keyRevision = apiKeyStateRevision
+        service.fetchQuota { [weak self] result, keyState in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.quotaInflight = false
                 self.lastQuotaFetch = self.now()
-                self.refreshAPIKeyState()
+                self.applyAPIKeyState(keyState, ifRevisionMatches: keyRevision)
                 self.applyQuotaFetchResult(result)
                 switch result {
                 case let .success(payload):

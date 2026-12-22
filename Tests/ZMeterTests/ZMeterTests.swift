@@ -15327,5 +15327,308 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(colorAssignCalls, 1)
         XCTAssertEqual(layoutCache.recomputationCount, 1)
         window.close()
+    private final class BackgroundOnlyAPIKeyStore: APIKeyStoring {
+        private let lock = NSLock()
+        private var storage: [String: String] = [:]
+        private var _readCount = 0
+        private var _saveCount = 0
+        private var _deleteCount = 0
+        private var _mainThreadCalls = 0
+        private var _shouldFailSave = false
+        private var _onRead: (() -> Void)?
+
+        var readCount: Int { lock.withLock { _readCount } }
+        var saveCount: Int { lock.withLock { _saveCount } }
+        var deleteCount: Int { lock.withLock { _deleteCount } }
+        var mainThreadCalls: Int { lock.withLock { _mainThreadCalls } }
+
+        var shouldFailSave: Bool {
+            get { lock.withLock { _shouldFailSave } }
+            set { lock.withLock { _shouldFailSave = newValue } }
+        }
+
+        var onRead: (() -> Void)? {
+            get { lock.withLock { _onRead } }
+            set { lock.withLock { _onRead = newValue } }
+        }
+
+        func seed(_ value: String, account: String = KeychainStore.glmAccount) {
+            lock.withLock { storage[account] = value }
+        }
+
+        func resetCounts() {
+            lock.withLock {
+                _readCount = 0
+                _saveCount = 0
+                _deleteCount = 0
+                _mainThreadCalls = 0
+            }
+        }
+
+        func readKey(account: String) -> String? {
+            let isMain = Thread.isMainThread
+            let hook: (() -> Void)? = lock.withLock {
+                _readCount += 1
+                if isMain { _mainThreadCalls += 1 }
+                return _onRead
+            }
+            hook?()
+            return lock.withLock {
+                let raw = storage[account]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return raw.isEmpty ? nil : raw
+            }
+        }
+
+        @discardableResult
+        func saveKey(_ value: String, account: String) -> Bool {
+            let isMain = Thread.isMainThread
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return lock.withLock {
+                _saveCount += 1
+                if isMain { _mainThreadCalls += 1 }
+                guard !_shouldFailSave, !trimmed.isEmpty else { return false }
+                storage[account] = trimmed
+                return true
+            }
+        }
+
+        @discardableResult
+        func deleteKey(account: String) -> Bool {
+            let isMain = Thread.isMainThread
+            return lock.withLock {
+                _deleteCount += 1
+                if isMain { _mainThreadCalls += 1 }
+                storage.removeValue(forKey: account)
+                return true
+            }
+        }
+    }
+
+    private func makeBackgroundKeychainService(
+        keychain: APIKeyStoring,
+        defaults: UserDefaults,
+        configURL: URL,
+        env: [String: String] = [:]
+    ) -> TokscaleService {
+        TokscaleService(
+            keychain: keychain,
+            localConfigURL: configURL,
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            environmentProvider: { env },
+            shellWhichProvider: { _ in nil }
+        )
+    }
+
+    @MainActor
+    func testStoreStartupAndRefreshAPIKeyStateRunOffMainThreadWithSingleRead() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Startup.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        keychain.seed("keychain-secret")
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json")
+        )
+
+        let store = Store(service: service, defaults: defaults)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+
+        let startupLoaded = expectation(description: "startup API key state loaded")
+        let startupSub = store.$hasKeychainAPIKey
+            .filter { $0 }
+            .first()
+            .sink { _ in startupLoaded.fulfill() }
+        wait(for: [startupLoaded], timeout: 5)
+        startupSub.cancel()
+
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.readCount, 1)
+
+        keychain.resetCounts()
+        let refreshRead = expectation(description: "refresh API key read completes")
+        keychain.onRead = { refreshRead.fulfill() }
+        store.refreshAPIKeyState()
+        wait(for: [refreshRead], timeout: 5)
+        keychain.onRead = nil
+
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.readCount, 1)
+    }
+
+    @MainActor
+    func testStoreCheckPrerequisitesUsesReturnedKeyStateOffMainThread() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Prereq.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        keychain.seed("prereq-secret")
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json")
+        )
+
+        let store = Store(service: service, defaults: defaults)
+        let startupLoaded = expectation(description: "startup load done")
+        let sub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
+        wait(for: [startupLoaded], timeout: 5)
+        sub.cancel()
+
+        keychain.resetCounts()
+        let prereqDone = expectation(description: "checkPrerequisites completes")
+        var receivedStatus: PrerequisiteStatus?
+        store.checkPrerequisites(forceRefresh: false) { status in
+            receivedStatus = status
+            prereqDone.fulfill()
+        }
+        wait(for: [prereqDone], timeout: 5)
+
+        XCTAssertEqual(receivedStatus?.apiKeySource, .keychain)
+        XCTAssertEqual(receivedStatus?.hasKeychainAPIKey, true)
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.readCount, 1)
+    }
+
+    @MainActor
+    func testStoreSaveAPIKeyRunsOffMainThreadAndResetsTestingOnFailure() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Save.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json"),
+            env: ["GLM_API_KEY": "env-fallback"]
+        )
+        let store = Store(service: service, defaults: defaults)
+        let initialLoaded = expectation(description: "initial env state loaded")
+        let initSub = store.$apiKeySource.filter { $0 == .environment }.first().sink { _ in initialLoaded.fulfill() }
+        wait(for: [initialLoaded], timeout: 5)
+        initSub.cancel()
+
+        keychain.shouldFailSave = true
+        keychain.resetCounts()
+        let failDone = expectation(description: "failed save resets testing flag")
+        let failSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in failDone.fulfill() }
+        store.saveAndTestAPIKey("new-secret")
+        XCTAssertTrue(store.isTestingAPIKey)
+        wait(for: [failDone], timeout: 5)
+        failSub.cancel()
+        XCTAssertFalse(store.isTestingAPIKey)
+        XCTAssertEqual(store.quotaStatusNotice?.kind, .error)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+
+        keychain.shouldFailSave = false
+        keychain.resetCounts()
+        let saveDone = expectation(description: "save and test completes")
+        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        store.saveAndTestAPIKey("new-secret")
+        XCTAssertTrue(store.isTestingAPIKey)
+        wait(for: [saveDone], timeout: 5)
+        saveSub.cancel()
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.saveCount, 1)
+        XCTAssertEqual(keychain.readCount, 1)
+    }
+
+    @MainActor
+    func testStoreClearAPIKeyRunsOffMainThreadAndFallsBackToEnvironment() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Clear.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        keychain.seed("saved-key")
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json"),
+            env: ["GLM_API_KEY": "env-fallback"]
+        )
+        let store = Store(service: service, defaults: defaults)
+        let initialLoaded = expectation(description: "initial keychain state loaded")
+        let initSub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in initialLoaded.fulfill() }
+        wait(for: [initialLoaded], timeout: 5)
+        initSub.cancel()
+
+        keychain.resetCounts()
+        let clearDone = expectation(description: "clear reverts to env fallback")
+        let clearSub = store.$hasKeychainAPIKey.filter { !$0 }.first().sink { _ in clearDone.fulfill() }
+        store.clearSavedAPIKey()
+        wait(for: [clearDone], timeout: 5)
+        clearSub.cancel()
+
+        XCTAssertEqual(store.apiKeySource, .environment)
+        XCTAssertFalse(store.hasKeychainAPIKey)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertEqual(keychain.deleteCount, 1)
+    }
+
+    @MainActor
+    func testStoreRevisionGuardPreventsStalePrerequisitesFromOverwritingSave() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.BgKeychain.Revision.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = BackgroundOnlyAPIKeyStore()
+        let startupRead = expectation(description: "startup read finishes")
+        keychain.onRead = {
+            keychain.onRead = nil
+            startupRead.fulfill()
+        }
+        let service = makeBackgroundKeychainService(
+            keychain: keychain,
+            defaults: defaults,
+            configURL: dir.appending(component: "missing.json")
+        )
+        let store = Store(service: service, defaults: defaults)
+        wait(for: [startupRead], timeout: 5)
+
+        let enteredPrereqRead = expectation(description: "prereq entered keychain read")
+        let releasePrereq = DispatchSemaphore(value: 0)
+        keychain.onRead = {
+            keychain.onRead = nil
+            enteredPrereqRead.fulfill()
+            releasePrereq.wait()
+        }
+
+        let prereqDone = expectation(description: "stale prereq completes")
+        store.checkPrerequisites(forceRefresh: false) { _ in prereqDone.fulfill() }
+        wait(for: [enteredPrereqRead], timeout: 5)
+
+        let saveDone = expectation(description: "save completes while prereq is paused")
+        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        store.saveAndTestAPIKey("fresh-key")
+        wait(for: [saveDone], timeout: 5)
+        saveSub.cancel()
+
+        releasePrereq.signal()
+        wait(for: [prereqDone], timeout: 5)
+
+        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertTrue(store.hasKeychainAPIKey)
+        XCTAssertEqual(store.prerequisites?.apiKeySource, .keychain)
+        XCTAssertEqual(store.prerequisites?.hasKeychainAPIKey, true)
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
     }
 }
