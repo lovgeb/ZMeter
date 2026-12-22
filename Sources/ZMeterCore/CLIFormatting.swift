@@ -742,6 +742,7 @@ public struct ZMeterCLIRunner {
                 try ZMeterDefaults.resolveUserDefaults(forDomain: $0)
             } ?? defaults
             let bundle = try PortablePreferencesStore.importFromFile(at: fileURL, into: targetDefaults)
+            PortablePreferencesStore.postDidImportNotification(forDomain: options.defaultsDomain)
             let output: String = switch options.format {
             case .text:
                 CLIFormatter.formatPreferencesResultText(
