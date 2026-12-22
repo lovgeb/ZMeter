@@ -1111,32 +1111,11 @@ enum SubscriptionLedgerExporter {
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current
     ) -> URL? {
-        saveImage(
-            year: year,
-            subscriptions: subscriptions,
-            calendar: calendar,
+        ExportPipeline.saveImage(
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) },
             renderPNG: { renderPNGData(year: year, subscriptions: subscriptions, calendar: calendar) },
             writeData: { try $0.write(to: $1) },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
-        )
-    }
-
-    @discardableResult
-    static func saveImage(
-        year _: Int,
-        subscriptions _: [String: [AgentSubscription]],
-        calendar _: Calendar = .current,
-        chooseURL: () -> URL?,
-        renderPNG: () -> Result<Data, ReportExportError>,
-        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1) },
-        onError: (Error) -> Void
-    ) -> URL? {
-        ExportPipeline.saveImage(
-            chooseURL: chooseURL,
-            renderPNG: renderPNG,
-            writeData: writeData,
-            onError: onError
         )
     }
 
