@@ -200,7 +200,8 @@ struct ZMeterMediumWidgetView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(
-            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+            in: Capsule()
         )
         .lineLimit(1)
     }
@@ -254,8 +255,8 @@ struct ZMeterMediumWidgetView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+            Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
     }
 
