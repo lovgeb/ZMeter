@@ -2896,6 +2896,10 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("7-Day", chinese: true), "彩虹七段")
         XCTAssertEqual(L("7-Fill", chinese: true), "七色累加")
         XCTAssertEqual(L("Classic", chinese: true), "单色")
+        XCTAssertEqual(L("Unpin", chinese: false), "Unpin")
+        XCTAssertEqual(L("Pinned", chinese: false), "Pinned")
+        XCTAssertEqual(L("Unpin", chinese: true), "取消固定")
+        XCTAssertEqual(L("Pinned", chinese: true), "已固定")
     }
 
     @MainActor
