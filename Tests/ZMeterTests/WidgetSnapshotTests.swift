@@ -224,11 +224,13 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(afterFlush.schemaVersion, WidgetSnapshot.currentSchemaVersion)
         XCTAssertEqual(reloadCount, 1)
 
-        let nextStyle: StatusBarQuotaStyle = store.quotaSettings.statusBarStyle == .rings ? .bars : .rings
-        store.setStatusBarStyle(nextStyle)
+        let nextStyle: StatusBarProviderStyle = store.quotaSettings.providerStyles["z.ai"] == .bars
+            ? .monochromeRings
+            : .bars
+        store.setStatusBarProviderStyle(nextStyle, forProvider: "z.ai")
         waitUntil { reloadCount == 2 }
         let afterStyle = try XCTUnwrap(snapshotStore.load())
-        XCTAssertEqual(afterStyle.displaySettings.statusBarStyle, nextStyle)
+        XCTAssertEqual(afterStyle.displaySettings.providerStyles["z.ai"], nextStyle)
         XCTAssertEqual(reloadCount, 2)
     }
 
@@ -324,7 +326,10 @@ final class WidgetSnapshotRegressionTests: XCTestCase {
 
         // Coalescing wrote only the latest payload once, and throttling bounded reloads to 1.
         XCTAssertEqual(snapshotStore.writeAttemptCount, 1)
-        XCTAssertEqual(snapshotStore.load()?.primaryQuota?.sessionRemainingPercent, 70.0)
+        XCTAssertEqual(
+            snapshotStore.load()?.statusBarQuotaMode.displayedQuotas.first?.sessionRemainingPercent,
+            70.0
+        )
         XCTAssertEqual(reloadCount, 1)
     }
 }

@@ -115,10 +115,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    public var primaryQuota: ProviderQuota? {
-        statusBarQuotaMode.displayedQuotas.first
-    }
-
     public var renderFingerprint: RenderFingerprint {
         RenderFingerprint(
             statusBarQuotaMode: statusBarQuotaMode,

@@ -117,36 +117,35 @@ final class WidgetReloadThrottlingTests: XCTestCase {
         }
         let store = Store(widgetSnapshotStore: snapshotStore, widgetReloader: reloader)
 
-        if store.quotaSettings.statusBarStyle != .rings {
-            store.setStatusBarStyle(.rings)
-        } else {
-            store.flushUpdates()
-        }
+        store.flushUpdates()
         waitUntil { reloadCount == 1 }
         XCTAssertEqual(reloadCount, 1)
 
-        let nextRingStyle: StatusBarRingStyle = store.quotaSettings.ringStyle == .rainbowSegments
-            ? .monochrome
-            : .rainbowSegments
-        store.setStatusBarRingStyle(nextRingStyle)
+        let firstStyle: StatusBarProviderStyle = store.quotaSettings.providerStyles["codex"] == .monochromeBars
+            ? .bars
+            : .monochromeBars
+        store.setStatusBarProviderStyle(firstStyle, forProvider: "codex")
         waitUntil { reloadCount == 2 }
-        XCTAssertEqual(snapshotStore.load()?.displaySettings.ringStyle, nextRingStyle)
+        XCTAssertEqual(snapshotStore.load()?.displaySettings.providerStyles["codex"], firstStyle)
         XCTAssertEqual(reloadCount, 2)
 
-        store.setStatusBarStyle(.bars)
+        let secondStyle: StatusBarProviderStyle = firstStyle == .monochromeBars ? .bars : .monochromeBars
+        store.setStatusBarProviderStyle(secondStyle, forProvider: "codex")
         waitUntil { reloadCount == 3 }
-        XCTAssertEqual(snapshotStore.load()?.displaySettings.statusBarStyle, .bars)
+        XCTAssertEqual(snapshotStore.load()?.displaySettings.providerStyles["codex"], secondStyle)
         XCTAssertEqual(reloadCount, 3)
 
-        store.setStatusBarProviderStyle(.monochromeBars, forProvider: "codex")
-        waitUntil { reloadCount == 4 }
-        XCTAssertEqual(snapshotStore.load()?.displaySettings.providerStyles["codex"], .monochromeBars)
-        XCTAssertEqual(reloadCount, 4)
-
-        store.hideQuotaProvider("codex")
-        waitUntil { reloadCount == 5 }
-        XCTAssertEqual(snapshotStore.load()?.displaySettings.hiddenProviderKeys.contains("codex"), true)
-        XCTAssertEqual(reloadCount, 5)
+        if store.quotaSettings.hiddenProviderKeys.contains("codex") {
+            store.unhideQuotaProvider("codex")
+            waitUntil { reloadCount == 4 }
+            XCTAssertEqual(snapshotStore.load()?.displaySettings.hiddenProviderKeys.contains("codex"), false)
+            XCTAssertEqual(reloadCount, 4)
+        } else {
+            store.hideQuotaProvider("codex")
+            waitUntil { reloadCount == 4 }
+            XCTAssertEqual(snapshotStore.load()?.displaySettings.hiddenProviderKeys.contains("codex"), true)
+            XCTAssertEqual(reloadCount, 4)
+        }
     }
 
     @MainActor

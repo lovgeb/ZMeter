@@ -140,7 +140,7 @@ final class WidgetManualRefreshThrottlingTests: XCTestCase {
                 && store.snapshot != nil
                 && store.quotas.first?.sessionRemainingPercent == 80.0
                 && snapshotStore.load()?.tokenTotals != nil
-                && snapshotStore.load()?.primaryQuota?.sessionRemainingPercent == 80.0
+                && snapshotStore.load()?.statusBarQuotaMode.displayedQuotas.first?.sessionRemainingPercent == 80.0
                 && reloadCount == 1
         }
         snapshotStore.waitForPendingWrites()
@@ -152,11 +152,14 @@ final class WidgetManualRefreshThrottlingTests: XCTestCase {
         waitUntil {
             !store.loading
                 && reloadCount == 2
-                && snapshotStore.load()?.primaryQuota?.sessionRemainingPercent == 65.0
+                && snapshotStore.load()?.statusBarQuotaMode.displayedQuotas.first?.sessionRemainingPercent == 65.0
         }
         snapshotStore.waitForPendingWrites()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertEqual(reloadCount, 2)
-        XCTAssertEqual(snapshotStore.load()?.primaryQuota?.sessionRemainingPercent, 65.0)
+        XCTAssertEqual(
+            snapshotStore.load()?.statusBarQuotaMode.displayedQuotas.first?.sessionRemainingPercent,
+            65.0
+        )
     }
 }
