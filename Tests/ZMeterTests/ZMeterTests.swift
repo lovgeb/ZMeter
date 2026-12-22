@@ -13802,6 +13802,54 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
+    func testCLIMenuTitleAndFallbackPathSetup() {
+        XCTAssertEqual(AppDelegate.cliMenuTitle(installPath: nil, chinese: false), "Install CLI")
+        XCTAssertEqual(
+            AppDelegate.cliMenuTitle(installPath: "/usr/local/bin/zmeter", chinese: false),
+            "Reinstall CLI"
+        )
+        XCTAssertEqual(AppDelegate.cliMenuTitle(installPath: nil, chinese: true), "安装 CLI")
+        XCTAssertEqual(
+            AppDelegate.cliMenuTitle(installPath: "/usr/local/bin/zmeter", chinese: true),
+            "重新安装 CLI"
+        )
+        XCTAssertEqual(L("Add to PATH", chinese: true), "添加到 PATH")
+        XCTAssertEqual(L("Copy PATH Command", chinese: true), "复制 PATH 命令")
+        XCTAssertEqual(L("Not on PATH", chinese: true), "未在 PATH 中")
+        XCTAssertEqual(L("Quick start", chinese: true), "快速开始")
+
+        let fallbackDir = URL(filePath: "/Users/alice/.local/bin", directoryHint: .isDirectory)
+        XCTAssertFalse(
+            Store.computeCLINeedsPathSetup(
+                installPath: nil,
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/bin"
+            )
+        )
+        XCTAssertFalse(
+            Store.computeCLINeedsPathSetup(
+                installPath: "/usr/local/bin/zmeter",
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/bin"
+            )
+        )
+        XCTAssertTrue(
+            Store.computeCLINeedsPathSetup(
+                installPath: "/Users/alice/.local/bin/zmeter",
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/local/bin:/usr/bin"
+            )
+        )
+        XCTAssertFalse(
+            Store.computeCLINeedsPathSetup(
+                installPath: "/Users/alice/.local/bin/zmeter",
+                fallbackDir: fallbackDir,
+                pathEnvironment: "/usr/local/bin:/Users/alice/.local/bin:/usr/bin"
+            )
+        )
+    }
+
+    @MainActor
     func testLaunchAtLoginTransitionsAndErrorMessageIsolation() {
         let manager = MockLaunchAtLoginManager(status: .notRegistered)
         let store = Store(launchAtLoginManager: manager)

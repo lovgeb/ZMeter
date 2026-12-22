@@ -16,6 +16,8 @@ struct QuotaSettingsView: View {
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
+    @State private var copiedCLIPathSnippet = false
+    @State private var copiedCLIQuickStart = false
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
@@ -385,13 +387,7 @@ struct QuotaSettingsView: View {
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Text(store.cliInstallPath != nil ? L("Installed") : L("Not installed"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(
-                        store.cliInstallPath != nil
-                            ? ZColor.positive(for: colorScheme)
-                            : Color.secondary
-                    )
+                cliStatusBadge()
             }
 
             HStack(alignment: .center, spacing: 8) {
@@ -409,7 +405,7 @@ struct QuotaSettingsView: View {
                 Button {
                     _ = store.installCLI()
                 } label: {
-                    Text(store.cliInstallPath != nil ? L("Reinstall CLI…") : L("Install CLI…"))
+                    Text(store.cliInstallPath != nil ? L("Reinstall CLI") : L("Install CLI"))
                         .font(ZType.microSemibold)
                         .foregroundStyle(Color.accentColor)
                 }
@@ -421,18 +417,115 @@ struct QuotaSettingsView: View {
                         baseOpacity: 0.08
                     )
                 )
+                .fixedSize()
             }
             .hoverRowHighlight()
 
             if let notice = store.cliInstallNotice {
                 Text(notice.message)
                     .font(ZType.micro)
-                    .foregroundStyle(
-                        notice.kind == .error
-                            ? ZColor.warning(for: colorScheme)
-                            : ZColor.positive(for: colorScheme)
-                    )
+                    .foregroundStyle(cliNoticeColor(for: notice.kind))
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            cliSnippetRows()
+        }
+    }
+
+    @ViewBuilder
+    private func cliSnippetRows() -> some View {
+        if store.cliNeedsPathSetup {
+            let snippet = CLIInstaller.pathExportSnippet()
+            cliCommandRow(
+                label: L("Add to PATH"),
+                command: snippet,
+                copied: copiedCLIPathSnippet
+            ) {
+                store.copyToPasteboard(snippet)
+                copiedCLIPathSnippet = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    copiedCLIPathSnippet = false
+                }
+            }
+        }
+
+        if store.cliInstallPath != nil {
+            cliCommandRow(
+                label: L("Quick start"),
+                command: CLIInstaller.quickStartCommand,
+                copied: copiedCLIQuickStart
+            ) {
+                store.copyToPasteboard(CLIInstaller.quickStartCommand)
+                copiedCLIQuickStart = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    copiedCLIQuickStart = false
+                }
+            }
+        }
+    }
+
+    private func cliStatusBadge() -> some View {
+        let title: String
+        let color: Color
+        if store.cliInstallPath == nil {
+            title = L("Not installed")
+            color = Color.secondary
+        } else if store.cliNeedsPathSetup {
+            title = L("Not on PATH")
+            color = ZColor.warning(for: colorScheme)
+        } else {
+            title = L("Installed")
+            color = ZColor.positive(for: colorScheme)
+        }
+        return Text(title)
+            .font(ZType.microMedium)
+            .foregroundStyle(color)
+    }
+
+    private func cliNoticeColor(for kind: Store.QuotaStatusNotice.Kind) -> Color {
+        switch kind {
+        case .success:
+            ZColor.positive(for: colorScheme)
+        case .warning:
+            ZColor.warning(for: colorScheme)
+        case .error:
+            ZColor.critical(for: colorScheme)
+        }
+    }
+
+    private func cliCommandRow(
+        label: String,
+        command: String,
+        copied: Bool,
+        onCopy: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(ZType.microMedium)
+                .foregroundStyle(.secondary)
+            MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(command)
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(Color.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
+                    Button(action: onCopy) {
+                        Text(copied ? L("Copied") : L("Copy"))
+                            .font(ZType.microSemibold)
+                            .foregroundStyle(copied ? ZColor.positive(for: colorScheme) : Color.primary)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 2.5,
+                        cornerRadius: 5,
+                        baseOpacity: 0.11
+                    ))
+                    .fixedSize()
+                }
             }
         }
     }
