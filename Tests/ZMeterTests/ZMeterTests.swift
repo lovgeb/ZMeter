@@ -3993,8 +3993,8 @@ final class ZMeterTests: XCTestCase {
         // Changing style, ringStyle, readoutMode, or quotaOrientation alone does not freeze the provider list
         XCTAssertEqual(settings.readoutMode, .tokens)
         XCTAssertEqual(settings.quotaOrientation, .remaining)
-        settings.setStyle(.bars)
-        settings.setRingStyle(.progressiveRainbow)
+        settings.statusBarStyle = .bars
+        settings.ringStyle = .progressiveRainbow
         settings.setReadoutMode(.percentAndReset)
         settings.setQuotaOrientation(.used)
         XCTAssertFalse(settings.hasCustomized)
@@ -4062,8 +4062,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.statusBarProviderKeys, ["z.ai"])
 
         // 6. Persistence round-trip + legacy v1 JSON compatibility without ringStyle/readoutMode/quotaOrientation
-        settings.setStyle(.bars)
-        settings.setRingStyle(.progressiveRainbow)
+        settings.statusBarStyle = .bars
+        settings.ringStyle = .progressiveRainbow
         settings.setReadoutMode(.iconOnly)
         settings.setQuotaOrientation(.used)
         let suiteName = "ZMeterQuotaTests.\(UUID().uuidString)"
@@ -4538,7 +4538,10 @@ final class ZMeterTests: XCTestCase {
             let otherStyle: StatusBarQuotaStyle = (initialStyle == .bars) ? .rings : .bars
 
             for style in [otherStyle, initialStyle, otherStyle] {
-                delegate.store.setStatusBarStyle(style)
+                delegate.store.setStatusBarProviderStyle(
+                    style == .bars ? .bars : .rainbowRings,
+                    forProvider: "z.ai"
+                )
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
 
                 XCTAssertTrue(delegate.popover.isShown)
@@ -4552,7 +4555,7 @@ final class ZMeterTests: XCTestCase {
             let ringsWidth = try XCTUnwrap(widthByStyle[.rings])
             XCTAssertLessThan(barsWidth, ringsWidth)
 
-            delegate.store.setStatusBarStyle(.rings)
+            delegate.store.setStatusBarProviderStyle(.rainbowRings, forProvider: "z.ai")
             delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
             XCTAssertTrue(delegate.popover.isShown)
@@ -7604,7 +7607,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.defaultProviderStyle, .rainbowRings)
         XCTAssertNil(settings.customStyle(forProvider: "z.ai"))
         XCTAssertEqual(settings.resolvedStyle(forProvider: "z.ai"), .rainbowRings)
-        XCTAssertFalse(settings.hasCustomStyles(for: ["z.ai", "google-one"]))
 
         // Canonicalizes aliases and does not freeze `hasCustomized`
         settings.setProviderStyle(.bars, forProvider: "Zhipu GLM")
@@ -7612,16 +7614,15 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(settings.customStyle(forProvider: "z.ai"), .bars)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "z.ai"), .bars)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .rainbowRings)
-        XCTAssertTrue(settings.hasCustomStyles(for: ["z.ai", "google-one"]))
 
         // Explicit pin matching the old default survives global default changes, while nil follows default
         settings.setProviderStyle(.rainbowRings, forProvider: "Google One")
-        settings.setStyle(.bars)
+        settings.statusBarStyle = .bars
         XCTAssertEqual(settings.defaultProviderStyle, .bars)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .rainbowRings)
         XCTAssertEqual(settings.resolvedStyle(forProvider: "claude"), .bars)
 
-        // Revert single provider and clear all
+        // Revert single provider
         settings.setProviderStyle(nil, forProvider: "google-one")
         XCTAssertNil(settings.customStyle(forProvider: "google-one"))
         XCTAssertEqual(settings.resolvedStyle(forProvider: "google-one"), .bars)
@@ -7636,10 +7637,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(loaded.resolvedStyle(forProvider: "z.ai"), .bars)
         XCTAssertEqual(loaded.resolvedStyle(forProvider: "claude"), .progressiveRings)
         XCTAssertNil(loaded.customStyle(forProvider: "google-one"))
-
-        settings.clearProviderStyles()
-        XCTAssertTrue(settings.providerStyles.isEmpty)
-        XCTAssertFalse(settings.hasCustomStyles(for: ["z.ai", "google-one", "claude"]))
 
         // Legacy v1 JSON without `providerStyles` decodes cleanly
         let legacyJSON = """
@@ -10130,7 +10127,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(initial.tokscalePath)
         XCTAssertFalse(initial.hasTokscale)
         XCTAssertFalse(initial.hasNpx)
-        XCTAssertFalse(initial.hasOmp)
+        XCTAssertNil(initial.ompPath)
         XCTAssertEqual(initial.apiKeySource, .none)
         XCTAssertTrue(initial.needsTokscaleSetup)
 
@@ -13255,7 +13252,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(stateEmissions, 1)
         XCTAssertEqual(store.statusBarState.content.formattedTodayTokens, Fmt.tokens(25000))
 
-        store.setStatusBarStyle(.bars)
+        store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
         XCTAssertEqual(stateEmissions, 2)
         XCTAssertEqual(store.statusBarState.content.mode.uniformStyle, .bars)
 
@@ -13327,7 +13324,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(onUpdateCount, 1)
 
         onUpdateCount = 0
-        store.setStatusBarStyle(.bars)
+        store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(onUpdateCount, 1)
     }
@@ -13373,14 +13370,14 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue((button.toolTip ?? "").contains("Google One"))
 
         // Single style switch runs exactly one deferred fitStatusItem pass
-        delegate.store.setStatusBarStyle(.bars)
+        delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertEqual(delegate.fitStatusItemCount, 2)
 
         // Multiple style changes in the same run-loop turn coalesce into one fitStatusItem pass
-        delegate.store.setStatusBarStyle(.rings)
-        delegate.store.setStatusBarRingStyle(.monochrome)
-        delegate.store.setStatusBarProviderStyle(.bars, forProvider: "z.ai")
+        delegate.store.setStatusBarProviderStyle(.monochromeRings, forProvider: "z.ai")
+        delegate.store.setStatusBarReadoutMode(.percent)
+        delegate.store.setStatusBarProviderStyle(.progressiveRings, forProvider: "z.ai")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertEqual(delegate.fitStatusItemCount, 3)
     }
@@ -14354,12 +14351,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(genericScan.summary.contains("/Users/alice"))
         XCTAssertFalse(genericScan.technicalDetails?.contains("GenericSecret88") == true)
         XCTAssertFalse(genericScan.technicalDetails?.contains("/Users/alice") == true)
-
-        let loginScan = ScanError.launchAtLoginFailed(genericNSError, chinese: false)
-        XCTAssertFalse(loginScan.summary.contains("GenericSecret88"))
-        XCTAssertFalse(loginScan.summary.contains("/Users/alice"))
-        XCTAssertFalse(loginScan.technicalDetails?.contains("GenericSecret88") == true)
-        XCTAssertFalse(loginScan.technicalDetails?.contains("/Users/alice") == true)
     }
 
     private func makeTestWindowQuota(_ name: String) -> ProviderQuota {

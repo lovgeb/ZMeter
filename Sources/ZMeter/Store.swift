@@ -887,18 +887,6 @@ final class Store: ObservableObject {
         SubscriptionPersistence.save(subscriptions, to: defaults)
     }
 
-    func setStatusBarStyle(_ style: StatusBarQuotaStyle) {
-        var next = quotaSettings
-        next.setStyle(style)
-        applyQuotaSettings(next)
-    }
-
-    func setStatusBarRingStyle(_ style: StatusBarRingStyle) {
-        var next = quotaSettings
-        next.setRingStyle(style)
-        applyQuotaSettings(next)
-    }
-
     func setStatusBarReadoutMode(_ mode: StatusBarReadoutMode) {
         var next = quotaSettings
         next.setReadoutMode(mode)
@@ -914,12 +902,6 @@ final class Store: ObservableObject {
     func setStatusBarProviderStyle(_ style: StatusBarProviderStyle?, forProvider canonicalKey: String) {
         var next = quotaSettings
         next.setProviderStyle(style, forProvider: canonicalKey)
-        applyQuotaSettings(next)
-    }
-
-    func resetStatusBarProviderStyles() {
-        var next = quotaSettings
-        next.clearProviderStyles()
         applyQuotaSettings(next)
     }
 

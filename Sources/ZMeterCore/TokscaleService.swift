@@ -168,17 +168,6 @@ public struct ScanError: Equatable {
             technicalDetails: "\(tool) output exceeded \(limitText) limit"
         )
     }
-
-    public static func launchAtLoginFailed(_ error: Error, chinese: Bool = prefersChinese) -> ScanError {
-        let message = ZMeterLogger.redact(error.localizedDescription)
-        return ScanError(
-            kind: .general,
-            title: L("Launch at Login failed", chinese: chinese),
-            summary: message,
-            remediationCommand: nil,
-            technicalDetails: message.isEmpty ? nil : message
-        )
-    }
 }
 
 public enum QuotaSource: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
@@ -448,7 +437,6 @@ public struct PrerequisiteStatus: Equatable {
 
     public var hasTokscale: Bool { tokscalePath != nil }
     public var hasTokscaleOrNpx: Bool { hasTokscale || hasNpx }
-    public var hasOmp: Bool { ompPath != nil }
     public var needsTokscaleSetup: Bool { !hasTokscaleOrNpx }
 }
 
