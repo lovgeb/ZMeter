@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import ZMeterCore
@@ -7,6 +8,39 @@ import ZMeterCore
 
 @MainActor
 enum ExportPipeline {
+    /// Captures a SwiftUI view into a `CGImage` at the requested display scale
+    /// (defaults to 2x for sharp shareable report cards).
+    static func renderCGImage(
+        _ content: some View,
+        scale: CGFloat = 2
+    ) -> Result<CGImage, ReportExportError> {
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = scale
+        guard let cgImage = renderer.cgImage else {
+            return .failure(.imageRenderFailed)
+        }
+        return .success(cgImage)
+    }
+
+    /// Encodes a `CGImage` directly to PNG bytes via `ImageIO` without an
+    /// intermediate uncompressed TIFF buffer. Safe to run off `@MainActor`.
+    nonisolated static func encodePNG(_ cgImage: CGImage) -> Result<Data, ReportExportError> {
+        let mutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            mutableData as CFMutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return .failure(.pngEncodingFailed)
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            return .failure(.pngEncodingFailed)
+        }
+        return .success(mutableData as Data)
+    }
+
     /// Renders a SwiftUI view into PNG data at the requested display scale
     /// (defaults to 2x for sharp shareable report cards), surfacing typed
     /// render or encoding failures.
@@ -14,18 +48,7 @@ enum ExportPipeline {
         _ content: some View,
         scale: CGFloat = 2
     ) -> Result<Data, ReportExportError> {
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = scale
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else
-        {
-            return .failure(.imageRenderFailed)
-        }
-        guard let png = rep.representation(using: .png, properties: [:]) else {
-            return .failure(.pngEncodingFailed)
-        }
-        return .success(png)
+        renderCGImage(content, scale: scale).flatMap(encodePNG)
     }
 
     /// Renders a SwiftUI view into PNG data at the requested display scale
@@ -86,8 +109,56 @@ enum ExportPipeline {
         return write(data, to: url, logPrefix: logPrefix)
     }
 
+    /// Presents a save panel (or custom chooser) on `@MainActor`, captures a
+    /// `CGImage` on `@MainActor` (allowing callers to await async icon
+    /// prewarming first), then encodes PNG bytes and writes them to disk off
+    /// the main thread before reporting errors or returning the URL on
+    /// `@MainActor`.
+    @discardableResult
+    static func saveImage(
+        chooseURL: () -> URL?,
+        captureImage: () async -> Result<CGImage, ReportExportError>,
+        encodeImage: @escaping @Sendable (CGImage) -> Result<Data, ReportExportError> = { encodePNG($0) },
+        writeData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) },
+        onError: (Error) -> Void
+    ) async -> URL? {
+        guard let url = chooseURL() else { return nil }
+        let cgImage: CGImage
+        switch await captureImage() {
+        case let .success(captured):
+            cgImage = captured
+        case let .failure(error):
+            onError(error)
+            return nil
+        }
+
+        let writeResult: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+            let png: Data
+            switch encodeImage(cgImage) {
+            case let .success(encoded):
+                png = encoded
+            case let .failure(error):
+                return .failure(error)
+            }
+            do {
+                try writeData(png, url)
+                return .success(url)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch writeResult {
+        case let .success(savedURL):
+            return savedURL
+        case let .failure(error):
+            onError(error)
+            return nil
+        }
+    }
+
     /// Presents a save panel (or custom chooser), renders PNG data with typed
-    /// error reporting, and writes it to disk.
+    /// error reporting, and writes it to disk synchronously.
     @discardableResult
     static func saveImage(
         chooseURL: () -> URL?,

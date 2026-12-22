@@ -1166,12 +1166,31 @@ enum ReportExporter {
     private static let errorLogPrefix = "[ZMeter] export failed:"
 
     @discardableResult
-    static func saveImage(_ data: some ReportData, subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        ExportPipeline.saveImage(
+    static func saveImage(
+        _ data: some ReportData,
+        subscriptions: [String: [AgentSubscription]] = [:]
+    ) async -> URL? {
+        await saveImage(
+            data,
+            subscriptions: subscriptions,
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-\(data.key).png", type: .png) },
-            renderPNG: { renderPNGData(for: data, subscriptions: subscriptions) },
-            writeData: { try $0.write(to: $1) },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
+        )
+    }
+
+    @discardableResult
+    static func saveImage(
+        _ data: some ReportData,
+        subscriptions: [String: [AgentSubscription]] = [:],
+        chooseURL: () -> URL?,
+        writeData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) },
+        onError: (Error) -> Void
+    ) async -> URL? {
+        await ExportPipeline.saveImage(
+            chooseURL: chooseURL,
+            captureImage: { await captureCGImage(for: data, subscriptions: subscriptions) },
+            writeData: writeData,
+            onError: onError
         )
     }
 
@@ -1195,6 +1214,18 @@ enum ReportExporter {
         ) {
             yearCSVData(for: years, subscriptions: subscriptions)
         }
+    }
+
+    static func captureCGImage(
+        for data: some ReportData,
+        subscriptions: [String: [AgentSubscription]] = [:],
+        generatedAt: Date = Date()
+    ) async -> Result<CGImage, ReportExportError> {
+        let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
+        await AgentIcon.prewarmAsync(clientIDs: clientIDs)
+        return ExportPipeline.renderCGImage(
+            ReportCardView(data: data, generatedAt: generatedAt, subscriptions: subscriptions)
+        )
     }
 
     private static func renderPNGData(

@@ -398,86 +398,183 @@ enum AgentIcon {
         }
     }
 
-    /// Synchronously populates caches for the given client IDs before
-    /// single-pass `ImageRenderer` PNG exports, which do not wait for `.task`.
-    static func prewarmSync(clientIDs: [String]) {
-        var uniqueClientIDs: [String] = []
-        var seenClients: Set<String> = []
-        for clientID in clientIDs where seenClients.insert(clientID).inserted {
-            uniqueClientIDs.append(clientID)
-        }
+    /// Asynchronously populates caches for the given client IDs before
+    /// single-pass `ImageRenderer` PNG exports without blocking `@MainActor`.
+    static func prewarmAsync(clientIDs: [String]) async {
+        let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
         guard !uniqueClientIDs.isEmpty else { return }
 
-        var assetsToLoad: [String] = []
-        var seenAssets: Set<String> = []
-        for clientID in uniqueClientIDs {
-            let resolvedID = assetID(for: clientID)
-            guard seenAssets.insert(resolvedID).inserted, assetCache[resolvedID] == nil,
-                  !assetMissing.contains(resolvedID),
-                  AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID) else { continue }
-            assetsToLoad.append(resolvedID)
-        }
-
         var didAddImage = false
+        let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
         if !assetsToLoad.isEmpty {
+            let assetGeneration = assetCacheGeneration
             let customAssetLoader = assetLoader
-            let loadedAssets: [(String, TrimmedAsset?)] = queue.sync {
-                assetsToLoad.map { resolvedID in
-                    let trimmed: TrimmedAsset? = if let customAssetLoader {
-                        customAssetLoader(resolvedID)
-                    } else {
-                        Self.loadAssetFromDisk(resolvedID)
-                    }
-                    return (resolvedID, trimmed)
-                }
-            }
-            for (resolvedID, trimmed) in loadedAssets {
-                inFlightAssets.remove(resolvedID)
-                pendingAssetClients.removeValue(forKey: resolvedID)
-                if let trimmed {
-                    assetCache[resolvedID] = trimmed
-                    didAddImage = true
-                } else {
-                    assetMissing.insert(resolvedID)
-                }
+            let loadedAssets = await loadAssetsOnQueue(assetsToLoad, customLoader: customAssetLoader)
+            guard assetGeneration == assetCacheGeneration else { return }
+            if applyLoadedAssets(loadedAssets) {
+                didAddImage = true
             }
         }
 
-        let appsToLoad = uniqueClientIDs.filter { clientID in
-            let resolvedID = assetID(for: clientID)
-            return assetCache[resolvedID] == nil
-                && appCache[clientID] == nil
-                && !appMissing.contains(clientID)
-        }
-
+        let appsToLoad = uncachedAppClientIDs(for: uniqueClientIDs)
         if !appsToLoad.isEmpty {
             let generation = appCacheGeneration
             let customAppLoader = appIconLoader
-            let loadedApps: [(String, NSImage?)] = queue.sync {
-                appsToLoad.map { clientID in
-                    let image: NSImage? = if let customAppLoader {
-                        customAppLoader(clientID)
-                    } else {
-                        Self.resolveApp(clientID).map { Self.clampedToSRGB($0) }
-                    }
-                    return (clientID, image)
-                }
-            }
-            if generation == appCacheGeneration {
-                for (clientID, image) in loadedApps {
-                    inFlightApps.remove(clientID)
-                    if let image {
-                        appCache[clientID] = image
-                        didAddImage = true
-                    } else {
-                        appMissing.insert(clientID)
-                    }
-                }
+            let loadedApps = await loadAppsOnQueue(appsToLoad, customLoader: customAppLoader)
+            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
+                didAddImage = true
             }
         }
 
         if didAddImage {
             AgentIconStore.shared.notifyIconLoaded()
+        }
+    }
+
+    /// Synchronously populates caches for the given client IDs before
+    /// single-pass `ImageRenderer` PNG exports, which do not wait for `.task`.
+    static func prewarmSync(clientIDs: [String]) {
+        let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
+        guard !uniqueClientIDs.isEmpty else { return }
+
+        var didAddImage = false
+        let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
+        if !assetsToLoad.isEmpty {
+            let customAssetLoader = assetLoader
+            let loadedAssets: [(String, TrimmedAsset?)] = queue.sync {
+                Self.loadAssetsBatch(assetsToLoad, customLoader: customAssetLoader)
+            }
+            if applyLoadedAssets(loadedAssets) {
+                didAddImage = true
+            }
+        }
+
+        let appsToLoad = uncachedAppClientIDs(for: uniqueClientIDs)
+        if !appsToLoad.isEmpty {
+            let generation = appCacheGeneration
+            let customAppLoader = appIconLoader
+            let loadedApps: [(String, NSImage?)] = queue.sync {
+                Self.loadAppsBatch(appsToLoad, customLoader: customAppLoader)
+            }
+            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
+                didAddImage = true
+            }
+        }
+
+        if didAddImage {
+            AgentIconStore.shared.notifyIconLoaded()
+        }
+    }
+
+    private static func deduplicatedClientIDs(_ clientIDs: [String]) -> [String] {
+        var uniqueClientIDs: [String] = []
+        var seenClients: Set<String> = []
+        for clientID in clientIDs where seenClients.insert(clientID).inserted {
+            uniqueClientIDs.append(clientID)
+        }
+        return uniqueClientIDs
+    }
+
+    private static func uncachedAssetIDs(for clientIDs: [String]) -> [String] {
+        var assetsToLoad: [String] = []
+        var seenAssets: Set<String> = []
+        for clientID in clientIDs {
+            let resolvedID = assetID(for: clientID)
+            let isBundled = AgentBrand.mono.contains(resolvedID) || AgentBrand.full.contains(resolvedID)
+            guard isBundled,
+                  seenAssets.insert(resolvedID).inserted,
+                  assetCache[resolvedID] == nil,
+                  !assetMissing.contains(resolvedID) else { continue }
+            assetsToLoad.append(resolvedID)
+        }
+        return assetsToLoad
+    }
+
+    private static func uncachedAppClientIDs(for clientIDs: [String]) -> [String] {
+        clientIDs.filter { clientID in
+            let resolvedID = assetID(for: clientID)
+            return assetCache[resolvedID] == nil
+                && appCache[clientID] == nil
+                && !appMissing.contains(clientID)
+        }
+    }
+
+    private static func applyLoadedAssets(_ loadedAssets: [(String, TrimmedAsset?)]) -> Bool {
+        var didAddImage = false
+        for (resolvedID, trimmed) in loadedAssets {
+            inFlightAssets.remove(resolvedID)
+            pendingAssetClients.removeValue(forKey: resolvedID)
+            if let trimmed {
+                assetCache[resolvedID] = trimmed
+                didAddImage = true
+            } else {
+                assetMissing.insert(resolvedID)
+            }
+        }
+        return didAddImage
+    }
+
+    private static func applyLoadedApps(_ loadedApps: [(String, NSImage?)]) -> Bool {
+        var didAddImage = false
+        for (clientID, image) in loadedApps {
+            inFlightApps.remove(clientID)
+            if let image {
+                appCache[clientID] = image
+                didAddImage = true
+            } else {
+                appMissing.insert(clientID)
+            }
+        }
+        return didAddImage
+    }
+
+    private nonisolated static func loadAssetsOnQueue(
+        _ assetIDs: [String],
+        customLoader: (@Sendable (String) -> TrimmedAsset?)?
+    ) async -> [(String, TrimmedAsset?)] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: Self.loadAssetsBatch(assetIDs, customLoader: customLoader))
+            }
+        }
+    }
+
+    private nonisolated static func loadAppsOnQueue(
+        _ clientIDs: [String],
+        customLoader: (@Sendable (String) -> NSImage?)?
+    ) async -> [(String, NSImage?)] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: Self.loadAppsBatch(clientIDs, customLoader: customLoader))
+            }
+        }
+    }
+
+    private nonisolated static func loadAssetsBatch(
+        _ assetIDs: [String],
+        customLoader: (@Sendable (String) -> TrimmedAsset?)?
+    ) -> [(String, TrimmedAsset?)] {
+        assetIDs.map { resolvedID in
+            let trimmed: TrimmedAsset? = if let customLoader {
+                customLoader(resolvedID)
+            } else {
+                Self.loadAssetFromDisk(resolvedID)
+            }
+            return (resolvedID, trimmed)
+        }
+    }
+
+    private nonisolated static func loadAppsBatch(
+        _ clientIDs: [String],
+        customLoader: (@Sendable (String) -> NSImage?)?
+    ) -> [(String, NSImage?)] {
+        clientIDs.map { clientID in
+            let image: NSImage? = if let customLoader {
+                customLoader(clientID)
+            } else {
+                Self.resolveApp(clientID).map { Self.clampedToSRGB($0) }
+            }
+            return (clientID, image)
         }
     }
 
