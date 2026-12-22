@@ -2,7 +2,7 @@ import Foundation
 
 /// Per-day × per-model usage accumulator, shared by readers whose source
 /// yields day-level token tables (AutoClaw, DevEco, T3's provider turns, Antigravity).
-public struct DayModelUsage: Codable, Equatable {
+public struct DayModelUsage: Codable, Equatable, Sendable {
     public var messages = 0
     public var input = 0
     public var output = 0
@@ -39,7 +39,7 @@ public typealias DailyUsageTable = [String: [String: DayModelUsage]]
 
 /// Activity in the current local hour for readers whose transcripts are not
 /// visible to tokscale's hourly split.
-public struct ReaderHourStats: Equatable {
+public struct ReaderHourStats: Equatable, Sendable {
     public var tokens = 0
     public var messages = 0
 

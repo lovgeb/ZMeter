@@ -89,10 +89,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    public var primaryQuota: ProviderQuota? {
-        statusBarQuotaMode.displayedQuotas.first
-    }
-
     public var freshnessReferenceDate: Date {
         if let lastSuccessfulQuotaFetch, lastSuccessfulQuotaFetch < generatedAt {
             return lastSuccessfulQuotaFetch
