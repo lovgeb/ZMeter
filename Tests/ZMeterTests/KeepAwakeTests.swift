@@ -313,6 +313,21 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertEqual(store.keepAwakeStatus, .inactive)
         XCTAssertTrue(manager.activeIDs.isEmpty)
     }
+}
+
+@MainActor
+extension KeepAwakeTests {
+    func testStoreDeinitReleasesHeldAssertion() throws {
+        let defaults = try makeIsolatedDefaults()
+        let manager = MockPowerAssertionManager()
+        var store: Store? = Store(defaults: defaults, powerAssertionManager: manager)
+        store?.setKeepAwakeMode(.manual)
+        XCTAssertEqual(manager.activeIDs.count, 1)
+
+        store = nil
+        XCTAssertTrue(manager.activeIDs.isEmpty)
+        XCTAssertEqual(manager.released.count, 1)
+    }
 
     func testPresentationLabelsAndContextMenuTitle() {
         XCTAssertEqual(

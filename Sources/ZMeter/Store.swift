@@ -404,7 +404,6 @@ final class Store: ObservableObject {
     }
 
     deinit {
-        keepAwakeController.releaseAll()
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
         flushWorkItem?.cancel()
