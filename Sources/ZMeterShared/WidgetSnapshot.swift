@@ -92,6 +92,18 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         statusBarQuotaMode.displayedQuotas.first
     }
 
+    /// Compares all semantic payload fields while ignoring `generatedAt`.
+    public func hasSameSemanticContent(as other: WidgetSnapshot) -> Bool {
+        schemaVersion == other.schemaVersion
+            && tokenTotals == other.tokenTotals
+            && quotas == other.quotas
+            && displaySettings == other.displaySettings
+            && isQuotaStale == other.isQuotaStale
+            && lastSuccessfulQuotaFetch == other.lastSuccessfulQuotaFetch
+            && subscribedProviderKeys == other.subscribedProviderKeys
+            && providerTokenUsage == other.providerTokenUsage
+    }
+
     /// Sample snapshot used for Widget Gallery previews and placeholders.
     public static func placeholder(now: Date = Date()) -> WidgetSnapshot {
         let specs = [

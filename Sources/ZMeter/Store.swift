@@ -341,6 +341,12 @@ final class Store: ObservableObject {
     private let deepLinkQuotaCooldown: TimeInterval = 60
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
     private let installedAgentsTTL: TimeInterval = 300
+    /// Refresh `snapshot.json` before `ZMeterCLIOptions.defaultQueryMaxAge` (300s) expires
+    /// even when semantic content is unchanged, so idle CLI queries remain cache-fresh.
+    static let snapshotCacheHeartbeatInterval: TimeInterval = 240
+    private var lastBuiltSnapshotDayKey: String?
+    private var lastPersistedCachedSnapshot: CachedSnapshot?
+    private var lastPersistedWidgetSnapshot: WidgetSnapshot?
 
     init(
         service: TokscaleService = TokscaleService(),
@@ -1014,7 +1020,8 @@ final class Store: ObservableObject {
         onUpdate?()
     }
 
-    func makeWidgetSnapshot(now: Date = Date()) -> WidgetSnapshot {
+    func makeWidgetSnapshot(now: Date? = nil) -> WidgetSnapshot {
+        let timestamp = now ?? self.now()
         let totals = snapshot.map { snap in
             WidgetTokenTotals(
                 todayTokens: snap.today.tokens,
@@ -1026,7 +1033,7 @@ final class Store: ObservableObject {
         }
         let context = quotaDefaultContext
         return WidgetSnapshot(
-            generatedAt: now,
+            generatedAt: timestamp,
             tokenTotals: totals,
             quotas: quotas,
             displaySettings: quotaSettings,
@@ -1037,9 +1044,13 @@ final class Store: ObservableObject {
         )
     }
 
-    func syncWidgetSnapshot(now: Date = Date()) {
+    func syncWidgetSnapshot(now: Date? = nil) {
         let widgetSnapshot = makeWidgetSnapshot(now: now)
+        if let last = lastPersistedWidgetSnapshot, last.hasSameSemanticContent(as: widgetSnapshot) {
+            return
+        }
         if widgetSnapshotStore.save(widgetSnapshot) {
+            lastPersistedWidgetSnapshot = widgetSnapshot
             widgetReloader.scheduleReload()
         }
     }
@@ -1123,6 +1134,7 @@ final class Store: ObservableObject {
         snapshotRebuildInflight = true
         snapshotRevision &+= 1
         let revision = snapshotRevision
+        let buildDayKey = localDayKey(for: now())
         let autoclaw = autoclaw
         let deveco = deveco
         let t3 = t3
@@ -1133,14 +1145,14 @@ final class Store: ObservableObject {
             let built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                completeSnapshotRebuild(built, revision: revision)
+                completeSnapshotRebuild(built, revision: revision, dayKey: buildDayKey)
             }
         }
     }
 
-    private func completeSnapshotRebuild(_ built: UsageSnapshot, revision: UInt64) {
+    private func completeSnapshotRebuild(_ built: UsageSnapshot, revision: UInt64, dayKey: String) {
         snapshotRebuildInflight = false
-        let applied = applyBuiltSnapshot(built, revision: revision)
+        let applied = applyBuiltSnapshot(built, revision: revision, dayKey: dayKey)
         let inventoryChanged = pendingInventoryUpdate
         pendingInventoryUpdate = false
         if pendingSnapshotRebuild {
@@ -1159,9 +1171,10 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func applyBuiltSnapshot(_ built: UsageSnapshot, revision: UInt64) -> Bool {
+    func applyBuiltSnapshot(_ built: UsageSnapshot, revision: UInt64, dayKey: String? = nil) -> Bool {
         guard revision > appliedSnapshotRevision else { return false }
         appliedSnapshotRevision = revision
+        lastBuiltSnapshotDayKey = dayKey ?? localDayKey(for: now(), calendar: built.calendar)
         snapshot = built
         if let inventory = installedAgentInventory,
            inventory.needsCheck(for: built.agents.map(\.id))
@@ -1180,42 +1193,232 @@ final class Store: ObservableObject {
         return true
     }
 
+    private func localDayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(
+            format: "%04d-%02d-%02d",
+            components.year ?? 0,
+            components.month ?? 0,
+            components.day ?? 0
+        )
+    }
+
+    private func hasCalendarDayChanged(at date: Date) -> Bool {
+        guard let lastBuiltSnapshotDayKey else { return false }
+        let calendar = snapshot?.calendar ?? .current
+        return localDayKey(for: date, calendar: calendar) != lastBuiltSnapshotDayKey
+    }
+
+    private func hasExpiredLiveAgent(
+        id: String,
+        lastTimestamp: Date?,
+        activeWindow: TimeInterval
+    ) -> Bool {
+        guard currentHourByClient[id] == nil, liveAgents.contains(where: { $0.id == id }) else { return false }
+        guard let lastTimestamp else { return true }
+        return Date().timeIntervalSince(lastTimestamp) >= activeWindow
+    }
+
+    private func hasAnyExpiredLiveAgent() -> Bool {
+        guard !liveAgents.isEmpty else { return false }
+        let autoclawLast = [autoclaw?.lastActivity, autoclaw?.lastWrite].compactMap { $0 }.max()
+        let antigravityLast = [antigravity?.lastActivity, antigravity?.lastWrite].compactMap { $0 }.max()
+        return hasExpiredLiveAgent(
+            id: AutoClawReader.clientID,
+            lastTimestamp: autoclawLast,
+            activeWindow: AutoClawReader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: DevecoReader.clientID,
+            lastTimestamp: deveco?.lastActivity,
+            activeWindow: DevecoReader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: AntigravityReader.clientID,
+            lastTimestamp: antigravityLast,
+            activeWindow: AntigravityReader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: T3Reader.clientID,
+            lastTimestamp: t3?.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: OpenChamberReader.clientID,
+            lastTimestamp: openchamber?.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        )
+    }
+
+    private func touchLastActiveSeenIfActive(lastTimestamp: Date?, activeWindow: TimeInterval) {
+        if let lastTimestamp, Date().timeIntervalSince(lastTimestamp) < activeWindow {
+            lastActiveSeen = now()
+        }
+    }
+
     func applyBaseJSON(_ json: GraphJSON) {
+        let currentTime = now()
+        let jsonChanged = baseJSON != json
+        let needsSnapshot = snapshot == nil && !snapshotRebuildInflight
+        let dayChanged = hasCalendarDayChanged(at: currentTime)
+        let hadErrorState = errorMessage != nil || lastError != nil || isBinaryMissing || setupNotice != nil
+
         baseJSON = json
         errorMessage = nil
         isBinaryMissing = false
         setupNotice = nil
-        lastRefresh = now()
-        scheduleFlush(needsSnapshotRebuild: true)
+        lastRefresh = currentTime
+
+        if jsonChanged || needsSnapshot || dayChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else {
+            persistSnapshotCache(at: currentTime)
+            if hadErrorState {
+                onUpdate?()
+            }
+        }
     }
 
     func applyAutoClawSummary(_ summary: AutoClawSummary) {
+        let previous = autoclaw
+        let firstArrival = !autoclawArrived
         autoclaw = summary
         autoclawArrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != summary.daily
+        let workingChanged = previous?.lastActivity != summary.lastActivity
+            || previous?.lastWrite != summary.lastWrite
+            || previous?.currentHour != summary.currentHour
+        let lastTimestamp = [summary.lastActivity, summary.lastWrite].compactMap { $0 }.max()
+        let expired = hasExpiredLiveAgent(
+            id: AutoClawReader.clientID,
+            lastTimestamp: lastTimestamp,
+            activeWindow: AutoClawReader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: lastTimestamp, activeWindow: AutoClawReader.activeWindow)
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
     }
 
     func applyOmpSummary(_ summary: OmpSummary) {
+        let firstArrival = omp == nil
+        let previousModels = omp?.liveModels ?? []
         omp = summary
-        scheduleFlush()
+
+        if previousModels != summary.liveModels {
+            scheduleFlush()
+        } else if firstArrival {
+            checkDebugExport()
+        }
     }
 
     func applyT3Summary(_ summary: T3Summary) {
+        let previous = t3
+        let firstArrival = !t3Arrived
         t3 = summary
         t3Arrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != summary.daily
+        let workingChanged = (previous?.hosted ?? []) != summary.hosted
+        let expired = hasExpiredLiveAgent(
+            id: T3Reader.clientID,
+            lastTimestamp: summary.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: summary.lastActivity, activeWindow: T3Reader.activeWindow)
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
+    }
+
+    func applyOpenChamberSummary(_ summary: OpenChamberSummary) {
+        let previous = openchamber
+        openchamber = summary
+
+        let workingChanged = (previous?.hosted ?? []) != summary.hosted
+        let expired = hasExpiredLiveAgent(
+            id: OpenChamberReader.clientID,
+            lastTimestamp: summary.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        )
+
+        if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: summary.lastActivity, activeWindow: T3Reader.activeWindow)
+        }
     }
 
     func applyDevecoSummary(_ summary: DevecoSummary) {
-        deveco = summary.daily.isEmpty ? nil : summary
+        let previous = deveco
+        let firstArrival = !devecoArrived
+        let normalized: DevecoSummary? = summary.daily.isEmpty ? nil : summary
+        deveco = normalized
         devecoArrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
+        let workingChanged = previous?.lastActivity != normalized?.lastActivity
+        let expired = hasExpiredLiveAgent(
+            id: DevecoReader.clientID,
+            lastTimestamp: normalized?.lastActivity,
+            activeWindow: DevecoReader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(
+                lastTimestamp: normalized?.lastActivity,
+                activeWindow: DevecoReader.activeWindow
+            )
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
     }
 
     func applyAntigravitySummary(_ summary: AntigravitySummary) {
-        antigravity = summary.daily.isEmpty && summary.lastWrite == nil ? nil : summary
+        let previous = antigravity
+        let firstArrival = !antigravityArrived
+        let normalized: AntigravitySummary? = summary.daily.isEmpty && summary.lastWrite == nil ? nil : summary
+        antigravity = normalized
         antigravityArrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
+        let workingChanged = previous?.lastActivity != normalized?.lastActivity
+            || previous?.lastWrite != normalized?.lastWrite
+            || previous?.currentHour != normalized?.currentHour
+            || (previous?.liveModels ?? []) != (normalized?.liveModels ?? [])
+        let lastTimestamp = [normalized?.lastActivity, normalized?.lastWrite].compactMap { $0 }.max()
+        let expired = hasExpiredLiveAgent(
+            id: AntigravityReader.clientID,
+            lastTimestamp: lastTimestamp,
+            activeWindow: AntigravityReader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: lastTimestamp, activeWindow: AntigravityReader.activeWindow)
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
     }
 
     func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory, force: Bool = false) {
@@ -1311,8 +1514,7 @@ final class Store: ObservableObject {
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                     print("[ZMeter] openchamber hosted: \(summary.hosted.map { "\($0.agentID)/\($0.model ?? "-")" })")
                 }
-                self.openchamber = summary
-                self.scheduleFlush()
+                self.applyOpenChamberSummary(summary)
             }
         }
         DevecoReader.shared.summary { [weak self] summary in
@@ -1403,14 +1605,20 @@ final class Store: ObservableObject {
         hourlyInflight = false
         let finishedAt = now()
         lastHourlyFetch = finishedAt
-        currentHourByClient = Dictionary(
+        let updated = Dictionary(
             entries.flatMap { entry in entry.clients.map { ($0, entry) } },
             uniquingKeysWith: { first, _ in first }
         )
+        let changed = currentHourByClient != updated
+        currentHourByClient = updated
         if includedBreakdown, entries.count > 1, entries.allSatisfy({ $0.clients.count == 1 }) {
             lastHourlyBreakdownFetch = finishedAt
         }
-        scheduleFlush()
+        if changed || hasAnyExpiredLiveAgent() {
+            scheduleFlush()
+        } else if !currentHourByClient.isEmpty {
+            lastActiveSeen = finishedAt
+        }
         if pendingHourlyBreakdown {
             pendingHourlyBreakdown = false
             if isPopoverOpen {
@@ -1429,9 +1637,14 @@ final class Store: ObservableObject {
                     updated[client] = entry
                 }
             }
+            let changed = currentHourByClient != updated
             currentHourByClient = updated
             lastHourlyBreakdownFetch = finishedAt
-            scheduleFlush()
+            if changed || hasAnyExpiredLiveAgent() {
+                scheduleFlush()
+            } else if !currentHourByClient.isEmpty {
+                lastActiveSeen = finishedAt
+            }
         }
         pendingHourlyBreakdown = false
     }
@@ -1601,8 +1814,9 @@ final class Store: ObservableObject {
         }
     }
 
-    func persistSnapshotCache(at now: Date = Date()) {
+    func persistSnapshotCache(at now: Date? = nil) {
         guard snapshot != nil || !quotas.isEmpty else { return }
+        let timestamp = now ?? self.now()
         let cached = CachedSnapshot.from(
             snapshot: snapshot,
             quotas: quotas,
@@ -1610,8 +1824,15 @@ final class Store: ObservableObject {
             isQuotaStale: quotaHealth.isDegraded,
             liveAgents: liveAgents,
             statusBarProviderKeys: statusBarQuotas.map(\.canonicalKey),
-            generatedAt: now
+            generatedAt: timestamp
         )
+        if let last = lastPersistedCachedSnapshot, last.hasSameSemanticContent(as: cached) {
+            let elapsed = timestamp.timeIntervalSince(last.generatedAt)
+            if elapsed >= 0, elapsed < Self.snapshotCacheHeartbeatInterval {
+                return
+            }
+        }
+        lastPersistedCachedSnapshot = cached
         snapshotCache.writeAsync(cached)
     }
 

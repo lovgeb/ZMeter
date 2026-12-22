@@ -14666,4 +14666,388 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertLessThan(measureHeight(store: smallStore), copilotEnabledHeight)
     }
+
+    // MARK: - Equatable input diffing & gated cache/widget sinks
+
+    private final class DiffingTestHarness {
+        let store: Store
+        let clock: HourlyMockClock
+        let snapshotCache: SnapshotCache
+        let widgetStore: WidgetSnapshotStore
+        private let buildsReader: () -> Int
+        private let reloadsReader: () -> Int
+
+        var recordedBuildCount: Int { buildsReader() }
+        var recordedWidgetReloadCount: Int { reloadsReader() }
+
+        @MainActor
+        init(
+            initialTime: Date,
+            defaults: UserDefaults,
+            rootDir: URL
+        ) {
+            let clock = HourlyMockClock(initialTime)
+            self.clock = clock
+            let cacheURL = rootDir.appending(component: "snapshot.json", directoryHint: .notDirectory)
+            let widgetURL = rootDir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
+            let cache = SnapshotCache(cacheURL: cacheURL)
+            let widgetStore = WidgetSnapshotStore(fileURL: widgetURL)
+            snapshotCache = cache
+            self.widgetStore = widgetStore
+
+            let counterLock = NSLock()
+            var localBuilds = 0
+            var localReloads = 0
+            buildsReader = {
+                counterLock.lock()
+                defer { counterLock.unlock() }
+                return localBuilds
+            }
+            reloadsReader = {
+                counterLock.lock()
+                defer { counterLock.unlock() }
+                return localReloads
+            }
+            let reloader = DebouncedWidgetReloader(debounceInterval: 0) {
+                counterLock.lock()
+                localReloads += 1
+                counterLock.unlock()
+            }
+            store = Store(
+                defaults: defaults,
+                now: { clock.now() },
+                snapshotCache: cache,
+                snapshotBuilder: { baseJSON, autoclaw, deveco, t3Summary, antigravity in
+                    counterLock.lock()
+                    localBuilds += 1
+                    counterLock.unlock()
+                    return SnapshotBuilder.build(
+                        from: baseJSON,
+                        autoclaw: autoclaw,
+                        deveco: deveco,
+                        t3: t3Summary,
+                        antigravity: antigravity,
+                        now: clock.now()
+                    )
+                },
+                widgetSnapshotStore: widgetStore,
+                widgetReloader: reloader
+            )
+        }
+    }
+
+    @MainActor
+    private func makeDiffingHarness(initialTime: Date) throws -> DiffingTestHarness {
+        let rootDir = try makeTempDir()
+        let suiteName = "ZMeterTests.Diffing.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        return DiffingTestHarness(initialTime: initialTime, defaults: defaults, rootDir: rootDir)
+    }
+
+    private func makeDiffingGraph(dayKey: String, tokens: Int) -> GraphJSON {
+        GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: tokens),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: dayKey,
+                    totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-opus-4-6",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: tokens,
+                                output: 0,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+    }
+
+    private struct DiffingReaderPayloads {
+        let autoclaw: AutoClawSummary
+        let deveco: DevecoSummary
+        let t3Summary: T3Summary
+        let antigravity: AntigravitySummary
+        let omp: OmpSummary
+        let openChamber: OpenChamberSummary
+
+        @MainActor
+        func apply(to store: Store) {
+            store.applyAutoClawSummary(autoclaw)
+            store.applyDevecoSummary(deveco)
+            store.applyT3Summary(t3Summary)
+            store.applyAntigravitySummary(antigravity)
+            store.applyOmpSummary(omp)
+            store.applyOpenChamberSummary(openChamber)
+        }
+    }
+
+    private func makeDiffingReaderPayloads(dayKey: String) -> DiffingReaderPayloads {
+        var autoclaw = AutoClawSummary()
+        autoclaw.daily[dayKey] = [
+            "zai_auto": DayModelUsage(messages: 1, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        var deveco = DevecoSummary()
+        deveco.daily[dayKey] = [
+            "glm-5": DayModelUsage(messages: 1, input: 50, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        var t3Summary = T3Summary()
+        t3Summary.daily[dayKey] = [
+            "claude-sonnet": DayModelUsage(messages: 1, input: 75, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        var antigravity = AntigravitySummary()
+        antigravity.daily[dayKey] = [
+            "gemini-4-neon-high": DayModelUsage(
+                messages: 1, input: 125, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+            )
+        ]
+        return DiffingReaderPayloads(
+            autoclaw: autoclaw,
+            deveco: deveco,
+            t3Summary: t3Summary,
+            antigravity: antigravity,
+            omp: OmpSummary(liveModels: ["claude-opus-4-6"]),
+            openChamber: OpenChamberSummary()
+        )
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeout: TimeInterval = 5.0,
+        description: String,
+        condition: () -> Bool
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTFail("Timed out waiting for \(description)")
+    }
+
+    @MainActor
+    func testStoreIdleRefreshSkipsRedundantBuildsAndSinkWrites() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let dayKey = localDayString(for: initialTime)
+        let graph = makeDiffingGraph(dayKey: dayKey, tokens: 500)
+        let readers = makeDiffingReaderPayloads(dayKey: dayKey)
+
+        harness.store.applyBaseJSON(graph)
+        readers.apply(to: harness.store)
+        waitUntil(description: "initial snapshot and cache write") {
+            harness.store.snapshot?.today.tokens == 850
+                && !harness.store.hasPendingFlush
+                && harness.snapshotCache.read()?.today.tokens == 850
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 850
+        }
+
+        let initialBuildCount = harness.recordedBuildCount
+        let initialWidgetReloads = harness.recordedWidgetReloadCount
+        let initialCacheDate = try XCTUnwrap(harness.snapshotCache.read()?.generatedAt)
+        let initialWidgetDate = try XCTUnwrap(harness.widgetStore.load()?.generatedAt)
+
+        // Second cycle with identical inputs 60s later must skip builds and sink writes.
+        let secondTime = initialTime.addingTimeInterval(60)
+        harness.clock.setTime(secondTime)
+        harness.store.applyBaseJSON(graph)
+        readers.apply(to: harness.store)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        XCTAssertEqual(harness.recordedBuildCount, initialBuildCount)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, initialWidgetReloads)
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, initialCacheDate)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, initialWidgetDate)
+        XCTAssertEqual(harness.store.lastRefresh, secondTime)
+
+        // Clearing an error on an unchanged graph must still notify onUpdate without rebuilding.
+        var updateCalls = 0
+        harness.store.onUpdate = { updateCalls += 1 }
+        harness.store.errorMessage = "transient failure"
+        harness.store.applyBaseJSON(graph)
+        XCTAssertNil(harness.store.errorMessage)
+        XCTAssertEqual(updateCalls, 1)
+        XCTAssertEqual(harness.recordedBuildCount, initialBuildCount)
+    }
+
+    @MainActor
+    func testStoreAntigravityHeartbeatSkipsSnapshotRebuildAndWidgetWrite() throws {
+        let initialTime = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let dayKey = localDayString(for: initialTime)
+        let graph = makeDiffingGraph(dayKey: dayKey, tokens: 400)
+
+        let firstWrite = Date().addingTimeInterval(-120)
+        var antigravitySummary = AntigravitySummary()
+        antigravitySummary.daily[dayKey] = [
+            "gemini-4-neon-high": DayModelUsage(
+                messages: 1, input: 200, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+            )
+        ]
+        antigravitySummary.lastWrite = firstWrite
+
+        harness.store.applyBaseJSON(graph)
+        harness.store.applyAntigravitySummary(antigravitySummary)
+        waitUntil(description: "initial antigravity snapshot settled") {
+            harness.store.snapshot?.today.tokens == 600
+                && !harness.store.hasPendingFlush
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 600
+        }
+
+        let initialBuilds = harness.recordedBuildCount
+        let initialReloads = harness.recordedWidgetReloadCount
+        let initialWidgetDate = try XCTUnwrap(harness.widgetStore.load()?.generatedAt)
+
+        // Advance only lastWrite while daily stays identical.
+        let secondWrite = Date().addingTimeInterval(-10)
+        harness.clock.setTime(initialTime.addingTimeInterval(60))
+        antigravitySummary.lastWrite = secondWrite
+        harness.store.applyAntigravitySummary(antigravitySummary)
+        waitUntil(description: "working-only flush updated liveAgents") {
+            !harness.store.hasPendingFlush
+                && harness.store.liveAgents.first(where: { $0.id == AntigravityReader.clientID })?.lastActivity
+                == secondWrite
+        }
+
+        XCTAssertEqual(harness.recordedBuildCount, initialBuilds)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, initialReloads)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, initialWidgetDate)
+    }
+
+    @MainActor
+    func testStoreCalendarDayRolloverRebuildsSnapshotAndUpdatesSinks() throws {
+        let calendar = Calendar.current
+        let beforeMidnight = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 4, day: 10, hour: 23, minute: 55, second: 0
+        )))
+        let afterMidnight = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 4, day: 11, hour: 0, minute: 5, second: 0
+        )))
+        let harness = try makeDiffingHarness(initialTime: beforeMidnight)
+        let graph = makeDiffingGraph(dayKey: "2026-04-10", tokens: 500)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "pre-midnight snapshot built and persisted") {
+            harness.store.snapshot?.today.tokens == 500
+                && harness.snapshotCache.read()?.today.tokens == 500
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 500
+        }
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, 1)
+
+        // Cross midnight with identical GraphJSON: Store must rebuild and update both sinks.
+        harness.clock.setTime(afterMidnight)
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "post-midnight snapshot rebuilt and persisted") {
+            harness.store.snapshot?.today.tokens == 0
+                && harness.snapshotCache.read()?.today.tokens == 0
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 0
+        }
+
+        XCTAssertEqual(harness.recordedBuildCount, 2)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, 2)
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, afterMidnight)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, afterMidnight)
+    }
+
+    @MainActor
+    func testStorePersistSnapshotCacheRefreshesAfterHeartbeatThreshold() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let graph = makeDiffingGraph(dayKey: localDayString(for: initialTime), tokens: 300)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "initial cache file written") {
+            harness.snapshotCache.read()?.generatedAt == initialTime
+        }
+
+        // Within heartbeat threshold (120s < 240s), unchanged refresh skips disk write.
+        harness.clock.setTime(initialTime.addingTimeInterval(120))
+        harness.store.applyBaseJSON(graph)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, initialTime)
+
+        // Past heartbeat threshold (250s >= 240s, < 300s defaultQueryMaxAge), cache refreshes generatedAt.
+        let heartbeatTime = initialTime.addingTimeInterval(Store.snapshotCacheHeartbeatInterval + 10)
+        harness.clock.setTime(heartbeatTime)
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "cache heartbeat refreshed generatedAt") {
+            harness.snapshotCache.read()?.generatedAt == heartbeatTime
+        }
+
+        let refreshed = try XCTUnwrap(harness.snapshotCache.read())
+        XCTAssertFalse(refreshed.isStale(maxAge: ZMeterCLIOptions.defaultQueryMaxAge, now: heartbeatTime))
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+    }
+
+    @MainActor
+    func testStoreDebugExportReadyWithEmptyColdStartSummaries() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let graph = makeDiffingGraph(dayKey: localDayString(for: initialTime), tokens: 250)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "initial snapshot built") {
+            harness.store.snapshot?.today.tokens == 250 && !harness.store.hasPendingFlush
+        }
+
+        harness.store.applyAutoClawSummary(AutoClawSummary())
+        harness.store.applyOmpSummary(OmpSummary())
+        harness.store.applyDevecoSummary(DevecoSummary())
+        harness.store.applyT3Summary(T3Summary())
+        harness.store.applyAntigravitySummary(AntigravitySummary())
+        harness.store.applyInstalledAgentInventory(
+            InstalledAgentInventory(
+                installedKnownIDs: ["claude"],
+                checkedDynamicIDs: [:],
+                installedAppNames: [],
+                applicationsDirectoryMtimes: [:],
+                scannedAt: initialTime
+            )
+        )
+        waitUntil(description: "debug export becomes ready") {
+            harness.store.isDebugExportReady && !harness.store.hasPendingFlush
+        }
+
+        XCTAssertTrue(harness.store.isDebugExportReady)
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+    }
+
+    @MainActor
+    func testStoreRepeatedIdleRefreshCyclesAvoidRedundantBuildsAndWrites() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let graph = makeDiffingGraph(dayKey: localDayString(for: initialTime), tokens: 750)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "initial build and sinks completed") {
+            harness.store.snapshot?.today.tokens == 750
+                && harness.snapshotCache.read()?.generatedAt == initialTime
+                && harness.widgetStore.load()?.generatedAt == initialTime
+        }
+
+        for cycle in 1 ... 10 {
+            harness.clock.setTime(initialTime.addingTimeInterval(TimeInterval(cycle * 15)))
+            harness.store.applyBaseJSON(graph)
+            harness.store.applyAutoClawSummary(AutoClawSummary())
+            harness.store.applyOmpSummary(OmpSummary())
+            harness.store.applyDevecoSummary(DevecoSummary())
+            harness.store.applyT3Summary(T3Summary())
+            harness.store.applyAntigravitySummary(AntigravitySummary())
+            harness.store.applyOpenChamberSummary(OpenChamberSummary())
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, 1)
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, initialTime)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, initialTime)
+    }
 }

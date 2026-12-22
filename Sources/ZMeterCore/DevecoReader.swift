@@ -11,7 +11,7 @@ import SQLite3
 /// idle cycles skip SQLite entirely. Active cycles check global row count and
 /// `MAX(time_updated)`, query only sessions changed at or after the global
 /// watermark, and incrementally fold rows keyed by SQLite `rowid`.
-public struct DevecoSummary {
+public struct DevecoSummary: Equatable {
     /// day key ("yyyy-MM-dd", local) → model id (lowercased) → usage
     public var daily: DailyUsageTable = [:]
     public var lastActivity: Date?
