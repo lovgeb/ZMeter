@@ -179,6 +179,10 @@ struct QuotaSettingsView: View {
 
             CardHairline()
 
+            KeepAwakeSettingsSection()
+
+            CardHairline()
+
             // Section 0: Providers & Keys (Keychain-backed API key)
             providersAndKeysSection()
 

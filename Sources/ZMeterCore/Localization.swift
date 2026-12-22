@@ -443,7 +443,27 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "KEEP AWAKE": "防休眠",
+    "Keep Awake": "防休眠",
+    "Automatic": "自动",
+    "Cooldown": "冷却时间",
+    "Prevent display sleep": "防止显示器休眠",
+    "Keeps your Mac awake while coding agents work and during cooldown.": "在编程 Agent 运行及冷却期间保持 Mac 唤醒。",
+    "Active · Auto": "运行中 · 自动",
+    "Active · Manual": "运行中 · 手动",
+    "Standby · Auto": "待命 · 自动",
+    "Enable Keep Awake": "开启防休眠",
+    "Disable Keep Awake": "关闭防休眠",
+    "Keep Awake: Active (Auto)": "防休眠：运行中（自动）",
+    "Keep Awake: Active (Manual)": "防休眠：运行中（手动）",
+    "Keep Awake: Cooldown": "防休眠：冷却中",
+    "Keep Awake: Standby (Auto)": "防休眠：待命（自动）",
+    "Keep Awake: Off": "防休眠：关闭",
+    "Click to enable manual Keep Awake": "点击开启手动防休眠",
+    "Click to disable Keep Awake": "点击关闭防休眠",
+    "Preventing system sleep": "正在阻止系统休眠",
+    "Preventing display sleep": "正在阻止显示器休眠"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        store.releaseKeepAwake()
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
         ledgerWindowController.close()
@@ -321,6 +322,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    static func keepAwakeMenuTitle(
+        status: KeepAwakeStatus,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        status.isHoldingAssertion
+            ? L("Disable Keep Awake", chinese: chinese)
+            : L("Enable Keep Awake", chinese: chinese)
+    }
+
+    private func makeKeepAwakeMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: Self.keepAwakeMenuTitle(status: store.keepAwakeStatus),
+            action: #selector(toggleKeepAwake),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.isEnabled = true
+        item.state = store.keepAwakeStatus.isHoldingAssertion ? .on : .off
+        return item
+    }
+
     private func showContextMenu() {
         if popover.isShown { popover.performClose(nil) }
         store.refreshLaunchAtLoginStatus()
@@ -336,6 +358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         quotaSettings.target = self
         quotaSettings.isEnabled = true
         menu.addItem(quotaSettings)
+
+        menu.addItem(makeKeepAwakeMenuItem())
 
         let loginTitle = Self.launchAtLoginMenuTitle(for: store.launchAtLoginState)
         let login = NSMenuItem(
@@ -693,6 +717,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if !popover.isShown {
             showPopover()
         }
+    }
+
+    @objc private func toggleKeepAwake() {
+        store.toggleKeepAwakeQuickAction()
     }
 
     @objc private func toggleLogin() {

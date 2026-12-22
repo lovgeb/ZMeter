@@ -23,6 +23,23 @@ public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Equata
     }
 }
 
+/// User-configured macOS Keep Awake mode.
+public enum KeepAwakeMode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case off
+    case automatic
+    case manual
+
+    public var id: String { rawValue }
+
+    public func displayTitle(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .off: L("Off", chinese: chinese)
+        case .automatic: L("Automatic", chinese: chinese)
+        case .manual: L("Manual", chinese: chinese)
+        }
+    }
+}
+
 /// Visual presentation style for the 5h/weekly quota gauges in the macOS menu bar.
 public enum StatusBarQuotaStyle: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
     case rings
@@ -157,6 +174,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let defaultActiveQuotaCount = 2
     public static let thresholdPresets = [25, 15, 10]
     public static let defaultLowThresholdPercent = 15
+    public static let keepAwakeCooldownPresets = [5, 15, 30]
+    public static let defaultKeepAwakeCooldownMinutes = 15
 
     public var statusBarStyle: StatusBarQuotaStyle = .rings
     public var ringStyle: StatusBarRingStyle = .rainbowSegments
@@ -171,6 +190,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
     public var notifyOnReset: Bool = true
     public var refreshInterval: RefreshInterval = .auto
+    public var keepAwakeMode: KeepAwakeMode = .off
+    public var keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes
+    public var keepAwakePreventDisplaySleep: Bool = false
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -187,7 +209,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
         notifyOnReset: Bool = true,
-        refreshInterval: RefreshInterval = .auto
+        refreshInterval: RefreshInterval = .auto,
+        keepAwakeMode: KeepAwakeMode = .off,
+        keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes,
+        keepAwakePreventDisplaySleep: Bool = false
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
@@ -210,6 +235,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
         self.notifyOnReset = notifyOnReset
         self.refreshInterval = refreshInterval
+        self.keepAwakeMode = keepAwakeMode
+        self.keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes)
+        self.keepAwakePreventDisplaySleep = keepAwakePreventDisplaySleep
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -226,6 +254,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case lowThresholdPercent
         case notifyOnReset
         case refreshInterval
+        case keepAwakeMode
+        case keepAwakeCooldownMinutes
+        case keepAwakePreventDisplaySleep
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,6 +297,19 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             RefreshInterval.self,
             forKey: .refreshInterval
         ) ?? .auto
+        keepAwakeMode = try container.decodeIfPresent(
+            KeepAwakeMode.self,
+            forKey: .keepAwakeMode
+        ) ?? .off
+        let rawCooldown = try container.decodeIfPresent(
+            Int.self,
+            forKey: .keepAwakeCooldownMinutes
+        ) ?? Self.defaultKeepAwakeCooldownMinutes
+        keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(rawCooldown)
+        keepAwakePreventDisplaySleep = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .keepAwakePreventDisplaySleep
+        ) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -297,6 +341,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
         try container.encode(notifyOnReset, forKey: .notifyOnReset)
         try container.encode(refreshInterval, forKey: .refreshInterval)
+        try container.encode(keepAwakeMode, forKey: .keepAwakeMode)
+        try container.encode(
+            Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes),
+            forKey: .keepAwakeCooldownMinutes
+        )
+        try container.encode(keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -543,6 +593,18 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         refreshInterval = interval
     }
 
+    public mutating func setKeepAwakeMode(_ mode: KeepAwakeMode) {
+        keepAwakeMode = mode
+    }
+
+    public mutating func setKeepAwakeCooldownMinutes(_ minutes: Int) {
+        keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(minutes)
+    }
+
+    public mutating func setKeepAwakePreventDisplaySleep(_ prevent: Bool) {
+        keepAwakePreventDisplaySleep = prevent
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
@@ -557,7 +619,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,
             notifyOnReset: notifyOnReset,
-            refreshInterval: refreshInterval
+            refreshInterval: refreshInterval,
+            keepAwakeMode: keepAwakeMode,
+            keepAwakeCooldownMinutes: keepAwakeCooldownMinutes,
+            keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep
         )
     }
 
@@ -583,6 +648,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public static func sanitizeThreshold(_ value: Int) -> Int {
         thresholdPresets.contains(value) ? value : defaultLowThresholdPercent
+    }
+
+    public static func sanitizeKeepAwakeCooldown(_ value: Int) -> Int {
+        keepAwakeCooldownPresets.contains(value) ? value : defaultKeepAwakeCooldownMinutes
     }
 
     private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {
