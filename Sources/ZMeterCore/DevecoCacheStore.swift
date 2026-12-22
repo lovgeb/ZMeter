@@ -1,12 +1,5 @@
 import Foundation
 
-struct DevecoFileSignature: Codable, Equatable {
-    var dbMtime: Double
-    var dbSize: Int64
-    var walMtime: Double?
-    var walSize: Int64?
-}
-
 struct DevecoCachedMessage: Codable, Equatable {
     var day: String
     var model: String
@@ -24,7 +17,7 @@ struct DevecoCacheState: Codable {
     static let currentVersion = 2
 
     var version: Int = currentVersion
-    var fileSignature: DevecoFileSignature?
+    var fileSignature: SQLiteFileSignature?
     var globalWatermark: Int64 = 0
     var totalRows: Int64 = 0
     var sessions: [String: DevecoCachedSession] = [:]
@@ -43,7 +36,7 @@ private struct DevecoColdCache: Codable {
 
 private struct DevecoHotCache: Codable {
     var version: Int = DevecoCacheState.currentVersion
-    var fileSignature: DevecoFileSignature?
+    var fileSignature: SQLiteFileSignature?
     var globalWatermark: Int64 = 0
     var totalRows: Int64 = 0
     var sessions: [String: DevecoCachedSession] = [:]
@@ -52,7 +45,7 @@ private struct DevecoHotCache: Codable {
 /// Manages DevecoReader's cold/hot partitioned sessions, metadata, compaction,
 /// cold write throttling, and legacy v1/v2 single-file migration.
 struct DevecoCacheStore {
-    var fileSignature: DevecoFileSignature?
+    var fileSignature: SQLiteFileSignature?
     var globalWatermark: Int64 = 0
     var totalRows: Int64 = 0
 
@@ -207,7 +200,7 @@ struct DevecoCacheStore {
         forceColdWrite = true
     }
 
-    mutating func updateFileSignature(_ signature: DevecoFileSignature?) {
+    mutating func updateFileSignature(_ signature: SQLiteFileSignature?) {
         fileSignature = signature
         hotDirty = true
     }
@@ -215,7 +208,7 @@ struct DevecoCacheStore {
     mutating func commitMetadata(
         globalWatermark: Int64,
         totalRows: Int64,
-        fileSignature: DevecoFileSignature?
+        fileSignature: SQLiteFileSignature?
     ) {
         self.globalWatermark = globalWatermark
         self.totalRows = totalRows

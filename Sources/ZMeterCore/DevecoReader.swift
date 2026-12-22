@@ -70,7 +70,7 @@ public final class DevecoReader {
             return merged()
         }
 
-        let currentSignature = fileSignature(at: path)
+        let currentSignature = ReadOnlySQLite.fileSignature(at: path)
         if let currentSignature, store.fileSignature == currentSignature {
             if store.hasPendingLegacyMigration, let cacheName {
                 store.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
@@ -107,26 +107,6 @@ public final class DevecoReader {
         }
     }
 
-    // MARK: - File Metadata
-
-    private func fileSignature(at dbPath: String) -> DevecoFileSignature? {
-        guard let dbMeta = fileMetadata(at: dbPath) else { return nil }
-        let walMeta = fileMetadata(at: dbPath + "-wal")
-        return DevecoFileSignature(
-            dbMtime: dbMeta.mtime,
-            dbSize: dbMeta.size,
-            walMtime: walMeta?.mtime,
-            walSize: walMeta?.size
-        )
-    }
-
-    private func fileMetadata(at path: String) -> (mtime: Double, size: Int64)? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let modified = attrs[.modificationDate] as? Date,
-              let size = attrs[.size] as? NSNumber else { return nil }
-        return (modified.timeIntervalSince1970, size.int64Value)
-    }
-
     // MARK: - Queries
 
     /// Prefix filter skips multi-megabyte `"role":"user"` inline diff blobs
@@ -153,7 +133,7 @@ public final class DevecoReader {
     /// back to pruning + full session rescans on deletion, regression, or shrink.
     private func syncWatermarks(
         using database: ReadOnlySQLite,
-        fileSignature: DevecoFileSignature?,
+        fileSignature: SQLiteFileSignature?,
         dbShrank: Bool,
         now: Date
     ) throws {
@@ -216,7 +196,7 @@ public final class DevecoReader {
         _ nextStore: inout DevecoCacheStore,
         globalWatermark: Int64,
         totalRows: Int64,
-        fileSignature: DevecoFileSignature?,
+        fileSignature: SQLiteFileSignature?,
         now: Date
     ) {
         nextStore.commitMetadata(
@@ -295,14 +275,20 @@ private extension DevecoReader {
         var updatedIDs = Set<String>()
         for (sessionID, sessionWatermark) in changedSessions {
             let existing = nextStore[sessionID]
-            var session = existing
+            let needsSessionRebuild = existing.map { $0.messages.isEmpty && !$0.daily.isEmpty } ?? false
+            var session = (!needsSessionRebuild ? existing : nil)
                 ?? DevecoCachedSession(watermark: sessionWatermark, daily: [:], last: nil, messages: [:])
-            let since = existing != nil ? session.watermark : Int64.min
+            let since = (existing != nil && !needsSessionRebuild) ? session.watermark : Int64.min
             scannedTotal += try autoreleasepool {
                 try applyDelta(to: &session, sessionID: sessionID, since: since, using: database)
             }
             session.watermark = max(session.watermark, sessionWatermark)
-            nextStore.setSession(session, forKey: sessionID, wasCached: existing != nil, now: now)
+            nextStore.setSession(
+                session,
+                forKey: sessionID,
+                wasCached: existing != nil && !needsSessionRebuild,
+                now: now
+            )
             updatedIDs.insert(sessionID)
         }
         nextStore.compactStaleHot(now: now, recentlyUpdated: updatedIDs)

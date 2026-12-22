@@ -18,15 +18,16 @@ final class PartitionedCacheMigrationTests: XCTestCase {
         let acFile = acRun.appending(component: "transcript-old.jsonl")
         try Data("{\"unused\":true}\n".utf8).write(to: acFile, options: .atomic)
         try setMtime(oldDate, on: acFile)
+        let acMtime = try fileMtime(of: acFile)
         let acSize = try fileSize(of: acFile)
         let legacyName = "autoclaw-v1.json"
         let legacy: [String: Any] = [
-            acFile.path(percentEncoded: false): [
-                "mtime": oldDate.timeIntervalSince1970,
+            acFile.resolvingSymlinksInPath().path(percentEncoded: false): [
+                "mtime": acMtime.timeIntervalSince1970,
                 "size": acSize,
                 "offset": acSize,
                 "daily": [oldDay: ["zai_auto": usageDict(messages: 3, input: 300, output: 100)]],
-                "last": oldDate.timeIntervalSince1970,
+                "last": acMtime.timeIntervalSince1970,
                 "hourTokens": 0,
                 "hourMessages": 0,
                 "hourStamp": "2020-01-01 00"
@@ -58,15 +59,16 @@ final class PartitionedCacheMigrationTests: XCTestCase {
         let file = logs.appending(component: "transcript.jsonl")
         try Data("{\"unused\":true}\n".utf8).write(to: file, options: .atomic)
         try setMtime(oldDate, on: file)
+        let fileMtimeVal = try fileMtime(of: file)
         let size = try fileSize(of: file)
         let legacyName = "antigravity-v1.json"
         let legacy: [String: Any] = [
             "sess-old": [
-                "mtime": oldDate.timeIntervalSince1970,
+                "mtime": fileMtimeVal.timeIntervalSince1970,
                 "size": size,
                 "offset": size,
                 "daily": [oldDay: ["gemini-4-pro": usageDict(messages: 2, input: 500, output: 250)]],
-                "last": oldDate.timeIntervalSince1970,
+                "last": fileMtimeVal.timeIntervalSince1970,
                 "hourTokens": 0,
                 "hourMessages": 0,
                 "hourStamp": "2020-01-01 00"
@@ -163,11 +165,16 @@ private extension PartitionedCacheMigrationTests {
             .appending(component: "PartitionedCacheMig-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        return dir
+        return dir.resolvingSymlinksInPath()
     }
 
     func fileExists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+    }
+
+    func fileMtime(of url: URL) throws -> Date {
+        let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
+        return try XCTUnwrap(values.contentModificationDate)
     }
 
     func fileSize(of url: URL) throws -> Int {

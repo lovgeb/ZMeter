@@ -52,7 +52,6 @@ public final class AutoClawReader {
     private let cacheName: String?
     private let cacheDir: URL
     private var cache: PartitionedDictionaryCache<CachedFile>
-    private var cacheLoaded = false
 
     private let dates = ReaderDateParsers()
 
@@ -66,10 +65,6 @@ public final class AutoClawReader {
         self.cacheName = cacheName
         self.cacheDir = cacheDir
         cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
-    }
-
-    private static func activityDate(for entry: CachedFile) -> Date {
-        Date(timeIntervalSince1970: max(entry.mtime, entry.last ?? entry.mtime))
     }
 
     private var traceRoots: [URL] {
@@ -89,19 +84,8 @@ public final class AutoClawReader {
 
     public func summarySync() -> AutoClawSummary {
         let now = Date()
-        if !cacheLoaded {
-            cacheLoaded = true
-            if let cacheName {
-                cache.load(name: cacheName, in: cacheDir, now: now, activityDate: Self.activityDate(for:))
-            }
-        }
-
-        let calendar = Calendar.current
-        dates.syncTimeZone(calendar.timeZone)
-
-        let nowHourStamp = dates.hourStamp(for: now)
-        let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
-        let cacheWindow = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: nowHourStamp)
+        cache.loadTranscriptIfNeeded(name: cacheName, in: cacheDir, now: now)
+        let cacheWindow = TranscriptCacheWindow.current(using: dates, now: now)
 
         var merged = AutoClawSummary()
         var seenPaths = Set<String>()
@@ -126,133 +110,62 @@ public final class AutoClawReader {
                     for file in files where file.lastPathComponent.hasPrefix("transcript-") {
                         let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
                         let mtime = values?.contentModificationDate ?? .distantPast
-                        let mtimeSec = mtime.timeIntervalSince1970
                         let size = values?.fileSize ?? 0
                         let key = file.path(percentEncoded: false)
                         seenPaths.insert(key)
 
                         let stat = TranscriptFileStat(mtime: mtime, size: size)
-                        let existingEntry = cache[key]
-                        guard let resolved = ReaderTranscriptCache.resolve(
-                            cached: existingEntry,
-                            stat: stat,
-                            window: cacheWindow,
-                            parse: { existing in
-                                tailParse(
-                                    file,
-                                    existing: existing,
-                                    mtimeSec: mtimeSec,
-                                    size: size,
-                                    now: now,
-                                    nowHourStamp: nowHourStamp,
-                                    calendar: calendar
-                                )
-                            }
-                        ) else { continue }
-                        if resolved.updated {
-                            cache.set(
-                                resolved.entry,
-                                forKey: key,
-                                wasCached: existingEntry != nil,
-                                now: now,
-                                activityDate: Self.activityDate(for:)
-                            )
-                            updatedPaths.insert(key)
-                        }
+                        guard let entry = cache.resolveTranscript(
+                            key: key, stat: stat, window: cacheWindow, updatedKeys: &updatedPaths
+                        ) { tailParse(file, existing: $0, stat: stat, window: cacheWindow) } else { continue }
 
-                        merged.merge(resolved.entry, mtime: mtime, nowHourStamp: nowHourStamp)
+                        merged.merge(entry, mtime: mtime, nowHourStamp: cacheWindow.nowHourStamp)
                     }
                 }
             }
         }
 
-        cache.prune(keeping: seenPaths)
-        cache.compactStaleHot(now: now, recentlyUpdated: updatedPaths, activityDate: Self.activityDate(for:))
-        if let cacheName {
-            cache.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
-        }
-
+        cache.finishTranscriptSync(
+            keeping: seenPaths, updatedKeys: updatedPaths, name: cacheName, in: cacheDir, now: now
+        )
         return merged
     }
 
     private func tailParse(
         _ file: URL,
         existing: CachedFile?,
-        mtimeSec: Double,
-        size: Int,
-        now: Date,
-        nowHourStamp: String,
-        calendar: Calendar
+        stat: TranscriptFileStat,
+        window: TranscriptCacheWindow
     ) -> CachedFile? {
-        var daily = existing?.daily ?? [:]
-        var lastSec = existing?.last
-        var hourTokens = (existing?.hourStamp == nowHourStamp) ? (existing?.hourTokens ?? 0) : 0
-        var hourMessages = (existing?.hourStamp == nowHourStamp) ? (existing?.hourMessages ?? 0) : 0
-        let startOffset = existing?.offset ?? 0
-
-        let newOffset: UInt64
-        do {
-            newOffset = try JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
-                guard lineData.range(of: Self.assistantNeedle) != nil,
-                      lineData.range(of: Self.usageNeedle) != nil else
-                {
-                    return true
-                }
-                guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
-                    return false
-                }
-                guard entry["entryType"] as? String == "assistant",
-                      let payload = entry["payload"] as? [String: Any],
-                      let body = payload["data"] as? [String: Any],
-                      let usage = body["usage"] as? [String: Any],
-                      let ts = entry["committedAt"] as? String,
-                      let date = dates.parseISO8601(ts) else
-                {
-                    return true
-                }
+        guard let result = TranscriptTailParser(dates: dates).parse(
+            file,
+            existing: existing,
+            window: window,
+            prefilter: { $0.range(of: Self.assistantNeedle) != nil && $0.range(of: Self.usageNeedle) != nil },
+            extract: { entry in
+                guard entry["entryType"] as? String == "assistant" else { return nil }
+                let body = (entry["payload"] as? [String: Any])?["data"] as? [String: Any]
+                guard let body, let usage = body["usage"] as? [String: Any] else { return nil }
+                let date = (entry["committedAt"] as? String).flatMap(dates.parseISO8601)
+                guard let date else { return nil }
 
                 let input = SafeNumerics.clampNonNegative((usage["input"] as? NSNumber)?.intValue ?? 0)
                 let output = SafeNumerics.clampNonNegative((usage["output"] as? NSNumber)?.intValue ?? 0)
                 let cacheRead = SafeNumerics.clampNonNegative((usage["cacheRead"] as? NSNumber)?.intValue ?? 0)
                 let cacheWrite = SafeNumerics.clampNonNegative((usage["cacheWrite"] as? NSNumber)?.intValue ?? 0)
-                let step = SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite)
                 let rawModel = ((body["model"] as? [String: Any])?["model"] as? String)
                     .flatMap { $0.isEmpty ? nil : $0 } ?? "unknown"
-
-                let dayKey = dates.dayKey(for: date)
                 let row = DayModelUsage(
-                    messages: 1,
-                    input: input,
-                    output: output,
-                    cacheRead: cacheRead,
-                    cacheWrite: cacheWrite,
-                    reasoning: 0
+                    messages: 1, input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite
                 )
-                daily[dayKey, default: [:]][rawModel.lowercased(), default: DayModelUsage()].add(row)
-
-                let tsSec = date.timeIntervalSince1970
-                if tsSec > (lastSec ?? -Double.infinity) {
-                    lastSec = tsSec
-                }
-                if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
-                    hourTokens = hourTokens.addingSaturating(step)
-                    hourMessages = hourMessages.addingSaturating(1)
-                }
-                return true
+                return TranscriptTailRecord(date: date, rawModel: rawModel, usage: row)
             }
-        } catch {
-            return nil
-        }
+        ) else { return nil }
 
         return CachedFile(
-            mtime: mtimeSec,
-            size: size,
-            offset: newOffset,
-            daily: daily,
-            last: lastSec,
-            hourTokens: hourTokens,
-            hourMessages: hourMessages,
-            hourStamp: nowHourStamp
+            mtime: stat.mtimeSec, size: stat.size, offset: result.offset, daily: result.daily,
+            last: result.last, hourTokens: result.hourTokens, hourMessages: result.hourMessages,
+            hourStamp: result.hourStamp
         )
     }
 }
