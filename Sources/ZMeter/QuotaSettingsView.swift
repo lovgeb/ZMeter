@@ -984,8 +984,9 @@ struct QuotaSettingsView: View {
     private func submitAPIKey() {
         let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
-        apiKeyInput = ""
-        store.saveAndTestAPIKey(key)
+        if store.saveAndTestAPIKey(key) {
+            apiKeyInput = ""
+        }
     }
 
     private func previewWell(

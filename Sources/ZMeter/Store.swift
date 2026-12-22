@@ -210,7 +210,7 @@ final class Store: ObservableObject {
         }
     }
 
-    let notificationManager = QuotaNotificationManager()
+    let notificationManager: QuotaNotificationManager
 
     private var isSyncingError = false
 
@@ -299,6 +299,8 @@ final class Store: ObservableObject {
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaInflight = false
+    private var quotaRequestGeneration: UInt64 = 0
+    private var quotaNoticeGeneration: UInt64 = 0
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
@@ -332,6 +334,7 @@ final class Store: ObservableObject {
     var hasPendingFlush: Bool { flushWorkItem != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
+    private var activeObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window.
     private let hourlyTTL: TimeInterval = 120
@@ -351,7 +354,8 @@ final class Store: ObservableObject {
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
         widgetReloader: DebouncedWidgetReloader? = nil,
-        launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager()
+        launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
+        notificationManager: QuotaNotificationManager? = nil
     ) {
         self.service = service
         self.defaults = defaults
@@ -365,11 +369,12 @@ final class Store: ObservableObject {
         self.widgetSnapshotStore = widgetSnapshotStore
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
+        self.notificationManager = notificationManager ?? QuotaNotificationManager()
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
         apiKeySource = service.currentAPIKeySource()
         hasKeychainAPIKey = service.hasKeychainAPIKey()
-        notificationAuthStatus = notificationManager.authStatus
-        notificationManager.onAuthStatusChange = { [weak self] status in
+        notificationAuthStatus = self.notificationManager.authStatus
+        self.notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
         }
         syncStatusBarState()
@@ -401,6 +406,9 @@ final class Store: ObservableObject {
         }
         if let dayObserver {
             NotificationCenter.default.removeObserver(dayObserver)
+        }
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
         }
     }
 
@@ -439,7 +447,7 @@ final class Store: ObservableObject {
         readoutCountdownTimer = timer
     }
 
-    private func installLifecycleObservers() {
+    func installLifecycleObservers() {
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification,
@@ -465,6 +473,17 @@ final class Store: ObservableObject {
                     lastActiveSeen = now()
                     scheduleNextRefresh()
                     refresh(force: true)
+                }
+            }
+        }
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshNotificationAuthorizationStatus()
                 }
             }
         }
@@ -703,22 +722,29 @@ final class Store: ObservableObject {
         }
     }
 
-    func saveAndTestAPIKey(_ rawKey: String) {
+    @discardableResult
+    func saveAndTestAPIKey(_ rawKey: String) -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         guard service.saveAPIKeyToKeychain(trimmed) else {
+            quotaNoticeGeneration &+= 1
             quotaStatusNotice = QuotaStatusNotice(
                 kind: .error,
                 message: L("Failed to save API key to Keychain")
             )
-            return
+            return false
         }
         refreshAPIKeyState()
+        quotaRequestGeneration &+= 1
+        quotaNoticeGeneration &+= 1
+        let generation = quotaRequestGeneration
+        quotaInflight = true
         isTestingAPIKey = true
         quotaStatusNotice = nil
         service.fetchQuota { [weak self] result in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.quotaRequestGeneration == generation else { return }
+                self.quotaInflight = false
                 self.isTestingAPIKey = false
                 self.lastQuotaFetch = self.now()
                 switch result {
@@ -747,6 +773,7 @@ final class Store: ObservableObject {
                 self.onUpdate?()
             }
         }
+        return true
     }
 
     func clearSavedAPIKey() {
@@ -1568,30 +1595,38 @@ final class Store: ObservableObject {
         return Array((current.isEmpty ? ranked : current).prefix(2))
     }
 
-    private func maybeFetchQuota(force: Bool) {
-        if quotaInflight { return }
+    func maybeFetchQuota(force: Bool) {
+        if quotaInflight || isTestingAPIKey { return }
         if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
+        quotaRequestGeneration &+= 1
+        let generation = quotaRequestGeneration
+        let noticeGeneration = quotaNoticeGeneration
         quotaInflight = true
         service.fetchQuota { [weak self] result in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.quotaRequestGeneration == generation else { return }
                 self.quotaInflight = false
                 self.lastQuotaFetch = self.now()
                 self.refreshAPIKeyState()
                 self.applyQuotaFetchResult(result)
-                switch result {
-                case let .success(payload):
-                    if !payload.quotas.isEmpty, self.quotaStatusNotice?.kind == .error {
-                        self.quotaStatusNotice = nil
-                    }
-                case let .failure(error):
-                    let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
-                    let isMissingBinary = (underlying as? TokscaleError) == .binaryNotFound
-                    if self.apiKeySource != .none || !isMissingBinary {
-                        self.quotaStatusNotice = QuotaStatusNotice(
-                            kind: .error,
-                            message: Self.conciseQuotaErrorMessage(from: underlying, apiKeySource: self.apiKeySource)
-                        )
+                if self.quotaNoticeGeneration == noticeGeneration {
+                    switch result {
+                    case let .success(payload):
+                        if !payload.quotas.isEmpty, self.quotaStatusNotice?.kind == .error {
+                            self.quotaStatusNotice = nil
+                        }
+                    case let .failure(error):
+                        let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
+                        let isMissingBinary = (underlying as? TokscaleError) == .binaryNotFound
+                        if self.apiKeySource != .none || !isMissingBinary {
+                            self.quotaStatusNotice = QuotaStatusNotice(
+                                kind: .error,
+                                message: Self.conciseQuotaErrorMessage(
+                                    from: underlying,
+                                    apiKeySource: self.apiKeySource
+                                )
+                            )
+                        }
                     }
                 }
                 self.persistSnapshotCache()

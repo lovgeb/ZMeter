@@ -437,6 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         syncPopoverContentAppearance()
         store.isPopoverOpen = true
         store.refreshLaunchAtLoginStatus()
+        store.refreshNotificationAuthorizationStatus()
         store.refreshInstalledAgentsIfNeeded(force: false)
         installOutsideClickDismiss()
     }
