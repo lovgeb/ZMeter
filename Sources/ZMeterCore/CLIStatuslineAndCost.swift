@@ -338,8 +338,8 @@ public extension CLIFormatter {
         windowDuration: TimeInterval,
         now: Date
     ) -> StatuslinePaceTier? {
-        guard let remainingPercent, remainingPercent.isFinite, let resetsAt else { return nil }
-        guard windowDuration.isFinite, windowDuration > 0 else { return nil }
+        guard let remainingPercent, remainingPercent.isFinite, let resetsAt, windowDuration.isFinite,
+              windowDuration > 0 else { return nil }
         let timeUntilReset = resetsAt.timeIntervalSince(now)
         guard timeUntilReset > 0 else { return nil }
 

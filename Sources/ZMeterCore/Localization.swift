@@ -451,7 +451,6 @@ private let zhMap: [String: String] = [
     "Progress Bar": "进度条",
     "Reset Time": "重置时间",
     "Cost": "费用",
-    "Tokens": "Token",
     "Live preview": "实时预览",
     "Segments": "显示段",
     "ANSI Color": "ANSI 配色",

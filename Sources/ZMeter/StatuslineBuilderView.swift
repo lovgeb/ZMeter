@@ -162,102 +162,113 @@ struct StatuslineBuilderSection: View {
 
     private func claudeCodeActionBlock() -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .center, spacing: 6) {
-                HStack(spacing: 4) {
-                    Image(
-                        systemName: store.claudeCodeStatus.isConfigured
-                            ? "checkmark.circle.fill"
-                            : "circle.dashed"
-                    )
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(
-                        store.claudeCodeStatus.isConfigured
-                            ? ZColor.positive(for: colorScheme)
-                            : Color.secondary
-                    )
-                    Text(
-                        store.claudeCodeStatus.isConfigured
-                            ? L("Claude Code configured")
-                            : L("Claude Code not configured")
-                    )
-                    .font(ZType.microMedium)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Text("~/.claude/settings.json")
-                    .font(.system(size: 9.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            HStack(alignment: .center, spacing: 6) {
-                Button {
-                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                        _ = store.installClaudeCodeStatusline()
-                    }
-                } label: {
-                    Text(L("Install to Claude Code"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.accentColor.opacity(0.92), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                        _ = store.resetClaudeCodeStatusline()
-                    }
-                } label: {
-                    Text(L("Reset"))
-                        .font(ZType.microMedium)
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 9,
-                        verticalPadding: 4.5,
-                        cornerRadius: 999,
-                        baseOpacity: 0.10
-                    )
-                )
-                .disabled(!store.claudeCodeStatus.isConfigured)
-                .opacity(store.claudeCodeStatus.isConfigured ? 1.0 : 0.45)
-
-                Button {
-                    store.copyStatuslineSnippet()
-                    copiedSnippet = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                        copiedSnippet = false
-                    }
-                } label: {
-                    Image(systemName: copiedSnippet ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(
-                            copiedSnippet ? ZColor.positive(for: colorScheme) : Color.secondary
-                        )
-                        .frame(width: 14, height: 14)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 6,
-                        verticalPadding: 4.5,
-                        cornerRadius: 999,
-                        baseOpacity: 0.10
-                    )
-                )
-                .help(L("Copy Snippet"))
-                .accessibilityLabel(L("Copy Snippet"))
-            }
+            claudeCodeStatusRow()
+            claudeCodeButtonsRow()
 
             if let notice = store.claudeCodeNotice {
                 noticeText(notice)
             }
         }
+    }
+
+    private func claudeCodeStatusRow() -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(
+                    systemName: store.claudeCodeStatus.isConfigured
+                        ? "checkmark.circle.fill"
+                        : "circle.dashed"
+                )
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(
+                    store.claudeCodeStatus.isConfigured
+                        ? ZColor.positive(for: colorScheme)
+                        : Color.secondary
+                )
+                Text(
+                    store.claudeCodeStatus.isConfigured
+                        ? L("Claude Code configured")
+                        : L("Claude Code not configured")
+                )
+                .font(ZType.microMedium)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text("~/.claude/settings.json")
+                .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func claudeCodeButtonsRow() -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Button {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    _ = store.installClaudeCodeStatusline()
+                }
+            } label: {
+                Text(L("Install to Claude Code"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.accentColor.opacity(0.92), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    _ = store.resetClaudeCodeStatusline()
+                }
+            } label: {
+                Text(L("Reset"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.primary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 9,
+                    verticalPadding: 4.5,
+                    cornerRadius: 999,
+                    baseOpacity: 0.10
+                )
+            )
+            .disabled(!store.claudeCodeStatus.isConfigured)
+            .opacity(store.claudeCodeStatus.isConfigured ? 1.0 : 0.45)
+
+            copySnippetButton()
+        }
+    }
+
+    private func copySnippetButton() -> some View {
+        Button {
+            store.copyStatuslineSnippet()
+            copiedSnippet = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                copiedSnippet = false
+            }
+        } label: {
+            Image(systemName: copiedSnippet ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(
+                    copiedSnippet ? ZColor.positive(for: colorScheme) : Color.secondary
+                )
+                .frame(width: 14, height: 14)
+        }
+        .buttonStyle(
+            HoverPillButtonStyle(
+                horizontalPadding: 6,
+                verticalPadding: 4.5,
+                cornerRadius: 999,
+                baseOpacity: 0.10
+            )
+        )
+        .help(L("Copy Snippet"))
+        .accessibilityLabel(L("Copy Snippet"))
     }
 
     private func noticeText(_ notice: Store.QuotaStatusNotice) -> some View {

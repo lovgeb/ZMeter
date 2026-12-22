@@ -180,8 +180,8 @@ public enum CLIInstaller {
     }
 
     private static func isSymlink(atPath path: String, fileManager: FileManager) -> Bool {
-        guard let attrs = try? fileManager.attributesOfItem(atPath: path) else { return false }
-        guard let fileType = attrs[.type] as? FileAttributeType else { return false }
+        guard let attrs = try? fileManager.attributesOfItem(atPath: path),
+              let fileType = attrs[.type] as? FileAttributeType else { return false }
         return fileType == .typeSymbolicLink
     }
 }
@@ -268,11 +268,10 @@ public enum ClaudeCodeSettingsInstaller {
     ) -> ClaudeCodeStatus {
         let path = settingsURL.path(percentEncoded: false)
         let unconfigured = ClaudeCodeStatus(isConfigured: false, settingsPath: path, currentCommand: nil)
-        guard fileManager.fileExists(atPath: path) else { return unconfigured }
-        guard let data = try? Data(contentsOf: settingsURL) else { return unconfigured }
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return unconfigured }
-        guard let statusLine = root["statusLine"] as? [String: Any] else { return unconfigured }
-        guard let command = statusLine["command"] as? String else { return unconfigured }
+        guard fileManager.fileExists(atPath: path), let data = try? Data(contentsOf: settingsURL),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let statusLine = root["statusLine"] as? [String: Any],
+              let command = statusLine["command"] as? String else { return unconfigured }
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         return ClaudeCodeStatus(
             isConfigured: trimmed.contains(CLIInstaller.binaryName),

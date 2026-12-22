@@ -77,6 +77,15 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         self.provider = provider
     }
 
+    private struct StandardFlagState {
+        var format: CLIOutputFormat = .text
+        var fresh = false
+        var maxAge: TimeInterval?
+        var cacheURL: URL?
+        var provider: String?
+        var requestedHelp = false
+    }
+
     public static func parse(_ arguments: [String]) throws -> ZMeterCLIOptions {
         guard let first = arguments.first else {
             return ZMeterCLIOptions(command: .help)
@@ -91,70 +100,109 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
             return try parseConfigCommand(arguments)
         }
 
-        let command: ZMeterCLICommand
-        switch first {
-        case "statusline":
-            command = .statusline
-        case "usage":
-            command = .usage
-        case "quota":
-            command = .quota
-        case "cost":
-            command = .cost
-        default:
-            throw ZMeterCLIParseError.unknownCommand(first)
-        }
-
-        var format: CLIOutputFormat = .text
-        var fresh = false
-        var maxAge: TimeInterval?
-        var cacheURL: URL?
-        var provider: String?
-
+        let command = try parseStandardCommand(first)
+        var state = StandardFlagState()
         var index = 1
         while index < arguments.count {
-            let arg = arguments[index]
-            switch arg {
-            case "-h", "--help":
+            try applyStandardFlag(arguments[index], arguments: arguments, index: &index, state: &state)
+            if state.requestedHelp {
                 return ZMeterCLIOptions(command: .help)
-            case "--fresh":
-                fresh = true
-            case "--format", "-f":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                format = try parseFormatValue(raw)
-            case let flag where flag.hasPrefix("--format="):
-                format = try parseFormatValue(String(flag.dropFirst("--format=".count)))
-            case "--max-age":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                maxAge = try parseMaxAgeValue(raw)
-            case let flag where flag.hasPrefix("--max-age="):
-                maxAge = try parseMaxAgeValue(String(flag.dropFirst("--max-age=".count)))
-            case "--cache":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                cacheURL = URL(filePath: raw)
-            case let flag where flag.hasPrefix("--cache="):
-                let raw = try parseNonEmptyOptionValue(String(flag.dropFirst("--cache=".count)), flag: "--cache")
-                cacheURL = URL(filePath: raw)
-            case "--provider":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                provider = try parseNonEmptyOptionValue(raw, flag: arg)
-            case let flag where flag.hasPrefix("--provider="):
-                let raw = String(flag.dropFirst("--provider=".count))
-                provider = try parseNonEmptyOptionValue(raw, flag: "--provider")
-            default:
-                throw ZMeterCLIParseError.unknownFlag(arg)
             }
             index += 1
         }
 
         return ZMeterCLIOptions(
             command: command,
-            format: format,
-            fresh: fresh,
-            maxAge: maxAge,
-            cacheURL: cacheURL,
-            provider: provider
+            format: state.format,
+            fresh: state.fresh,
+            maxAge: state.maxAge,
+            cacheURL: state.cacheURL,
+            provider: state.provider
         )
+    }
+
+    private static func parseStandardCommand(_ token: String) throws -> ZMeterCLICommand {
+        switch token {
+        case "statusline": .statusline
+        case "usage": .usage
+        case "quota": .quota
+        case "cost": .cost
+        default: throw ZMeterCLIParseError.unknownCommand(token)
+        }
+    }
+
+    private static func applyStandardFlag(
+        _ arg: String,
+        arguments: [String],
+        index: inout Int,
+        state: inout StandardFlagState
+    ) throws {
+        if arg == "-h" || arg == "--help" {
+            state.requestedHelp = true
+            return
+        }
+        if arg == "--fresh" {
+            state.fresh = true
+            return
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--format", "-f"],
+            prefix: "--format=",
+            arguments: arguments,
+            index: &index
+        ) {
+            state.format = try parseFormatValue(value)
+            return
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--max-age"],
+            prefix: "--max-age=",
+            arguments: arguments,
+            index: &index
+        ) {
+            state.maxAge = try parseMaxAgeValue(value)
+            return
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--cache"],
+            prefix: "--cache=",
+            arguments: arguments,
+            index: &index
+        ) {
+            let validated = try parseNonEmptyOptionValue(value, flag: "--cache")
+            state.cacheURL = URL(filePath: validated)
+            return
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--provider"],
+            prefix: "--provider=",
+            arguments: arguments,
+            index: &index
+        ) {
+            state.provider = try parseNonEmptyOptionValue(value, flag: "--provider")
+            return
+        }
+        throw ZMeterCLIParseError.unknownFlag(arg)
+    }
+
+    private static func inlineOrNextOptionValue(
+        arg: String,
+        names: [String],
+        prefix: String,
+        arguments: [String],
+        index: inout Int
+    ) throws -> String? {
+        if names.contains(arg) {
+            return try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+        }
+        if arg.hasPrefix(prefix) {
+            return String(arg.dropFirst(prefix.count))
+        }
+        return nil
     }
 
     private static func parseConfigCommand(_ arguments: [String]) throws -> ZMeterCLIOptions {
@@ -850,7 +898,28 @@ public struct ZMeterCLIRunner {
         }
     }
 
-    private func runCost(options: ZMeterCLIOptions, now: Date) -> ZMeterCLIOutput {
+    private func errorOutput(_ error: Error) -> ZMeterCLIOutput {
+        let rawMessage: String = switch error {
+        case let tokError as TokscaleError:
+            tokError.localizedDescription(chinese: false)
+        case let quotaFailure as QuotaFetchFailure:
+            if let tokError = quotaFailure.underlying as? TokscaleError {
+                tokError.localizedDescription(chinese: false)
+            } else {
+                quotaFailure.localizedDescription
+            }
+        default:
+            error.localizedDescription
+        }
+        return ZMeterCLIOutput(
+            exitCode: 1,
+            stderr: "Error: \(ZMeterLogger.redact(rawMessage))"
+        )
+    }
+}
+
+private extension ZMeterCLIRunner {
+    func runCost(options: ZMeterCLIOptions, now: Date) -> ZMeterCLIOutput {
         let snapshot: CachedSnapshot
         if !options.fresh, let cached = cache.read(), !cached.isStale(maxAge: options.maxAge, now: now) {
             snapshot = cached
@@ -885,24 +954,5 @@ public struct ZMeterCLIRunner {
         } catch {
             return errorOutput(error)
         }
-    }
-
-    private func errorOutput(_ error: Error) -> ZMeterCLIOutput {
-        let rawMessage: String = switch error {
-        case let tokError as TokscaleError:
-            tokError.localizedDescription(chinese: false)
-        case let quotaFailure as QuotaFetchFailure:
-            if let tokError = quotaFailure.underlying as? TokscaleError {
-                tokError.localizedDescription(chinese: false)
-            } else {
-                quotaFailure.localizedDescription
-            }
-        default:
-            error.localizedDescription
-        }
-        return ZMeterCLIOutput(
-            exitCode: 1,
-            stderr: "Error: \(ZMeterLogger.redact(rawMessage))"
-        )
     }
 }

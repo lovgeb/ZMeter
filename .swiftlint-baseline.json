@@ -3052,7 +3052,7 @@
         "file": "Sources/ZMeter/QuotaSettingsView.swift",
         "line": 10
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1640 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1588 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3315,6 +3315,21 @@
     }
   },
   {
+    "text": "struct StatuslineBuilderSection: View {",
+    "violation": {
+      "location": {
+        "character": 1,
+        "file": "Sources/ZMeter/StatuslineBuilderView.swift",
+        "line": 8
+      },
+      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 256 lines",
+      "ruleDescription": "Type bodies should not span too many lines",
+      "ruleIdentifier": "type_body_length",
+      "ruleName": "Type Body Length",
+      "severity": "warning"
+    }
+  },
+  {
     "text": "final class Store: ObservableObject {",
     "violation": {
       "location": {
@@ -3322,7 +3337,7 @@
         "file": "Sources/ZMeter/Store.swift",
         "line": 68
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1612 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1616 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -4605,32 +4620,17 @@
     }
   },
   {
-    "text": "    public static func parse(_ arguments: [String]) throws -> ZMeterCLIOptions {",
+    "text": "public struct ZMeterCLIOptions: Equatable, Sendable {",
     "violation": {
       "location": {
-        "character": 12,
+        "character": 8,
         "file": "Sources/ZMeterCore/CLIFormatting.swift",
-        "line": 80
+        "line": 45
       },
-      "reason": "Function should have complexity 10 or less; currently complexity is 26",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "    public static func parse(_ arguments: [String]) throws -> ZMeterCLIOptions {",
-    "violation": {
-      "location": {
-        "character": 19,
-        "file": "Sources/ZMeterCore/CLIFormatting.swift",
-        "line": 80
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 90 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
+      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 275 lines",
+      "ruleDescription": "Type bodies should not span too many lines",
+      "ruleIdentifier": "type_body_length",
+      "ruleName": "Type Body Length",
       "severity": "warning"
     }
   },
@@ -4640,7 +4640,7 @@
       "location": {
         "character": 16,
         "file": "Sources/ZMeterCore/CLIFormatting.swift",
-        "line": 466
+        "line": 514
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -4655,7 +4655,7 @@
       "location": {
         "character": 16,
         "file": "Sources/ZMeterCore/CLIFormatting.swift",
-        "line": 513
+        "line": 561
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -4670,9 +4670,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/CLIFormatting.swift",
-        "line": 908
+        "line": 958
       },
-      "reason": "File should contain 400 lines or less: currently contains 908",
+      "reason": "File should contain 400 lines or less: currently contains 958",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -6185,9 +6185,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 488
+        "line": 487
       },
-      "reason": "File should contain 400 lines or less: currently contains 488",
+      "reason": "File should contain 400 lines or less: currently contains 487",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -6380,9 +6380,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/QuotaSettings.swift",
-        "line": 783
+        "line": 617
       },
-      "reason": "File should contain 400 lines or less: currently contains 783",
+      "reason": "File should contain 400 lines or less: currently contains 617",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

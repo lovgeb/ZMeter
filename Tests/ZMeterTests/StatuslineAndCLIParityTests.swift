@@ -77,8 +77,8 @@ final class StatuslineAndCLIParityTests: XCTestCase {
                     model: "gpt-5-codex",
                     tokens: 250_000,
                     input: 150_000,
-                    output: 50_000,
-                    cacheRead: 50_000,
+                    output: 50000,
+                    cacheRead: 50000,
                     estimatedCostUSD: 1.80,
                     pricedTokens: 250_000
                 )
@@ -260,6 +260,18 @@ final class StatuslineAndCLIParityTests: XCTestCase {
         XCTAssertEqual(costOut.exitCode, 0)
         let cost = try SnapshotCache.makeDecoder().decode(CLICostPayload.self, from: Data(costOut.stdout.utf8))
         XCTAssertEqual(cost.today.estimatedCostUSD, 4.20, accuracy: 0.001)
+    }
+}
+
+final class CLIInstallerAndClaudeCodeTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "CLIInstallerTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
     }
 
     func testCLIInstallerPrefersHomebrewBeforePrimaryAndFallback() throws {
