@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 import ZMeterCore
 
@@ -318,14 +317,6 @@ enum AgentIcon {
 
     static func asset(_ id: String) -> NSImage? {
         cachedAsset(id)?.image
-    }
-
-    /// Largest fraction of the badge diameter at which the trimmed mark
-    /// still sits fully inside a circle. Marks whose widest row sits near
-    /// the canvas top or bottom (omp's π bar) would otherwise poke out of
-    /// the disc at the old fixed 0.9 scale.
-    static func markFit(_ id: String) -> CGFloat {
-        cachedAsset(id)?.fit ?? 0.9
     }
 
     /// Whether the asset already carries an opaque square/rounded-square tile

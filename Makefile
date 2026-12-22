@@ -17,8 +17,9 @@ XCODE_DERIVED := .build/xcode
 ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
 CLI_INSTALL_DIR ?= /usr/local/bin
+BASE_REF ?=
 
-.PHONY: all build test bundle install-cli xcodeproj bundle-widget dist checksum run clean lint lint-baseline format format-check install-hooks
+.PHONY: all build test bundle install-cli xcodeproj bundle-widget dist checksum run clean lint lint-baseline lint-baseline-check lint-baseline-ratchet format format-check install-hooks
 
 all: bundle
 
@@ -132,6 +133,37 @@ lint-baseline:
 	jq -S 'sort_by(.violation.location.file, .violation.location.line, .violation.location.character, .violation.ruleIdentifier)' "$$raw" > "$$tmp"; \
 	chmod 644 "$$tmp"; \
 	mv "$$tmp" .swiftlint-baseline.json
+
+lint-baseline-check:
+	scripts/check-swiftlint-baseline-format.sh
+
+lint-baseline-ratchet:
+	@set -eu; \
+	command -v python3 >/dev/null 2>&1 || { echo "Error: python3 is required for make lint-baseline-ratchet." >&2; exit 1; }; \
+	ref="$(BASE_REF)"; \
+	if [ -z "$$ref" ]; then \
+		if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then \
+			ref="origin/main"; \
+		elif git rev-parse --verify --quiet main >/dev/null 2>&1; then \
+			ref="main"; \
+		else \
+			echo "Error: could not resolve base ref (tried 'origin/main' and 'main')." >&2; \
+			echo "Override with: make lint-baseline-ratchet BASE_REF=<git-ref>" >&2; \
+			exit 1; \
+		fi; \
+	elif ! git rev-parse --verify --quiet "$$ref" >/dev/null 2>&1; then \
+		echo "Error: git ref '$$ref' does not exist." >&2; \
+		echo "Override with: make lint-baseline-ratchet BASE_REF=<git-ref>" >&2; \
+		exit 1; \
+	fi; \
+	base="$$(mktemp)"; \
+	trap 'rm -f "$$base"' EXIT; \
+	if ! git show "$$ref:.swiftlint-baseline.json" > "$$base" 2>/dev/null; then \
+		echo "Error: .swiftlint-baseline.json not found at git ref '$$ref'." >&2; \
+		echo "Override with: make lint-baseline-ratchet BASE_REF=<git-ref>" >&2; \
+		exit 1; \
+	fi; \
+	python3 scripts/check-swiftlint-baseline-ratchet.py "$$base" .swiftlint-baseline.json
 
 install-hooks:
 	pre-commit install
