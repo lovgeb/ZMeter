@@ -322,10 +322,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         customStyle(forProvider: rawKey) ?? defaultProviderStyle
     }
 
-    public func hasCustomStyles(for keys: [String]) -> Bool {
-        keys.contains { customStyle(forProvider: $0) != nil }
-    }
-
     public func isProviderHidden(_ rawKey: String) -> Bool {
         let key = QuotaParser.canonicalKey(for: rawKey)
         return !key.isEmpty && hiddenProviderKeys.contains(key)
@@ -339,6 +335,25 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         }
         statusBarProviderKeys.removeAll { $0 == key }
         todayCardProviderKeys.removeAll { $0 == key }
+    }
+
+    public mutating func hideProvider(
+        _ rawKey: String,
+        detected: [ProviderQuota],
+        context: QuotaDefaultContext = .empty
+    ) {
+        let key = QuotaParser.canonicalKey(for: rawKey)
+        guard !key.isEmpty else { return }
+        let wasInStatusBar = statusBarProviderKeys.contains(key)
+        hideProvider(key)
+
+        guard hasCustomized, wasInStatusBar, statusBarProviderKeys.isEmpty else { return }
+        let hiddenSet = Set(hiddenProviderKeys)
+        let visibleWindow = Self.uniqueWindowQuotas(from: detected, hiddenSet: hiddenSet)
+        guard let replacement = Self.rankWindowQuotas(visibleWindow, context: context).first else { return }
+        let replacementKey = replacement.canonicalKey
+        statusBarProviderKeys.append(replacementKey)
+        todayCardProviderKeys.removeAll { $0 == replacementKey }
     }
 
     public mutating func unhideProvider(_ rawKey: String) {
@@ -359,26 +374,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         context: QuotaDefaultContext = .empty
     ) -> [ProviderQuota] {
         let hiddenSet = Set(hiddenProviderKeys)
-        let windowDetected = detected.filter { $0.hasWindowQuota && !hiddenSet.contains($0.canonicalKey) }
-        var uniqueWindow: [ProviderQuota] = []
-        var byKey: [String: ProviderQuota] = [:]
-        for quota in windowDetected where byKey[quota.canonicalKey] == nil {
-            byKey[quota.canonicalKey] = quota
-            uniqueWindow.append(quota)
-        }
+        let uniqueWindow = Self.uniqueWindowQuotas(from: detected, hiddenSet: hiddenSet)
+        let byKey = Dictionary(uniqueWindow.map { ($0.canonicalKey, $0) }, uniquingKeysWith: { first, _ in first })
 
         if !hasCustomized {
-            let ranked = uniqueWindow.sorted { lhs, rhs in
-                let lSub = context.subscribedProviderKeys.contains(lhs.canonicalKey)
-                let rSub = context.subscribedProviderKeys.contains(rhs.canonicalKey)
-                if lSub != rSub { return lSub }
-
-                let lTok = context.providerTokenUsage[lhs.canonicalKey] ?? 0
-                let rTok = context.providerTokenUsage[rhs.canonicalKey] ?? 0
-                if lTok != rTok { return lTok > rTok }
-
-                return lhs.canonicalKey < rhs.canonicalKey
-            }
+            let ranked = Self.rankWindowQuotas(uniqueWindow, context: context)
 
             let matchedSubscribed = ranked.filter { context.subscribedProviderKeys.contains($0.canonicalKey) }
             if !matchedSubscribed.isEmpty {
@@ -393,11 +393,49 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             return Array(ranked.prefix(1))
         }
 
-        return Array(
+        let explicit = Array(
             statusBarProviderKeys
                 .compactMap { byKey[$0] }
                 .prefix(Self.maxStatusBarProviders)
         )
+        if !explicit.isEmpty {
+            return explicit
+        }
+        if statusBarProviderKeys.isEmpty {
+            return Array(Self.rankWindowQuotas(uniqueWindow, context: context).prefix(Self.minStatusBarProviders))
+        }
+        return []
+    }
+
+    private static func uniqueWindowQuotas(
+        from detected: [ProviderQuota],
+        hiddenSet: Set<String>
+    ) -> [ProviderQuota] {
+        var uniqueWindow: [ProviderQuota] = []
+        var seen = Set<String>()
+        for quota in detected where quota.hasWindowQuota && !hiddenSet.contains(quota.canonicalKey) {
+            if seen.insert(quota.canonicalKey).inserted {
+                uniqueWindow.append(quota)
+            }
+        }
+        return uniqueWindow
+    }
+
+    private static func rankWindowQuotas(
+        _ quotas: [ProviderQuota],
+        context: QuotaDefaultContext
+    ) -> [ProviderQuota] {
+        quotas.sorted { lhs, rhs in
+            let lSub = context.subscribedProviderKeys.contains(lhs.canonicalKey)
+            let rSub = context.subscribedProviderKeys.contains(rhs.canonicalKey)
+            if lSub != rSub { return lSub }
+
+            let lTok = context.providerTokenUsage[lhs.canonicalKey] ?? 0
+            let rTok = context.providerTokenUsage[rhs.canonicalKey] ?? 0
+            if lTok != rTok { return lTok > rTok }
+
+            return lhs.canonicalKey < rhs.canonicalKey
+        }
     }
 
     /// Resolves supplementary quotas for the Today card: opt-in only, and strictly
@@ -440,14 +478,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hasCustomized = true
     }
 
-    public mutating func setStyle(_ style: StatusBarQuotaStyle) {
-        statusBarStyle = style
-    }
-
-    public mutating func setRingStyle(_ style: StatusBarRingStyle) {
-        ringStyle = style
-    }
-
     public mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
         readoutMode = mode
     }
@@ -464,10 +494,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         } else {
             providerStyles.removeValue(forKey: key)
         }
-    }
-
-    public mutating func clearProviderStyles() {
-        providerStyles.removeAll()
     }
 
     public mutating func toggleStatusBarProvider(
