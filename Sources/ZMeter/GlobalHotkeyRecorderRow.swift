@@ -68,11 +68,22 @@ struct GlobalHotkeyRecorderRow: View {
                 stopCapture()
             }
         }
-        .onChange(of: store.showQuotaSettings) { isShown in
-            if !isShown {
-                stopCapture()
-            }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
+            stopCapture()
         }
+    }
+
+    private func recorderStrokeColor(hotkey: GlobalHotkey?, hasConflict: Bool) -> Color {
+        if isCapturing {
+            return Color.accentColor
+        }
+        if hasConflict {
+            return ZColor.warning(for: colorScheme).opacity(0.8)
+        }
+        if hotkey != nil {
+            return Color.accentColor.opacity(colorScheme == .dark ? 0.65 : 0.55)
+        }
+        return Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
     }
 
     private func recorderPillButton(hotkey: GlobalHotkey?, hasConflict: Bool) -> some View {
@@ -84,15 +95,7 @@ struct GlobalHotkeyRecorderRow: View {
             L("Record shortcut")
         }
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let strokeColor: Color = if isCapturing {
-            Color.accentColor
-        } else if hasConflict {
-            ZColor.warning(for: colorScheme).opacity(0.8)
-        } else if hotkey != nil {
-            Color.accentColor.opacity(colorScheme == .dark ? 0.65 : 0.55)
-        } else {
-            Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
-        }
+        let strokeColor = recorderStrokeColor(hotkey: hotkey, hasConflict: hasConflict)
         let fillColor = if isCapturing {
             Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.12)
         } else {
@@ -120,7 +123,9 @@ struct GlobalHotkeyRecorderRow: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
                 .background(fillColor, in: shape)
-                .overlay(shape.strokeBorder(strokeColor, lineWidth: isCapturing ? 1.1 : 0.85))
+                .overlay {
+                    shape.strokeBorder(strokeColor, lineWidth: isCapturing ? 1.1 : 0.85)
+                }
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -168,7 +173,9 @@ struct GlobalHotkeyRecorderRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5))
+        .overlay {
+            shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
+        }
     }
 
     private func startCapture() {

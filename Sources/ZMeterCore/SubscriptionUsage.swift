@@ -327,18 +327,12 @@ public struct SubscriptionSourceUsage: Identifiable {
     public let bucket: Bucket
     /// Sorted by tokens descending; `model` holds the client/agent ID.
     public let agents: [ModelSegment]
-    /// Sorted by tokens descending; canonical model names.
-    public let models: [ModelSegment]
-    /// clientID -> top canonical model names sorted by tokens descending under this provider.
-    public let agentModels: [String: [String]]
 
     public static func empty(_ providerKey: String) -> SubscriptionSourceUsage {
         SubscriptionSourceUsage(
             providerKey: providerKey,
             bucket: Bucket(),
-            agents: [],
-            models: [],
-            agentModels: [:]
+            agents: []
         )
     }
 }

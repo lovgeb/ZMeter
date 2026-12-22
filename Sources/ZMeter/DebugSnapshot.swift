@@ -194,20 +194,15 @@
             ).environmentObject(store)
             render(quotasZhDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_quotas_zh_dark.png"))
 
-            // 7. Quota Display Settings Panel (Dark & Light) + StatusBar 1-3 provider style previews
+            // 7. Quota Display Settings Window (Dark & Light) + StatusBar 1-3 provider style previews
             let settingsStore = makeSampleSettingsStore(from: store)
-            let settingsDark = DashboardView(
-                unclipped: true,
-                isSnapshot: true,
-                showSettingsOverride: true
-            ).environmentObject(settingsStore)
+            let settingsState = SettingsWindowState(selectedTab: .menuBar)
+            let settingsDark = SettingsWindowView(state: settingsState)
+                .environmentObject(settingsStore)
             render(settingsDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_settings_dark.png"))
 
-            let settingsLight = DashboardView(
-                unclipped: true,
-                isSnapshot: true,
-                showSettingsOverride: true
-            ).environmentObject(settingsStore)
+            let settingsLight = SettingsWindowView(state: settingsState)
+                .environmentObject(settingsStore)
             render(settingsLight, appearance: .aqua, to: dir.appending(component: "dashboard_settings_light.png"))
 
             let mixedSettingsStore = makeSampleSettingsStore(from: store)
@@ -222,22 +217,16 @@
                 todayCardProviderKeys: [],
                 hasCustomized: true
             )
-            let settingsMixedDark = DashboardView(
-                unclipped: true,
-                isSnapshot: true,
-                showSettingsOverride: true
-            ).environmentObject(mixedSettingsStore)
+            let settingsMixedDark = SettingsWindowView(state: settingsState)
+                .environmentObject(mixedSettingsStore)
             render(
                 settingsMixedDark,
                 appearance: .darkAqua,
                 to: dir.appending(component: "dashboard_settings_mixed_dark.png")
             )
 
-            let settingsMixedLight = DashboardView(
-                unclipped: true,
-                isSnapshot: true,
-                showSettingsOverride: true
-            ).environmentObject(mixedSettingsStore)
+            let settingsMixedLight = SettingsWindowView(state: settingsState)
+                .environmentObject(mixedSettingsStore)
             render(
                 settingsMixedLight,
                 appearance: .aqua,
@@ -465,7 +454,10 @@
                             ForEach(StatusBarRingStyle.allCases) { ringStyle in
                                 MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
                                     HStack(spacing: 6) {
-                                        StatusBarQuotaGauge(mode: .rings(slice, style: ringStyle))
+                                        StatusBarQuotaGauge(
+                                            mode: .rings(slice, style: ringStyle, quotaOrientation: .remaining),
+                                            quotaOrientation: .remaining
+                                        )
                                         Text("1.2M")
                                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                                             .lineLimit(1)
@@ -475,7 +467,10 @@
                             }
                             MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
                                 HStack(spacing: 6) {
-                                    StatusBarQuotaGauge(mode: .bars(slice))
+                                    StatusBarQuotaGauge(
+                                        mode: .bars(slice, quotaOrientation: .remaining),
+                                        quotaOrientation: .remaining
+                                    )
                                     Text("1.2M")
                                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                                         .lineLimit(1)
@@ -520,7 +515,10 @@
                             VStack(alignment: .leading, spacing: 4) {
                                 MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
                                     HStack(spacing: 6) {
-                                        StatusBarQuotaGauge(mode: entry.mode)
+                                        StatusBarQuotaGauge(
+                                            mode: entry.mode,
+                                            quotaOrientation: entry.mode.quotaOrientation
+                                        )
                                         Text("1.2M")
                                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                                             .lineLimit(1)
