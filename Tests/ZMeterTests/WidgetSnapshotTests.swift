@@ -470,5 +470,4 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         XCTAssertEqual(openedYears.first, 2025)
         XCTAssertEqual(openedYears.count, 2)
     }
-    }
 }
