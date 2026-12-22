@@ -52,9 +52,10 @@ final class ProviderStatusStoreTests: XCTestCase {
         store.subscriptions = [
             "cursor": [
                 AgentSubscription(
-                    monthlyAmount: 20,
+                    amount: 20,
                     currency: .usd,
-                    activeFrom: "2026-01-01"
+                    cycle: .monthly,
+                    startDate: "2026-01-01"
                 )
             ]
         ]
