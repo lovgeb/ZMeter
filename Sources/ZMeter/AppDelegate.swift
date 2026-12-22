@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
+    private(set) lazy var settingsWindowController = SettingsWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
     private var popoverAnchorWindow: NSWindow?
@@ -65,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.onOpenSubscriptionLedger = { [weak self] year in
             self?.openSubscriptionLedgerWindow(year: year)
         }
+        store.onOpenSettings = { [weak self] tab in
+            self?.openSettingsWindow(tab: tab)
+        }
         setupStatusItem()
         setupPopover()
 
@@ -73,6 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if ProcessInfo.processInfo.environment["ZMETER_WINDOW"] == "1" {
             openDebugWindow()
+        }
+
+        if ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1" {
+            openSettingsWindow()
         }
 
         if ProcessInfo.processInfo.environment["ZMETER_POPOVER"] == "1" {
@@ -97,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
         ledgerWindowController.close()
+        settingsWindowController.close()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
     }
@@ -689,19 +698,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func openQuotaSettings() {
-        store.showQuotaSettings = true
-        if !popover.isShown {
-            showPopover()
-        }
+        openSettingsWindow()
     }
 
     @objc private func toggleLogin() {
         store.toggleLaunchAtLogin()
         if store.launchAtLoginState.needsUserAttention {
-            store.showQuotaSettings = true
-            if !popover.isShown {
-                showPopover()
-            }
+            openSettingsWindow(tab: .general)
         }
     }
 
@@ -744,5 +747,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             popover.performClose(nil)
         }
         ledgerWindowController.show(year: year)
+    }
+
+    func openSettingsWindow(tab: SettingsTab? = nil) {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+        settingsWindowController.show(tab: tab)
     }
 }

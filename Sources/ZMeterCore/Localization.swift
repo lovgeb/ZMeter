@@ -443,7 +443,15 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "ZMeter · Settings": "ZMeter · 设置",
+    "General": "通用",
+    "Menu Bar & Top Bar": "状态栏与顶部栏",
+    "Providers & Keys": "服务商与密钥",
+    "Alerts & CLI": "提醒与命令行",
+    "Auto: 1 min on power, 3 min on battery (3× slower when idle)": "自动：插电 1 分钟、电池 3 分钟（空闲时降至 3 倍间隔）",
+    "Triggers when remaining quota drops to or below this level": "当剩余配额降至或低于该比例时触发提醒",
+    "Keys are stored securely in macOS Keychain.": "密钥安全存储在 macOS 钥匙串中。"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

@@ -109,7 +109,6 @@ final class Store: ObservableObject {
         didSet { syncStatusBarState() }
     }
 
-    @Published var showQuotaSettings: Bool = ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1"
     @Published var liveAgents: [LiveAgent] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
     @Published var subscriptions: [String: [AgentSubscription]] {
@@ -277,12 +276,17 @@ final class Store: ObservableObject {
 
     var onUpdate: (() -> Void)?
     var onOpenSubscriptionLedger: ((Int) -> Void)?
+    var onOpenSettings: ((SettingsTab?) -> Void)?
 
     func openSubscriptionLedger(year: Int? = nil) {
         let resolvedYear = year
             ?? snapshot.map { $0.calendar.component(.year, from: $0.generatedAt) }
             ?? Calendar.current.component(.year, from: Date())
         onOpenSubscriptionLedger?(resolvedYear)
+    }
+
+    func openSettings(tab: SettingsTab? = nil) {
+        onOpenSettings?(tab)
     }
 
     private let service: TokscaleService

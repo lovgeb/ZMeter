@@ -167,9 +167,7 @@ struct SetupCardView: View {
                 Spacer(minLength: 4)
                 if store.apiKeySource == .none {
                     Button {
-                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                            store.showQuotaSettings = true
-                        }
+                        store.openSettings(tab: .providers)
                     } label: {
                         Text(L("Optional for quota"))
                             .font(ZType.microMedium)

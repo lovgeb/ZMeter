@@ -21,7 +21,6 @@ struct DashboardView: View {
     private let overrideLiveAgents: [LiveAgent]?
     private let overrideQuotas: [ProviderQuota]?
     private let initialEditingSubs: Bool
-    private let showSettingsOverride: Bool?
     private let previewHoveredTimeModel: String?
 
     init(
@@ -37,7 +36,6 @@ struct DashboardView: View {
         overrideLiveAgents: [LiveAgent]? = nil,
         overrideQuotas: [ProviderQuota]? = nil,
         initialEditingSubs: Bool = ProcessInfo.processInfo.environment["ZMETER_SUBS"] == "1",
-        showSettingsOverride: Bool? = nil,
         previewHoveredTimeModel: String? = nil
     ) {
         _selectedPeriod = State(initialValue: initialPeriod)
@@ -48,7 +46,6 @@ struct DashboardView: View {
         self.overrideLiveAgents = overrideLiveAgents
         self.overrideQuotas = overrideQuotas
         self.initialEditingSubs = initialEditingSubs
-        self.showSettingsOverride = showSettingsOverride
         self.previewHoveredTimeModel = previewHoveredTimeModel
     }
 
@@ -140,12 +137,6 @@ struct DashboardView: View {
                             }
                         }
                     }
-                    .onChange(of: store.showQuotaSettings) { shown in
-                        guard shown else { return }
-                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                            scrollProxy.scrollTo("dashboard-top", anchor: .top)
-                        }
-                    }
                     .onChange(of: scrollToAgentTrigger) { _ in
                         withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                             scrollProxy.scrollTo("card-by-agent", anchor: .top)
@@ -167,7 +158,6 @@ struct DashboardView: View {
                 periodOffset: periodOffset,
                 selectedModelAgent: selectedModelAgent,
                 overrideLiveAgents: overrideLiveAgents,
-                effectiveShowSettings: effectiveShowSettings,
                 onFocusAgentFromLive: { agentID, target in
                     focusAgentFromLive(agentID, target: target)
                 },
@@ -214,10 +204,6 @@ struct DashboardView: View {
         {
             selectedModelAgent = nil
         }
-    }
-
-    private var effectiveShowSettings: Bool {
-        showSettingsOverride ?? store.showQuotaSettings
     }
 
     private var activePeriodSnapshot: PeriodSnapshot {
@@ -331,11 +317,6 @@ struct DashboardView: View {
             }
             if store.quotaHealth.isDegraded && !store.quotaHealth.isDismissed {
                 quotaHealthBanner()
-            }
-            if effectiveShowSettings {
-                QuotaSettingsView(onDone: showSettingsOverride != nil ? nil : {
-                    store.showQuotaSettings = false
-                })
             }
             if let snapshot = store.snapshot {
                 ModelUsageCardView(
@@ -2713,7 +2694,6 @@ struct BottomDockBarView: View {
     let periodOffset: Int
     let selectedModelAgent: String?
     let overrideLiveAgents: [LiveAgent]?
-    let effectiveShowSettings: Bool
     let onFocusAgentFromLive: (String, (TimePeriod, Int)) -> Void
     let onScrollToSubscriptions: () -> Void
 
@@ -2773,14 +2753,12 @@ struct BottomDockBarView: View {
                 exportMenu(snapshot, activePeriod: activePeriod)
             }
             Button {
-                withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                    store.showQuotaSettings.toggle()
-                }
+                store.openSettings()
             } label: {
-                Image(systemName: effectiveShowSettings ? "gearshape.fill" : "gearshape")
+                Image(systemName: "gearshape")
                     .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(ChromeIconButtonStyle(isActive: effectiveShowSettings))
+            .buttonStyle(ChromeIconButtonStyle())
             .help(L("Settings"))
             .accessibilityLabel(L("Settings"))
         }
