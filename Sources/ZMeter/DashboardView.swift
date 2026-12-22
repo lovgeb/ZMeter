@@ -1074,15 +1074,19 @@ struct DashboardView: View {
 
     @ViewBuilder
     private func otherQuotaRow(_ quota: ProviderQuota) -> some View {
+        let orientation = store.quotaSettings.quotaOrientation
         let now = Date()
         let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
             let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now)
             if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent),
-               let roundedPct = SafeNumerics.safeRoundedInt(pct)
+               let displayedText = QuotaOrientationFormatter.percentText(
+                   fromRemaining: pct,
+                   orientation: orientation
+               )
             {
                 return QuotaRowMetricItem(
                     label: metric.label,
-                    value: "\(roundedPct)%",
+                    value: displayedText,
                     percent: pct,
                     resetsAt: metric.resetsAt,
                     pace: pace
@@ -1102,11 +1106,11 @@ struct DashboardView: View {
         if !items.isEmpty {
             let hasWindowBar = items.contains { $0.percent != nil && ($0.pace != nil || $0.resetsAt != nil) }
             if hasWindowBar {
-                windowQuotaPaceStrip(quota: quota, items: items, now: now)
-                    .help(Self.otherQuotaTooltip(quota, now: now))
+                windowQuotaPaceStrip(quota: quota, items: items, orientation: orientation, now: now)
+                    .help(Self.otherQuotaTooltip(quota, orientation: orientation, now: now))
             } else {
-                compactQuotaRow(quota: quota, items: items)
-                    .help(Self.otherQuotaTooltip(quota, now: now))
+                compactQuotaRow(quota: quota, items: items, orientation: orientation)
+                    .help(Self.otherQuotaTooltip(quota, orientation: orientation, now: now))
             }
         }
     }
@@ -1114,6 +1118,7 @@ struct DashboardView: View {
     private func windowQuotaPaceStrip(
         quota: ProviderQuota,
         items: [QuotaRowMetricItem],
+        orientation: StatusBarQuotaOrientation,
         now: Date
     ) -> some View {
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now)
@@ -1144,20 +1149,25 @@ struct DashboardView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    windowQuotaMetricRow(item)
+                    windowQuotaMetricRow(item, orientation: orientation)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func windowQuotaMetricRow(_ item: QuotaRowMetricItem) -> some View {
+    private func windowQuotaMetricRow(
+        _ item: QuotaRowMetricItem,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
         let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
-        if let pct = item.percent, let roundedPct = SafeNumerics.clampedRoundedPercent(pct) {
-            let remainingText = prefersChinese
-                ? "剩 \(roundedPct)%"
-                : "\(roundedPct)% \(L("left"))"
+        let statusText = QuotaOrientationFormatter.labeledPercent(
+            fromRemaining: item.percent,
+            orientation: orientation
+        )
+        if let pct = item.percent, let statusText {
             let subtitle = quotaMetricSubtitle(item)
+            let isLow = isQuotaLow(item.percent, pace: item.pace)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .center, spacing: 8) {
                     Text(item.label)
@@ -1166,11 +1176,10 @@ struct DashboardView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(width: 46, alignment: .leading)
-                    quotaPaceBar(percent: pct, pace: item.pace, healthColor: healthColor)
-                    Text(remainingText)
+                    quotaPaceBar(percent: pct, orientation: orientation, pace: item.pace, healthColor: healthColor)
+                    Text(statusText)
                         .font(ZType.microSemibold.monospacedDigit())
-                        .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
-                            .opacity(0.88))
+                        .foregroundStyle(isLow ? healthColor : Color.primary.opacity(0.88))
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -1185,13 +1194,8 @@ struct DashboardView: View {
             }
         } else {
             HStack(alignment: .center, spacing: 6) {
-                Circle()
-                    .fill(healthColor)
-                    .frame(width: 5, height: 5)
-                Text(item.label)
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Circle().fill(healthColor).frame(width: 5, height: 5)
+                Text(item.label).font(ZType.micro).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 6)
                 Text(item.value)
                     .font(ZType.microSemibold.monospacedDigit())
@@ -1203,10 +1207,14 @@ struct DashboardView: View {
 
     private func quotaPaceBar(
         percent: Double,
+        orientation: StatusBarQuotaOrientation,
         pace: QuotaPaceAssessment?,
         healthColor: Color
     ) -> some View {
-        let fillFraction = min(max(percent / 100.0, 0), 1)
+        let fillFraction = QuotaOrientationFormatter.barFillFraction(
+            fromRemaining: percent,
+            orientation: orientation
+        ) ?? 0
         let trackFill = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
         let tickFill = colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.78)
         return GeometryReader { geo in
@@ -1268,11 +1276,14 @@ struct DashboardView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private func compactQuotaRow(quota: ProviderQuota, items: [QuotaRowMetricItem]) -> some View {
+    private func compactQuotaRow(
+        quota: ProviderQuota,
+        items: [QuotaRowMetricItem],
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
         let hasPct = items.contains { $0.percent != nil }
-        let providerTitle = hasPct
-            ? "\(quota.provider) · \(prefersChinese ? "剩余" : "left")"
-            : quota.provider
+        let suffix = QuotaOrientationFormatter.suffixLabel(orientation: orientation)
+        let providerTitle = hasPct ? "\(quota.provider) · \(suffix)" : quota.provider
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 8) {
                 Text(providerTitle)
@@ -1297,31 +1308,35 @@ struct DashboardView: View {
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                VStack(alignment: .leading, spacing: 2.5) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
-                        HStack(alignment: .center, spacing: 6) {
-                            HStack(alignment: .center, spacing: 4) {
-                                Circle()
-                                    .fill(healthColor)
-                                    .frame(width: 5, height: 5)
-                                Text(item.label)
-                                    .font(ZType.micro)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 6)
-                            Text(item.value)
-                                .font(ZType.microSemibold.monospacedDigit())
-                                .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
-                                    .opacity(0.85))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-                }
+                compactQuotaStackedList(items)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func compactQuotaStackedList(_ items: [QuotaRowMetricItem]) -> some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
+                HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .center, spacing: 4) {
+                        Circle()
+                            .fill(healthColor)
+                            .frame(width: 5, height: 5)
+                        Text(item.label)
+                            .font(ZType.micro)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text(item.value)
+                        .font(ZType.microSemibold.monospacedDigit())
+                        .foregroundStyle(isQuotaLow(item.percent, pace: item.pace) ? healthColor : Color.primary
+                            .opacity(0.85))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
         }
     }
 
@@ -1389,6 +1404,7 @@ struct DashboardView: View {
 
     static func otherQuotaTooltip(
         _ quota: ProviderQuota,
+        orientation: StatusBarQuotaOrientation = .remaining,
         now: Date = Date(),
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
@@ -1396,8 +1412,12 @@ struct DashboardView: View {
         var lines = [quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)"]
         for metric in quota.metrics {
             var pieces: [String] = [metric.label]
-            if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                pieces.append("\(pct)%")
+            if let pctText = QuotaOrientationFormatter.labeledPercent(
+                fromRemaining: metric.remainingPercent,
+                orientation: orientation,
+                chinese: chinese
+            ) {
+                pieces.append(pctText)
             }
             if let label = metric.remainingLabel, !label.isEmpty {
                 pieces.append("(\(label))")

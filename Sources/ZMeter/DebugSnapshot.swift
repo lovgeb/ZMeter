@@ -465,7 +465,10 @@
                             ForEach(StatusBarRingStyle.allCases) { ringStyle in
                                 MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
                                     HStack(spacing: 6) {
-                                        StatusBarQuotaGauge(mode: .rings(slice, style: ringStyle))
+                                        StatusBarQuotaGauge(
+                                            mode: .rings(slice, style: ringStyle, quotaOrientation: .remaining),
+                                            quotaOrientation: .remaining
+                                        )
                                         Text("1.2M")
                                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                                             .lineLimit(1)
@@ -475,7 +478,10 @@
                             }
                             MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
                                 HStack(spacing: 6) {
-                                    StatusBarQuotaGauge(mode: .bars(slice))
+                                    StatusBarQuotaGauge(
+                                        mode: .bars(slice, quotaOrientation: .remaining),
+                                        quotaOrientation: .remaining
+                                    )
                                     Text("1.2M")
                                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                                         .lineLimit(1)
@@ -520,7 +526,10 @@
                             VStack(alignment: .leading, spacing: 4) {
                                 MetricWell(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6) {
                                     HStack(spacing: 6) {
-                                        StatusBarQuotaGauge(mode: entry.mode)
+                                        StatusBarQuotaGauge(
+                                            mode: entry.mode,
+                                            quotaOrientation: entry.mode.quotaOrientation
+                                        )
                                         Text("1.2M")
                                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                                             .lineLimit(1)

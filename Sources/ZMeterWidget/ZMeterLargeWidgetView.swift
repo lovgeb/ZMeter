@@ -126,14 +126,23 @@ struct ZMeterLargeWidgetView: View {
 
 struct ZMeterWidgetHeaderView: View {
     let snapshot: WidgetSnapshot
+    var showsOrientation: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text("ZMeter")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("ZMeter")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                if showsOrientation {
+                    Text("· \(QuotaOrientationFormatter.suffixLabel(orientation: snapshot.displaySettings.quotaOrientation))")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
 
             if let totals = snapshot.tokenTotals {
                 HStack(spacing: 6) {
