@@ -170,6 +170,14 @@ final class Store: ObservableObject {
     @Published var hasKeychainAPIKey = false
     @Published var isTestingAPIKey = false
     @Published var quotaStatusNotice: QuotaStatusNotice?
+    @Published var providerKeySources: [String: APIKeySource] = [:]
+    @Published var providerKeychainPresence: [String: Bool] = [:]
+    @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
+    @Published var testingKeyTargetID: String?
+    @Published var discoveredExtensions: [DiscoveredExtension] = []
+    @Published var extensionSecretSources: [String: APIKeySource] = [:]
+    @Published var extensionSecretKeychainPresence: [String: Bool] = [:]
+    @Published var extensionStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
     @Published var cliInstallNotice: QuotaStatusNotice?
     @Published var portablePreferencesNotice: QuotaStatusNotice?
@@ -366,8 +374,8 @@ final class Store: ObservableObject {
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
-        apiKeySource = service.currentAPIKeySource()
-        hasKeychainAPIKey = service.hasKeychainAPIKey()
+        discoveredExtensions = service.discoverExtensions()
+        refreshAPIKeyState()
         notificationAuthStatus = notificationManager.authStatus
         notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
@@ -690,9 +698,56 @@ final class Store: ObservableObject {
         return true
     }
 
+    func keySource(forProvider providerKey: String) -> APIKeySource {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        return providerKeySources[canonical] ?? service.currentAPIKeySource(forProvider: canonical)
+    }
+
+    func hasKeychainKey(forProvider providerKey: String) -> Bool {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        return providerKeychainPresence[canonical] ?? service.hasKeychainAPIKey(forProvider: canonical)
+    }
+
+    func statusNotice(forProvider providerKey: String) -> QuotaStatusNotice? {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        if let specific = providerStatusNotices[canonical] {
+            return specific
+        }
+        return canonical == "z.ai" ? quotaStatusNotice : nil
+    }
+
+    func isTestingKeyTarget(_ targetID: String) -> Bool {
+        testingKeyTargetID == targetID
+    }
+
+    static func extensionSecretKey(extensionID: String, secretID: String) -> String {
+        "\(extensionID)::\(secretID)"
+    }
+
+    func extensionSecretSource(extensionID: String, secretID: String) -> APIKeySource {
+        extensionSecretSources[Self.extensionSecretKey(extensionID: extensionID, secretID: secretID)] ?? .none
+    }
+
+    func hasKeychainExtensionSecret(extensionID: String, secretID: String) -> Bool {
+        extensionSecretKeychainPresence[Self.extensionSecretKey(extensionID: extensionID, secretID: secretID)] ?? false
+    }
+
+    func extensionHealth(for extensionID: String) -> SourceHealth? {
+        quotaHealth.sources.first { $0.source == .localExtension(id: extensionID) }
+    }
+
     func refreshAPIKeyState() {
-        apiKeySource = service.currentAPIKeySource()
-        hasKeychainAPIKey = service.hasKeychainAPIKey()
+        var sources: [String: APIKeySource] = [:]
+        var presence: [String: Bool] = [:]
+        for descriptor in ProviderCredentialRegistry.builtInProviders {
+            sources[descriptor.canonicalKey] = service.currentAPIKeySource(forProvider: descriptor.canonicalKey)
+            presence[descriptor.canonicalKey] = service.hasKeychainAPIKey(forProvider: descriptor.canonicalKey)
+        }
+        providerKeySources = sources
+        providerKeychainPresence = presence
+        apiKeySource = sources["z.ai"] ?? service.currentAPIKeySource()
+        hasKeychainAPIKey = presence["z.ai"] ?? service.hasKeychainAPIKey()
+        refreshExtensionSecretState()
         if let current = prerequisites {
             prerequisites = PrerequisiteStatus(
                 tokscalePath: current.tokscalePath,
@@ -703,45 +758,51 @@ final class Store: ObservableObject {
         }
     }
 
-    func saveAndTestAPIKey(_ rawKey: String) {
+    private func refreshExtensionSecretState() {
+        var extSources: [String: APIKeySource] = [:]
+        var extPresence: [String: Bool] = [:]
+        for ext in discoveredExtensions {
+            guard let manifest = ext.manifest else { continue }
+            for secret in manifest.secrets {
+                let slot = Self.extensionSecretKey(extensionID: manifest.id, secretID: secret.id)
+                extSources[slot] = service.resolveExtensionSecret(secret, extensionID: manifest.id).source
+                extPresence[slot] = service.hasKeychainExtensionSecret(extensionID: manifest.id, secretID: secret.id)
+            }
+        }
+        extensionSecretSources = extSources
+        extensionSecretKeychainPresence = extPresence
+    }
+
+    func saveAndTestAPIKey(_ rawKey: String, forProvider providerKey: String = "z.ai") {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard service.saveAPIKeyToKeychain(trimmed) else {
-            quotaStatusNotice = QuotaStatusNotice(
-                kind: .error,
-                message: L("Failed to save API key to Keychain")
-            )
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        let targetKey = canonical.isEmpty ? providerKey : canonical
+        let targetID = "provider:\(targetKey)"
+        guard service.saveAPIKeyToKeychain(trimmed, forProvider: targetKey) else {
+            let notice = QuotaStatusNotice(kind: .error, message: L("Failed to save API key to Keychain"))
+            providerStatusNotices[targetKey] = notice
+            if targetKey == "z.ai" {
+                quotaStatusNotice = notice
+            }
             return
         }
         refreshAPIKeyState()
+        testingKeyTargetID = targetID
         isTestingAPIKey = true
-        quotaStatusNotice = nil
+        providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "z.ai" {
+            quotaStatusNotice = nil
+        }
         service.fetchQuota { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isTestingAPIKey = false
-                self.lastQuotaFetch = self.now()
-                switch result {
-                case let .success(payload):
-                    self.applyQuotaFetchResult(.success(payload))
-                    if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
-                        self.quotaStatusNotice = QuotaStatusNotice(
-                            kind: .success,
-                            message: L("Connected — live quota updated")
-                        )
-                    } else {
-                        self.quotaStatusNotice = QuotaStatusNotice(
-                            kind: .warning,
-                            message: L("Key saved — no Z.ai quota returned yet")
-                        )
-                    }
-                case let .failure(error):
-                    self.applyQuotaFetchResult(.failure(error))
-                    self.quotaStatusNotice = QuotaStatusNotice(
-                        kind: .error,
-                        message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: self.apiKeySource)
-                    )
+                if self.testingKeyTargetID == targetID {
+                    self.testingKeyTargetID = nil
                 }
+                self.lastQuotaFetch = self.now()
+                self.handleProviderKeyTestResult(result, targetKey: targetKey)
                 self.persistSnapshotCache()
                 self.syncWidgetSnapshot()
                 self.onUpdate?()
@@ -749,12 +810,140 @@ final class Store: ObservableObject {
         }
     }
 
-    func clearSavedAPIKey() {
-        service.deleteAPIKeyFromKeychain()
+    private func handleProviderKeyTestResult(_ result: Result<QuotaFetchResult, Error>, targetKey: String) {
+        let notice: QuotaStatusNotice
+        switch result {
+        case let .success(payload):
+            applyQuotaFetchResult(.success(payload))
+            if payload.quotas.contains(where: { $0.canonicalKey == targetKey }) {
+                notice = QuotaStatusNotice(kind: .success, message: L("Connected — live quota updated"))
+            } else if targetKey == "z.ai" {
+                notice = QuotaStatusNotice(kind: .warning, message: L("Key saved — no Z.ai quota returned yet"))
+            } else {
+                let providerName = QuotaParser.displayName(forProvider: targetKey)
+                notice = QuotaStatusNotice(
+                    kind: .warning,
+                    message: String(format: L("Key saved — no %@ quota returned yet"), providerName)
+                )
+            }
+        case let .failure(error):
+            applyQuotaFetchResult(.failure(error))
+            notice = QuotaStatusNotice(
+                kind: .error,
+                message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: keySource(forProvider: targetKey))
+            )
+        }
+        providerStatusNotices[targetKey] = notice
+        if targetKey == "z.ai" {
+            quotaStatusNotice = notice
+        }
+    }
+
+    func clearSavedAPIKey(forProvider providerKey: String = "z.ai") {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        let targetKey = canonical.isEmpty ? providerKey : canonical
+        service.deleteAPIKeyFromKeychain(forProvider: targetKey)
         refreshAPIKeyState()
-        quotaStatusNotice = nil
+        providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "z.ai" {
+            quotaStatusNotice = nil
+        }
         maybeFetchQuota(force: true)
         onUpdate?()
+    }
+
+    func saveAndTestExtensionSecret(_ rawValue: String, extensionID: String, secretID: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let targetID = "ext:\(extensionID):\(secretID)"
+        guard service.saveExtensionSecret(trimmed, extensionID: extensionID, secretID: secretID) else {
+            extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                kind: .error,
+                message: L("Failed to save API key to Keychain")
+            )
+            return
+        }
+        refreshExtensionSecretState()
+        testingKeyTargetID = targetID
+        isTestingAPIKey = true
+        extensionStatusNotices.removeValue(forKey: extensionID)
+        service.fetchQuota { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isTestingAPIKey = false
+                if self.testingKeyTargetID == targetID {
+                    self.testingKeyTargetID = nil
+                }
+                self.lastQuotaFetch = self.now()
+                self.handleExtensionSecretTestResult(result, extensionID: extensionID)
+                self.persistSnapshotCache()
+                self.syncWidgetSnapshot()
+                self.onUpdate?()
+            }
+        }
+    }
+
+    private func handleExtensionSecretTestResult(_ result: Result<QuotaFetchResult, Error>, extensionID: String) {
+        switch result {
+        case let .success(payload):
+            applyQuotaFetchResult(.success(payload))
+            let health = payload.sourceHealth.first { $0.source == .localExtension(id: extensionID) }
+            if health?.status == .healthy {
+                extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                    kind: .success,
+                    message: L("Secret saved — extension updated")
+                )
+            } else if let health, health.status == .failed {
+                let rawMessage = health.message ?? health.summaryText()
+                extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                    kind: .error,
+                    message: ZMeterLogger.redact(rawMessage)
+                )
+            } else {
+                extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                    kind: .warning,
+                    message: L("Secret saved — extension reported an error")
+                )
+            }
+        case let .failure(error):
+            applyQuotaFetchResult(.failure(error))
+            let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
+            extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                kind: .error,
+                message: ZMeterLogger.redact(Self.conciseQuotaErrorMessage(from: underlying, apiKeySource: .keychain))
+            )
+        }
+    }
+
+    func clearSavedExtensionSecret(extensionID: String, secretID: String) {
+        service.deleteExtensionSecret(extensionID: extensionID, secretID: secretID)
+        refreshExtensionSecretState()
+        extensionStatusNotices.removeValue(forKey: extensionID)
+        maybeFetchQuota(force: true)
+        onUpdate?()
+    }
+
+    func setExtensionEnabled(_ enabled: Bool, extensionID: String) {
+        service.setExtensionEnabled(enabled, extensionID: extensionID)
+        discoveredExtensions = service.discoverExtensions()
+        refreshExtensionSecretState()
+        extensionStatusNotices.removeValue(forKey: extensionID)
+        maybeFetchQuota(force: true)
+        onUpdate?()
+    }
+
+    func reloadExtensions() {
+        discoveredExtensions = service.discoverExtensions()
+        refreshAPIKeyState()
+        extensionStatusNotices.removeAll()
+        maybeFetchQuota(force: true)
+        onUpdate?()
+    }
+
+    func openExtensionsFolder() {
+        let dirURL = service.extensionsDirectoryURL
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dirURL)
     }
 
     static func conciseQuotaErrorMessage(

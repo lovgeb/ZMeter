@@ -260,9 +260,32 @@ public final class ZMeterLogger: @unchecked Sendable {
         return Array(values)
     }
 
-    private static let envKeyRegex = try? NSRegularExpression(
-        pattern: #"(?i)\b(GLM_API_KEY|ZAI_API_KEY)(\s*[:=]\s*["']?)([^\s"',;\}]+)(["']?)"#
-    )
+    private static let nonSecretZMeterEnvKeys: Set<String> = [
+        "ZMETER_DEBUG",
+        "ZMETER_WINDOW",
+        "ZMETER_LANG",
+        "ZMETER_SETTINGS",
+        "ZMETER_SETUP",
+        "ZMETER_UNCLIPPED",
+        "ZMETER_AGENT",
+        "ZMETER_SUBS",
+        "ZMETER_EXPORT_TEST"
+    ]
+
+    private static let envKeyRegex: NSRegularExpression? = {
+        let nonSecretLookahead = nonSecretZMeterEnvKeys
+            .sorted()
+            .map { $0.replacingOccurrences(of: "ZMETER_", with: "") + "\\b" }
+            .joined(separator: "|")
+        let names = [
+            "GLM_API_KEY", "ZAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+            "GOOGLE_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "COPILOT_API_KEY",
+            "MOONSHOT_API_KEY", "KIMI_API_KEY", "MINIMAX_API_KEY", "OPENCODE_API_KEY",
+            "CURSOR_API_KEY", "ZMETER_(?!\(nonSecretLookahead))[A-Z0-9_]+"
+        ].joined(separator: "|")
+        return try? NSRegularExpression(pattern: #"(?i)\b("# + names + #")(\s*[:=]\s*["']?)([^\s"',;\}]+)(["']?)"#)
+    }()
+
     private static let bearerHeaderRegex = try? NSRegularExpression(
         pattern: #"(?i)(Authorization\s*:\s*Bearer\s+)[^\s"',;\}]+"#
     )
@@ -294,8 +317,14 @@ public final class ZMeterLogger: @unchecked Sendable {
         let env = ProcessInfo.processInfo.environment
         var secretSet = Set(extraSecrets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
         secretSet.formUnion(activeSensitiveValues())
-        for key in ["GLM_API_KEY", "ZAI_API_KEY"] {
+        for key in ProviderCredentialRegistry.allEnvironmentVariables {
             if let value = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), value.count >= 4 {
+                secretSet.insert(value)
+            }
+        }
+        for (key, rawValue) in env where key.hasPrefix("ZMETER_") && !nonSecretZMeterEnvKeys.contains(key) {
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.count >= 4 {
                 secretSet.insert(value)
             }
         }

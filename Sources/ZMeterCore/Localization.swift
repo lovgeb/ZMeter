@@ -443,7 +443,22 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "Enter %@ API key": "输入 %@ API Key",
+    "Enter %@": "输入 %@",
+    "Key saved — no %@ quota returned yet": "已保存 — 暂未返回 %@ 配额",
+    "Secret saved — extension updated": "密钥已保存 — 扩展已更新",
+    "Secret saved — extension reported an error": "密钥已保存 — 扩展返回错误",
+    "LOCAL EXTENSIONS": "本地扩展",
+    "Reload": "重新加载",
+    "Extensions": "扩展目录",
+    "Open Extensions Folder": "打开扩展目录",
+    "Reload local extensions": "重新加载本地扩展",
+    "Disabled": "已停用",
+    "Invalid manifest": "清单无效",
+    "Required": "必填",
+    "No local extensions found": "未发现本地扩展",
+    "Drop manifest.json + script in ~/.config/zmeter/extensions/": "将 manifest.json 与脚本放入 ~/.config/zmeter/extensions/"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
