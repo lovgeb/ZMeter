@@ -189,4 +189,28 @@ final class ProviderMonogramAndCopyTests: XCTestCase {
         XCTAssertEqual(host.fittingSize.width, 34.5, accuracy: 0.5)
         XCTAssertEqual(host.fittingSize.height, 16.0, accuracy: 0.5)
     }
+
+    @MainActor
+    func testMultiProviderBarGaugeMonogramStaysNarrowerThanCompactRing() {
+        let zai = makeQuota("Z.ai", canonicalKey: "z.ai", session: 78, weekly: 62)
+        let google = makeQuota("Google One", canonicalKey: "google-one", session: 42, weekly: 85)
+
+        let singlePairHost = NSHostingView(
+            rootView: QuotaBarPair(session: 78, weekly: 62, monogram: "M")
+        )
+        singlePairHost.layoutSubtreeIfNeeded()
+        // 5.0pt monogram + 1.0pt gap + 7.5pt bar pair = 13.5pt (< 16pt compact ring)
+        XCTAssertEqual(singlePairHost.fittingSize.width, 13.5, accuracy: 0.5)
+        XCTAssertLessThan(singlePairHost.fittingSize.width, 16.0)
+
+        let twoBarsHost = NSHostingView(
+            rootView: StatusBarQuotaGauge(mode: StatusBarQuotaMode.bars([zai, google]))
+        )
+        twoBarsHost.layoutSubtreeIfNeeded()
+        let twoRingsHost = NSHostingView(
+            rootView: StatusBarQuotaGauge(mode: StatusBarQuotaMode.rings([zai, google], style: .rainbowSegments))
+        )
+        twoRingsHost.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(twoBarsHost.fittingSize.width, twoRingsHost.fittingSize.width)
+    }
 }

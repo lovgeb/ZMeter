@@ -66,20 +66,25 @@ import Foundation
             return .positive
         }
 
+        public static let monogramWidth: CGFloat = 5.0
+        public static let monogramSpacing: CGFloat = 1.0
+
         public var body: some View {
-            HStack(alignment: .bottom, spacing: 1.5) {
+            HStack(alignment: .bottom, spacing: 0) {
                 if let monogram, !monogram.isEmpty {
                     Text(monogram)
-                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 6.5, weight: .bold, design: .rounded))
                         .foregroundStyle(.primary.opacity(0.88))
                         .lineLimit(1)
-                        .fixedSize()
-                        .frame(height: QuotaBars.barHeight, alignment: .center)
-                        .padding(.trailing, 0.5)
+                        .minimumScaleFactor(0.75)
+                        .frame(width: Self.monogramWidth, height: QuotaBars.barHeight, alignment: .center)
+                        .padding(.trailing, Self.monogramSpacing)
                         .allowsHitTesting(false)
                 }
-                verticalBar(percent: session, pace: sessionPace)
-                verticalBar(percent: weekly, pace: weeklyPace)
+                HStack(alignment: .bottom, spacing: 1.5) {
+                    verticalBar(percent: session, pace: sessionPace)
+                    verticalBar(percent: weekly, pace: weeklyPace)
+                }
             }
             .frame(height: QuotaBars.barHeight, alignment: .bottom)
         }

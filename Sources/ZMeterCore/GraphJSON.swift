@@ -1061,7 +1061,6 @@ public struct PeriodSnapshot {
     public let agentTotals: [ModelSegment]
     public let modelsByAgent: [String: [ModelSegment]]
     public let subscriptionUsage: [String: SubscriptionSourceUsage]
-    public let trackedSubscriptionTokens: Int
 
     public init(
         period: TimePeriod,
@@ -1084,8 +1083,7 @@ public struct PeriodSnapshot {
         modelClients: [String: [String]],
         agentTotals: [ModelSegment],
         modelsByAgent: [String: [ModelSegment]],
-        subscriptionUsage: [String: SubscriptionSourceUsage],
-        trackedSubscriptionTokens: Int
+        subscriptionUsage: [String: SubscriptionSourceUsage]
     ) {
         self.period = period
         self.offset = offset
@@ -1108,7 +1106,6 @@ public struct PeriodSnapshot {
         self.agentTotals = agentTotals
         self.modelsByAgent = modelsByAgent
         self.subscriptionUsage = subscriptionUsage
-        self.trackedSubscriptionTokens = trackedSubscriptionTokens
     }
 
     public func subscription(for key: String) -> SubscriptionSourceUsage {
@@ -1360,10 +1357,8 @@ public enum SnapshotBuilder {
     private final class SubscriptionAccumulator {
         var bucket = Bucket()
         var agents: [String: ModelAgg] = [:]
-        var models: [String: ModelAgg] = [:]
-        var agentModels: [String: [String: Int]] = [:]
 
-        func add(client: String, model: String, row: GraphJSON.ClientRow) {
+        func add(client: String, row: GraphJSON.ClientRow) {
             let rowCost = row.validCostUSD ?? 0
             let rowPriced = rowCost > 0 ? row.tokens.total : 0
             bucket.add(
@@ -1376,9 +1371,6 @@ public enum SnapshotBuilder {
                 pricedTokens: rowPriced
             )
             agents[client, default: ModelAgg()].add(row)
-            models[model, default: ModelAgg()].add(row)
-            agentModels[client, default: [:]][model, default: 0] =
-                agentModels[client, default: [:]][model, default: 0].addingSaturating(row.tokens.total)
         }
 
         func finalize(_ providerKey: String) -> SubscriptionSourceUsage {
@@ -1388,26 +1380,10 @@ public enum SnapshotBuilder {
                     return $0.key < $1.key
                 }
                 .map { $0.value.segment(name: $0.key) }
-            let modelList = models
-                .sorted {
-                    if $0.value.tokens != $1.value.tokens { return $0.value.tokens > $1.value.tokens }
-                    return $0.key < $1.key
-                }
-                .map { $0.value.segment(name: $0.key) }
-            let mappedAgentModels = agentModels.mapValues { modelMap in
-                modelMap
-                    .sorted {
-                        if $0.value != $1.value { return $0.value > $1.value }
-                        return $0.key < $1.key
-                    }
-                    .map(\.key)
-            }
             return SubscriptionSourceUsage(
                 providerKey: providerKey,
                 bucket: bucket,
-                agents: agentList,
-                models: modelList,
-                agentModels: mappedAgentModels
+                agents: agentList
             )
         }
     }
@@ -1515,7 +1491,7 @@ public enum SnapshotBuilder {
 
             if let source = subscriptionSource {
                 let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
-                subAcc.add(client: client, model: canonicalModel, row: rawRow)
+                subAcc.add(client: client, row: rawRow)
                 subscriptions[source] = subAcc
             }
         }
@@ -1587,11 +1563,8 @@ public enum SnapshotBuilder {
             }
 
             var finalSubs: [String: SubscriptionSourceUsage] = [:]
-            var trackedTokens = 0
             for (providerKey, acc) in subscriptions {
-                let usage = acc.finalize(providerKey)
-                finalSubs[providerKey] = usage
-                trackedTokens = trackedTokens.addingSaturating(usage.bucket.tokens)
+                finalSubs[providerKey] = acc.finalize(providerKey)
             }
 
             return PeriodSnapshot(
@@ -1615,8 +1588,7 @@ public enum SnapshotBuilder {
                 modelClients: modelClients.mapValues { $0.sorted() },
                 agentTotals: agentList,
                 modelsByAgent: modelsByAgent,
-                subscriptionUsage: finalSubs,
-                trackedSubscriptionTokens: trackedTokens
+                subscriptionUsage: finalSubs
             )
         }
     }
@@ -1860,6 +1832,7 @@ public enum SnapshotBuilder {
         var monthMessages: [String: Int] = [:]
 
         func accumulateMonth(_ row: GraphJSON.ClientRow, client: String, date: String) {
+            guard isValidCalendarDateKey(date, calendar: calendar) else { return }
             let monthKey = String(date.prefix(7))
             var agent = monthAgents[monthKey, default: [:]][client] ?? MonthlyAgentAcc()
             agent.tokens = agent.tokens.addingSaturating(row.tokens.total)
@@ -1896,9 +1869,11 @@ public enum SnapshotBuilder {
             if date == todayKey {
                 today.messages = today.messages.addingSaturating(contribution.totals.messages)
             }
-            let contributionMonth = String(date.prefix(7))
-            monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
-                .addingSaturating(contribution.totals.messages)
+            if isValidCalendarDateKey(date, calendar: calendar) {
+                let contributionMonth = String(date.prefix(7))
+                monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
+                    .addingSaturating(contribution.totals.messages)
+            }
             let matchingPeriods = periodAccumulators.filter { $0.includes(date) }
             var normalizedRows: [NormalizedClientRow] = []
             normalizedRows.reserveCapacity(contribution.clients.count)
@@ -2268,5 +2243,13 @@ public enum SnapshotBuilder {
             }
         }
         json.summary.totalTokens = json.summary.totalTokens.addingSaturating(totalTokens)
+    }
+
+    static func isValidCalendarDateKey(_ key: String, calendar: Calendar = .current) -> Bool {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2 else { return false }
+        let isDigits: (Substring) -> Bool = { $0.unicodeScalars.allSatisfy { (48 ... 57).contains($0.value) } }
+        guard parts.allSatisfy(isDigits) else { return false }
+        return SubscriptionFmt.date(from: key, calendar: calendar) != nil
     }
 }

@@ -191,11 +191,11 @@ struct AgentFilterBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 1)
         .coordinateSpace(name: Self.coordinateSpaceName)
-        .background(
+        .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: AgentFilterBarWidthKey.self, value: proxy.size.width)
             }
-        )
+        }
         .onPreferenceChange(AgentFilterChipFramesKey.self) { chipFrames = $0 }
         .onPreferenceChange(AgentFilterBarWidthKey.self) { barWidth = $0 }
         .overlay(alignment: .topLeading) {
@@ -273,14 +273,14 @@ struct AgentFilterBar: View {
             }
         )
         .focused($focusedAgentID, equals: agentSeg.model)
-        .background(
+        .background {
             GeometryReader { proxy in
                 Color.clear.preference(
                     key: AgentFilterChipFramesKey.self,
                     value: [agentSeg.model: proxy.frame(in: .named(Self.coordinateSpaceName))]
                 )
             }
-        )
+        }
     }
 
     private func floatingPreviewOverlay(
