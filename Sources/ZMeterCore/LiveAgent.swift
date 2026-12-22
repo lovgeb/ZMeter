@@ -20,7 +20,7 @@ public struct LiveAgent: Codable, Identifiable, Equatable, Sendable {
     /// precise last-activity stamp where a reader knows it (AutoClaw/DevEco)
     public let lastActivity: Date?
     public let today: Bucket
-    /// the models it runs now, top two (see Store.runningModels)
+    /// the models it runs now, top two (see LiveAgentResolver.runningModels)
     public let models: [String]
 
     public init(

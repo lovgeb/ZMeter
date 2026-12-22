@@ -13,3 +13,21 @@ repos:
         language: system
         types: [swift]
         files: ^(Sources|Tests)/.*\.swift$
+      - id: swiftlint-baseline-format
+        name: SwiftLint baseline format
+        entry: scripts/check-swiftlint-baseline-format.sh
+        language: system
+        pass_filenames: false
+        files: ^\.swiftlint-baseline\.json$
+      - id: swiftformat-config
+        name: SwiftFormat (config change)
+        entry: make format-check
+        language: system
+        pass_filenames: false
+        files: ^\.swiftformat$
+      - id: swiftlint-config
+        name: SwiftLint (config/baseline change)
+        entry: make lint
+        language: system
+        pass_filenames: false
+        files: ^\.swiftlint(\.yml|-baseline\.json)$
