@@ -443,7 +443,29 @@ private let zhMap: [String: String] = [
     "Import…": "导入…",
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置"
+    "Import Portable Preferences": "导入便携偏好设置",
+    "Basic": "基础",
+    "Pace": "速率",
+    "5h Quota": "5h 配额",
+    "7d Quota": "7d 配额",
+    "Progress Bar": "进度条",
+    "Reset Time": "重置时间",
+    "Cost": "费用",
+    "Tokens": "Token",
+    "Live preview": "实时预览",
+    "Segments": "显示段",
+    "ANSI Color": "ANSI 配色",
+    "Claude Code configured": "Claude Code 已配置",
+    "Claude Code not configured": "Claude Code 未配置",
+    "Install to Claude Code": "安装到 Claude Code",
+    "Reset": "重置",
+    "Copy Snippet": "复制片段",
+    "Installed statusLine to ~/.claude/settings.json (backup saved).": "已写入 ~/.claude/settings.json（已保存备份）。",
+    "Installed statusLine to ~/.claude/settings.json.": "已写入 ~/.claude/settings.json。",
+    "Removed statusLine from ~/.claude/settings.json (backup saved).": "已从 ~/.claude/settings.json 移除（已保存备份）。",
+    "No statusLine entry found in ~/.claude/settings.json.": "~/.claude/settings.json 中未找到 statusLine 配置。",
+    "Cannot update %@ because it does not contain a valid JSON object.": "无法更新 %@：文件内容不是有效的 JSON 对象。",
+    "Failed to update %@: %@": "更新 %@ 失败：%@"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

@@ -365,6 +365,7 @@ struct QuotaSettingsView: View {
             store.refreshLaunchAtLoginStatus()
             store.refreshNotificationAuthorizationStatus()
             store.refreshCLIInstallPath()
+            store.refreshClaudeCodeStatus()
         }
         .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
             if isEmpty {
@@ -379,62 +380,7 @@ struct QuotaSettingsView: View {
     }
 
     private func commandLineSection() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(L("COMMAND LINE"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Text(store.cliInstallPath != nil ? L("Installed") : L("Not installed"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(
-                        store.cliInstallPath != nil
-                            ? ZColor.positive(for: colorScheme)
-                            : Color.secondary
-                    )
-            }
-
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("zmeter CLI"))
-                        .font(ZType.rowTitle)
-                        .foregroundStyle(.primary)
-                    Text(store.cliInstallPath ?? L("Symlink zmeter onto PATH for terminal statuslines and scripts."))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 6)
-                Button {
-                    _ = store.installCLI()
-                } label: {
-                    Text(store.cliInstallPath != nil ? L("Reinstall CLI…") : L("Install CLI…"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 8,
-                        verticalPadding: 3,
-                        cornerRadius: 6,
-                        baseOpacity: 0.08
-                    )
-                )
-            }
-            .hoverRowHighlight()
-
-            if let notice = store.cliInstallNotice {
-                Text(notice.message)
-                    .font(ZType.micro)
-                    .foregroundStyle(
-                        notice.kind == .error
-                            ? ZColor.warning(for: colorScheme)
-                            : ZColor.positive(for: colorScheme)
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        StatuslineBuilderSection()
     }
 
     private func portablePreferencesSection() -> some View {

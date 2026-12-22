@@ -9,6 +9,7 @@ public enum ZMeterCLICommand: Equatable, Sendable {
     case statusline
     case usage
     case quota
+    case cost
     case configPreferencesExport
     case configPreferencesImport
     case help
@@ -52,6 +53,7 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
     public let cacheURL: URL?
     public let fileURL: URL?
     public let defaultsDomain: String?
+    public let provider: String?
 
     public init(
         command: ZMeterCLICommand,
@@ -60,7 +62,8 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         maxAge: TimeInterval? = nil,
         cacheURL: URL? = nil,
         fileURL: URL? = nil,
-        defaultsDomain: String? = nil
+        defaultsDomain: String? = nil,
+        provider: String? = nil
     ) {
         self.command = command
         self.format = format
@@ -71,6 +74,7 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         self.cacheURL = cacheURL
         self.fileURL = fileURL
         self.defaultsDomain = defaultsDomain
+        self.provider = provider
     }
 
     public static func parse(_ arguments: [String]) throws -> ZMeterCLIOptions {
@@ -95,6 +99,8 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
             command = .usage
         case "quota":
             command = .quota
+        case "cost":
+            command = .cost
         default:
             throw ZMeterCLIParseError.unknownCommand(first)
         }
@@ -103,6 +109,7 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         var fresh = false
         var maxAge: TimeInterval?
         var cacheURL: URL?
+        var provider: String?
 
         var index = 1
         while index < arguments.count {
@@ -113,48 +120,27 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
             case "--fresh":
                 fresh = true
             case "--format", "-f":
-                index += 1
-                guard index < arguments.count else {
-                    throw ZMeterCLIParseError.missingValue(arg)
-                }
-                let raw = arguments[index].lowercased()
-                guard let parsed = CLIOutputFormat(rawValue: raw) else {
-                    throw ZMeterCLIParseError.invalidFormat(arguments[index])
-                }
-                format = parsed
+                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+                format = try parseFormatValue(raw)
             case let flag where flag.hasPrefix("--format="):
-                let raw = String(flag.dropFirst("--format=".count)).lowercased()
-                guard let parsed = CLIOutputFormat(rawValue: raw) else {
-                    throw ZMeterCLIParseError.invalidFormat(raw)
-                }
-                format = parsed
+                format = try parseFormatValue(String(flag.dropFirst("--format=".count)))
             case "--max-age":
-                index += 1
-                guard index < arguments.count else {
-                    throw ZMeterCLIParseError.missingValue(arg)
-                }
-                guard let seconds = Double(arguments[index]), seconds.isFinite, seconds >= 0 else {
-                    throw ZMeterCLIParseError.invalidMaxAge(arguments[index])
-                }
-                maxAge = seconds
+                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+                maxAge = try parseMaxAgeValue(raw)
             case let flag where flag.hasPrefix("--max-age="):
-                let raw = String(flag.dropFirst("--max-age=".count))
-                guard let seconds = Double(raw), seconds.isFinite, seconds >= 0 else {
-                    throw ZMeterCLIParseError.invalidMaxAge(raw)
-                }
-                maxAge = seconds
+                maxAge = try parseMaxAgeValue(String(flag.dropFirst("--max-age=".count)))
             case "--cache":
-                index += 1
-                guard index < arguments.count else {
-                    throw ZMeterCLIParseError.missingValue(arg)
-                }
-                cacheURL = URL(filePath: arguments[index])
-            case let flag where flag.hasPrefix("--cache="):
-                let raw = String(flag.dropFirst("--cache=".count))
-                guard !raw.isEmpty else {
-                    throw ZMeterCLIParseError.missingValue("--cache")
-                }
+                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
                 cacheURL = URL(filePath: raw)
+            case let flag where flag.hasPrefix("--cache="):
+                let raw = try parseNonEmptyOptionValue(String(flag.dropFirst("--cache=".count)), flag: "--cache")
+                cacheURL = URL(filePath: raw)
+            case "--provider":
+                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+                provider = try parseNonEmptyOptionValue(raw, flag: arg)
+            case let flag where flag.hasPrefix("--provider="):
+                let raw = String(flag.dropFirst("--provider=".count))
+                provider = try parseNonEmptyOptionValue(raw, flag: "--provider")
             default:
                 throw ZMeterCLIParseError.unknownFlag(arg)
             }
@@ -166,7 +152,8 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
             format: format,
             fresh: fresh,
             maxAge: maxAge,
-            cacheURL: cacheURL
+            cacheURL: cacheURL,
+            provider: provider
         )
     }
 
@@ -282,6 +269,13 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         return parsed
     }
 
+    private static func parseMaxAgeValue(_ raw: String) throws -> TimeInterval {
+        guard let seconds = Double(raw), seconds.isFinite, seconds >= 0 else {
+            throw ZMeterCLIParseError.invalidMaxAge(raw)
+        }
+        return seconds
+    }
+
     private static func parseNonEmptyOptionValue(_ raw: String, flag: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -342,11 +336,13 @@ public enum CLIFormatter {
       statusline                 Print a compact one-line summary for shell prompts, tmux, or Claude Code
       usage                      Print merged token usage across tokscale and ZMeter local readers
       quota                      Print active provider quotas
+      cost                       Print estimated API-equivalent USD spend across today, week, month, and all
       config preferences export  Export portable preferences as versioned JSON (stdout or --file)
       config preferences import  Validate and import portable preferences from --file
 
     Options:
-      --format text|json         Output format for 'usage', 'quota', and 'config preferences' (default: text)
+      --format text|json         Output format for 'usage', 'quota', 'cost', and 'config preferences' (default: text)
+      --provider <name>          Filter output to a specific provider (e.g. claude, codex, z.ai)
       --file <path>              Destination or source JSON file for 'config preferences export|import'
       --defaults-domain <domain> Override UserDefaults domain for 'config preferences export|import'
       --fresh                    Force a live fetch instead of reading the snapshot cache
@@ -377,37 +373,19 @@ public enum CLIFormatter {
     public static func formatStatusline(
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
+        config: StatuslineConfig = .default,
+        provider: String? = nil,
         maxAge: TimeInterval = ZMeterCLIOptions.defaultStatuslineMaxAge,
         now: Date = Date()
     ) -> String {
-        let activeQuotas = orderedActiveQuotas(from: snapshot, settings: settings)
-        var parts: [String] = []
-
-        for quota in activeQuotas {
-            var metricParts: [String] = []
-            if let session = quota.sessionRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                metricParts.append("5h \(session)%")
-            }
-            if let weekly = quota.weeklyRemainingPercent.flatMap(SafeNumerics.clampedRoundedPercent) {
-                metricParts.append("7d \(weekly)%")
-            }
-            if !metricParts.isEmpty {
-                parts.append("\(quota.provider) \(metricParts.joined(separator: " · "))")
-            }
-        }
-
-        parts.append("Today \(Fmt.tokens(snapshot.today.tokens)) tok")
-
-        var line = parts.joined(separator: " | ")
-        if snapshot.isStale(maxAge: maxAge, now: now) || snapshot.isQuotaStale {
-            let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
-            if age >= 60 {
-                line += " (stale \(formatCompactAge(age)))"
-            } else {
-                line += " (stale)"
-            }
-        }
-        return line
+        renderStatusline(
+            snapshot,
+            settings: settings,
+            config: config,
+            provider: provider,
+            maxAge: maxAge,
+            now: now
+        )
     }
 
     public static func formatUsageText(
@@ -571,7 +549,7 @@ public enum CLIFormatter {
         return "\(quota.provider)\(planSuffix): \(summary)"
     }
 
-    private static func formatCompactAge(_ seconds: Int) -> String {
+    static func formatCompactAge(_ seconds: Int) -> String {
         let clamped = max(0, seconds)
         if clamped < 60 {
             return "\(clamped)s"
@@ -687,6 +665,8 @@ public struct ZMeterCLIRunner {
             return runUsage(options: options, now: currentDate)
         case .quota:
             return runQuota(options: options, settings: settings, now: currentDate)
+        case .cost:
+            return runCost(options: options, now: currentDate)
         case .configPreferencesExport:
             return runConfigPreferencesExport(options: options)
         case .configPreferencesImport:
@@ -768,12 +748,15 @@ public struct ZMeterCLIRunner {
         settings: QuotaDisplaySettings,
         now: Date
     ) -> ZMeterCLIOutput {
+        let config = StatuslineConfigPersistence.load(from: defaults)
         if options.fresh {
             do {
                 let snapshot = try fetchUsageLive(now)
                 let line = CLIFormatter.formatStatusline(
                     snapshot,
                     settings: settings,
+                    config: config,
+                    provider: options.provider,
                     maxAge: options.maxAge,
                     now: now
                 )
@@ -789,6 +772,8 @@ public struct ZMeterCLIRunner {
         let line = CLIFormatter.formatStatusline(
             snapshot,
             settings: settings,
+            config: config,
+            provider: options.provider,
             maxAge: options.maxAge,
             now: now
         )
@@ -807,14 +792,15 @@ public struct ZMeterCLIRunner {
             }
         }
 
+        let scoped = CLIFormatter.filteredSnapshot(snapshot, provider: options.provider)
         let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         do {
             let output: String = switch options.format {
             case .text:
-                CLIFormatter.formatUsageText(snapshot, stale: stale, ageSeconds: age)
+                CLIFormatter.formatUsageText(scoped, stale: stale, ageSeconds: age)
             case .json:
-                try CLIFormatter.formatUsageJSON(snapshot, stale: stale, ageSeconds: age)
+                try CLIFormatter.formatUsageJSON(scoped, stale: stale, ageSeconds: age)
             }
             return ZMeterCLIOutput(exitCode: 0, stdout: output)
         } catch {
@@ -838,21 +824,59 @@ public struct ZMeterCLIRunner {
             }
         }
 
+        let scoped = CLIFormatter.filteredSnapshot(snapshot, provider: options.provider)
         let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         do {
             let output: String = switch options.format {
             case .text:
                 CLIFormatter.formatQuotaText(
-                    snapshot,
+                    scoped,
                     settings: settings,
                     stale: stale,
                     ageSeconds: age
                 )
             case .json:
                 try CLIFormatter.formatQuotaJSON(
-                    snapshot,
+                    scoped,
                     settings: settings,
+                    stale: stale,
+                    ageSeconds: age
+                )
+            }
+            return ZMeterCLIOutput(exitCode: 0, stdout: output)
+        } catch {
+            return errorOutput(error)
+        }
+    }
+
+    private func runCost(options: ZMeterCLIOptions, now: Date) -> ZMeterCLIOutput {
+        let snapshot: CachedSnapshot
+        if !options.fresh, let cached = cache.read(), !cached.isStale(maxAge: options.maxAge, now: now) {
+            snapshot = cached
+        } else {
+            do {
+                snapshot = try fetchUsageLive(now)
+            } catch {
+                return errorOutput(error)
+            }
+        }
+
+        let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
+        let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
+        do {
+            let output: String = switch options.format {
+            case .text:
+                CLIFormatter.formatCostText(
+                    snapshot,
+                    provider: options.provider,
+                    stale: stale,
+                    ageSeconds: age
+                )
+            case .json:
+                try CLIFormatter.formatCostJSON(
+                    snapshot,
+                    provider: options.provider,
                     stale: stale,
                     ageSeconds: age
                 )

@@ -172,6 +172,9 @@ final class Store: ObservableObject {
     @Published var quotaStatusNotice: QuotaStatusNotice?
     @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
     @Published var cliInstallNotice: QuotaStatusNotice?
+    @Published var statuslineConfig: StatuslineConfig
+    @Published var claudeCodeStatus: ClaudeCodeStatus = ClaudeCodeSettingsInstaller.status()
+    @Published var claudeCodeNotice: QuotaStatusNotice?
     @Published var portablePreferencesNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
@@ -356,6 +359,7 @@ final class Store: ObservableObject {
         self.service = service
         self.defaults = defaults
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+        statuslineConfig = StatuslineConfigPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.now = now
