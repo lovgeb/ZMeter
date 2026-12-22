@@ -137,14 +137,20 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        canonicalKey = try container.decode(String.self, forKey: .canonicalKey)
+        let decodedProvider = try container.decode(String.self, forKey: .provider)
+        provider = decodedProvider
+        let decodedCanonical = try container.decodeIfPresent(String.self, forKey: .canonicalKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedCanonical = (decodedCanonical?.isEmpty == false)
+            ? decodedCanonical ?? QuotaParser.canonicalKey(for: decodedProvider)
+            : QuotaParser.canonicalKey(for: decodedProvider)
+        canonicalKey = resolvedCanonical
         let decodedAccount = try container.decodeIfPresent(String.self, forKey: .accountKey)
             .map { QuotaParser.accountKey(for: $0) } ?? ""
-        accountKey = decodedAccount.isEmpty ? canonicalKey : decodedAccount
+        accountKey = decodedAccount.isEmpty ? resolvedCanonical : decodedAccount
         let decodedLabel = try container.decodeIfPresent(String.self, forKey: .accountLabel)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         accountLabel = (decodedLabel?.isEmpty == false) ? decodedLabel : nil
-        provider = try container.decode(String.self, forKey: .provider)
         plan = try container.decode(String.self, forKey: .plan)
         sessionRemainingPercent = try container
             .decodeIfPresent(Double.self, forKey: .sessionRemainingPercent)

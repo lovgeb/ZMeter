@@ -202,7 +202,7 @@ struct QuotaAlertEvaluator {
     private static func makeEvent(
         quota: ProviderQuota,
         window: QuotaAlertWindow,
-        kind: QuotaAlertKind
+        kind: QuotaAlertEvent.Kind
     ) -> QuotaAlertEvent {
         QuotaAlertEvent(
             providerKey: quota.canonicalKey,

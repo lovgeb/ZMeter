@@ -164,26 +164,27 @@ final class AccountProfilesTests: XCTestCase {
     func testQuotaDisplaySettingsSupportsTwoProfilesOfSameProviderWithDistinctStyles() throws {
         let legacyJSON = """
         {
-          "style": "rings",
-          "readout": "percent",
+          "statusBarStyle": "rings",
+          "readoutMode": "percent",
           "statusBarProviderKeys": ["Claude Code", "codex"],
           "todayCardProviderKeys": ["z.ai"],
           "hiddenProviderKeys": [],
-          "providerStyles": {"Claude Code": "ringsRainbow"}
+          "providerStyles": {"Claude Code": "rainbowRings"}
         }
         """
         let legacy = try JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(legacy.statusBarProviderKeys, ["claude", "codex"])
-        XCTAssertEqual(legacy.providerStyles["claude"], .ringsRainbow)
+        XCTAssertEqual(legacy.providerStyles["claude"], .rainbowRings)
 
         var settings = QuotaDisplaySettings(
-            style: .rings,
+            statusBarStyle: .rings,
+            providerStyles: ["claude": .rainbowRings, "claude:work": .bars],
             statusBarProviderKeys: ["claude", "claude:work"],
-            providerStyles: ["claude": .ringsRainbow, "claude:work": .bars]
+            hasCustomized: true
         )
         XCTAssertEqual(settings.statusBarProviderKeys, ["claude", "claude:work"])
-        XCTAssertEqual(settings.resolvedStyle(for: "claude"), .ringsRainbow)
-        XCTAssertEqual(settings.resolvedStyle(for: "claude:work"), .bars)
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "claude"), .rainbowRings)
+        XCTAssertEqual(settings.resolvedStyle(forProvider: "claude:work"), .bars)
 
         let defaultClaude = makeQuota(provider: "Claude", session: 90, weekly: 80)
         let workClaude = makeQuota(
@@ -193,13 +194,24 @@ final class AccountProfilesTests: XCTestCase {
             accountKey: "claude:work",
             accountLabel: "Work"
         )
-        let resolved = StatusBarQuotaMode.resolve(quotas: [defaultClaude, workClaude], settings: settings)
-        XCTAssertEqual(resolved.map(\.id), ["claude", "claude:work"])
-        XCTAssertEqual(resolved.map(\.style), [.ringsRainbow, .bars])
+        let resolved = StatusBarQuotaMode.resolve(from: [defaultClaude, workClaude], settings: settings)
+        XCTAssertEqual(resolved.items.map(\.id), ["claude", "claude:work"])
+        XCTAssertEqual(resolved.items.map(\.style), [.rainbowRings, .bars])
 
-        XCTAssertTrue(settings.toggleStatusBar(providerKey: "codex"))
+        let codexQuota = makeQuota(provider: "Codex", session: 55, weekly: 50)
+        let zaiAltQuota = makeQuota(
+            provider: "Z.ai",
+            session: 70,
+            weekly: 65,
+            accountKey: "z.ai:alt",
+            accountLabel: "Alt"
+        )
+        let allDetected = [defaultClaude, workClaude, codexQuota, zaiAltQuota]
+        settings.toggleStatusBarProvider("codex", detected: allDetected)
+        XCTAssertEqual(settings.statusBarProviderKeys, ["claude", "claude:work", "codex"])
         XCTAssertEqual(settings.statusBarProviderKeys.count, QuotaDisplaySettings.maxStatusBarProviders)
-        XCTAssertFalse(settings.toggleStatusBar(providerKey: "z.ai:alt"))
+        settings.toggleStatusBarProvider("z.ai:alt", detected: allDetected)
+        XCTAssertFalse(settings.statusBarProviderKeys.contains("z.ai:alt"))
 
         settings.removeAccount("claude:work")
         XCTAssertEqual(settings.statusBarProviderKeys, ["claude", "codex"])
@@ -240,9 +252,9 @@ final class AccountProfilesTests: XCTestCase {
         XCTAssertEqual(events.first?.displayName, "Claude (Work)")
 
         if let event = events.first {
-            let enContent = QuotaNotificationContentBuilder.makeContent(for: event, now: baseDate, chinese: false)
+            let enContent = QuotaNotificationContentBuilder.content(for: event, chinese: false)
             XCTAssertTrue(enContent.title.contains("Claude (Work)"))
-            let zhContent = QuotaNotificationContentBuilder.makeContent(for: event, now: baseDate, chinese: true)
+            let zhContent = QuotaNotificationContentBuilder.content(for: event, chinese: true)
             XCTAssertTrue(zhContent.title.contains("Claude (Work)"))
         }
 
