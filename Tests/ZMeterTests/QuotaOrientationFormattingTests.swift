@@ -111,6 +111,7 @@ final class QuotaOrientationFormattingTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testStatusBarQuotaModeAndWidgetSnapshotPropagateOrientation() {
         let quota = makeQuota()
         let usedSettings = QuotaDisplaySettings(quotaOrientation: .used)
@@ -133,6 +134,7 @@ final class QuotaOrientationFormattingTests: XCTestCase {
         XCTAssertEqual(widgetSnapshot.statusBarQuotaMode.quotaOrientation, .used)
     }
 
+    @MainActor
     func testTooltipAndSettingsMetricsSummaryHonorOrientation() {
         let quota = makeQuota(session: 75, weekly: 40)
         let calendar = Calendar(identifier: .gregorian)
