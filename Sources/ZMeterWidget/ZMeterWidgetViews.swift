@@ -12,10 +12,24 @@ struct ZMeterWidgetEntryView: View {
         Group {
             if let snapshot = entry.snapshot {
                 switch family {
+                case .systemLarge:
+                    ZMeterLargeWidgetView(
+                        snapshot: snapshot,
+                        now: entry.date,
+                        selectedProviderKey: entry.selectedProviderKey
+                    )
                 case .systemMedium:
-                    ZMeterMediumWidgetView(snapshot: snapshot, now: entry.date)
+                    ZMeterMediumWidgetView(
+                        snapshot: snapshot,
+                        now: entry.date,
+                        selectedProviderKey: entry.selectedProviderKey
+                    )
                 default:
-                    ZMeterSmallWidgetView(snapshot: snapshot, now: entry.date)
+                    ZMeterSmallWidgetView(
+                        snapshot: snapshot,
+                        now: entry.date,
+                        selectedProviderKey: entry.selectedProviderKey
+                    )
                 }
             } else {
                 ZMeterEmptyWidgetView(isCompact: family == .systemSmall)
@@ -29,15 +43,19 @@ struct ZMeterWidgetEntryView: View {
 struct ZMeterSmallWidgetView: View {
     let snapshot: WidgetSnapshot
     let now: Date
+    let selectedProviderKey: String?
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let mode = snapshot.statusBarQuotaMode
-        let primaryItem = mode.items.first
+        let primaryItem = snapshot.primaryQuotaItem(forProviderKey: selectedProviderKey)
+        let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
         let singleMode = primaryItem.map {
-            StatusBarQuotaMode(items: [$0], placeholderStyle: mode.placeholderStyle)
-        } ?? StatusBarQuotaMode(items: [], placeholderStyle: mode.placeholderStyle)
+            StatusBarQuotaMode(items: [$0], placeholderStyle: placeholderStyle)
+        } ?? StatusBarQuotaMode(items: [], placeholderStyle: placeholderStyle)
+        let nextReset = primaryItem.flatMap {
+            WidgetResetFormatter.nextResetDate(for: $0.quota, after: now)
+        }
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
@@ -50,6 +68,11 @@ struct ZMeterSmallWidgetView: View {
                     Circle()
                         .fill(SharedQuotaColors.warning(for: colorScheme))
                         .frame(width: 6, height: 6)
+                } else if let nextReset {
+                    Text(WidgetResetFormatter.shortStamp(for: nextReset))
+                        .font(.system(size: 10, weight: .regular).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
 
@@ -92,9 +115,7 @@ struct ZMeterSmallWidgetView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if let nextReset = primaryItem.flatMap({
-                    WidgetResetFormatter.nextResetDate(for: $0.quota, after: now)
-                }) {
+                if let nextReset {
                     Text("Resets \(WidgetResetFormatter.shortStamp(for: nextReset))")
                         .font(.system(size: 10, weight: .regular).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -125,21 +146,23 @@ struct ZMeterSmallWidgetView: View {
 struct ZMeterMediumWidgetView: View {
     let snapshot: WidgetSnapshot
     let now: Date
+    let selectedProviderKey: String?
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let mode = snapshot.statusBarQuotaMode
-        let items = Array(mode.items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+        let resolvedItems = snapshot.resolvedQuotaItems(forProviderKey: selectedProviderKey, uncapped: false)
+        let items = Array(resolvedItems.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+        let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
 
         VStack(alignment: .leading, spacing: 8) {
-            headerRow
+            ZMeterWidgetHeaderView(snapshot: snapshot)
 
             if items.isEmpty {
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
                     StatusBarQuotaGauge(
-                        mode: StatusBarQuotaMode(items: [], placeholderStyle: mode.placeholderStyle),
+                        mode: StatusBarQuotaMode(items: [], placeholderStyle: placeholderStyle),
                         isStale: snapshot.isQuotaStale,
                         now: now
                     )
@@ -160,50 +183,6 @@ struct ZMeterMediumWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var headerRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("ZMeter")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-
-            if let totals = snapshot.tokenTotals {
-                HStack(spacing: 6) {
-                    tokenPill(title: "Today", value: SharedTokenFormatter.tokens(totals.todayTokens))
-                    tokenPill(title: "Week", value: SharedTokenFormatter.tokens(totals.weekTokens))
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            if let refreshURL = WidgetDeepLink.refreshURL {
-                Link(destination: refreshURL) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityLabel("Refresh ZMeter")
-            }
-        }
-    }
-
-    private func tokenPill(title: String, value: String) -> some View {
-        HStack(spacing: 3) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-            in: Capsule()
-        )
-        .lineLimit(1)
     }
 
     private func providerRow(item: StatusBarQuotaItem) -> some View {

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ZMeterCore
+import ZMeterShared
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popoverAnchorWindow: NSWindow?
     private var suppressedToggleEventNumber: Int?
     private var appearanceObservation: NSKeyValueObservation?
+    private var widgetRefreshObserver: WidgetRefreshObserver?
     private var didAutoOpenSetupPopover = false
     private(set) var fitStatusItemCount = 0
     private var lastFittedStatusBarContent: StatusBarContent?
@@ -67,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         setupStatusItem()
         setupPopover()
+        widgetRefreshObserver = WidgetRefreshObserver { [weak self] in
+            self?.handleWidgetRefreshSignal()
+        }
 
         store.startScheduler()
         checkFirstRunPrerequisites()
@@ -99,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         ledgerWindowController.close()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
+        widgetRefreshObserver?.invalidate()
+        widgetRefreshObserver = nil
     }
 
     func application(_: NSApplication, open urls: [URL]) {
@@ -117,20 +124,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 showPopover()
             }
         case .refresh:
-            let currentTime = now()
-            let isThrottled = isDeepLinkRefreshThrottled(at: currentTime)
-            if !isThrottled {
-                lastDeepLinkRefreshAt = currentTime
-                store.refreshFromDeepLink()
-            }
-            if !popover.isShown, let button = statusItem?.button {
-                if !isThrottled {
-                    activateApp()
-                }
-                presentPopover(relativeTo: button)
-            }
+            triggerThrottledSilentRefresh()
         }
         return true
+    }
+
+    func handleWidgetRefreshSignal() {
+        triggerThrottledSilentRefresh()
+    }
+
+    private func triggerThrottledSilentRefresh() {
+        let currentTime = now()
+        if !isDeepLinkRefreshThrottled(at: currentTime) {
+            lastDeepLinkRefreshAt = currentTime
+            store.refreshFromDeepLink()
+        }
     }
 
     private func isDeepLinkRefreshThrottled(at currentTime: Date) -> Bool {
