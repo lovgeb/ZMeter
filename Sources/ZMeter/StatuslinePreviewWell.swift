@@ -36,7 +36,7 @@ struct StatuslinePreviewWell: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(red: 0.055, green: 0.055, blue: 0.065), in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+        .overlay { shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5) }
     }
 
     private func buildSpans() -> [PreviewSpan] {

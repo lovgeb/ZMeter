@@ -11,6 +11,7 @@ struct StatuslineBuilderSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var copiedSnippet = false
+    @State private var copiedCLIPathSnippet = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -19,6 +20,10 @@ struct StatuslineBuilderSection: View {
 
             if let notice = store.cliInstallNotice {
                 noticeText(notice)
+            }
+
+            if store.cliNeedsPathSetup {
+                pathExportRow()
             }
 
             livePreviewBlock()
@@ -30,7 +35,20 @@ struct StatuslineBuilderSection: View {
     }
 
     private func headerRow() -> some View {
-        HStack(alignment: .center, spacing: 6) {
+        let badgeTitle: String
+        let badgeColor: Color
+        if store.cliInstallPath == nil {
+            badgeTitle = L("Not installed")
+            badgeColor = Color.secondary
+        } else if store.cliNeedsPathSetup {
+            badgeTitle = L("Not on PATH")
+            badgeColor = ZColor.warning(for: colorScheme)
+        } else {
+            badgeTitle = L("Installed")
+            badgeColor = ZColor.positive(for: colorScheme)
+        }
+
+        return HStack(alignment: .center, spacing: 6) {
             Text(L("COMMAND LINE"))
                 .font(ZType.microSemibold)
                 .foregroundStyle(.secondary)
@@ -38,16 +56,12 @@ struct StatuslineBuilderSection: View {
             HStack(spacing: 4) {
                 if store.cliInstallPath != nil {
                     Circle()
-                        .fill(ZColor.positive(for: colorScheme))
+                        .fill(badgeColor)
                         .frame(width: 5.5, height: 5.5)
                 }
-                Text(store.cliInstallPath != nil ? L("Installed") : L("Not installed"))
+                Text(badgeTitle)
                     .font(ZType.microMedium)
-                    .foregroundStyle(
-                        store.cliInstallPath != nil
-                            ? ZColor.positive(for: colorScheme)
-                            : Color.secondary
-                    )
+                    .foregroundStyle(badgeColor)
             }
         }
     }
@@ -136,7 +150,7 @@ struct StatuslineBuilderSection: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
                 .background(fill, in: Capsule())
-                .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
+                .overlay { Capsule().strokeBorder(border, lineWidth: 0.5) }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -159,8 +173,10 @@ struct StatuslineBuilderSection: View {
             )
         }
     }
+}
 
-    private func claudeCodeActionBlock() -> some View {
+private extension StatuslineBuilderSection {
+    func claudeCodeActionBlock() -> some View {
         VStack(alignment: .leading, spacing: 7) {
             claudeCodeStatusRow()
             claudeCodeButtonsRow()
@@ -171,7 +187,7 @@ struct StatuslineBuilderSection: View {
         }
     }
 
-    private func claudeCodeStatusRow() -> some View {
+    func claudeCodeStatusRow() -> some View {
         HStack(alignment: .center, spacing: 6) {
             HStack(spacing: 4) {
                 Image(
@@ -202,7 +218,7 @@ struct StatuslineBuilderSection: View {
         }
     }
 
-    private func claudeCodeButtonsRow() -> some View {
+    func claudeCodeButtonsRow() -> some View {
         HStack(alignment: .center, spacing: 6) {
             Button {
                 withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
@@ -244,7 +260,7 @@ struct StatuslineBuilderSection: View {
         }
     }
 
-    private func copySnippetButton() -> some View {
+    func copySnippetButton() -> some View {
         Button {
             store.copyStatuslineSnippet()
             copiedSnippet = true
@@ -271,14 +287,59 @@ struct StatuslineBuilderSection: View {
         .accessibilityLabel(L("Copy Snippet"))
     }
 
-    private func noticeText(_ notice: Store.QuotaStatusNotice) -> some View {
-        Text(notice.message)
+    func pathExportRow() -> some View {
+        let snippet = CLIInstaller.pathExportSnippet()
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(L("Add to PATH"))
+                .font(ZType.microMedium)
+                .foregroundStyle(.secondary)
+            MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(snippet)
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(Color.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
+                    Button {
+                        store.copyToPasteboard(snippet)
+                        copiedCLIPathSnippet = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            copiedCLIPathSnippet = false
+                        }
+                    } label: {
+                        Text(copiedCLIPathSnippet ? L("Copied") : L("Copy"))
+                            .font(ZType.microSemibold)
+                            .foregroundStyle(
+                                copiedCLIPathSnippet ? ZColor.positive(for: colorScheme) : Color.primary
+                            )
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 2.5,
+                        cornerRadius: 5,
+                        baseOpacity: 0.11
+                    ))
+                    .fixedSize()
+                }
+            }
+        }
+    }
+
+    func noticeText(_ notice: Store.QuotaStatusNotice) -> some View {
+        let color: Color = switch notice.kind {
+        case .success:
+            ZColor.positive(for: colorScheme)
+        case .warning:
+            ZColor.warning(for: colorScheme)
+        case .error:
+            ZColor.critical(for: colorScheme)
+        }
+        return Text(notice.message)
             .font(ZType.micro)
-            .foregroundStyle(
-                notice.kind == .error
-                    ? ZColor.warning(for: colorScheme)
-                    : ZColor.positive(for: colorScheme)
-            )
+            .foregroundStyle(color)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
