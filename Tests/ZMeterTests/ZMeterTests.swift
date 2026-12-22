@@ -14798,4 +14798,207 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(both.expandMenuBarCandidates)
         XCTAssertTrue(both.expandAvailableTopBarProviders)
     }
+
+    func testQuotaParsersFiveHourWindowParity() throws {
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "zhipu-coding-plan", "plan": "GLM Max",
+            "limits": [{
+              "id": "zhipu:window", "label": "Custom",
+              "window": { "id": "custom", "label": "Five Hour" },
+              "amount": { "remainingFraction": 0.80, "unit": "percent" }
+            }]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertNil(ompQuota.sessionRemainingPercent)
+        XCTAssertEqual(ompQuota.metrics.count, 1)
+        XCTAssertNil(ompQuota.metrics[0].windowDuration)
+
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [{
+            "name": "Gemini Models",
+            "buckets": [{ "id": "gemini-custom", "name": "Limit", "window": "Five Hour", "remaining_fraction": 0.80 }]
+          }] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(try XCTUnwrap(agyQuota.sessionRemainingPercent), 80.0, accuracy: 0.01)
+        XCTAssertEqual(agyQuota.sessionWindowDuration, QuotaWindowDuration.session)
+    }
+
+    func testQuotaParsersSevenDayWindowParity() throws {
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "zhipu-coding-plan", "plan": "GLM Max",
+            "limits": [{
+              "id": "zhipu:custom", "label": "Custom",
+              "window": { "id": "custom", "label": "7 Day" },
+              "amount": { "remainingFraction": 0.65, "unit": "percent" }
+            }]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.weeklyRemainingPercent), 65.0, accuracy: 0.01)
+        XCTAssertEqual(ompQuota.weeklyWindowDuration, QuotaWindowDuration.weekly)
+
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [{
+            "name": "Gemini Models",
+            "buckets": [{ "id": "gemini-custom", "name": "Limit", "window": "7 Day", "remaining_fraction": 0.65 }]
+          }] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertNil(agyQuota.weeklyRemainingPercent)
+        XCTAssertEqual(agyQuota.metrics.count, 1)
+        XCTAssertNil(agyQuota.metrics[0].windowDuration)
+    }
+
+    func testQuotaParsersSecondaryPenaltyStackingVsSingle() throws {
+        let input = QuotaScoringInput(id: "provider:claude-shared-3p-5h", labelOrGroup: "Claude Shared")
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: input, kind: .session, policy: .omp), -40)
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: input, kind: .session, policy: .agy), 60)
+
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "google-antigravity", "plan": "AI Ultra",
+            "limits": [
+              {
+                "id": "provider:claude-shared-3p-5h", "label": "Claude Shared",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.20, "unit": "percent" }
+              },
+              {
+                "id": "provider:argon-5h", "label": "Argon",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.85, "unit": "percent" }
+              }
+            ]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.sessionRemainingPercent), 85.0, accuracy: 0.01)
+
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [
+            {
+              "name": "Claude & GPT Shared",
+              "buckets": [{ "id": "3p-claude-gpt-shared-5h", "name": "5h", "window": "5h", "remaining_fraction": 0.20 }]
+            },
+            {
+              "name": "Argon",
+              "buckets": [{ "id": "argon-5h", "name": "5h", "window": "5h", "remaining_fraction": 0.85 }]
+            }
+          ] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(try XCTUnwrap(agyQuota.sessionRemainingPercent), 20.0, accuracy: 0.01)
+    }
+
+    func testOmpUsageParserDefaultIDBonus() throws {
+        let defaultInput = QuotaScoringInput(id: "provider:default:5h", labelOrGroup: "Default")
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: defaultInput, kind: .session, policy: .omp), 125)
+        XCTAssertEqual(QuotaCandidateEngine.primaryScore(input: defaultInput, kind: .session, policy: .agy), 110)
+
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "zhipu-coding-plan", "plan": "GLM Max",
+            "limits": [
+              {
+                "id": "provider:alt:5h", "label": "Standard",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.30, "unit": "percent" }
+              },
+              {
+                "id": "provider:default:5h", "label": "Default",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.90, "unit": "percent" }
+              }
+            ]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.sessionRemainingPercent), 90.0, accuracy: 0.01)
+    }
+
+    func testOmpUsageParserDeduplicationPreservesInputOrder() throws {
+        let ompJSON = """
+        {
+          "reports": [{
+            "provider": "google-antigravity", "plan": "AI Ultra",
+            "limits": [
+              {
+                "id": "prov:argon-weekly", "label": "Argon",
+                "window": { "id": "weekly", "label": "Weekly" },
+                "amount": { "remainingFraction": 0.10, "unit": "percent" }
+              },
+              {
+                "id": "prov:argon-weekly-dup", "label": "Argon",
+                "window": { "id": "weekly", "label": "Weekly" },
+                "amount": { "remainingFraction": 0.50, "unit": "percent" }
+              },
+              {
+                "id": "prov:argon-5h", "label": "Argon",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.40, "unit": "percent" }
+              },
+              {
+                "id": "prov:default:gemini-5h", "label": "Gemini",
+                "window": { "id": "5h", "label": "5h" },
+                "amount": { "remainingFraction": 0.90, "unit": "percent" }
+              }
+            ]
+          }]
+        }
+        """
+        let ompQuota = try XCTUnwrap(try OmpUsageParser.parse(data: Data(ompJSON.utf8)).quotas.first)
+        XCTAssertEqual(ompQuota.metrics.map(\.label), ["Argon", "Argon", "5h"])
+        XCTAssertEqual(try XCTUnwrap(ompQuota.metrics[0].remainingPercent), 10.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(ompQuota.sessionRemainingPercent), 90.0, accuracy: 0.01)
+    }
+
+    func testAgyUsageParserDeduplicationSortsByScoreAndKind() throws {
+        let agyJSON = """
+        {
+          "status": "SUCCESS",
+          "command": { "name": "usage", "data": { "groups": [
+            {
+              "name": "",
+              "buckets": [{ "id": "custom-weekly", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.15 }]
+            },
+            {
+              "name": "Claude and GPT models",
+              "buckets": [{ "id": "3p-weekly", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.30 }]
+            },
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                { "id": "gemini-weekly", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.70 },
+                { "id": "gemini-5h", "name": "Five Hour", "window": "5h", "remaining_fraction": 0.80 }
+              ]
+            }
+          ] } }
+        }
+        """
+        let agyQuota = try XCTUnwrap(try AgyUsageParser.parse(data: Data(agyJSON.utf8)))
+        XCTAssertEqual(agyQuota.metrics.map(\.label), ["5h", "Weekly", "Claude & GPT · Weekly"])
+        XCTAssertEqual(try XCTUnwrap(agyQuota.metrics[1].remainingPercent), 70.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(agyQuota.weeklyRemainingPercent), 70.0, accuracy: 0.01)
+    }
 }
