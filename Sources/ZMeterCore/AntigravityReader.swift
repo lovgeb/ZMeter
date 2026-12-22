@@ -61,10 +61,7 @@ public final class AntigravityReader {
     private let customBrainRoot: URL?
     private let customManifestURL: URL?
     private let customSummariesDBURL: URL?
-    private let cacheName: String?
-
-    private var cache: [String: CachedSession] = [:]
-    private var cacheLoaded = false
+    private var cacheStore: ReaderTranscriptCacheStore<CachedSession>
     private var manifestCache: (mtime: Date, size: Int, watermarks: [String: Date])?
 
     private let dates = ReaderDateParsers()
@@ -78,7 +75,7 @@ public final class AntigravityReader {
         customBrainRoot = brainRoot
         customManifestURL = manifestURL
         customSummariesDBURL = summariesDBURL
-        self.cacheName = cacheName
+        cacheStore = ReaderTranscriptCacheStore(cacheName: cacheName)
     }
 
     private var brainRoot: URL {
@@ -103,22 +100,8 @@ public final class AntigravityReader {
     }
 
     public func summarySync() -> AntigravitySummary {
-        if !cacheLoaded {
-            cacheLoaded = true
-            if let cacheName,
-               let loaded = ReaderDiskCache.load([String: CachedSession].self, name: cacheName)
-            {
-                cache = loaded
-            }
-        }
-
-        let calendar = Calendar.current
-        dates.syncTimeZone(calendar.timeZone)
-
-        let now = Date()
-        let nowHourStamp = dates.hourStamp(for: now)
-        let hourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
-        let cacheWindow = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: nowHourStamp)
+        cacheStore.loadIfNeeded()
+        let cacheWindow = TranscriptCacheWindow.current(using: dates)
 
         let fm = FileManager.default
         let sessionDirs: [URL]
@@ -130,23 +113,19 @@ public final class AntigravityReader {
             )
         } catch {
             if !fm.fileExists(atPath: brainRoot.path(percentEncoded: false)) {
-                if !cache.isEmpty {
-                    cache.removeAll()
-                    if let cacheName { ReaderDiskCache.save(cache, name: cacheName) }
-                }
+                cacheStore.clearAndSaveIfNeeded()
                 return AntigravitySummary()
             }
-            return mergedFromCache(now: now, nowHourStamp: nowHourStamp)
+            return mergedFromCache(now: cacheWindow.now, nowHourStamp: cacheWindow.nowHourStamp)
         }
 
         guard let watermarks = loadTokscaleWatermarks() else {
-            return mergedFromCache(now: now, nowHourStamp: nowHourStamp)
+            return mergedFromCache(now: cacheWindow.now, nowHourStamp: cacheWindow.nowHourStamp)
         }
 
         var merged = AntigravitySummary()
         var latestReplies: [(date: Date, model: String)] = []
         var activeIDs = Set<String>()
-        var dirty = false
 
         for dir in sessionDirs {
             let isDir = (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
@@ -158,7 +137,6 @@ public final class AntigravityReader {
 
             let values = try? transcriptURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             let mtime = values?.contentModificationDate ?? .distantPast
-            let mtimeSec = mtime.timeIntervalSince1970
             let size = values?.fileSize ?? 0
 
             var minTimestamp: Double?
@@ -177,8 +155,8 @@ public final class AntigravityReader {
             activeIDs.insert(sessionID)
 
             let stat = TranscriptFileStat(mtime: mtime, size: size)
-            guard let resolved = ReaderTranscriptCache.resolve(
-                cached: cache[sessionID],
+            guard let entry = cacheStore.resolve(
+                key: sessionID,
                 stat: stat,
                 window: cacheWindow,
                 canReuse: { $0.minTimestamp == minTimestamp },
@@ -186,46 +164,33 @@ public final class AntigravityReader {
                     tailParse(
                         transcriptURL,
                         existing: existing,
-                        mtimeSec: mtimeSec,
-                        size: size,
+                        stat: stat,
                         minTimestamp: minTimestamp,
-                        now: now,
-                        nowHourStamp: nowHourStamp,
-                        calendar: calendar
+                        window: cacheWindow
                     )
                 }
             ) else { continue }
-            if resolved.updated {
-                cache[sessionID] = resolved.entry
-                dirty = true
-            }
 
             accumulate(
-                resolved.entry,
+                entry,
                 mtime: mtime,
-                nowHourStamp: nowHourStamp,
+                nowHourStamp: cacheWindow.nowHourStamp,
                 into: &merged,
                 latestReplies: &latestReplies
             )
         }
 
-        for key in cache.keys where !activeIDs.contains(key) {
-            cache.removeValue(forKey: key)
-            dirty = true
-        }
+        cacheStore.prune(keeping: activeIDs)
+        cacheStore.saveIfDirty()
 
-        if dirty, let cacheName {
-            ReaderDiskCache.save(cache, name: cacheName)
-        }
-
-        finalize(&merged, latestReplies: latestReplies, now: now)
+        finalize(&merged, latestReplies: latestReplies, now: cacheWindow.now)
         return merged
     }
 
     private func mergedFromCache(now: Date, nowHourStamp: String) -> AntigravitySummary {
         var merged = AntigravitySummary()
         var latestReplies: [(date: Date, model: String)] = []
-        for entry in cache.values {
+        for entry in cacheStore.values {
             accumulate(
                 entry,
                 mtime: Date(timeIntervalSince1970: entry.mtime),
@@ -301,100 +266,47 @@ public final class AntigravityReader {
     private func tailParse(
         _ file: URL,
         existing: CachedSession?,
-        mtimeSec: Double,
-        size: Int,
+        stat: TranscriptFileStat,
         minTimestamp: Double?,
-        now: Date,
-        nowHourStamp: String,
-        calendar: Calendar
+        window: TranscriptCacheWindow
     ) -> CachedSession? {
-        var daily = existing?.daily ?? [:]
-        var lastSec = existing?.last
         var latestModelDate = existing?.latestModelDate
         var latestModel = existing?.latestModel
         var lastModel = existing?.lastModel
-        var hourTokens = (existing?.hourStamp == nowHourStamp) ? (existing?.hourTokens ?? 0) : 0
-        var hourMessages = (existing?.hourStamp == nowHourStamp) ? (existing?.hourMessages ?? 0) : 0
-        let startOffset = existing?.offset ?? 0
 
-        let newOffset: UInt64
-        do {
-            newOffset = try JSONLStream.forEachLine(in: file, fromOffset: startOffset) { lineData in
-                guard lineData.range(of: Self.inputNeedle) != nil
-                    || lineData.range(of: Self.outputNeedle) != nil else
-                {
-                    return true
-                }
-                guard let entry = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
-                    return false
-                }
-
-                if let modelName = entry["model"] as? String, !modelName.isEmpty {
-                    lastModel = modelName
-                }
-
+        guard let result = TranscriptTailParser(dates: dates).parse(
+            file,
+            existing: existing,
+            window: window,
+            prefilter: { $0.range(of: Self.inputNeedle) != nil || $0.range(of: Self.outputNeedle) != nil },
+            extract: { entry in
+                if let modelName = entry["model"] as? String, !modelName.isEmpty { lastModel = modelName }
                 let input = SafeNumerics.clampNonNegative((entry["input_tokens"] as? NSNumber)?.intValue ?? 0)
                 let output = SafeNumerics.clampNonNegative((entry["output_tokens"] as? NSNumber)?.intValue ?? 0)
                 let cacheRead = SafeNumerics.clampNonNegative((entry["cache_read_tokens"] as? NSNumber)?.intValue ?? 0)
                 let step = SafeNumerics.sumSaturating(input, output, cacheRead)
-                guard step > 0,
-                      let ts = entry["created_at"] as? String,
-                      let date = dates.parseISO8601(ts) else
-                {
-                    return true
+                guard step > 0, let stamp = entry["created_at"] as? String, let date = dates.parseISO8601(stamp) else {
+                    return nil
                 }
-
                 let tsSec = date.timeIntervalSince1970
-                if let minTimestamp, tsSec <= minTimestamp {
-                    return true
-                }
+                if let minTimestamp, tsSec <= minTimestamp { return nil }
 
                 // CHECKPOINT rows omit `model`; inherit the most recent model in the same transcript.
-                let rawModel = (entry["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                    ?? lastModel
-                    ?? "unknown"
-
-                let dayKey = dates.dayKey(for: date)
-                let usage = DayModelUsage(
-                    messages: 1,
-                    input: input,
-                    output: output,
-                    cacheRead: cacheRead,
-                    cacheWrite: 0,
-                    reasoning: 0
-                )
-                daily[dayKey, default: [:]][rawModel.lowercased(), default: DayModelUsage()].add(usage)
-
-                if tsSec > (lastSec ?? -Double.infinity) {
-                    lastSec = tsSec
-                }
+                let rawModel = (entry["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? lastModel ?? "unknown"
                 if rawModel != "unknown", tsSec >= (latestModelDate ?? -Double.infinity) {
                     latestModelDate = tsSec
                     latestModel = rawModel
                 }
-                if calendar.isDate(date, equalTo: now, toGranularity: .hour) {
-                    hourTokens = hourTokens.addingSaturating(step)
-                    hourMessages = hourMessages.addingSaturating(1)
-                }
-                return true
+                let usage = DayModelUsage(messages: 1, input: input, output: output, cacheRead: cacheRead)
+                return TranscriptTailRecord(date: date, rawModel: rawModel, usage: usage)
             }
-        } catch {
-            return nil
-        }
+        ) else { return nil }
 
         return CachedSession(
-            mtime: mtimeSec,
-            size: size,
-            offset: newOffset,
-            minTimestamp: minTimestamp,
-            lastModel: lastModel,
-            daily: daily,
-            last: lastSec,
-            latestModelDate: latestModelDate,
-            latestModel: latestModel,
-            hourTokens: hourTokens,
-            hourMessages: hourMessages,
-            hourStamp: nowHourStamp
+            mtime: stat.mtimeSec, size: stat.size, offset: result.offset, minTimestamp: minTimestamp,
+            lastModel: lastModel, daily: result.daily, last: result.last,
+            latestModelDate: latestModelDate, latestModel: latestModel,
+            hourTokens: result.hourTokens, hourMessages: result.hourMessages, hourStamp: result.hourStamp
         )
     }
 

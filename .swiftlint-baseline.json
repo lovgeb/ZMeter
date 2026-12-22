@@ -3952,7 +3952,7 @@
         "file": "Sources/ZMeterCore/AntigravityReader.swift",
         "line": 25
       },
-      "reason": "Class body should span 250 lines or less excluding comments and whitespace: currently spans 340 lines",
+      "reason": "Class body should span 250 lines or less excluding comments and whitespace: currently spans 261 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3980,7 +3980,7 @@
       "location": {
         "character": 32,
         "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 68
+        "line": 65
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -3995,42 +3995,12 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 105
+        "line": 102
       },
-      "reason": "Function should have complexity 10 or less; currently complexity is 16",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    public func summarySync() -> AntigravitySummary {",
-    "violation": {
-      "location": {
-        "character": 12,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 105
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 100 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 71 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "            {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 110
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
       "severity": "warning"
     }
   },
@@ -4040,7 +4010,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 123
+        "line": 106
       },
       "reason": "Variable name 'fm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -4055,7 +4025,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 286
+        "line": 251
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -4070,7 +4040,7 @@
       "location": {
         "character": 20,
         "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 291
+        "line": 256
       },
       "reason": "Variable name 'ms' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -4080,87 +4050,12 @@
     }
   },
   {
-    "text": "    private func tailParse(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 301
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 79 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func tailParse(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 301
-      },
-      "reason": "Function should have 5 parameters or less: it currently has 8",
-      "ruleDescription": "Number of function parameters should be low.",
-      "ruleIdentifier": "function_parameter_count",
-      "ruleName": "Function Parameter Count",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                {",
-    "violation": {
-      "location": {
-        "character": 17,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 325
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                      let ts = entry[\"created_at\"] as? String,",
-    "violation": {
-      "location": {
-        "character": 27,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 341
-      },
-      "reason": "Variable name 'ts' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                {",
-    "violation": {
-      "location": {
-        "character": 17,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 343
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "        return (try? ReadOnlySQLite.withDatabase(at: dbPath, tempPrefix: \"agy-sum\") { db in",
     "violation": {
       "location": {
         "character": 87,
         "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 411
+        "line": 323
       },
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -4170,152 +4065,17 @@
     }
   },
   {
-    "text": "}",
-    "violation": {
-      "location": {
-        "character": 1,
-        "file": "Sources/ZMeterCore/AntigravityReader.swift",
-        "line": 415
-      },
-      "reason": "File should contain 400 lines or less: currently contains 415",
-      "ruleDescription": "Files should not span too many lines.",
-      "ruleIdentifier": "file_length",
-      "ruleName": "File Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    public func summarySync() -> AutoClawSummary {",
-    "violation": {
-      "location": {
-        "character": 12,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 78
-      },
-      "reason": "Function should have complexity 10 or less; currently complexity is 13",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    public func summarySync() -> AutoClawSummary {",
-    "violation": {
-      "location": {
-        "character": 12,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 78
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 74 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "            {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 83
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "        let fm = FileManager.default",
     "violation": {
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 99
+        "line": 82
       },
       "reason": "Variable name 'fm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "ruleIdentifier": "identifier_name",
       "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func tailParse(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 164
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 65 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func tailParse(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 164
-      },
-      "reason": "Function should have 5 parameters or less: it currently has 7",
-      "ruleDescription": "Number of function parameters should be low.",
-      "ruleIdentifier": "function_parameter_count",
-      "ruleName": "Function Parameter Count",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                {",
-    "violation": {
-      "location": {
-        "character": 17,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 184
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                      let ts = entry[\"committedAt\"] as? String,",
-    "violation": {
-      "location": {
-        "character": 27,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 194
-      },
-      "reason": "Variable name 'ts' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                {",
-    "violation": {
-      "location": {
-        "character": 17,
-        "file": "Sources/ZMeterCore/AutoClawReader.swift",
-        "line": 196
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
       "severity": "warning"
     }
   },
