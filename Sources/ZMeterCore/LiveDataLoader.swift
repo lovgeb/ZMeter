@@ -83,13 +83,13 @@ public final class LiveDataLoader: @unchecked Sendable {
         }
 
         group.enter()
-        service.fetchCurrentHour { entries in
+        service.fetchCurrentHour { [readers] entries in
             lock.lock()
             hourlyEntries = entries
             lock.unlock()
             if entries.contains(where: { $0.clients.contains(OmpReader.clientID) }) {
                 group.enter()
-                concurrent.async { [readers] in
+                concurrent.async {
                     let summary = readers.omp()
                     lock.lock()
                     ompSummary = summary
