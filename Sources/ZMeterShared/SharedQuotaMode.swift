@@ -212,9 +212,9 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         private var gaugeContent: some View {
             let items = Array(mode.items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
             if items.isEmpty {
-                singleGauge(quota: nil, style: mode.placeholderStyle, compact: false)
+                singleGauge(quota: nil, style: mode.placeholderStyle, compact: false, showMonogram: false)
             } else if items.count == 1, let single = items.first {
-                singleGauge(quota: single.quota, style: single.style, compact: false)
+                singleGauge(quota: single.quota, style: single.style, compact: false, showMonogram: false)
             } else {
                 HStack(alignment: .center, spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -222,7 +222,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                             Spacer()
                                 .frame(width: Self.interItemSpacing(from: items[index - 1].style, to: item.style))
                         }
-                        singleGauge(quota: item.quota, style: item.style, compact: true)
+                        singleGauge(quota: item.quota, style: item.style, compact: true, showMonogram: true)
                     }
                 }
             }
@@ -232,10 +232,12 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         private func singleGauge(
             quota: ProviderQuota?,
             style: StatusBarProviderStyle,
-            compact: Bool
+            compact: Bool,
+            showMonogram: Bool
         ) -> some View {
             let session = quota?.sessionRemainingPercent
             let weekly = quota?.weeklyRemainingPercent
+            let monogram = showMonogram ? quota?.monogram : nil
             if let ringStyle = style.ringStyle {
                 QuotaRings(
                     session: session,
@@ -247,7 +249,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     sessionWindowDuration: quota?.sessionWindowDuration,
                     weeklyResetsAt: quota?.weeklyResetsAt,
                     weeklyWindowDuration: quota?.weeklyWindowDuration,
-                    now: now
+                    now: now,
+                    monogram: monogram
                 )
                 .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
             } else {
@@ -257,7 +260,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     weekly: weekly,
                     weeklyPace: quota.flatMap { QuotaPaceCalculator.evaluateWeekly(for: $0, now: now) },
                     quotaOrientation: quotaOrientation,
-                    monochrome: style.isMonochromeBars
+                    monochrome: style.isMonochromeBars,
+                    monogram: monogram
                 )
             }
         }

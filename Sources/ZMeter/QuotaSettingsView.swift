@@ -346,7 +346,7 @@ struct QuotaSettingsView: View {
     private func diagnosticsFooterSection(visibleUnavailable: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 6) {
-                Text(L("Keys are stored securely in macOS Keychain. Auto-detected via tokscale & omp."))
+                Text(L("Keys are stored securely in macOS Keychain. Subscriptions are detected automatically."))
                     .font(ZType.micro)
                     .foregroundStyle(Color.secondary.opacity(0.82))
                     .fixedSize(horizontal: false, vertical: true)
@@ -376,10 +376,7 @@ struct QuotaSettingsView: View {
                     .lineLimit(2)
             }
             if !visibleUnavailable.isEmpty {
-                let list = visibleUnavailable.joined(separator: " · ")
-                Text(prefersChinese
-                    ? "\(list)：omp 暂无实时配额数据"
-                    : "\(list): no live quota from omp")
+                Text(Self.unavailableProvidersFooter(visibleUnavailable))
                     .font(ZType.micro)
                     .foregroundStyle(Color.secondary.opacity(0.76))
             }
@@ -1343,6 +1340,15 @@ struct QuotaSettingsView: View {
         chinese ? "已隐藏 \(count) 项" : "\(count) hidden"
     }
 
+    static func unavailableProvidersFooter(
+        _ providers: [String],
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let list = providers.joined(separator: " · ")
+        let status = L("live quota unavailable", chinese: chinese)
+        return chinese ? "\(list)：\(status)" : "\(list): \(status)"
+    }
+
     static func menuBarRowAccessibility(
         providerName: String,
         subtitle: String,
@@ -1429,6 +1435,11 @@ struct QuotaSettingsView: View {
                             ? Color.accentColor
                             : Color.secondary.opacity(atCapacity ? 0.35 : 0.7)
                     )
+                providerMonogramBadge(
+                    QuotaParser.monogram(forProvider: item.key),
+                    isSelected: item.isSelected,
+                    atCapacity: atCapacity
+                )
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.displayName)
                         .font(item.isSelected ? ZType.rowTitleBold : ZType.rowTitle)
@@ -1450,6 +1461,30 @@ struct QuotaSettingsView: View {
         .accessibilityValue(rowA11y.value)
         .accessibilityHint(rowA11y.hint)
         .accessibilityAddTraits(rowA11y.isSelected ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    private func providerMonogramBadge(
+        _ monogram: String,
+        isSelected: Bool,
+        atCapacity: Bool
+    ) -> some View {
+        let fillOpacity: Double = colorScheme == .dark
+            ? (isSelected ? 0.13 : 0.08)
+            : (isSelected ? 0.085 : 0.055)
+        let borderOpacity: Double = colorScheme == .dark ? 0.15 : 0.10
+        return Text(monogram)
+            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+            .foregroundStyle(atCapacity ? .secondary : .primary)
+            .frame(width: 18, height: 18)
+            .background(
+                Color.primary.opacity(fillOpacity),
+                in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 0.5)
+            }
+            .accessibilityHidden(true)
     }
 
     private func menuBarRowTrailingControls(
@@ -1580,7 +1615,7 @@ struct QuotaSettingsView: View {
 
     private func topBarEmptyHeader(hasMenuBarQuotas: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
-            Text(L("TOP BAR"))
+            Text(L("POPOVER HEADER"))
                 .font(ZType.microSemibold)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)
@@ -1618,7 +1653,7 @@ struct QuotaSettingsView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(showAvailableTopBarProviders ? 90 : 0))
-                Text(L("TOP BAR"))
+                Text(L("POPOVER HEADER"))
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
@@ -1651,7 +1686,7 @@ struct QuotaSettingsView: View {
             hasMenuBarQuotas: hasMenuBarQuotas
         )
         HStack(alignment: .center, spacing: 6) {
-            Text(L("TOP BAR"))
+            Text(L("POPOVER HEADER"))
                 .font(ZType.microSemibold)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)

@@ -8,8 +8,8 @@ extension StatusBarProviderStyle {
 
     func shortTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .rainbowRings: L("7-Day", chinese: chinese)
-        case .progressiveRings: L("7-Fill", chinese: chinese)
+        case .rainbowRings: L("Segmented", chinese: chinese)
+        case .progressiveRings: L("Progressive", chinese: chinese)
         case .monochromeRings: L("Classic rings short", chinese: chinese)
         case .bars: L("Color bars short", chinese: chinese)
         case .monochromeBars: L("Monochrome bars short", chinese: chinese)
@@ -22,8 +22,8 @@ extension StatusBarProviderStyle {
 
     func menuTitle(chinese: Bool = prefersChinese) -> String {
         switch self {
-        case .rainbowRings: L("Rings · 7-Day", chinese: chinese)
-        case .progressiveRings: L("Rings · 7-Fill", chinese: chinese)
+        case .rainbowRings: L("Rings · Segmented", chinese: chinese)
+        case .progressiveRings: L("Rings · Progressive", chinese: chinese)
         case .monochromeRings: L("Rings · Classic", chinese: chinese)
         case .bars: L("Bars · Color", chinese: chinese)
         case .monochromeBars: L("Bars · Classic", chinese: chinese)
@@ -81,8 +81,8 @@ extension StatusBarQuotaOrientation {
 extension StatusBarRingStyle {
     var shortTitle: String {
         switch self {
-        case .rainbowSegments: L("7-Day")
-        case .progressiveRainbow: L("7-Fill")
+        case .rainbowSegments: L("Segmented")
+        case .progressiveRainbow: L("Progressive")
         case .monochrome: L("Classic")
         }
     }

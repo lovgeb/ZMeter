@@ -713,6 +713,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         )
         if !statusBarQuotas.isEmpty {
             lines.append("")
+            if statusBarQuotas.count >= 2 {
+                let orderNames = statusBarQuotas.map(\.provider).joined(separator: " → ")
+                lines.append(chinese ? "从左到右：\(orderNames)" : "Left to right: \(orderNames)")
+            }
             let defaultStyle = StatusBarProviderStyle(quotaStyle: statusBarStyle, ringStyle: ringStyle)
             var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
             for quota in statusBarQuotas {
@@ -734,36 +738,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 }
             }
         }
-        for quota in activeQuotas {
-            lines.append("")
-            lines.append(quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)")
-            for metric in quota.metrics {
-                let value = quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
-                    .flatMap(SafeNumerics.clampedRoundedPercent)
-                    .map { pct in
-                        switch quotaOrientation {
-                        case .remaining:
-                            chinese ? "剩 \(pct)%" : "\(pct)% left"
-                        case .used:
-                            chinese ? "已用 \(pct)%" : "\(pct)% used"
-                        }
-                    } ?? (metric.remainingLabel ?? "")
-                guard !value.isEmpty else { continue }
-                var line = "\(metric.label) \(value)"
-                if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
-                {
-                    line += " · \(summary)"
-                }
-                line += resetsSuffix(metric.resetsAt, chinese: chinese, calendar: calendar)
-                lines.append(line)
-            }
-        }
+        let statusBarKeys = Set(statusBarQuotas.map(\.canonicalKey))
+        let menuBarQuotas = activeQuotas.filter { statusBarKeys.contains($0.canonicalKey) }
+        let popoverHeaderQuotas = activeQuotas.filter { !statusBarKeys.contains($0.canonicalKey) }
+        let sectionContext = TooltipSectionContext(
+            quotaOrientation: quotaOrientation,
+            chinese: chinese,
+            calendar: calendar,
+            now: now
+        )
+        appendQuotaSection(
+            title: L("Menu bar", chinese: chinese),
+            quotas: menuBarQuotas,
+            context: sectionContext,
+            to: &lines
+        )
+        appendQuotaSection(
+            title: L("Popover header", chinese: chinese),
+            quotas: popoverHeaderQuotas,
+            context: sectionContext,
+            to: &lines
+        )
         if !warningLines.isEmpty {
             lines.append("")
             lines.append(contentsOf: warningLines)
         }
         return lines.joined(separator: "\n")
+    }
+
+    private struct TooltipSectionContext {
+        let quotaOrientation: StatusBarQuotaOrientation
+        let chinese: Bool
+        let calendar: Calendar
+        let now: Date
+    }
+
+    private static func appendQuotaSection(
+        title: String,
+        quotas: [ProviderQuota],
+        context: TooltipSectionContext,
+        to lines: inout [String]
+    ) {
+        guard !quotas.isEmpty else { return }
+        lines.append("")
+        lines.append(title)
+        for (index, quota) in quotas.enumerated() {
+            if index > 0 {
+                lines.append("")
+            }
+            lines.append(quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)")
+            for metric in quota.metrics {
+                let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
+                    .flatMap(SafeNumerics.clampedRoundedPercent)
+                    .map { pct in
+                        switch context.quotaOrientation {
+                        case .remaining:
+                            context.chinese ? "剩 \(pct)%" : "\(pct)% left"
+                        case .used:
+                            context.chinese ? "已用 \(pct)%" : "\(pct)% used"
+                        }
+                    } ?? (metric.remainingLabel ?? "")
+                guard !value.isEmpty else { continue }
+                var line = "\(metric.label) \(value)"
+                if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: context.now),
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
+                {
+                    line += " · \(summary)"
+                }
+                line += resetsSuffix(metric.resetsAt, chinese: context.chinese, calendar: context.calendar)
+                lines.append(line)
+            }
+        }
     }
 
     private static func resetsSuffix(_ date: Date?, chinese: Bool, calendar: Calendar) -> String {
