@@ -193,7 +193,7 @@ final class DeepLinkThrottleTests: XCTestCase {
     }
 
     @MainActor
-    func testThrottledRefreshDeepLinkDoesNotRepeatedlyActivateApp() throws {
+    func testRefreshDeepLinkRunsQuietlyWithoutActivatingOrOpeningPopover() throws {
         _ = NSApplication.shared
         let clock = MockClock(Date(timeIntervalSince1970: 1_760_000_000))
         var activationCount = 0
@@ -219,21 +219,36 @@ final class DeepLinkThrottleTests: XCTestCase {
 
         XCTAssertFalse(delegate.handleDeepLink(invalidURL))
         XCTAssertEqual(activationCount, 0)
+        XCTAssertFalse(delegate.popover.isShown)
 
-        // Refresh deep link runs silently without activating the app or opening the popover.
+        // First refresh deep link updates quietly without activating or opening the popover.
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
+        waitUntil {
+            clock.graphCallCount() == 1
+                && clock.quotaCallCount() == 1
+                && delegate.store.lastRefresh == clock.now()
+        }
         XCTAssertEqual(activationCount, 0)
         XCTAssertFalse(delegate.popover.isShown)
 
-        // Repeated throttled and post-cooldown refresh deep links remain silent.
+        // Throttled refresh deep link within cooldown also stays quiet and does not trigger refresh.
         clock.advance(by: 3)
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
-        clock.advance(by: 15)
-        XCTAssertTrue(delegate.handleDeepLink(refreshURL))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(clock.graphCallCount(), 1)
         XCTAssertEqual(activationCount, 0)
         XCTAssertFalse(delegate.popover.isShown)
 
-        // Dashboard deep link activates the app and opens the popover.
+        // After cooldown elapses, refresh runs quietly again without activating or opening popover.
+        clock.advance(by: 15)
+        XCTAssertTrue(delegate.handleDeepLink(refreshURL))
+        waitUntil {
+            clock.graphCallCount() == 2 && delegate.store.lastRefresh == clock.now()
+        }
+        XCTAssertEqual(activationCount, 0)
+        XCTAssertFalse(delegate.popover.isShown)
+
+        // Dashboard deep link still activates the app and opens the popover.
         XCTAssertTrue(delegate.handleDeepLink(dashboardURL))
         XCTAssertEqual(activationCount, 1)
     }

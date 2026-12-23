@@ -5,7 +5,7 @@ import Foundation
 /// session names its agent mode and model, and tokscale already scans
 /// OpenCode as the "opencode" client — so this reader is metadata-only
 /// (OmpReader precedent): which sessions run, on which models, how fresh.
-public struct OpenChamberSummary: Sendable {
+public struct OpenChamberSummary: Equatable, Sendable {
     public var hosted: [HostedAgent] = []
     public var lastActivity: Date? { hosted.first?.lastActivity }
 }

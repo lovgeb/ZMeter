@@ -1,0 +1,154 @@
+import AppKit
+import Foundation
+import ZMeterCore
+
+@MainActor
+extension Store {
+    /// Canonical provider keys eligible for upstream status polling, derived from
+    /// active tracked quotas and configured subscriptions.
+    var trackedProviderStatusKeys: [String] {
+        var keys = Set<String>()
+        for quota in activeQuotas {
+            let key = QuotaParser.canonicalKey(for: quota.canonicalKey)
+            if !key.isEmpty { keys.insert(key) }
+        }
+        for (rawKey, entries) in subscriptions where !entries.isEmpty {
+            let key = QuotaParser.canonicalKey(for: rawKey)
+            if !key.isEmpty { keys.insert(key) }
+        }
+        return keys
+            .filter { ProviderStatusEndpoint.endpoint(for: $0) != nil }
+            .sorted()
+    }
+
+    /// Active non-operational upstream incidents for currently tracked providers.
+    var activeProviderIncidents: [ProviderServiceStatus] {
+        guard quotaSettings.providerStatusChecksEnabled else { return [] }
+        let tracked = Set(trackedProviderStatusKeys)
+        return providerStatuses.values
+            .filter { $0.isIncident && tracked.contains($0.providerKey) }
+            .sorted { lhs, rhs in
+                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
+                return lhs.providerName < rhs.providerName
+            }
+    }
+
+    /// Active upstream incidents that have not been dismissed by the user.
+    var visibleProviderIncidents: [ProviderServiceStatus] {
+        activeProviderIncidents.filter { status in
+            guard let dismissed = dismissedProviderIncidents[status.providerKey] else {
+                return true
+            }
+            return dismissed.shouldAutoClear(for: status)
+        }
+    }
+
+    func setProviderStatusChecksEnabled(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setProviderStatusChecksEnabled(enabled)
+        applyQuotaSettings(next)
+        if enabled {
+            maybeFetchProviderStatuses(force: true)
+        } else {
+            providerStatusTask?.cancel()
+            providerStatusTask = nil
+            providerStatusInflight = false
+            lastProviderStatusFetch = nil
+            providerStatuses = [:]
+            dismissedProviderIncidents = [:]
+            onUpdate?()
+        }
+    }
+
+    func dismissProviderIncident(for providerKey: String) {
+        let key = QuotaParser.canonicalKey(for: providerKey)
+        guard let status = providerStatuses[key], status.isIncident else { return }
+        dismissedProviderIncidents[key] = DismissedProviderIncident(
+            severity: status.severity,
+            incidentID: status.incidentID
+        )
+    }
+
+    func openProviderStatusPage(for status: ProviderServiceStatus) {
+        guard status.statusPageURL.scheme?.lowercased() == "https" else { return }
+        NSWorkspace.shared.open(status.statusPageURL)
+    }
+
+    /// Polls upstream provider status feeds on an independent TTL without blocking
+    /// or modifying local quota health.
+    func maybeFetchProviderStatuses(force: Bool = false) {
+        guard quotaSettings.providerStatusChecksEnabled else {
+            if !providerStatuses.isEmpty {
+                providerStatuses = [:]
+            }
+            return
+        }
+        guard !providerStatusInflight else { return }
+        if !force, let last = lastProviderStatusFetch, now().timeIntervalSince(last) < providerStatusTTL {
+            return
+        }
+        let keys = trackedProviderStatusKeys
+        guard !keys.isEmpty else {
+            if !providerStatuses.isEmpty {
+                providerStatuses = [:]
+            }
+            return
+        }
+
+        providerStatusInflight = true
+        let statusService = providerStatusService
+        providerStatusTask?.cancel()
+        providerStatusTask = Task { [weak self] in
+            let fetched = await statusService.pollStatuses(for: keys)
+            guard !Task.isCancelled else { return }
+            self?.finishProviderStatusPoll(fetched)
+        }
+    }
+
+    private func finishProviderStatusPoll(_ fetched: [String: ProviderServiceStatus]) {
+        providerStatusInflight = false
+        providerStatusTask = nil
+        lastProviderStatusFetch = now()
+        guard quotaSettings.providerStatusChecksEnabled else {
+            providerStatuses = [:]
+            dismissedProviderIncidents = [:]
+            return
+        }
+        applyProviderStatuses(fetched)
+        onUpdate?()
+    }
+
+    /// Applies upstream status results independently of `applyQuotaFetchResult`.
+    /// Never modifies `quotas`, `quotaHealth`, or `lastSuccessfulQuotaFetch`.
+    func applyProviderStatuses(_ statuses: [String: ProviderServiceStatus]) {
+        guard quotaSettings.providerStatusChecksEnabled else {
+            providerStatuses = [:]
+            dismissedProviderIncidents = [:]
+            return
+        }
+        let tracked = Set(trackedProviderStatusKeys)
+        var filtered: [String: ProviderServiceStatus] = [:]
+        for (rawKey, status) in statuses {
+            let key = QuotaParser.canonicalKey(for: rawKey)
+            guard tracked.contains(key) else { continue }
+            filtered[key] = status
+        }
+
+        var updatedDismissed = dismissedProviderIncidents
+        for (key, dismissed) in dismissedProviderIncidents {
+            guard let current = filtered[key] else {
+                updatedDismissed.removeValue(forKey: key)
+                continue
+            }
+            if dismissed.shouldAutoClear(for: current) {
+                updatedDismissed.removeValue(forKey: key)
+            }
+        }
+        if updatedDismissed != dismissedProviderIncidents {
+            dismissedProviderIncidents = updatedDismissed
+        }
+        if filtered != providerStatuses {
+            providerStatuses = filtered
+        }
+    }
+}

@@ -107,6 +107,11 @@ final class Store: ObservableObject {
         didSet { _ = syncStatusBarState() }
     }
 
+    @Published var providerStatuses: [String: ProviderServiceStatus] = [:] {
+        didSet { _ = syncStatusBarState() }
+    }
+
+    @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
     @Published private(set) var quotaHistory: QuotaHistorySnapshot
 
     @Published var quotaSettings: QuotaDisplaySettings {
@@ -195,6 +200,14 @@ final class Store: ObservableObject {
     @Published var hasKeychainAPIKey = false
     @Published var isTestingAPIKey = false
     @Published var quotaStatusNotice: QuotaStatusNotice?
+    @Published var providerKeySources: [String: APIKeySource] = [:]
+    @Published var providerKeychainPresence: [String: Bool] = [:]
+    @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
+    @Published var testingKeyTargetID: String?
+    @Published var discoveredExtensions: [DiscoveredExtension] = []
+    @Published var extensionSecretSources: [String: APIKeySource] = [:]
+    @Published var extensionSecretKeychainPresence: [String: Bool] = [:]
+    @Published var extensionStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
     @Published var cliNeedsPathSetup = false
     @Published var cliInstallNotice: QuotaStatusNotice?
@@ -203,6 +216,12 @@ final class Store: ObservableObject {
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
+    @Published private(set) var keepAwakeStatus: KeepAwakeStatus = .inactive
+    @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
+    @Published var isRecordingGlobalHotkey = false
+    @Published var webhookConfiguredIDs: Set<UUID> = []
+    @Published var webhookDeliveryStatuses: [UUID: WebhookDeliveryStatus] = [:]
+    @Published var testingWebhookIDs: Set<UUID> = []
 
     let statusBarState = StatusBarState()
     let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
@@ -250,6 +269,7 @@ final class Store: ObservableObject {
             context: quotaDefaultContext,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            providerStatuses: quotaSettings.providerStatusChecksEnabled ? providerStatuses : [:],
             statusBarNow: _statusBarNow
         )
     }
@@ -306,6 +326,9 @@ final class Store: ObservableObject {
     var onUpdate: (() -> Void)?
     var onOpenSubscriptionLedger: ((Int) -> Void)?
     var onOpenSettings: ((SettingsTab?) -> Void)?
+    var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?
+    var onGlobalHotkeyCaptureChange: ((Bool) -> Void)?
+    var onDismissPopover: (() -> Void)?
 
     func openSubscriptionLedger(year: Int? = nil) {
         let resolvedYear = year
@@ -319,10 +342,13 @@ final class Store: ObservableObject {
     }
 
     private let service: TokscaleService
+    let providerStatusService: ProviderStatusService
     private let defaults: UserDefaults
+    private let keychain: APIKeyStoring
+    private let webhookClient: QuotaWebhookDeliveryClient
     private let installedAgentDetector: InstalledAgentDetector
     private let ompReader: OmpReader
-    private let now: () -> Date
+    let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let quotaHistoryStore: QuotaHistoryStore
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
@@ -335,11 +361,15 @@ final class Store: ObservableObject {
     private var isWidgetWriteInFlight = false
     private var pendingImmediateWidgetReloadOnRebuild = false
     private let launchAtLoginManager: LaunchAtLoginManaging
+    private let keepAwakeController: KeepAwakeController
+    private var lastLiveAgentSeen: Date?
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaRequestGeneration: UInt64 = 0
     private var quotaNoticeGeneration: UInt64 = 0
+    var providerStatusInflight = false
+    var providerStatusTask: Task<Void, Never>?
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
@@ -347,6 +377,7 @@ final class Store: ObservableObject {
     private var snapshotRevision: UInt64 = 0
     private var appliedSnapshotRevision: UInt64 = 0
     private var lastQuotaFetch: Date?
+    var lastProviderStatusFetch: Date?
     private var lastHourlyFetch: Date?
     private var lastHourlyBreakdownFetch: Date?
     private var lastInstalledScan: Date?
@@ -387,14 +418,24 @@ final class Store: ObservableObject {
         quotaSettings.refreshInterval.quotaCacheTTL
     }
 
+    /// Upstream provider status feeds poll on an independent 5-minute TTL.
+    let providerStatusTTL: TimeInterval = 300
     /// Minimum interval between deep-link-triggered forced quota fetches.
     private let deepLinkQuotaCooldown: TimeInterval = 60
     /// Re-scan installed apps/CLIs periodically (and instantly when /Applications mtime changes).
     private let installedAgentsTTL: TimeInterval = 300
+    /// Refresh `snapshot.json` before `ZMeterCLIOptions.defaultQueryMaxAge` (300s) expires
+    /// even when semantic content is unchanged, so idle CLI queries remain cache-fresh.
+    static let snapshotCacheHeartbeatInterval: TimeInterval = 240
+    private var lastBuiltSnapshotDayKey: String?
+    private var lastPersistedCachedSnapshot: CachedSnapshot?
 
     init(
         service: TokscaleService = TokscaleService(),
+        providerStatusService: ProviderStatusService = ProviderStatusService(),
         defaults: UserDefaults = ZMeterDefaults.shared,
+        keychain: APIKeyStoring = KeychainStore.shared,
+        webhookClient: QuotaWebhookDeliveryClient = QuotaWebhookDeliveryClient(),
         installedAgentDetector: InstalledAgentDetector = .shared,
         ompReader: OmpReader = .shared,
         now: @escaping () -> Date = Date.init,
@@ -404,10 +445,14 @@ final class Store: ObservableObject {
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
         widgetReloader: DebouncedWidgetReloader? = nil,
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
-        notificationManager: QuotaNotificationManager? = nil
+        notificationManager: QuotaNotificationManager? = nil,
+        powerAssertionManager: PowerAssertionManaging? = nil
     ) {
         self.service = service
+        self.providerStatusService = providerStatusService
         self.defaults = defaults
+        self.keychain = keychain
+        self.webhookClient = webhookClient
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
@@ -424,13 +469,23 @@ final class Store: ObservableObject {
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
         self.notificationManager = notificationManager ?? QuotaNotificationManager()
+        keepAwakeController = KeepAwakeController(
+            manager: powerAssertionManager ?? SystemPowerAssertionManager(),
+            now: now
+        )
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+        discoveredExtensions = service.discoverExtensions()
         refreshAPIKeyState()
         cliNeedsPathSetup = Self.computeCLINeedsPathSetup(installPath: cliInstallPath)
         notificationAuthStatus = self.notificationManager.authStatus
         self.notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
         }
+        keepAwakeController.onStatusChange = { [weak self] status in
+            self?.keepAwakeStatus = status
+        }
+        syncKeepAwake()
+        refreshWebhookKeychainState()
         syncStatusBarState()
     }
 
@@ -453,6 +508,7 @@ final class Store: ObservableObject {
     deinit {
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
+        providerStatusTask?.cancel()
         flushWorkItem?.cancel()
         exportNoticeWorkItem?.cancel()
         if let wakeObserver {
@@ -552,6 +608,7 @@ final class Store: ObservableObject {
     }
 
     func handleSystemWake() {
+        syncKeepAwake()
         refreshReadoutCountdownAfterLifecycleEvent()
         guard allowsAutomaticRefresh else { return }
         lastActiveSeen = now()
@@ -740,6 +797,7 @@ final class Store: ObservableObject {
             }
         }
         maybeFetchQuota(force: forceQuota, immediateWidgetReload: immediateWidgetReload)
+        maybeFetchProviderStatuses(force: forceQuota)
         fetchWorkingAgents()
         refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
     }
@@ -873,12 +931,62 @@ final class Store: ObservableObject {
         return true
     }
 
+    func keySource(forProvider providerKey: String) -> APIKeySource {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        if let cached = providerKeySources[canonical] {
+            return cached
+        }
+        return canonical == "z.ai" ? apiKeySource : .none
+    }
+
+    func hasKeychainKey(forProvider providerKey: String) -> Bool {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        if let cached = providerKeychainPresence[canonical] {
+            return cached
+        }
+        return canonical == "z.ai" ? hasKeychainAPIKey : false
+    }
+
+    func statusNotice(forProvider providerKey: String) -> QuotaStatusNotice? {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        if let specific = providerStatusNotices[canonical] {
+            return specific
+        }
+        return canonical == "z.ai" ? quotaStatusNotice : nil
+    }
+
+    func isTestingKeyTarget(_ targetID: String) -> Bool {
+        testingKeyTargetID == targetID
+    }
+
+    static func extensionSecretKey(extensionID: String, secretID: String) -> String {
+        "\(extensionID)::\(secretID)"
+    }
+
+    func extensionSecretSource(extensionID: String, secretID: String) -> APIKeySource {
+        extensionSecretSources[Self.extensionSecretKey(extensionID: extensionID, secretID: secretID)] ?? .none
+    }
+
+    func hasKeychainExtensionSecret(extensionID: String, secretID: String) -> Bool {
+        extensionSecretKeychainPresence[Self.extensionSecretKey(extensionID: extensionID, secretID: secretID)] ?? false
+    }
+
+    func extensionHealth(for extensionID: String) -> SourceHealth? {
+        quotaHealth.sources.first { $0.source == .localExtension(id: extensionID) }
+    }
+
     private func applyAPIKeyState(_ state: APIKeyState) {
         if apiKeySource != state.source {
             apiKeySource = state.source
         }
         if hasKeychainAPIKey != state.hasKeychainKey {
             hasKeychainAPIKey = state.hasKeychainKey
+        }
+        if providerKeySources["z.ai"] != state.source {
+            providerKeySources["z.ai"] = state.source
+        }
+        if providerKeychainPresence["z.ai"] != state.hasKeychainKey {
+            providerKeychainPresence["z.ai"] = state.hasKeychainKey
         }
         if let current = prerequisites,
            current.apiKeySource != state.source || current.hasKeychainAPIKey != state.hasKeychainKey
@@ -908,49 +1016,114 @@ final class Store: ObservableObject {
         }
     }
 
-    func saveAndTestAPIKey(_ rawKey: String, onSaved: ((Bool) -> Void)? = nil) {
+    func refreshAllProviderKeyStates() {
+        let revision = apiKeyStateRevision
+        let extensions = discoveredExtensions
+        service.loadAllProviderKeyStates(for: extensions) { [weak self] sources, presence, extSources, extPresence in
+            DispatchQueue.main.async {
+                guard let self, revision == self.apiKeyStateRevision else { return }
+                if self.providerKeySources != sources {
+                    self.providerKeySources = sources
+                }
+                if self.providerKeychainPresence != presence {
+                    self.providerKeychainPresence = presence
+                }
+                if self.extensionSecretSources != extSources {
+                    self.extensionSecretSources = extSources
+                }
+                if self.extensionSecretKeychainPresence != extPresence {
+                    self.extensionSecretKeychainPresence = extPresence
+                }
+                if let zAiSource = sources["z.ai"] {
+                    self.applyAPIKeyState(
+                        APIKeyState(
+                            source: zAiSource,
+                            hasKeychainKey: presence["z.ai"] ?? (zAiSource == .keychain)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private struct APIKeyTestContext: Sendable {
+        let targetKey: String
+        let targetID: String
+        let revision: UInt64
+        var generation: UInt64 = 0
+    }
+
+    func saveAndTestAPIKey(
+        _ rawKey: String,
+        forProvider providerKey: String = "z.ai",
+        onSaved: ((Bool) -> Void)? = nil
+    ) {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             onSaved?(false)
             return
         }
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        let targetKey = canonical.isEmpty ? providerKey : canonical
+        let targetID = "provider:\(targetKey)"
         apiKeyStateRevision &+= 1
-        let revision = apiKeyStateRevision
+        let context = APIKeyTestContext(targetKey: targetKey, targetID: targetID, revision: apiKeyStateRevision)
         quotaNoticeGeneration &+= 1
+        testingKeyTargetID = targetID
         isTestingAPIKey = true
-        quotaStatusNotice = nil
-        service.saveAPIKeyToKeychain(trimmed) { [weak self] saved, state in
+        providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "z.ai" {
+            quotaStatusNotice = nil
+        }
+        service.saveAPIKeyToKeychain(trimmed, forProvider: targetKey) { [weak self] saved, state in
             DispatchQueue.main.async {
-                guard let self, revision == self.apiKeyStateRevision else {
+                guard let self else {
                     onSaved?(false)
                     return
                 }
-                guard saved else {
-                    self.isTestingAPIKey = false
-                    self.quotaNoticeGeneration &+= 1
-                    self.quotaStatusNotice = QuotaStatusNotice(
-                        kind: .error,
-                        message: L("Failed to save API key to Keychain")
-                    )
-                    onSaved?(false)
-                    return
-                }
-                onSaved?(true)
-                self.applyAPIKeyState(state)
-                self.quotaRequestGeneration &+= 1
-                self.quotaNoticeGeneration &+= 1
-                let generation = self.quotaRequestGeneration
-                self.isQuotaRefreshing = true
-                self.service.fetchQuota { [weak self] result, fetchedKeyState in
-                    DispatchQueue.main.async {
-                        self?.handleSaveAndTestQuotaResult(
-                            result,
-                            keyState: fetchedKeyState,
-                            revision: revision,
-                            generation: generation
-                        )
-                    }
-                }
+                self.handleSaveAPIKeyResult(saved: saved, state: state, context: context, onSaved: onSaved)
+            }
+        }
+    }
+
+    private func handleSaveAPIKeyResult(
+        saved: Bool,
+        state: APIKeyState,
+        context: APIKeyTestContext,
+        onSaved: ((Bool) -> Void)?
+    ) {
+        guard context.revision == apiKeyStateRevision else {
+            onSaved?(false)
+            return
+        }
+        guard saved else {
+            isTestingAPIKey = false
+            if testingKeyTargetID == context.targetID {
+                testingKeyTargetID = nil
+            }
+            quotaNoticeGeneration &+= 1
+            let notice = QuotaStatusNotice(kind: .error, message: L("Failed to save API key to Keychain"))
+            providerStatusNotices[context.targetKey] = notice
+            if context.targetKey == "z.ai" {
+                quotaStatusNotice = notice
+            }
+            onSaved?(false)
+            return
+        }
+        onSaved?(true)
+        providerKeySources[context.targetKey] = state.source
+        providerKeychainPresence[context.targetKey] = state.hasKeychainKey
+        if context.targetKey == "z.ai" {
+            applyAPIKeyState(state)
+        }
+        quotaRequestGeneration &+= 1
+        quotaNoticeGeneration &+= 1
+        var fetchContext = context
+        fetchContext.generation = quotaRequestGeneration
+        isQuotaRefreshing = true
+        service.fetchQuota { [weak self] result, fetchedKeyState in
+            DispatchQueue.main.async {
+                self?.handleSaveAndTestQuotaResult(result, keyState: fetchedKeyState, context: fetchContext)
             }
         }
     }
@@ -958,56 +1131,186 @@ final class Store: ObservableObject {
     private func handleSaveAndTestQuotaResult(
         _ result: Result<QuotaFetchResult, Error>,
         keyState: APIKeyState,
-        revision: UInt64,
-        generation: UInt64
+        context: APIKeyTestContext
     ) {
-        guard revision == apiKeyStateRevision, generation == quotaRequestGeneration else { return }
+        guard context.revision == apiKeyStateRevision, context.generation == quotaRequestGeneration else { return }
         isQuotaRefreshing = false
         isTestingAPIKey = false
+        if testingKeyTargetID == context.targetID {
+            testingKeyTargetID = nil
+        }
         lastQuotaFetch = now()
         applyAPIKeyState(keyState)
+        let notice: QuotaStatusNotice
         switch result {
         case let .success(payload):
             applyQuotaFetchResult(.success(payload))
-            if payload.quotas.contains(where: { $0.canonicalKey == "z.ai" }) {
-                quotaStatusNotice = QuotaStatusNotice(
-                    kind: .success,
-                    message: L("Connected — live quota updated")
-                )
+            if payload.quotas.contains(where: { $0.canonicalKey == context.targetKey }) {
+                notice = QuotaStatusNotice(kind: .success, message: L("Connected — live quota updated"))
+            } else if context.targetKey == "z.ai" {
+                notice = QuotaStatusNotice(kind: .warning, message: L("Key saved — no Z.ai quota returned yet"))
             } else {
-                quotaStatusNotice = QuotaStatusNotice(
+                let providerName = QuotaParser.displayName(forProvider: context.targetKey)
+                notice = QuotaStatusNotice(
                     kind: .warning,
-                    message: L("Key saved — no Z.ai quota returned yet")
+                    message: String(format: L("Key saved — no %@ quota returned yet"), providerName)
                 )
             }
         case let .failure(error):
             applyQuotaFetchResult(.failure(error))
-            quotaStatusNotice = QuotaStatusNotice(
+            notice = QuotaStatusNotice(
                 kind: .error,
-                message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: apiKeySource)
+                message: Self.conciseQuotaErrorMessage(
+                    from: error,
+                    apiKeySource: keySource(forProvider: context.targetKey)
+                )
             )
+        }
+        providerStatusNotices[context.targetKey] = notice
+        if context.targetKey == "z.ai" {
+            quotaStatusNotice = notice
         }
         persistSnapshotCache()
         syncWidgetSnapshot(immediateReload: true)
         onUpdate?()
     }
 
-    func clearSavedAPIKey() {
+    func clearSavedAPIKey(forProvider providerKey: String = "z.ai") {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        let targetKey = canonical.isEmpty ? providerKey : canonical
         apiKeyStateRevision &+= 1
         let revision = apiKeyStateRevision
         quotaRequestGeneration &+= 1
         quotaNoticeGeneration &+= 1
         isQuotaRefreshing = false
         isTestingAPIKey = false
-        quotaStatusNotice = nil
-        service.deleteAPIKeyFromKeychain { [weak self] _, state in
+        testingKeyTargetID = nil
+        providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "z.ai" {
+            quotaStatusNotice = nil
+        }
+        service.deleteAPIKeyFromKeychain(forProvider: targetKey) { [weak self] _, state in
             DispatchQueue.main.async {
                 guard let self, revision == self.apiKeyStateRevision else { return }
-                self.applyAPIKeyState(state)
+                self.providerKeySources[targetKey] = state.source
+                self.providerKeychainPresence[targetKey] = state.hasKeychainKey
+                if targetKey == "z.ai" {
+                    self.applyAPIKeyState(state)
+                }
                 self.maybeFetchQuota(force: true, immediateWidgetReload: true)
                 self.onUpdate?()
             }
         }
+    }
+
+    func saveAndTestExtensionSecret(_ rawValue: String, extensionID: String, secretID: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let targetID = "ext:\(extensionID):\(secretID)"
+        let slot = Self.extensionSecretKey(extensionID: extensionID, secretID: secretID)
+        testingKeyTargetID = targetID
+        isTestingAPIKey = true
+        extensionStatusNotices.removeValue(forKey: extensionID)
+        service.saveExtensionSecret(trimmed, extensionID: extensionID, secretID: secretID) { [weak self] saved in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard saved else {
+                    self.isTestingAPIKey = false
+                    if self.testingKeyTargetID == targetID {
+                        self.testingKeyTargetID = nil
+                    }
+                    self.extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                        kind: .error,
+                        message: L("Failed to save API key to Keychain")
+                    )
+                    return
+                }
+                self.extensionSecretSources[slot] = .keychain
+                self.extensionSecretKeychainPresence[slot] = true
+                self.service.fetchQuota { [weak self] result, fetchedKeyState in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.isTestingAPIKey = false
+                        if self.testingKeyTargetID == targetID {
+                            self.testingKeyTargetID = nil
+                        }
+                        self.lastQuotaFetch = self.now()
+                        self.applyAPIKeyState(fetchedKeyState)
+                        self.handleExtensionSecretTestResult(result, extensionID: extensionID)
+                        self.persistSnapshotCache()
+                        self.syncWidgetSnapshot(immediateReload: true)
+                        self.onUpdate?()
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleExtensionSecretTestResult(_ result: Result<QuotaFetchResult, Error>, extensionID: String) {
+        switch result {
+        case let .success(payload):
+            applyQuotaFetchResult(.success(payload))
+            let health = payload.sourceHealth.first { $0.source == .localExtension(id: extensionID) }
+            if health?.status == .healthy {
+                extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                    kind: .success,
+                    message: L("Secret saved — extension updated")
+                )
+            } else if let health, health.status == .failed {
+                let rawMessage = health.message ?? health.summaryText()
+                extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                    kind: .error,
+                    message: ZMeterLogger.redact(rawMessage)
+                )
+            } else {
+                extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                    kind: .warning,
+                    message: L("Secret saved — extension reported an error")
+                )
+            }
+        case let .failure(error):
+            applyQuotaFetchResult(.failure(error))
+            let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
+            extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                kind: .error,
+                message: ZMeterLogger.redact(Self.conciseQuotaErrorMessage(from: underlying, apiKeySource: .keychain))
+            )
+        }
+    }
+
+    func clearSavedExtensionSecret(extensionID: String, secretID: String) {
+        extensionStatusNotices.removeValue(forKey: extensionID)
+        service.deleteExtensionSecret(extensionID: extensionID, secretID: secretID) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshAllProviderKeyStates()
+                self.maybeFetchQuota(force: true, immediateWidgetReload: true)
+                self.onUpdate?()
+            }
+        }
+    }
+
+    func setExtensionEnabled(_ enabled: Bool, extensionID: String) {
+        service.setExtensionEnabled(enabled, extensionID: extensionID)
+        discoveredExtensions = service.discoverExtensions()
+        refreshAllProviderKeyStates()
+        extensionStatusNotices.removeValue(forKey: extensionID)
+        maybeFetchQuota(force: true)
+        onUpdate?()
+    }
+
+    func reloadExtensions() {
+        discoveredExtensions = service.discoverExtensions()
+        refreshAllProviderKeyStates()
+        extensionStatusNotices.removeAll()
+        maybeFetchQuota(force: true)
+        onUpdate?()
+    }
+
+    func openExtensionsFolder() {
+        let dirURL = service.extensionsDirectoryURL
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dirURL)
     }
 
     static func conciseQuotaErrorMessage(
@@ -1242,6 +1545,87 @@ final class Store: ObservableObject {
         scheduleNextRefresh()
     }
 
+    func setNotchHUDEnabled(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotchHUDEnabled(enabled)
+        applyQuotaSettings(next)
+    }
+
+    func setNotchHUDShowOnExternalDisplays(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotchHUDShowOnExternalDisplays(enabled)
+        applyQuotaSettings(next)
+    }
+
+    func setNotchHUDAutoHideWhenIdle(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotchHUDAutoHideWhenIdle(enabled)
+        applyQuotaSettings(next)
+    }
+
+    func setKeepAwakeMode(_ mode: KeepAwakeMode) {
+        var next = quotaSettings
+        next.setKeepAwakeMode(mode)
+        applyQuotaSettings(next)
+    }
+
+    func setKeepAwakeCooldownMinutes(_ minutes: Int) {
+        var next = quotaSettings
+        next.setKeepAwakeCooldownMinutes(minutes)
+        applyQuotaSettings(next)
+    }
+
+    func setKeepAwakePreventDisplaySleep(_ prevent: Bool) {
+        var next = quotaSettings
+        next.setKeepAwakePreventDisplaySleep(prevent)
+        applyQuotaSettings(next)
+    }
+
+    func toggleKeepAwakeQuickAction() {
+        let nextMode: KeepAwakeMode = switch quotaSettings.keepAwakeMode {
+        case .off:
+            .manual
+        case .manual:
+            .off
+        case .automatic:
+            keepAwakeStatus.isHoldingAssertion ? .off : .manual
+        }
+        setKeepAwakeMode(nextMode)
+    }
+
+    func releaseKeepAwake() {
+        keepAwakeController.releaseAll()
+    }
+
+    func syncKeepAwake() {
+        keepAwakeController.update(
+            KeepAwakeInputs(
+                mode: quotaSettings.keepAwakeMode,
+                cooldownMinutes: quotaSettings.keepAwakeCooldownMinutes,
+                preventDisplaySleep: quotaSettings.keepAwakePreventDisplaySleep,
+                hasLiveAgents: !liveAgents.isEmpty,
+                lastActiveSeen: lastLiveAgentSeen
+            )
+        )
+    }
+
+    func setGlobalHotkey(_ hotkey: GlobalHotkey?) {
+        var next = quotaSettings
+        next.setGlobalHotkey(hotkey)
+        applyQuotaSettings(next)
+        onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+    }
+
+    func setGlobalHotkeyCaptureActive(_ capturing: Bool) {
+        guard isRecordingGlobalHotkey != capturing else { return }
+        isRecordingGlobalHotkey = capturing
+        onGlobalHotkeyCaptureChange?(capturing)
+    }
+
+    func dismissPopover() {
+        onDismissPopover?()
+    }
+
     func refreshNotificationAuthorizationStatus() {
         notificationManager.refreshAuthorizationStatus { [weak self] status in
             self?.notificationAuthStatus = status
@@ -1256,12 +1640,133 @@ final class Store: ObservableObject {
         notificationManager.openSystemNotificationSettings()
     }
 
-    private func applyQuotaSettings(_ next: QuotaDisplaySettings) {
+    func hasWebhookURL(for id: UUID) -> Bool {
+        webhookConfiguredIDs.contains(id)
+    }
+
+    func refreshWebhookKeychainState() {
+        var configured = Set<UUID>()
+        for destination in quotaSettings.webhookDestinations {
+            let account = destination.keychainAccount
+            if let saved = keychain.readKey(account: account), !saved.isEmpty {
+                ZMeterLogger.registerSensitiveValue(saved, forKey: account)
+                configured.insert(destination.id)
+            }
+        }
+        webhookConfiguredIDs = configured
+    }
+
+    @discardableResult
+    func saveWebhookDestination(
+        _ destination: WebhookDestination,
+        rawURL: String? = nil
+    ) -> WebhookURLValidationError? {
+        let cleaned = destination.sanitized
+        if let rawURL {
+            let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                switch WebhookURLValidator.validate(trimmed) {
+                case let .failure(error):
+                    return error
+                case let .success(validatedURL):
+                    let absolute = validatedURL.absoluteString
+                    guard keychain.saveKey(absolute, account: cleaned.keychainAccount) else {
+                        return .keychainSaveFailed
+                    }
+                    ZMeterLogger.registerSensitiveValue(absolute, forKey: cleaned.keychainAccount)
+                }
+            }
+        }
+
+        var next = quotaSettings
+        next.upsertWebhookDestination(cleaned)
+        applyQuotaSettings(next)
+        refreshWebhookKeychainState()
+        return nil
+    }
+
+    func setWebhookDestinationEnabled(_ enabled: Bool, id: UUID) {
+        var next = quotaSettings
+        next.setWebhookDestinationEnabled(enabled, id: id)
+        applyQuotaSettings(next)
+    }
+
+    func clearWebhookURL(id: UUID) {
+        let account = KeychainStore.webhookURLAccount(for: id)
+        keychain.deleteKey(account: account)
+        ZMeterLogger.registerSensitiveValue(nil, forKey: account)
+        webhookDeliveryStatuses.removeValue(forKey: id)
+        refreshWebhookKeychainState()
+    }
+
+    func removeWebhookDestination(id: UUID) {
+        let account = KeychainStore.webhookURLAccount(for: id)
+        keychain.deleteKey(account: account)
+        ZMeterLogger.registerSensitiveValue(nil, forKey: account)
+        webhookDeliveryStatuses.removeValue(forKey: id)
+        testingWebhookIDs.remove(id)
+        var next = quotaSettings
+        next.removeWebhookDestination(id: id)
+        applyQuotaSettings(next)
+        refreshWebhookKeychainState()
+    }
+
+    @discardableResult
+    func sendTestWebhook(id: UUID, pendingURL: String? = nil) -> WebhookURLValidationError? {
+        guard let destination = quotaSettings.webhookDestinations.first(where: { $0.id == id }) else {
+            return .empty
+        }
+        let resolvedURL: URL
+        if let pendingURL, !pendingURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            switch WebhookURLValidator.validate(pendingURL) {
+            case let .failure(error):
+                return error
+            case let .success(validatedURL):
+                let absolute = validatedURL.absoluteString
+                guard keychain.saveKey(absolute, account: destination.keychainAccount) else {
+                    return .keychainSaveFailed
+                }
+                ZMeterLogger.registerSensitiveValue(absolute, forKey: destination.keychainAccount)
+                refreshWebhookKeychainState()
+                resolvedURL = validatedURL
+            }
+        } else {
+            guard let stored = keychain.readKey(account: destination.keychainAccount) else {
+                return .empty
+            }
+            switch WebhookURLValidator.validate(stored) {
+            case let .failure(error):
+                return error
+            case let .success(validatedURL):
+                ZMeterLogger.registerSensitiveValue(stored, forKey: destination.keychainAccount)
+                resolvedURL = validatedURL
+            }
+        }
+
+        let threshold = quotaSettings.lowThresholdPercent
+        let timestamp = now()
+        testingWebhookIDs.insert(id)
+        Task { [weak self, webhookClient] in
+            let result = await webhookClient.sendTest(
+                to: destination,
+                url: resolvedURL,
+                thresholdPercent: threshold,
+                now: timestamp
+            )
+            guard let self else { return }
+            testingWebhookIDs.remove(id)
+            webhookDeliveryStatuses[id] = result.deliveryStatus
+        }
+        return nil
+    }
+
+    func applyQuotaSettings(_ next: QuotaDisplaySettings) {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
         let previous = quotaSettings
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized, to: defaults)
+        syncKeepAwake()
         persistSnapshotCache()
         let context = quotaDefaultContext
         let previousMode = StatusBarQuotaMode.resolve(from: quotas, settings: previous, context: context)
@@ -1275,7 +1780,8 @@ final class Store: ObservableObject {
         onUpdate?()
     }
 
-    func makeWidgetSnapshot(now: Date = Date()) -> WidgetSnapshot {
+    func makeWidgetSnapshot(now: Date? = nil) -> WidgetSnapshot {
+        let timestamp = now ?? self.now()
         let totals = snapshot.map { snap in
             WidgetTokenTotals(
                 todayTokens: snap.today.tokens,
@@ -1287,7 +1793,7 @@ final class Store: ObservableObject {
         }
         let context = quotaDefaultContext
         return WidgetSnapshot(
-            generatedAt: now,
+            generatedAt: timestamp,
             tokenTotals: totals,
             quotas: quotas,
             displaySettings: quotaSettings,
@@ -1298,7 +1804,7 @@ final class Store: ObservableObject {
         )
     }
 
-    func syncWidgetSnapshot(now: Date = Date(), immediateReload: Bool = false) {
+    func syncWidgetSnapshot(now: Date? = nil, immediateReload: Bool = false) {
         let widgetSnapshot = makeWidgetSnapshot(now: now)
         let fingerprint = widgetSnapshot.renderFingerprint
         if fingerprint == lastSyncedWidgetFingerprint {
@@ -1407,6 +1913,7 @@ final class Store: ObservableObject {
         snapshotRebuildInflight = true
         snapshotRevision &+= 1
         let revision = snapshotRevision
+        let buildDayKey = localDayKey(for: now())
         let autoclaw = autoclaw
         let deveco = deveco
         let t3 = t3
@@ -1417,14 +1924,14 @@ final class Store: ObservableObject {
             let built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                completeSnapshotRebuild(built, revision: revision)
+                completeSnapshotRebuild(built, revision: revision, dayKey: buildDayKey)
             }
         }
     }
 
-    private func completeSnapshotRebuild(_ built: UsageSnapshot, revision: UInt64) {
+    private func completeSnapshotRebuild(_ built: UsageSnapshot, revision: UInt64, dayKey: String) {
         snapshotRebuildInflight = false
-        let applied = applyBuiltSnapshot(built, revision: revision)
+        let applied = applyBuiltSnapshot(built, revision: revision, dayKey: dayKey)
         let inventoryChanged = pendingInventoryUpdate
         pendingInventoryUpdate = false
         if pendingSnapshotRebuild {
@@ -1445,9 +1952,10 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func applyBuiltSnapshot(_ built: UsageSnapshot, revision: UInt64) -> Bool {
+    func applyBuiltSnapshot(_ built: UsageSnapshot, revision: UInt64, dayKey: String? = nil) -> Bool {
         guard revision > appliedSnapshotRevision else { return false }
         appliedSnapshotRevision = revision
+        lastBuiltSnapshotDayKey = dayKey ?? localDayKey(for: now(), calendar: built.calendar)
         snapshot = built
         if let inventory = installedAgentInventory,
            inventory.needsCheck(for: built.agents.map(\.id))
@@ -1466,42 +1974,232 @@ final class Store: ObservableObject {
         return true
     }
 
+    private func localDayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(
+            format: "%04d-%02d-%02d",
+            components.year ?? 0,
+            components.month ?? 0,
+            components.day ?? 0
+        )
+    }
+
+    private func hasCalendarDayChanged(at date: Date) -> Bool {
+        guard let lastBuiltSnapshotDayKey else { return false }
+        let calendar = snapshot?.calendar ?? .current
+        return localDayKey(for: date, calendar: calendar) != lastBuiltSnapshotDayKey
+    }
+
+    private func hasExpiredLiveAgent(
+        id: String,
+        lastTimestamp: Date?,
+        activeWindow: TimeInterval
+    ) -> Bool {
+        guard currentHourByClient[id] == nil, liveAgents.contains(where: { $0.id == id }) else { return false }
+        guard let lastTimestamp else { return true }
+        return Date().timeIntervalSince(lastTimestamp) >= activeWindow
+    }
+
+    private func hasAnyExpiredLiveAgent() -> Bool {
+        guard !liveAgents.isEmpty else { return false }
+        let autoclawLast = [autoclaw?.lastActivity, autoclaw?.lastWrite].compactMap { $0 }.max()
+        let antigravityLast = [antigravity?.lastActivity, antigravity?.lastWrite].compactMap { $0 }.max()
+        return hasExpiredLiveAgent(
+            id: AutoClawReader.clientID,
+            lastTimestamp: autoclawLast,
+            activeWindow: AutoClawReader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: DevecoReader.clientID,
+            lastTimestamp: deveco?.lastActivity,
+            activeWindow: DevecoReader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: AntigravityReader.clientID,
+            lastTimestamp: antigravityLast,
+            activeWindow: AntigravityReader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: T3Reader.clientID,
+            lastTimestamp: t3?.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        ) || hasExpiredLiveAgent(
+            id: OpenChamberReader.clientID,
+            lastTimestamp: openchamber?.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        )
+    }
+
+    private func touchLastActiveSeenIfActive(lastTimestamp: Date?, activeWindow: TimeInterval) {
+        if let lastTimestamp, Date().timeIntervalSince(lastTimestamp) < activeWindow {
+            lastActiveSeen = now()
+        }
+    }
+
     func applyBaseJSON(_ json: GraphJSON) {
+        let currentTime = now()
+        let jsonChanged = baseJSON != json
+        let needsSnapshot = snapshot == nil && !snapshotRebuildInflight
+        let dayChanged = hasCalendarDayChanged(at: currentTime)
+        let hadErrorState = errorMessage != nil || lastError != nil || isBinaryMissing || setupNotice != nil
+
         baseJSON = json
         errorMessage = nil
         isBinaryMissing = false
         setupNotice = nil
-        lastRefresh = now()
-        scheduleFlush(needsSnapshotRebuild: true)
+        lastRefresh = currentTime
+
+        if jsonChanged || needsSnapshot || dayChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else {
+            persistSnapshotCache(at: currentTime)
+            if hadErrorState {
+                onUpdate?()
+            }
+        }
     }
 
     func applyAutoClawSummary(_ summary: AutoClawSummary) {
+        let previous = autoclaw
+        let firstArrival = !autoclawArrived
         autoclaw = summary
         autoclawArrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != summary.daily
+        let workingChanged = previous?.lastActivity != summary.lastActivity
+            || previous?.lastWrite != summary.lastWrite
+            || previous?.currentHour != summary.currentHour
+        let lastTimestamp = [summary.lastActivity, summary.lastWrite].compactMap { $0 }.max()
+        let expired = hasExpiredLiveAgent(
+            id: AutoClawReader.clientID,
+            lastTimestamp: lastTimestamp,
+            activeWindow: AutoClawReader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: lastTimestamp, activeWindow: AutoClawReader.activeWindow)
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
     }
 
     func applyOmpSummary(_ summary: OmpSummary) {
+        let firstArrival = omp == nil
+        let previousModels = omp?.liveModels ?? []
         omp = summary
-        scheduleFlush()
+
+        if previousModels != summary.liveModels {
+            scheduleFlush()
+        } else if firstArrival {
+            checkDebugExport()
+        }
     }
 
     func applyT3Summary(_ summary: T3Summary) {
+        let previous = t3
+        let firstArrival = !t3Arrived
         t3 = summary
         t3Arrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != summary.daily
+        let workingChanged = (previous?.hosted ?? []) != summary.hosted
+        let expired = hasExpiredLiveAgent(
+            id: T3Reader.clientID,
+            lastTimestamp: summary.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: summary.lastActivity, activeWindow: T3Reader.activeWindow)
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
+    }
+
+    func applyOpenChamberSummary(_ summary: OpenChamberSummary) {
+        let previous = openchamber
+        openchamber = summary
+
+        let workingChanged = (previous?.hosted ?? []) != summary.hosted
+        let expired = hasExpiredLiveAgent(
+            id: OpenChamberReader.clientID,
+            lastTimestamp: summary.lastActivity,
+            activeWindow: T3Reader.activeWindow
+        )
+
+        if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: summary.lastActivity, activeWindow: T3Reader.activeWindow)
+        }
     }
 
     func applyDevecoSummary(_ summary: DevecoSummary) {
-        deveco = summary.daily.isEmpty ? nil : summary
+        let previous = deveco
+        let firstArrival = !devecoArrived
+        let normalized: DevecoSummary? = summary.daily.isEmpty ? nil : summary
+        deveco = normalized
         devecoArrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
+        let workingChanged = previous?.lastActivity != normalized?.lastActivity
+        let expired = hasExpiredLiveAgent(
+            id: DevecoReader.clientID,
+            lastTimestamp: normalized?.lastActivity,
+            activeWindow: DevecoReader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(
+                lastTimestamp: normalized?.lastActivity,
+                activeWindow: DevecoReader.activeWindow
+            )
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
     }
 
     func applyAntigravitySummary(_ summary: AntigravitySummary) {
-        antigravity = summary.daily.isEmpty && summary.lastWrite == nil ? nil : summary
+        let previous = antigravity
+        let firstArrival = !antigravityArrived
+        let normalized: AntigravitySummary? = summary.daily.isEmpty && summary.lastWrite == nil ? nil : summary
+        antigravity = normalized
         antigravityArrived = true
-        scheduleFlush(needsSnapshotRebuild: true)
+
+        let dailyChanged = (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
+        let workingChanged = previous?.lastActivity != normalized?.lastActivity
+            || previous?.lastWrite != normalized?.lastWrite
+            || previous?.currentHour != normalized?.currentHour
+            || (previous?.liveModels ?? []) != (normalized?.liveModels ?? [])
+        let lastTimestamp = [normalized?.lastActivity, normalized?.lastWrite].compactMap { $0 }.max()
+        let expired = hasExpiredLiveAgent(
+            id: AntigravityReader.clientID,
+            lastTimestamp: lastTimestamp,
+            activeWindow: AntigravityReader.activeWindow
+        )
+
+        if dailyChanged {
+            scheduleFlush(needsSnapshotRebuild: true)
+        } else if workingChanged || expired {
+            scheduleFlush()
+        } else {
+            touchLastActiveSeenIfActive(lastTimestamp: lastTimestamp, activeWindow: AntigravityReader.activeWindow)
+            if firstArrival {
+                checkDebugExport()
+            }
+        }
     }
 
     func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory, force: Bool = false) {
@@ -1589,8 +2287,7 @@ final class Store: ObservableObject {
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                     print("[ZMeter] openchamber hosted: \(summary.hosted.map { "\($0.agentID)/\($0.model ?? "-")" })")
                 }
-                self.openchamber = summary
-                self.scheduleFlush()
+                self.applyOpenChamberSummary(summary)
             }
         }
         DevecoReader.shared.summary { [weak self] summary in
@@ -1705,11 +2402,17 @@ final class Store: ObservableObject {
         hourlyInflight = false
         let finishedAt = now()
         lastHourlyFetch = finishedAt
-        currentHourByClient = LiveAgentResolver.currentHourByClient(from: entries)
+        let updated = LiveAgentResolver.currentHourByClient(from: entries)
+        let changed = currentHourByClient != updated
+        currentHourByClient = updated
         if includedBreakdown, entries.count > 1, entries.allSatisfy({ $0.clients.count == 1 }) {
             lastHourlyBreakdownFetch = finishedAt
         }
-        scheduleFlush()
+        if changed || hasAnyExpiredLiveAgent() {
+            scheduleFlush()
+        } else if !currentHourByClient.isEmpty {
+            lastActiveSeen = finishedAt
+        }
         if currentHourByClient[OmpReader.clientID] != nil {
             refreshOmpIfNeeded()
         }
@@ -1731,9 +2434,14 @@ final class Store: ObservableObject {
                     updated[client] = entry
                 }
             }
+            let changed = currentHourByClient != updated
             currentHourByClient = updated
             lastHourlyBreakdownFetch = finishedAt
-            scheduleFlush()
+            if changed || hasAnyExpiredLiveAgent() {
+                scheduleFlush()
+            } else if !currentHourByClient.isEmpty {
+                lastActiveSeen = finishedAt
+            }
         }
         pendingHourlyBreakdown = false
     }
@@ -1761,9 +2469,13 @@ final class Store: ObservableObject {
         if resolution.hasActiveAgents {
             lastActiveSeen = currentTime
         }
+        if !resolution.liveAgents.isEmpty {
+            lastLiveAgentSeen = lastActiveSeen
+        }
         if resolution.liveAgents != liveAgents {
             liveAgents = resolution.liveAgents
         }
+        syncKeepAwake()
     }
 
     func maybeFetchQuota(force: Bool, immediateWidgetReload: Bool = false) {
@@ -1808,8 +2520,9 @@ final class Store: ObservableObject {
         }
     }
 
-    func persistSnapshotCache(at now: Date = Date()) {
+    func persistSnapshotCache(at now: Date? = nil) {
         guard snapshot != nil || !quotas.isEmpty else { return }
+        let timestamp = now ?? self.now()
         let cached = CachedSnapshot.from(
             snapshot: snapshot,
             quotas: quotas,
@@ -1817,8 +2530,15 @@ final class Store: ObservableObject {
             isQuotaStale: quotaHealth.isDegraded,
             liveAgents: liveAgents,
             statusBarProviderKeys: statusBarQuotas.map(\.canonicalKey),
-            generatedAt: now
+            generatedAt: timestamp
         )
+        if let last = lastPersistedCachedSnapshot, last.hasSameSemanticContent(as: cached) {
+            let elapsed = timestamp.timeIntervalSince(last.generatedAt)
+            if elapsed >= 0, elapsed < Self.snapshotCacheHeartbeatInterval {
+                return
+            }
+        }
+        lastPersistedCachedSnapshot = cached
         snapshotCache.writeAsync(cached)
     }
 
@@ -1919,8 +2639,11 @@ final class Store: ObservableObject {
             let bundle = try PortablePreferencesStore.importFromFile(at: url, into: defaults)
             quotaSettings = QuotaDisplayPersistence.load(from: defaults)
             subscriptions = SubscriptionPersistence.load(from: defaults)
+            syncKeepAwake()
+            refreshWebhookKeychainState()
             scheduleNextRefresh()
             updateReadoutCountdownTimer()
+            onGlobalHotkeyChange?(quotaSettings.globalHotkey)
             persistSnapshotCache()
             syncWidgetSnapshot()
             onUpdate?()
@@ -2027,8 +2750,34 @@ final class Store: ObservableObject {
             settings: quotaSettings,
             now: now
         )
+        deliverAlertEvents(events, now: now)
+    }
+
+    func deliverAlertEvents(_ events: [QuotaAlertEvent], now: Date = Date()) {
         for event in events {
             notificationManager.deliver(event)
+            deliverEventToWebhooks(event, now: now)
+        }
+    }
+
+    private func deliverEventToWebhooks(_ event: QuotaAlertEvent, now: Date) {
+        let matching = quotaSettings.webhookDestinations.filter { destination in
+            destination.isEnabled && destination.matches(providerKey: event.providerKey)
+        }
+        for destination in matching {
+            guard let stored = keychain.readKey(account: destination.keychainAccount),
+                  case let .success(url) = WebhookURLValidator.validate(stored) else { continue }
+            ZMeterLogger.registerSensitiveValue(stored, forKey: destination.keychainAccount)
+            Task { [weak self, webhookClient] in
+                let result = await webhookClient.deliver(
+                    event: event,
+                    to: destination,
+                    url: url,
+                    now: now
+                )
+                guard let self else { return }
+                webhookDeliveryStatuses[destination.id] = result.deliveryStatus
+            }
         }
     }
 
