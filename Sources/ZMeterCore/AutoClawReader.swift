@@ -116,8 +116,12 @@ public final class AutoClawReader {
 
                         let stat = TranscriptFileStat(mtime: mtime, size: size)
                         guard let entry = cache.resolveTranscript(
-                            key: key, stat: stat, window: cacheWindow, updatedKeys: &updatedPaths
-                        ) { tailParse(file, existing: $0, stat: stat, window: cacheWindow) } else { continue }
+                            key: key,
+                            stat: stat,
+                            window: cacheWindow,
+                            updatedKeys: &updatedPaths,
+                            parse: { tailParse(file, existing: $0, stat: stat, window: cacheWindow) }
+                        ) else { continue }
 
                         merged.merge(entry, mtime: mtime, nowHourStamp: cacheWindow.nowHourStamp)
                     }
