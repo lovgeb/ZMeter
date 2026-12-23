@@ -74,6 +74,7 @@ struct QuotaSettingsView: View {
             launchAtLoginSection()
             GlobalHotkeyRecorderRow()
             refreshCadenceSection()
+            providerStatusChecksSection()
             CardHairline()
             KeepAwakeSettingsSection()
             CardHairline()
@@ -357,6 +358,31 @@ struct QuotaSettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func providerStatusChecksSection() -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Provider status checks"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Text(L("Show outage badges for tracked providers"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 6)
+            Toggle("", isOn: Binding(
+                get: { store.quotaSettings.providerStatusChecksEnabled },
+                set: { store.setProviderStatusChecksEnabled($0) }
+            ))
+            .labelsHidden()
+            .toggleStyle(ZSwitchStyle())
+            .fixedSize()
+        }
+        .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
     }
 
     private func diagnosticsFooterSection(visibleUnavailable: [String]) -> some View {

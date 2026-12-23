@@ -350,6 +350,9 @@ struct DashboardView: View {
                     onDismiss: { store.dismissError() }
                 )
             }
+            if !store.visibleProviderIncidents.isEmpty {
+                ProviderOutageBannerListView()
+            }
             if store.quotaHealth.isDegraded && !store.quotaHealth.isDismissed {
                 quotaHealthBanner()
             }
