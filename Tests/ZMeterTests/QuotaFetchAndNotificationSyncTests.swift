@@ -188,7 +188,12 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         let callCounter = AtomicCounter()
         let firstStarted = DispatchSemaphore(value: 0)
         let releaseFirst = DispatchSemaphore(value: 0)
-        let firstReturned = DispatchSemaphore(value: 0)
+        let secondStarted = DispatchSemaphore(value: 0)
+        let releaseSecond = DispatchSemaphore(value: 0)
+        defer {
+            releaseFirst.signal()
+            releaseSecond.signal()
+        }
 
         let store = try makeStore { argv, _, _, _ in
             guard argv.contains("usage") else { return Data() }
@@ -196,9 +201,10 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
             if index == 1 {
                 firstStarted.signal()
                 _ = releaseFirst.wait(timeout: .now() + 5)
-                defer { firstReturned.signal() }
                 return Self.zaiUsageJSON(sessionRemaining: 12.0)
             }
+            secondStarted.signal()
+            _ = releaseSecond.wait(timeout: .now() + 5)
             return Self.zaiUsageJSON(sessionRemaining: 94.0)
         }
 
@@ -206,18 +212,24 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         XCTAssertEqual(firstStarted.wait(timeout: .now() + 2), .success)
 
         var savedResult: Bool?
-        store.saveAndTestAPIKey("sk-fresh-key") { saved in
-            savedResult = saved
-        }
-        waitUntil { savedResult == true && !store.isTestingAPIKey }
+        store.saveAndTestAPIKey("sk-fresh-key") { savedResult = $0 }
+        // `TokscaleService.quotaQueue` is serial, so wait for save + generation bump before releasing fetch #1.
+        waitUntil { savedResult == true }
         XCTAssertEqual(savedResult, true)
-        XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 94.0)
-        XCTAssertEqual(store.quotaStatusNotice?.kind, .success)
+        XCTAssertTrue(store.isTestingAPIKey)
 
         releaseFirst.signal()
-        XCTAssertEqual(firstReturned.wait(timeout: .now() + 2), .success)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(secondStarted.wait(timeout: .now() + 2), .success)
 
+        var drainedMain = false
+        DispatchQueue.main.async { drainedMain = true }
+        waitUntil { drainedMain }
+        XCTAssertTrue(store.quotas.isEmpty)
+        XCTAssertTrue(store.isTestingAPIKey)
+        XCTAssertNil(store.quotaStatusNotice)
+
+        releaseSecond.signal()
+        waitUntil { !store.isTestingAPIKey }
         XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 94.0)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .success)
     }
