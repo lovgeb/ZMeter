@@ -203,6 +203,7 @@ final class Store: ObservableObject {
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
+    @Published private(set) var keepAwakeStatus: KeepAwakeStatus = .inactive
 
     let statusBarState = StatusBarState()
     let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
@@ -335,6 +336,8 @@ final class Store: ObservableObject {
     private var isWidgetWriteInFlight = false
     private var pendingImmediateWidgetReloadOnRebuild = false
     private let launchAtLoginManager: LaunchAtLoginManaging
+    private let keepAwakeController: KeepAwakeController
+    private var lastLiveAgentSeen: Date?
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
@@ -405,7 +408,8 @@ final class Store: ObservableObject {
         snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
         widgetReloader: DebouncedWidgetReloader? = nil,
-        launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager()
+        launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
+        powerAssertionManager: PowerAssertionManaging? = nil
     ) {
         self.service = service
         self.defaults = defaults
@@ -424,6 +428,10 @@ final class Store: ObservableObject {
         self.widgetSnapshotStore = widgetSnapshotStore
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
+        keepAwakeController = KeepAwakeController(
+            manager: powerAssertionManager ?? SystemPowerAssertionManager(),
+            now: now
+        )
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
         refreshAPIKeyState()
         cliNeedsPathSetup = Self.computeCLINeedsPathSetup(installPath: cliInstallPath)
@@ -431,6 +439,10 @@ final class Store: ObservableObject {
         notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
         }
+        keepAwakeController.onStatusChange = { [weak self] status in
+            self?.keepAwakeStatus = status
+        }
+        syncKeepAwake()
         syncStatusBarState()
     }
 
@@ -549,6 +561,7 @@ final class Store: ObservableObject {
     }
 
     func handleSystemWake() {
+        syncKeepAwake()
         refreshReadoutCountdownAfterLifecycleEvent()
         guard allowsAutomaticRefresh else { return }
         lastActiveSeen = now()
@@ -1226,6 +1239,53 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+
+    func setKeepAwakeMode(_ mode: KeepAwakeMode) {
+        var next = quotaSettings
+        next.setKeepAwakeMode(mode)
+        applyQuotaSettings(next)
+    }
+
+    func setKeepAwakeCooldownMinutes(_ minutes: Int) {
+        var next = quotaSettings
+        next.setKeepAwakeCooldownMinutes(minutes)
+        applyQuotaSettings(next)
+    }
+
+    func setKeepAwakePreventDisplaySleep(_ prevent: Bool) {
+        var next = quotaSettings
+        next.setKeepAwakePreventDisplaySleep(prevent)
+        applyQuotaSettings(next)
+    }
+
+    func toggleKeepAwakeQuickAction() {
+        let nextMode: KeepAwakeMode = switch quotaSettings.keepAwakeMode {
+        case .off:
+            .manual
+        case .manual:
+            .off
+        case .automatic:
+            keepAwakeStatus.isHoldingAssertion ? .off : .manual
+        }
+        setKeepAwakeMode(nextMode)
+    }
+
+    func releaseKeepAwake() {
+        keepAwakeController.releaseAll()
+    }
+
+    func syncKeepAwake() {
+        keepAwakeController.update(
+            KeepAwakeInputs(
+                mode: quotaSettings.keepAwakeMode,
+                cooldownMinutes: quotaSettings.keepAwakeCooldownMinutes,
+                preventDisplaySleep: quotaSettings.keepAwakePreventDisplaySleep,
+                hasLiveAgents: !liveAgents.isEmpty,
+                lastActiveSeen: lastLiveAgentSeen
+            )
+        )
+    }
+
     func refreshNotificationAuthorizationStatus() {
         notificationManager.refreshAuthorizationStatus { [weak self] status in
             self?.notificationAuthStatus = status
@@ -1246,6 +1306,7 @@ final class Store: ObservableObject {
         let previous = quotaSettings
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized, to: defaults)
+        syncKeepAwake()
         persistSnapshotCache()
         let context = quotaDefaultContext
         let previousMode = StatusBarQuotaMode.resolve(from: quotas, settings: previous, context: context)
@@ -1948,9 +2009,13 @@ final class Store: ObservableObject {
         if resolution.hasActiveAgents {
             lastActiveSeen = currentTime
         }
+        if !resolution.liveAgents.isEmpty {
+            lastLiveAgentSeen = lastActiveSeen
+        }
         if resolution.liveAgents != liveAgents {
             liveAgents = resolution.liveAgents
         }
+        syncKeepAwake()
     }
 
     private func maybeFetchQuota(force: Bool, immediateWidgetReload: Bool = false) {
@@ -2106,6 +2171,7 @@ final class Store: ObservableObject {
             let bundle = try PortablePreferencesStore.importFromFile(at: url, into: defaults)
             quotaSettings = QuotaDisplayPersistence.load(from: defaults)
             subscriptions = SubscriptionPersistence.load(from: defaults)
+            syncKeepAwake()
             scheduleNextRefresh()
             updateReadoutCountdownTimer()
             persistSnapshotCache()

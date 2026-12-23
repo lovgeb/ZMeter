@@ -2718,7 +2718,7 @@ struct BottomDockBarView: View {
         let summary = periodSummary ?? store.periodSubscriptionSummary(for: activePeriod)
         let costSummary = summary.dockSummary
         let todayActiveAgents = snapshot?.agents.filter { $0.isActiveToday && store.isAgentInstalled($0.id) } ?? []
-        let maxIcons = costSummary.amount.count > 9 ? 4 : 5
+        let maxIcons = costSummary.amount.count > 9 ? 3 : 4
 
         HStack(alignment: .center, spacing: 6) {
             if live.isEmpty {
@@ -2763,6 +2763,8 @@ struct BottomDockBarView: View {
                 onTap: onScrollToSubscriptions
             )
             .layoutPriority(1)
+
+            KeepAwakeDockButton()
 
             if let snapshot {
                 exportMenu(snapshot, activePeriod: activePeriod)

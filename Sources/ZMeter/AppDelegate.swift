@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func applicationWillTerminate(_: Notification) {
+        store.releaseKeepAwake()
         if ModalPanelCoordinator.suspender === self {
             ModalPanelCoordinator.suspender = nil
         }
@@ -366,6 +367,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
+    static func keepAwakeMenuTitle(
+        status: KeepAwakeStatus,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        status.isHoldingAssertion
+            ? L("Disable Keep Awake", chinese: chinese)
+            : L("Enable Keep Awake", chinese: chinese)
+    }
+
+    private func makeKeepAwakeMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: Self.keepAwakeMenuTitle(status: store.keepAwakeStatus),
+            action: #selector(toggleKeepAwake),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.isEnabled = true
+        item.state = store.keepAwakeStatus.isHoldingAssertion ? .on : .off
+        return item
+    }
+
     static func cliMenuTitle(
         installPath: String?,
         chinese: Bool = prefersChinese
@@ -391,6 +413,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         quotaSettings.target = self
         quotaSettings.isEnabled = true
         menu.addItem(quotaSettings)
+
+        menu.addItem(makeKeepAwakeMenuItem())
 
         let loginTitle = Self.launchAtLoginMenuTitle(for: store.launchAtLoginState)
         let login = NSMenuItem(
@@ -850,6 +874,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     @objc private func openQuotaSettings() {
         openSettingsWindow()
+    }
+
+    @objc private func toggleKeepAwake() {
+        store.toggleKeepAwakeQuickAction()
     }
 
     @objc private func toggleLogin() {

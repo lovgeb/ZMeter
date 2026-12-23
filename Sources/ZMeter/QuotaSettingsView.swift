@@ -74,6 +74,8 @@ struct QuotaSettingsView: View {
             launchAtLoginSection()
             refreshCadenceSection()
             CardHairline()
+            KeepAwakeSettingsSection()
+            CardHairline()
             portablePreferencesSection()
             CardHairline()
             diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)
