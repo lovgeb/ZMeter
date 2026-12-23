@@ -310,6 +310,16 @@ struct QuotaSettingsView: View {
         }
     }
 
+    static func unavailableQuotaNotice(
+        providers: [String],
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let list = providers.joined(separator: " · ")
+        return chinese
+            ? "\(list)：暂无实时配额数据"
+            : "\(list): no live quota data available"
+    }
+
     private func refreshCadenceSection() -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {

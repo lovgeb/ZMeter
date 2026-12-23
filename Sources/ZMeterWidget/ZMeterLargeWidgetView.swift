@@ -46,7 +46,7 @@ struct ZMeterLargeWidgetView: View {
                     .zmeterWidgetAccentable()
                     .scaleEffect(1.25)
                     .frame(width: 26, height: 26)
-                    Text("No active quota providers")
+                    Text(L("No active quota providers"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -112,7 +112,7 @@ struct ZMeterLargeWidgetView: View {
             quotaMetricsStack(quota: quota)
 
             if let nextReset {
-                Text(WidgetResetFormatter.shortStamp(for: nextReset))
+                Text(WidgetResetFormatter.shortStamp(for: nextReset, now: now))
                     .font(.system(size: 10, weight: .regular).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 38, alignment: .trailing)
@@ -150,13 +150,13 @@ struct ZMeterLargeWidgetView: View {
     private func quotaMetricsStack(quota: ProviderQuota) -> some View {
         VStack(alignment: .trailing, spacing: 1.5) {
             if let session = quota.sessionRemainingPercent {
-                Text("5h \(SharedPercentFormatter.roundedPercent(session))")
+                Text("\(L("5h")) \(SharedPercentFormatter.roundedPercent(session))")
                     .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
             if let weekly = quota.weeklyRemainingPercent {
-                Text("Wk \(SharedPercentFormatter.roundedPercent(weekly))")
+                Text("\(L("Wk")) \(SharedPercentFormatter.roundedPercent(weekly))")
                     .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -198,8 +198,8 @@ struct ZMeterWidgetHeaderView: View {
 
             if let totals = snapshot.tokenTotals {
                 HStack(spacing: 5) {
-                    tokenPill(title: "Today", value: SharedTokenFormatter.tokens(totals.todayTokens))
-                    tokenPill(title: "Week", value: SharedTokenFormatter.tokens(totals.weekTokens))
+                    tokenPill(title: L("Today"), value: SharedTokenFormatter.tokens(totals.todayTokens))
+                    tokenPill(title: L("Week"), value: SharedTokenFormatter.tokens(totals.weekTokens))
                 }
             }
 
@@ -256,7 +256,7 @@ struct ZMeterWidgetRefreshButton: View {
                     refreshIcon
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Refresh ZMeter")
+                .accessibilityLabel(L("Refresh ZMeter"))
             } else {
                 legacyRefreshLink
             }
@@ -271,7 +271,7 @@ struct ZMeterWidgetRefreshButton: View {
             Link(destination: refreshURL) {
                 refreshIcon
             }
-            .accessibilityLabel("Refresh ZMeter")
+            .accessibilityLabel(L("Refresh ZMeter"))
         }
     }
 

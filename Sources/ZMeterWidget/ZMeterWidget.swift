@@ -115,7 +115,10 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
 struct ZMeterQuotaWidget: Widget {
     static let kind = "com.zmeter.menubar.widget.quota"
     static let displayName = "ZMeter"
-    static let widgetDescription = "Monitor AI coding agent quotas and today's token usage at a glance."
+    static var widgetDescription: String {
+        L("Monitor AI coding agent quotas and today's token usage at a glance.")
+    }
+
     static let supportedWidgetFamilies: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
 
     var body: some WidgetConfiguration {

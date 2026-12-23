@@ -49,18 +49,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         super.init()
     }
 
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let resetDayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
-
     func applicationDidFinishLaunching(_: Notification) {
         store.onUpdate = { [weak self] in self?.updateTitle() }
         store.notificationManager.onNotificationClick = { [weak self] in
@@ -805,16 +793,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 {
                     line += " · \(summary)"
                 }
-                line += resetsSuffix(metric.resetsAt, chinese: context.chinese, calendar: context.calendar)
+                line += resetsSuffix(
+                    metric.resetsAt,
+                    now: context.now,
+                    chinese: context.chinese,
+                    calendar: context.calendar
+                )
                 lines.append(line)
             }
         }
     }
 
-    private static func resetsSuffix(_ date: Date?, chinese: Bool, calendar: Calendar) -> String {
+    private static func resetsSuffix(
+        _ date: Date?,
+        now: Date,
+        chinese: Bool,
+        calendar: Calendar,
+        locale: Locale? = nil
+    ) -> String {
         guard let date else { return "" }
-        let formatter = calendar.isDateInToday(date) ? timeFormatter : resetDayFormatter
-        let stamp = formatter.string(from: date)
+        let stamp = SharedDateFormatter.shortResetStamp(
+            for: date,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
         return chinese ? " · \(stamp) \(L("resets", chinese: chinese))" : " · \(L("resets", chinese: chinese)) \(stamp)"
     }
 

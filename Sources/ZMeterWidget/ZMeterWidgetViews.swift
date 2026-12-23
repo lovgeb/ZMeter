@@ -110,13 +110,13 @@ struct ZMeterSmallWidgetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if let quota = primaryItem?.quota {
                         if let session = quota.sessionRemainingPercent {
-                            metricLine(label: "5h", remainingPercent: session, orientation: orientation)
+                            metricLine(label: L("5h"), remainingPercent: session, orientation: orientation)
                         }
                         if let weekly = quota.weeklyRemainingPercent {
-                            metricLine(label: "Wk", remainingPercent: weekly, orientation: orientation)
+                            metricLine(label: L("Wk"), remainingPercent: weekly, orientation: orientation)
                         }
                     } else {
-                        Text("No quota")
+                        Text(L("No quota"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
@@ -133,13 +133,13 @@ struct ZMeterSmallWidgetView: View {
                         .zmeterWidgetAccentable()
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    Text("today")
+                    Text(L("today"))
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
 
                 if let nextReset {
-                    Text("Resets \(WidgetResetFormatter.shortStamp(for: nextReset))")
+                    Text(WidgetResetFormatter.resetsLabel(for: nextReset, now: now))
                         .font(.system(size: 10, weight: .regular).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -222,7 +222,7 @@ struct ZMeterMediumWidgetView: View {
                     .zmeterWidgetAccentable()
                     .scaleEffect(1.2)
                     .frame(width: 24, height: 24)
-                    Text("No active quota providers")
+                    Text(L("No active quota providers"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -304,13 +304,13 @@ struct ZMeterMediumWidgetView: View {
     ) -> some View {
         HStack(spacing: 8) {
             if let session = quota.sessionRemainingPercent {
-                compactPercent(label: "5h", remainingPercent: session, orientation: orientation)
+                compactPercent(label: L("5h"), remainingPercent: session, orientation: orientation)
             }
             if let weekly = quota.weeklyRemainingPercent {
-                compactPercent(label: "Wk", remainingPercent: weekly, orientation: orientation)
+                compactPercent(label: L("Wk"), remainingPercent: weekly, orientation: orientation)
             }
             if let nextReset {
-                Text(WidgetResetFormatter.shortStamp(for: nextReset))
+                Text(WidgetResetFormatter.shortStamp(for: nextReset, now: now))
                     .font(.system(size: 10, weight: .regular).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 38, alignment: .trailing)

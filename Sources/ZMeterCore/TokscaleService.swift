@@ -176,7 +176,18 @@ public enum QuotaSource: String, Codable, CaseIterable, Equatable, Hashable, Sen
     case agy
 
     public var displayName: String {
-        rawValue
+        displayName(chinese: prefersChinese)
+    }
+
+    public func displayName(chinese: Bool) -> String {
+        switch self {
+        case .tokscale:
+            L("Quota CLI", chinese: chinese)
+        case .omp:
+            L("OAuth Quota", chinese: chinese)
+        case .agy:
+            L("Antigravity", chinese: chinese)
+        }
     }
 }
 
@@ -296,8 +307,9 @@ public struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func summaryText(chinese: Bool = prefersChinese) -> String {
+        let sourceName = source.displayName(chinese: chinese)
         guard status == .failed else {
-            return "\(source.displayName): \(status.rawValue)"
+            return "\(sourceName): \(status.rawValue)"
         }
         let category = errorCategory ?? .unknown
         let reason = category.shortLabel(chinese: chinese)
@@ -308,8 +320,8 @@ public struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
         detailParts.append(reason)
         let detail = detailParts.joined(separator: " · ")
         return chinese
-            ? "\(source.displayName) 获取失败（\(detail)）"
-            : "\(source.displayName) failed (\(detail))"
+            ? "\(sourceName) 获取失败（\(detail)）"
+            : "\(sourceName) failed (\(detail))"
     }
 }
 
@@ -357,14 +369,14 @@ public struct QuotaHealthState: Equatable, Sendable {
             return chinese ? "刚刚" : "just now"
         }
         if minutes < 60 {
-            return chinese ? "\(minutes)m前" : "\(minutes)m ago"
+            return chinese ? "\(minutes) 分钟前" : "\(minutes)m ago"
         }
         let hours = minutes / 60
         if hours < 24 {
-            return chinese ? "\(hours)h前" : "\(hours)h ago"
+            return chinese ? "\(hours) 小时前" : "\(hours)h ago"
         }
         let days = hours / 24
-        return chinese ? "\(days)d前" : "\(days)d ago"
+        return chinese ? "\(days) 天前" : "\(days)d ago"
     }
 }
 
