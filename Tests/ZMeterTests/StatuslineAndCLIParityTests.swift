@@ -233,7 +233,7 @@ final class StatuslineAndCLIParityTests: XCTestCase {
         addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
 
         StatuslineConfigPersistence.save(
-            StatuslineConfig(show5h: true, show7d: false, showCost: true, showTokens: false),
+            StatuslineConfig(show5h: true, show7d: false, showTokens: false, showCost: true),
             to: defaults
         )
 
