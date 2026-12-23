@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private(set) var fitStatusItemCount = 0
     private var lastFittedStatusBarContent: StatusBarContent?
     private var isFitStatusItemScheduled = false
+    private var lastSyncedPopoverAnimates: Bool?
     var shouldReduceMotion: @MainActor () -> Bool = { ZMotion.shouldReduce(false) }
     var terminateApp: @MainActor () -> Void = { NSApp.terminate(nil) }
     var onOpenTUI: (@MainActor () -> Void)?
@@ -560,6 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         popoverHosting = hosting
         popover.contentViewController = hosting
         popover.behavior = .transient
+        lastSyncedPopoverAnimates = nil
         syncPopoverAnimationBehavior()
         popover.delegate = self
         ModalPanelCoordinator.suspender = self
@@ -574,7 +576,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func syncPopoverAnimationBehavior() {
-        popover.animates = !shouldReduceMotion()
+        let desired = !shouldReduceMotion()
+        if let lastSynced = lastSyncedPopoverAnimates, popover.animates != lastSynced {
+            return
+        }
+        popover.animates = desired
+        lastSyncedPopoverAnimates = desired
     }
 
     @discardableResult

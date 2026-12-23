@@ -170,6 +170,14 @@ final class PopoverCoordinationTests: XCTestCase {
         delegate.popoverWillShow(Notification(name: NSPopover.willShowNotification, object: delegate.popover))
         XCTAssertFalse(delegate.popover.animates)
 
+        // An explicit caller/test override (`popover.animates = false`) must not be clobbered on show.
+        reduceMotion = false
+        delegate.setupPopover()
+        XCTAssertTrue(delegate.popover.animates)
+        delegate.popover.animates = false
+        delegate.popoverWillShow(Notification(name: NSPopover.willShowNotification, object: delegate.popover))
+        XCTAssertFalse(delegate.popover.animates)
+
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         XCTAssertFalse(delegate.hasPopoverKeyMonitor)
     }
@@ -177,7 +185,7 @@ final class PopoverCoordinationTests: XCTestCase {
     @MainActor
     func testPopoverPreMeasuresNonZeroHeightBeforeFirstShow() throws {
         _ = NSApplication.shared
-        let delegate = AppDelegate()
+        let delegate = try makeIsolatedDelegate()
         delegate.shouldReduceMotion = { true }
         delegate.setupStatusItem()
         delegate.setupPopover()
@@ -264,6 +272,7 @@ final class PopoverCoordinationTests: XCTestCase {
     private func cleanup(_ delegate: AppDelegate) {
         delegate.popover.performClose(nil)
         delegate.settingsWindowController.close()
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         if let item = delegate.statusItem {
             NSStatusBar.system.removeStatusItem(item)
             delegate.statusItem = nil
