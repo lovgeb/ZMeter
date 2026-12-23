@@ -1208,6 +1208,24 @@ final class Store: ObservableObject {
         scheduleNextRefresh()
     }
 
+    func setNotchHUDEnabled(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotchHUDEnabled(enabled)
+        applyQuotaSettings(next)
+    }
+
+    func setNotchHUDShowOnExternalDisplays(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotchHUDShowOnExternalDisplays(enabled)
+        applyQuotaSettings(next)
+    }
+
+    func setNotchHUDAutoHideWhenIdle(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotchHUDAutoHideWhenIdle(enabled)
+        applyQuotaSettings(next)
+    }
+
     func refreshNotificationAuthorizationStatus() {
         notificationManager.refreshAuthorizationStatus { [weak self] status in
             self?.notificationAuthStatus = status

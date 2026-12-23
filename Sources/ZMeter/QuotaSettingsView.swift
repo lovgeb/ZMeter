@@ -302,6 +302,9 @@ struct QuotaSettingsView: View {
                     detectedByKey: detectedByKey
                 )
             }
+            CardHairline()
+
+            notchHUDSection(settings: settings)
         }
         .onChange(of: availableSupplementary.isEmpty) { isEmpty in
             if isEmpty {
@@ -821,6 +824,70 @@ struct QuotaSettingsView: View {
                 baseOpacity: baseOpacity
             )
         )
+    }
+
+    private func notchHUDSection(settings: QuotaDisplaySettings) -> some View {
+        let previewSnapshot = NotchHUDSnapshot.build(
+            liveAgents: store.liveAgents,
+            statusBarQuotas: store.statusBarQuotas,
+            activeQuotas: store.activeQuotas,
+            settings: settings,
+            quotaHealth: store.quotaHealth
+        )
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(L("NOTCH HUD"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                NotchHUDSettingsPreview(
+                    snapshot: previewSnapshot,
+                    isEnabled: settings.notchHUDEnabled
+                )
+            }
+
+            notchHUDToggleRow(
+                title: L("Notch Live Activity"),
+                isEnabled: true,
+                isOn: Binding(
+                    get: { store.quotaSettings.notchHUDEnabled },
+                    set: { store.setNotchHUDEnabled($0) }
+                )
+            )
+            notchHUDToggleRow(
+                title: L("Show on external displays"),
+                isEnabled: settings.notchHUDEnabled,
+                isOn: Binding(
+                    get: { store.quotaSettings.notchHUDShowOnExternalDisplays },
+                    set: { store.setNotchHUDShowOnExternalDisplays($0) }
+                )
+            )
+            notchHUDToggleRow(
+                title: L("Auto-hide when idle"),
+                isEnabled: settings.notchHUDEnabled,
+                isOn: Binding(
+                    get: { store.quotaSettings.notchHUDAutoHideWhenIdle },
+                    set: { store.setNotchHUDAutoHideWhenIdle($0) }
+                )
+            )
+        }
+    }
+
+    private func notchHUDToggleRow(title: String, isEnabled: Bool, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(ZType.rowTitle)
+                .foregroundStyle(isEnabled ? .primary : .secondary)
+            Spacer(minLength: 6)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(ZSwitchStyle())
+                .fixedSize()
+                .disabled(!isEnabled)
+                .opacity(isEnabled ? 1.0 : 0.45)
+        }
+        .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
     }
 
     private func alertsSection(settings: QuotaDisplaySettings) -> some View {
