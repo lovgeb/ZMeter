@@ -8376,12 +8376,12 @@ final class ZMeterTests: XCTestCase {
         let failingOmp = try makeExecutableScript(
             in: tempDir,
             name: "bin/omp",
-            contents: "#!/bin/sh\nexit 1\n"
+            contents: "#!/nonexistent/zmeter-missing-interpreter\n"
         )
         let failingAgy = try makeExecutableScript(
             in: tempDir,
             name: "bin/agy",
-            contents: "#!/bin/sh\nexit 1\n"
+            contents: "#!/nonexistent/zmeter-missing-interpreter\n"
         )
 
         let lock = NSLock()
@@ -10411,7 +10411,7 @@ final class ZMeterTests: XCTestCase {
                     list.append(argv.first ?? "")
                     return list.count
                 }
-                if attempt == 1 { throw TokscaleError.executionFailed(exitCode: 1, message: "stale omp binary") }
+                if attempt == 1 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT)) }
                 return Data("warning: noise {not-valid-json".utf8)
             }
         )
