@@ -135,6 +135,31 @@ final class PortablePreferencesCLITests: XCTestCase {
         XCTAssertEqual(SubscriptionPersistence.load(from: targetDefaults), sample.subscriptions)
     }
 
+    func testCLIRunnerInvalidImportEmitsEnglishErrorEvenWhenChinesePreferred() throws {
+        let previousLang = ProcessInfo.processInfo.environment["ZMETER_LANG"]
+        setenv("ZMETER_LANG", "zh", 1)
+        defer {
+            if let previousLang {
+                setenv("ZMETER_LANG", previousLang, 1)
+            } else {
+                unsetenv("ZMETER_LANG")
+            }
+        }
+
+        let dir = try makeTempDir()
+        let (targetSuite, _) = try makeIsolatedDefaults()
+        let badFile = dir.appending(component: "bad-zh.json")
+        try Data(#"{"schemaVersion":99,"quotaSettings":{},"subscriptions":{}}"#.utf8).write(to: badFile)
+        let badImport = ZMeterCLIRunner.run(arguments: [
+            "config", "preferences", "import",
+            "--file", badFile.path(percentEncoded: false),
+            "--defaults-domain", targetSuite
+        ])
+        XCTAssertEqual(badImport.exitCode, 1)
+        XCTAssertTrue(badImport.stdout.isEmpty)
+        XCTAssertTrue(badImport.stderr.contains("Unsupported schemaVersion 99"))
+    }
+
     @MainActor
     func testStoreExportAndImportReloadsLiveStateAndNotices() throws {
         let dir = try makeTempDir()

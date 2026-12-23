@@ -17,18 +17,138 @@ public enum SharedPercentFormatter {
     }
 }
 
-public enum WidgetResetFormatter {
-    public static func shortStamp(
+public enum SharedDateFormatter {
+    /// Resolves the formatting locale. When an explicit `locale` is provided it is used directly;
+    /// otherwise `currentLocale` is preserved whenever its language matches `chinese` so macOS
+    /// 12-hour/24-hour and regional preferences remain intact, falling back to `zh_Hans_CN` or
+    /// `en_US` when `ZMETER_LANG` or a caller explicitly overrides the display language.
+    public static func resolvedLocale(
+        chinese: Bool = prefersChinese,
+        locale: Locale? = nil,
+        currentLocale: Locale = .autoupdatingCurrent
+    ) -> Locale {
+        if let locale {
+            return locale
+        }
+        let currentIsChinese = currentLocale.identifier.lowercased().hasPrefix("zh")
+        if chinese == currentIsChinese {
+            return currentLocale
+        }
+        return Locale(identifier: chinese ? "zh_Hans_CN" : "en_US")
+    }
+
+    public static func timeOfDay(
         for date: Date,
         calendar: Calendar = .current,
-        locale: Locale = .current
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        format(
+            date,
+            template: "jm",
+            calendar: calendar,
+            locale: resolvedLocale(chinese: chinese, locale: locale)
+        )
+    }
+
+    /// Formats a reset timestamp compactly: localized time on the same day as `now`,
+    /// otherwise localized short month and day (e.g. `"Mar 15"`, `"15 Mar"`, `"3月15日"`).
+    public static func shortResetStamp(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let template = calendar.isDate(date, inSameDayAs: now) ? "jm" : "MMMd"
+        return format(
+            date,
+            template: template,
+            calendar: calendar,
+            locale: resolvedLocale(chinese: chinese, locale: locale)
+        )
+    }
+
+    /// Formats a detailed reset timestamp: localized time on the same day as `now`,
+    /// otherwise localized short month/day plus time.
+    public static func detailedResetStamp(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let template = calendar.isDate(date, inSameDayAs: now) ? "jm" : "Mdjm"
+        return format(
+            date,
+            template: template,
+            calendar: calendar,
+            locale: resolvedLocale(chinese: chinese, locale: locale)
+        )
+    }
+
+    /// Formats an exported report timestamp using locale-aware year, month, day, and time.
+    public static func exportTimestamp(
+        for date: Date,
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        format(
+            date,
+            template: "yMMMdjm",
+            calendar: calendar,
+            locale: resolvedLocale(chinese: chinese, locale: locale)
+        )
+    }
+
+    private static func format(
+        _ date: Date,
+        template: String,
+        calendar: Calendar,
+        locale: Locale
     ) -> String {
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.locale = locale
-        formatter.dateFormat = calendar.isDateInToday(date) ? "HH:mm" : "MMM d"
+        formatter.dateFormat = DateFormatter.dateFormat(
+            fromTemplate: template,
+            options: 0,
+            locale: locale
+        ) ?? template
         return formatter.string(from: date)
+    }
+}
+
+public enum WidgetResetFormatter {
+    public static func shortStamp(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        SharedDateFormatter.shortResetStamp(
+            for: date,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
+    }
+
+    public static func resetsLabel(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let stamp = shortStamp(for: date, now: now, calendar: calendar, locale: locale, chinese: chinese)
+        return chinese
+            ? "\(stamp) \(L("Resets", chinese: true))"
+            : "\(L("Resets", chinese: false)) \(stamp)"
     }
 
     public static func nextResetDate(for quota: ProviderQuota, after now: Date = Date()) -> Date? {
@@ -40,5 +160,33 @@ public enum WidgetResetFormatter {
 
     public static func nextResetDate(in quotas: [ProviderQuota], after now: Date = Date()) -> Date? {
         quotas.compactMap { nextResetDate(for: $0, after: now) }.min()
+    }
+}
+
+public enum WidgetFreshnessFormatter {
+    public static func compactAge(from referenceDate: Date, to now: Date = Date()) -> String {
+        let elapsed = max(0, now.timeIntervalSince(referenceDate))
+        if elapsed < 60 {
+            return "<1m"
+        }
+        let minutes = Int(elapsed / 60)
+        if minutes < 60 {
+            return "\(minutes)m"
+        }
+        let hours = minutes / 60
+        if hours < 24 {
+            return "\(hours)h"
+        }
+        let days = hours / 24
+        return "\(days)d"
+    }
+
+    public static func staleBadgeText(for snapshot: WidgetSnapshot, now: Date = Date()) -> String {
+        "Stale · \(compactAge(from: snapshot.freshnessReferenceDate, to: now))"
+    }
+
+    public static func staleAccessibilityLabel(for snapshot: WidgetSnapshot, now: Date = Date()) -> String {
+        let age = compactAge(from: snapshot.freshnessReferenceDate, to: now)
+        return "Stale data, last updated \(age) ago"
     }
 }

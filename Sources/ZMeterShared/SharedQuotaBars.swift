@@ -18,6 +18,7 @@ import Foundation
         public var weeklyPace: QuotaPaceAssessment?
         public var quotaOrientation: StatusBarQuotaOrientation
         public var monochrome: Bool
+        public var monogram: String?
 
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,7 +29,8 @@ import Foundation
             weekly: Double?,
             weeklyPace: QuotaPaceAssessment? = nil,
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
-            monochrome: Bool = false
+            monochrome: Bool = false,
+            monogram: String? = nil
         ) {
             self.session = session
             self.sessionPace = sessionPace
@@ -36,6 +38,7 @@ import Foundation
             self.weeklyPace = weeklyPace
             self.quotaOrientation = quotaOrientation
             self.monochrome = monochrome
+            self.monogram = monogram
         }
 
         public static func fillTone(
@@ -63,10 +66,25 @@ import Foundation
             return .positive
         }
 
+        public static let monogramWidth: CGFloat = 5.0
+        public static let monogramSpacing: CGFloat = 1.0
+
         public var body: some View {
-            HStack(alignment: .bottom, spacing: 1.5) {
-                verticalBar(percent: session, pace: sessionPace)
-                verticalBar(percent: weekly, pace: weeklyPace)
+            HStack(alignment: .bottom, spacing: 0) {
+                if let monogram, !monogram.isEmpty {
+                    Text(monogram)
+                        .font(.system(size: 6.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(width: Self.monogramWidth, height: QuotaBars.barHeight, alignment: .center)
+                        .padding(.trailing, Self.monogramSpacing)
+                        .allowsHitTesting(false)
+                }
+                HStack(alignment: .bottom, spacing: 1.5) {
+                    verticalBar(percent: session, pace: sessionPace)
+                    verticalBar(percent: weekly, pace: weeklyPace)
+                }
             }
             .frame(height: QuotaBars.barHeight, alignment: .bottom)
         }
@@ -167,14 +185,17 @@ import Foundation
                         monochrome: monochrome
                     )
                 } else {
-                    ForEach(Array(quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders))) { quota in
+                    let displayed = Array(quotas.prefix(QuotaDisplaySettings.maxStatusBarProviders))
+                    let showMonogram = displayed.count > 1
+                    ForEach(displayed) { quota in
                         QuotaBarPair(
                             session: quota.sessionRemainingPercent,
                             sessionPace: QuotaPaceCalculator.evaluateSession(for: quota, now: now),
                             weekly: quota.weeklyRemainingPercent,
                             weeklyPace: QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
                             quotaOrientation: quotaOrientation,
-                            monochrome: monochrome
+                            monochrome: monochrome,
+                            monogram: showMonogram ? quota.monogram : nil
                         )
                     }
                 }

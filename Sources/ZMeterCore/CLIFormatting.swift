@@ -941,12 +941,11 @@ extension ZMeterCLIRunner {
         let rawMessage: String = switch error {
         case let tokError as TokscaleError:
             tokError.localizedDescription(chinese: false)
+        case let prefError as PortablePreferencesError:
+            prefError.localizedDescription(chinese: false)
         case let quotaFailure as QuotaFetchFailure:
-            if let tokError = quotaFailure.underlying as? TokscaleError {
-                tokError.localizedDescription(chinese: false)
-            } else {
-                quotaFailure.localizedDescription
-            }
+            (quotaFailure.underlying as? TokscaleError)?.localizedDescription(chinese: false)
+                ?? quotaFailure.localizedDescription
         default:
             error.localizedDescription
         }

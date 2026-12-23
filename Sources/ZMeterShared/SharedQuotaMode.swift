@@ -114,6 +114,34 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                 ? Color(red: 1.0, green: 0.38, blue: 0.34)
                 : Color(red: 0.80, green: 0.14, blue: 0.14)
         }
+
+        public static func maintenance(for colorScheme: ColorScheme) -> Color {
+            colorScheme == .dark
+                ? Color(red: 0.38, green: 0.68, blue: 1.0)
+                : Color(red: 0.12, green: 0.44, blue: 0.88)
+        }
+
+        public static func outageColor(
+            for severity: ProviderServiceSeverity,
+            colorScheme: ColorScheme
+        ) -> Color {
+            switch severity {
+            case .operational:
+                positive(for: colorScheme)
+            case .maintenance:
+                maintenance(for: colorScheme)
+            case .degraded:
+                warning(for: colorScheme)
+            case .partialOutage:
+                if colorScheme == .dark {
+                    Color(red: 1.0, green: 0.48, blue: 0.18)
+                } else {
+                    Color(red: 0.84, green: 0.28, blue: 0.04)
+                }
+            case .majorOutage:
+                critical(for: colorScheme)
+            }
+        }
     }
 
     public enum QuotaRingPalette {
@@ -161,21 +189,27 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
     public struct StatusBarQuotaGauge: View {
         public let mode: StatusBarQuotaMode
         public var isStale: Bool
+        public var showsStaleBadge: Bool
         public var quotaOrientation: StatusBarQuotaOrientation
         public var now: Date
+        public var providerSeverities: [String: ProviderServiceSeverity]
 
         @Environment(\.colorScheme) private var colorScheme
 
         public init(
             mode: StatusBarQuotaMode,
             isStale: Bool = false,
+            showsStaleBadge: Bool = true,
             quotaOrientation: StatusBarQuotaOrientation? = nil,
-            now: Date = Date()
+            now: Date = Date(),
+            providerSeverities: [String: ProviderServiceSeverity] = [:]
         ) {
             self.mode = mode
             self.isStale = isStale
+            self.showsStaleBadge = showsStaleBadge
             self.quotaOrientation = quotaOrientation ?? mode.quotaOrientation
             self.now = now
+            self.providerSeverities = providerSeverities
         }
 
         public static func interItemSpacing(
@@ -190,9 +224,9 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
 
         public var body: some View {
             gaugeContent
-                .opacity(isStale ? 0.45 : 1.0)
+                .opacity(isStale ? (showsStaleBadge ? 0.45 : 0.65) : 1.0)
                 .overlay(alignment: .bottomTrailing) {
-                    if isStale {
+                    if isStale, showsStaleBadge {
                         Circle()
                             .fill(SharedQuotaColors.warning(for: colorScheme))
                             .frame(width: 5.5, height: 5.5)
@@ -204,6 +238,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                                     )
                             }
                             .offset(x: 1.5, y: 1.5)
+                            .accessibilityLabel("Stale quota data")
                     }
                 }
         }
@@ -212,9 +247,9 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         private var gaugeContent: some View {
             let items = Array(mode.items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
             if items.isEmpty {
-                singleGauge(quota: nil, style: mode.placeholderStyle, compact: false)
+                singleGauge(quota: nil, style: mode.placeholderStyle, compact: false, showMonogram: false)
             } else if items.count == 1, let single = items.first {
-                singleGauge(quota: single.quota, style: single.style, compact: false)
+                singleGauge(quota: single.quota, style: single.style, compact: false, showMonogram: false)
             } else {
                 HStack(alignment: .center, spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -222,7 +257,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                             Spacer()
                                 .frame(width: Self.interItemSpacing(from: items[index - 1].style, to: item.style))
                         }
-                        singleGauge(quota: item.quota, style: item.style, compact: true)
+                        singleGauge(quota: item.quota, style: item.style, compact: true, showMonogram: true)
                     }
                 }
             }
@@ -232,10 +267,42 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         private func singleGauge(
             quota: ProviderQuota?,
             style: StatusBarProviderStyle,
-            compact: Bool
+            compact: Bool,
+            showMonogram: Bool
+        ) -> some View {
+            let severity = quota.flatMap { providerSeverities[$0.canonicalKey] }
+            singleGaugeBase(quota: quota, style: style, compact: compact, showMonogram: showMonogram)
+                .overlay(alignment: .topTrailing) {
+                    if let severity, severity.isIncident {
+                        outageBadge(for: severity)
+                    }
+                }
+        }
+
+        private func outageBadge(for severity: ProviderServiceSeverity) -> some View {
+            let fill = SharedQuotaColors.outageColor(for: severity, colorScheme: colorScheme)
+            let stroke = colorScheme == .dark ? Color.black.opacity(0.8) : Color.white.opacity(0.95)
+            return RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                .fill(fill)
+                .frame(width: 5.5, height: 5.5)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                        .stroke(stroke, lineWidth: 0.9)
+                }
+                .rotationEffect(.degrees(45))
+                .offset(x: 1.8, y: -1.8)
+        }
+
+        @ViewBuilder
+        private func singleGaugeBase(
+            quota: ProviderQuota?,
+            style: StatusBarProviderStyle,
+            compact: Bool,
+            showMonogram: Bool
         ) -> some View {
             let session = quota?.sessionRemainingPercent
             let weekly = quota?.weeklyRemainingPercent
+            let monogram = showMonogram ? quota?.monogram : nil
             if let ringStyle = style.ringStyle {
                 QuotaRings(
                     session: session,
@@ -247,7 +314,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     sessionWindowDuration: quota?.sessionWindowDuration,
                     weeklyResetsAt: quota?.weeklyResetsAt,
                     weeklyWindowDuration: quota?.weeklyWindowDuration,
-                    now: now
+                    now: now,
+                    monogram: monogram
                 )
                 .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
             } else {
@@ -257,7 +325,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     weekly: weekly,
                     weeklyPace: quota.flatMap { QuotaPaceCalculator.evaluateWeekly(for: $0, now: now) },
                     quotaOrientation: quotaOrientation,
-                    monochrome: style.isMonochromeBars
+                    monochrome: style.isMonochromeBars,
+                    monogram: monogram
                 )
             }
         }
