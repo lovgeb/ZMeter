@@ -155,8 +155,8 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
         XCTAssertEqual(store.subscriptions, cliBundle.subscriptions)
 
         // Subsequent Settings edit must build on top of the imported state, not revert it.
-        store.setStatusBarStyle(.rings)
-        XCTAssertEqual(store.quotaSettings.statusBarStyle, .rings)
+        store.setStatusBarQuotaOrientation(.remaining)
+        XCTAssertEqual(store.quotaSettings.quotaOrientation, .remaining)
         XCTAssertEqual(store.quotaSettings.readoutMode, cliBundle.quotaSettings.readoutMode)
         XCTAssertEqual(store.quotaSettings.alertsEnabled, cliBundle.quotaSettings.alertsEnabled)
         XCTAssertEqual(QuotaDisplayPersistence.load(from: defaults).readoutMode, cliBundle.quotaSettings.readoutMode)
