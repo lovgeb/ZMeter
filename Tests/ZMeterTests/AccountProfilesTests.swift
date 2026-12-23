@@ -88,6 +88,7 @@ final class AccountProfilesTests: XCTestCase {
         XCTAssertEqual(keychain.readKey(account: KeychainStore.glmAccount(forProfileID: "alt")), "alt-secret")
     }
 
+    @MainActor
     func testZaiProfilePersistenceNeverWritesSecretToUserDefaults() throws {
         let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }

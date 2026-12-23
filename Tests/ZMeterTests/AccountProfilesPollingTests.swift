@@ -208,6 +208,7 @@ final class AccountProfilesPollingTests: XCTestCase {
         XCTAssertFalse(logContents.contains(fixture.pausedDir))
     }
 
+    @MainActor
     func testStoreProfileRenamePauseAndDeleteLifecycle() throws {
         let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
