@@ -6,6 +6,7 @@ import SwiftUI
 import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
+@testable import ZMeterShared
 
 final class ZMeterTests: XCTestCase {
     private func makeTempDir() throws -> URL {
@@ -2880,17 +2881,17 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("reason (legend)", chinese: true), "推理")
         XCTAssertEqual(L("SETTINGS", chinese: true), "设置")
         XCTAssertEqual(L("Settings", chinese: true), "设置")
-        XCTAssertEqual(L("TOP BAR", chinese: true), "顶部栏补充")
+        XCTAssertEqual(L("POPOVER HEADER", chinese: true), "弹窗顶部栏")
         XCTAssertEqual(L("SETTINGS", chinese: false), "SETTINGS")
         XCTAssertEqual(L("Settings", chinese: false), "Settings")
-        XCTAssertEqual(L("TOP BAR", chinese: false), "TOP BAR")
+        XCTAssertEqual(L("POPOVER HEADER", chinese: false), "POPOVER HEADER")
         XCTAssertEqual(L("Inner ring", chinese: false), "Inner ring")
-        XCTAssertEqual(L("7-Day", chinese: false), "7-Day")
-        XCTAssertEqual(L("7-Fill", chinese: false), "7-Fill")
+        XCTAssertEqual(L("Segmented", chinese: false), "Segmented")
+        XCTAssertEqual(L("Progressive", chinese: false), "Progressive")
         XCTAssertEqual(L("Classic", chinese: false), "Classic")
         XCTAssertEqual(L("Inner ring", chinese: true), "内环样式")
-        XCTAssertEqual(L("7-Day", chinese: true), "彩虹七段")
-        XCTAssertEqual(L("7-Fill", chinese: true), "七色累加")
+        XCTAssertEqual(L("Segmented", chinese: true), "彩虹七段")
+        XCTAssertEqual(L("Progressive", chinese: true), "七色累加")
         XCTAssertEqual(L("Classic", chinese: true), "单色")
         XCTAssertEqual(L("Unpin", chinese: false), "Unpin")
         XCTAssertEqual(L("Pinned", chinese: false), "Pinned")
@@ -4741,7 +4742,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("Output share", chinese: true), "输出占比")
         XCTAssertEqual(L("unused", chinese: true), "未使用")
         XCTAssertEqual(L("Last refreshed", chinese: true), "上次刷新")
-        XCTAssertEqual(L("Click to inspect in By Agent", chinese: true), "点击在按智能体中查看")
+        XCTAssertEqual(L("Click to inspect in By Agent", chinese: true), "点击在按 Agent 中查看")
         XCTAssertEqual(L("No usage this month", chinese: true), "本月暂无用量")
     }
 
@@ -8376,12 +8377,12 @@ final class ZMeterTests: XCTestCase {
         let failingOmp = try makeExecutableScript(
             in: tempDir,
             name: "bin/omp",
-            contents: "#!/bin/sh\nexit 1\n"
+            contents: "#!/nonexistent/zmeter-missing-interpreter\n"
         )
         let failingAgy = try makeExecutableScript(
             in: tempDir,
             name: "bin/agy",
-            contents: "#!/bin/sh\nexit 1\n"
+            contents: "#!/nonexistent/zmeter-missing-interpreter\n"
         )
 
         let lock = NSLock()
@@ -9587,7 +9588,11 @@ final class ZMeterTests: XCTestCase {
                 fulfilled = true
                 iterDone.fulfill()
             }
-            store.applyBaseJSON(largeGraph)
+            let iterationGraph = GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: grandTotal + iteration + 1),
+                contributions: contributions
+            )
+            store.applyBaseJSON(iterationGraph)
             let start = CFAbsoluteTimeGetCurrent()
             store.flushUpdates()
             let elapsed = CFAbsoluteTimeGetCurrent() - start
@@ -10411,7 +10416,7 @@ final class ZMeterTests: XCTestCase {
                     list.append(argv.first ?? "")
                     return list.count
                 }
-                if attempt == 1 { throw TokscaleError.executionFailed(exitCode: 1, message: "stale omp binary") }
+                if attempt == 1 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT)) }
                 return Data("warning: noise {not-valid-json".utf8)
             }
         )
@@ -10566,7 +10571,8 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(a11yEN.contains("Quota stale"))
         XCTAssertTrue(a11yEN.contains("14m ago"))
-        XCTAssertTrue(a11yEN.contains("tokscale failed"))
+        XCTAssertTrue(a11yEN.contains("Quota CLI failed"))
+        XCTAssertFalse(a11yEN.lowercased().contains("tokscale"))
 
         let a11yZH = StatusBarView.accessibilityText(
             tokens: "265.9K",
@@ -10577,8 +10583,9 @@ final class ZMeterTests: XCTestCase {
             chinese: true
         )
         XCTAssertTrue(a11yZH.contains("配额已过期"))
-        XCTAssertTrue(a11yZH.contains("14m前"))
-        XCTAssertTrue(a11yZH.contains("tokscale 获取失败"))
+        XCTAssertTrue(a11yZH.contains("14 分钟前"))
+        XCTAssertTrue(a11yZH.contains("配额 CLI 获取失败"))
+        XCTAssertFalse(a11yZH.lowercased().contains("tokscale"))
 
         let todayKey = localDayString(for: now)
         let base = GraphJSON(
@@ -10615,7 +10622,7 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(tooltipEN.contains("Usage refresh failed"))
         XCTAssertTrue(tooltipEN.contains("Quota stale · 14m ago"))
-        XCTAssertTrue(tooltipEN.contains("tokscale failed (exit 403 · expired credentials)"))
+        XCTAssertTrue(tooltipEN.contains("Quota CLI failed (exit 403 · expired credentials)"))
     }
 
     func testTokscaleCostDecodingAndLegacyCompatibility() throws {
@@ -11241,13 +11248,25 @@ final class ZMeterTests: XCTestCase {
             window: .session,
             kind: .low(remainingPercent: 14, thresholdPercent: 15, resetsAt: todayReset)
         )
-        let lowEN = QuotaNotificationContentBuilder.content(for: lowEvent, chinese: false, calendar: calendar)
+        let localeEN = Locale(identifier: "en_GB")
+        let localeZH = Locale(identifier: "zh_Hans_CN")
+        let stampEN = SharedDateFormatter.shortResetStamp(
+            for: todayReset, now: todayReset, calendar: calendar, locale: localeEN, chinese: false
+        )
+        let lowEN = QuotaNotificationContentBuilder.content(
+            for: lowEvent, chinese: false, calendar: calendar, locale: localeEN, now: todayReset
+        )
         XCTAssertEqual(lowEN.title, "z.ai 5h quota low (14% left)")
-        XCTAssertEqual(lowEN.body, "Resets at 00:49 · Click to open ZMeter")
+        XCTAssertEqual(lowEN.body, "Resets at \(stampEN) · Click to open ZMeter")
 
-        let lowZH = QuotaNotificationContentBuilder.content(for: lowEvent, chinese: true, calendar: calendar)
+        let stampZH = SharedDateFormatter.shortResetStamp(
+            for: todayReset, now: todayReset, calendar: calendar, locale: localeZH, chinese: true
+        )
+        let lowZH = QuotaNotificationContentBuilder.content(
+            for: lowEvent, chinese: true, calendar: calendar, locale: localeZH, now: todayReset
+        )
         XCTAssertEqual(lowZH.title, "z.ai 5h配额偏低（剩 14%）")
-        XCTAssertEqual(lowZH.body, "00:49 重置 · 点击打开 ZMeter")
+        XCTAssertEqual(lowZH.body, "\(stampZH) 重置 · 点击打开 ZMeter")
 
         let resetEvent = QuotaAlertEvent(
             providerKey: "z.ai",
@@ -11692,7 +11711,7 @@ final class ZMeterTests: XCTestCase {
             chinese: true,
             now: now
         )
-        XCTAssertTrue(clickableZh.contains("点击在按智能体中查看"))
+        XCTAssertTrue(clickableZh.contains("点击在按 Agent 中查看"))
 
         let nonClickableZh = DashboardView.liveTooltip(
             idleAgent,
@@ -14675,6 +14694,392 @@ final class ZMeterTests: XCTestCase {
         XCTAssertLessThan(measureHeight(store: smallStore), copilotEnabledHeight)
     }
 
+    // MARK: - Equatable input diffing & gated cache/widget sinks
+
+    private final class DiffingTestHarness {
+        let store: Store
+        let clock: HourlyMockClock
+        let snapshotCache: SnapshotCache
+        let widgetStore: WidgetSnapshotStore
+        private let buildsReader: () -> Int
+        private let reloadsReader: () -> Int
+
+        var recordedBuildCount: Int { buildsReader() }
+        var recordedWidgetReloadCount: Int { reloadsReader() }
+
+        @MainActor
+        init(
+            initialTime: Date,
+            defaults: UserDefaults,
+            rootDir: URL
+        ) {
+            let clock = HourlyMockClock(initialTime)
+            self.clock = clock
+            let cacheURL = rootDir.appending(component: "snapshot.json", directoryHint: .notDirectory)
+            let widgetURL = rootDir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
+            let cache = SnapshotCache(cacheURL: cacheURL)
+            let widgetStore = WidgetSnapshotStore(fileURL: widgetURL)
+            snapshotCache = cache
+            self.widgetStore = widgetStore
+
+            let counterLock = NSLock()
+            var localBuilds = 0
+            var localReloads = 0
+            buildsReader = { counterLock.withLock { localBuilds } }
+            reloadsReader = { counterLock.withLock { localReloads } }
+            let reloader = DebouncedWidgetReloader(
+                debounceInterval: 0,
+                minimumReloadInterval: 0,
+                now: { clock.now() },
+                reloadHandler: { counterLock.withLock { localReloads += 1 } }
+            )
+            store = Store(
+                defaults: defaults,
+                now: { clock.now() },
+                snapshotCache: cache,
+                snapshotBuilder: { baseJSON, autoclaw, deveco, t3Summary, antigravity in
+                    counterLock.withLock { localBuilds += 1 }
+                    return SnapshotBuilder.build(
+                        from: baseJSON,
+                        autoclaw: autoclaw,
+                        deveco: deveco,
+                        t3: t3Summary,
+                        antigravity: antigravity,
+                        now: clock.now()
+                    )
+                },
+                widgetSnapshotStore: widgetStore,
+                widgetReloader: reloader
+            )
+        }
+    }
+
+    @MainActor
+    private func makeDiffingHarness(initialTime: Date) throws -> DiffingTestHarness {
+        let rootDir = try makeTempDir()
+        let suiteName = "ZMeterTests.Diffing.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        return DiffingTestHarness(initialTime: initialTime, defaults: defaults, rootDir: rootDir)
+    }
+
+    private func makeDiffingGraph(dayKey: String, tokens: Int) -> GraphJSON {
+        GraphJSON(
+            summary: GraphJSON.Summary(totalTokens: tokens),
+            contributions: [
+                GraphJSON.Contribution(
+                    date: dayKey,
+                    totals: GraphJSON.Totals(tokens: tokens, messages: 1),
+                    clients: [
+                        GraphJSON.ClientRow(
+                            client: "claude",
+                            modelId: "claude-opus-4-6",
+                            tokens: GraphJSON.TokenBreakdown(
+                                input: tokens,
+                                output: 0,
+                                cacheRead: 0,
+                                cacheWrite: 0,
+                                reasoning: 0
+                            )
+                        )
+                    ]
+                )
+            ]
+        )
+    }
+
+    private struct DiffingReaderPayloads {
+        let autoclaw: AutoClawSummary
+        let deveco: DevecoSummary
+        let t3Summary: T3Summary
+        let antigravity: AntigravitySummary
+        let omp: OmpSummary
+        let openChamber: OpenChamberSummary
+
+        @MainActor
+        func apply(to store: Store) {
+            store.applyAutoClawSummary(autoclaw)
+            store.applyDevecoSummary(deveco)
+            store.applyT3Summary(t3Summary)
+            store.applyAntigravitySummary(antigravity)
+            store.applyOmpSummary(omp)
+            store.applyOpenChamberSummary(openChamber)
+        }
+    }
+
+    private func makeDiffingReaderPayloads(dayKey: String) -> DiffingReaderPayloads {
+        var autoclaw = AutoClawSummary()
+        autoclaw.daily[dayKey] = [
+            "zai_auto": DayModelUsage(messages: 1, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        var deveco = DevecoSummary()
+        deveco.daily[dayKey] = [
+            "glm-5": DayModelUsage(messages: 1, input: 50, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        var t3Summary = T3Summary()
+        t3Summary.daily[dayKey] = [
+            "claude-sonnet": DayModelUsage(messages: 1, input: 75, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        ]
+        var antigravity = AntigravitySummary()
+        antigravity.daily[dayKey] = [
+            "gemini-4-neon-high": DayModelUsage(
+                messages: 1, input: 125, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+            )
+        ]
+        return DiffingReaderPayloads(
+            autoclaw: autoclaw,
+            deveco: deveco,
+            t3Summary: t3Summary,
+            antigravity: antigravity,
+            omp: OmpSummary(liveModels: ["claude-opus-4-6"]),
+            openChamber: OpenChamberSummary()
+        )
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeout: TimeInterval = 5.0,
+        description: String,
+        condition: () -> Bool
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTFail("Timed out waiting for \(description)")
+    }
+
+    @MainActor
+    func testStoreIdleRefreshSkipsRedundantBuildsAndSinkWrites() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let dayKey = localDayString(for: initialTime)
+        let graph = makeDiffingGraph(dayKey: dayKey, tokens: 500)
+        let readers = makeDiffingReaderPayloads(dayKey: dayKey)
+
+        harness.store.applyBaseJSON(graph)
+        readers.apply(to: harness.store)
+        waitUntil(description: "initial snapshot and cache write") {
+            harness.store.snapshot?.today.tokens == 850
+                && !harness.store.hasPendingFlush
+                && harness.snapshotCache.read()?.today.tokens == 850
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 850
+                && harness.recordedWidgetReloadCount >= 1
+        }
+        harness.widgetStore.waitForPendingWrites()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        let initialBuildCount = harness.recordedBuildCount
+        let initialWidgetReloads = harness.recordedWidgetReloadCount
+        let initialCacheDate = try XCTUnwrap(harness.snapshotCache.read()?.generatedAt)
+        let initialWidgetDate = try XCTUnwrap(harness.widgetStore.load()?.generatedAt)
+
+        // Second cycle with identical inputs 60s later must skip builds and sink writes.
+        let secondTime = initialTime.addingTimeInterval(60)
+        harness.clock.setTime(secondTime)
+        harness.store.applyBaseJSON(graph)
+        readers.apply(to: harness.store)
+        harness.widgetStore.waitForPendingWrites()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        XCTAssertEqual(harness.recordedBuildCount, initialBuildCount)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, initialWidgetReloads)
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, initialCacheDate)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, initialWidgetDate)
+        XCTAssertEqual(harness.store.lastRefresh, secondTime)
+
+        // Clearing an error on an unchanged graph must still notify onUpdate without rebuilding.
+        var updateCalls = 0
+        harness.store.onUpdate = { updateCalls += 1 }
+        harness.store.errorMessage = "transient failure"
+        harness.store.applyBaseJSON(graph)
+        XCTAssertNil(harness.store.errorMessage)
+        XCTAssertEqual(updateCalls, 1)
+        XCTAssertEqual(harness.recordedBuildCount, initialBuildCount)
+    }
+
+    @MainActor
+    func testStoreAntigravityHeartbeatSkipsSnapshotRebuildAndWidgetWrite() throws {
+        let initialTime = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let dayKey = localDayString(for: initialTime)
+        let graph = makeDiffingGraph(dayKey: dayKey, tokens: 400)
+
+        let firstWrite = Date().addingTimeInterval(-120)
+        var antigravitySummary = AntigravitySummary()
+        antigravitySummary.daily[dayKey] = [
+            "gemini-4-neon-high": DayModelUsage(
+                messages: 1, input: 200, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0
+            )
+        ]
+        antigravitySummary.lastWrite = firstWrite
+
+        harness.store.applyBaseJSON(graph)
+        harness.store.applyAntigravitySummary(antigravitySummary)
+        waitUntil(description: "initial antigravity snapshot settled") {
+            harness.store.snapshot?.today.tokens == 600
+                && !harness.store.hasPendingFlush
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 600
+                && harness.recordedWidgetReloadCount >= 1
+        }
+        harness.widgetStore.waitForPendingWrites()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        let initialBuilds = harness.recordedBuildCount
+        let initialReloads = harness.recordedWidgetReloadCount
+        let initialWidgetDate = try XCTUnwrap(harness.widgetStore.load()?.generatedAt)
+
+        // Advance only lastWrite while daily stays identical.
+        let secondWrite = Date().addingTimeInterval(-10)
+        harness.clock.setTime(initialTime.addingTimeInterval(60))
+        antigravitySummary.lastWrite = secondWrite
+        harness.store.applyAntigravitySummary(antigravitySummary)
+        waitUntil(description: "working-only flush updated liveAgents") {
+            !harness.store.hasPendingFlush
+                && harness.store.liveAgents.first(where: { $0.id == AntigravityReader.clientID })?.lastActivity
+                == secondWrite
+        }
+
+        XCTAssertEqual(harness.recordedBuildCount, initialBuilds)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, initialReloads)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, initialWidgetDate)
+    }
+
+    @MainActor
+    func testStoreCalendarDayRolloverRebuildsSnapshotAndUpdatesSinks() throws {
+        let calendar = Calendar.current
+        let beforeMidnight = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 4, day: 10, hour: 23, minute: 55, second: 0
+        )))
+        let afterMidnight = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 4, day: 11, hour: 0, minute: 5, second: 0
+        )))
+        let harness = try makeDiffingHarness(initialTime: beforeMidnight)
+        let graph = makeDiffingGraph(dayKey: "2026-04-10", tokens: 500)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "pre-midnight snapshot built and persisted") {
+            harness.store.snapshot?.today.tokens == 500
+                && harness.snapshotCache.read()?.today.tokens == 500
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 500
+                && harness.recordedWidgetReloadCount == 1
+        }
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, 1)
+
+        // Cross midnight with identical GraphJSON: Store must rebuild and update both sinks.
+        harness.clock.setTime(afterMidnight)
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "post-midnight snapshot rebuilt and persisted") {
+            harness.store.snapshot?.today.tokens == 0
+                && harness.snapshotCache.read()?.today.tokens == 0
+                && harness.widgetStore.load()?.tokenTotals?.todayTokens == 0
+                && harness.recordedWidgetReloadCount == 2
+        }
+
+        XCTAssertEqual(harness.recordedBuildCount, 2)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, 2)
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, afterMidnight)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, afterMidnight)
+    }
+
+    @MainActor
+    func testStorePersistSnapshotCacheRefreshesAfterHeartbeatThreshold() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let graph = makeDiffingGraph(dayKey: localDayString(for: initialTime), tokens: 300)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "initial cache file written") {
+            harness.snapshotCache.read()?.generatedAt == initialTime
+        }
+
+        // Within heartbeat threshold (120s < 240s), unchanged refresh skips disk write.
+        harness.clock.setTime(initialTime.addingTimeInterval(120))
+        harness.store.applyBaseJSON(graph)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, initialTime)
+
+        // Past heartbeat threshold (250s >= 240s, < 300s defaultQueryMaxAge), cache refreshes generatedAt.
+        let heartbeatTime = initialTime.addingTimeInterval(Store.snapshotCacheHeartbeatInterval + 10)
+        harness.clock.setTime(heartbeatTime)
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "cache heartbeat refreshed generatedAt") {
+            harness.snapshotCache.read()?.generatedAt == heartbeatTime
+        }
+
+        let refreshed = try XCTUnwrap(harness.snapshotCache.read())
+        XCTAssertFalse(refreshed.isStale(maxAge: ZMeterCLIOptions.defaultQueryMaxAge, now: heartbeatTime))
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+    }
+
+    @MainActor
+    func testStoreDebugExportReadyWithEmptyColdStartSummaries() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let graph = makeDiffingGraph(dayKey: localDayString(for: initialTime), tokens: 250)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "initial snapshot built") {
+            harness.store.snapshot?.today.tokens == 250 && !harness.store.hasPendingFlush
+        }
+
+        harness.store.applyAutoClawSummary(AutoClawSummary())
+        harness.store.applyOmpSummary(OmpSummary())
+        harness.store.applyDevecoSummary(DevecoSummary())
+        harness.store.applyT3Summary(T3Summary())
+        harness.store.applyAntigravitySummary(AntigravitySummary())
+        harness.store.applyInstalledAgentInventory(
+            InstalledAgentInventory(
+                installedKnownIDs: ["claude"],
+                checkedDynamicIDs: [:],
+                installedAppNames: [],
+                applicationsDirectoryMtimes: [:],
+                scannedAt: initialTime
+            )
+        )
+        waitUntil(description: "debug export becomes ready") {
+            harness.store.isDebugExportReady && !harness.store.hasPendingFlush
+        }
+
+        XCTAssertTrue(harness.store.isDebugExportReady)
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+    }
+
+    @MainActor
+    func testStoreRepeatedIdleRefreshCyclesAvoidRedundantBuildsAndWrites() throws {
+        let initialTime = Date(timeIntervalSince1970: 1_775_800_000)
+        let harness = try makeDiffingHarness(initialTime: initialTime)
+        let graph = makeDiffingGraph(dayKey: localDayString(for: initialTime), tokens: 750)
+
+        harness.store.applyBaseJSON(graph)
+        waitUntil(description: "initial build and sinks completed") {
+            harness.store.snapshot?.today.tokens == 750
+                && harness.snapshotCache.read()?.generatedAt == initialTime
+                && harness.widgetStore.load()?.generatedAt == initialTime
+                && harness.recordedWidgetReloadCount == 1
+        }
+
+        for cycle in 1 ... 10 {
+            harness.clock.setTime(initialTime.addingTimeInterval(TimeInterval(cycle * 15)))
+            harness.store.applyBaseJSON(graph)
+            harness.store.applyAutoClawSummary(AutoClawSummary())
+            harness.store.applyOmpSummary(OmpSummary())
+            harness.store.applyDevecoSummary(DevecoSummary())
+            harness.store.applyT3Summary(T3Summary())
+            harness.store.applyAntigravitySummary(AntigravitySummary())
+            harness.store.applyOpenChamberSummary(OpenChamberSummary())
+        }
+        harness.widgetStore.waitForPendingWrites()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        XCTAssertEqual(harness.recordedBuildCount, 1)
+        XCTAssertEqual(harness.recordedWidgetReloadCount, 1)
+        XCTAssertEqual(harness.snapshotCache.read()?.generatedAt, initialTime)
+        XCTAssertEqual(harness.widgetStore.load()?.generatedAt, initialTime)
+    }
+
     func testHideLastCustomizedProviderBackfillsByPriority() {
         let zai = makeTestWindowQuota("Z.ai")
         let codex = makeTestWindowQuota("Codex")
@@ -15659,5 +16064,382 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(store.prerequisites?.apiKeySource, .keychain)
         XCTAssertEqual(store.prerequisites?.hasKeychainAPIKey, true)
         XCTAssertEqual(keychain.mainThreadCalls, 0)
+    }
+
+    func testWebhookURLValidatorAllowsHTTPSAndLocalHTTPOnly() {
+        let validURLs = [
+            "https://hooks.slack.com/services/T000/B000/SECRET",
+            "https://example.com/webhook",
+            "http://localhost:8080/hooks/zmeter",
+            "http://127.0.0.1:9000/alerts",
+            "http://[::1]:8080/alerts",
+            "http://macmini.local:3000/zmeter"
+        ]
+        for raw in validURLs {
+            switch WebhookURLValidator.validate(raw) {
+            case .success:
+                break
+            case let .failure(error):
+                XCTFail("Expected \(raw) to be valid, got \(error)")
+            }
+        }
+
+        XCTAssertEqual(WebhookURLValidator.validate("   "), .failure(.empty))
+        XCTAssertEqual(WebhookURLValidator.validate("not a url"), .failure(.malformedURL))
+        XCTAssertEqual(WebhookURLValidator.validate("https://"), .failure(.malformedURL))
+        XCTAssertEqual(
+            WebhookURLValidator.validate("http://example.com/hook"),
+            .failure(.insecureRemoteHost)
+        )
+        XCTAssertEqual(
+            WebhookURLValidator.validate("http://192.168.1.50/hook"),
+            .failure(.insecureRemoteHost)
+        )
+        XCTAssertEqual(
+            WebhookURLValidator.validate("ftp://localhost/hook"),
+            .failure(.unsupportedScheme("ftp"))
+        )
+        XCTAssertEqual(
+            WebhookURLValidator.validate("file:///tmp/hook"),
+            .failure(.unsupportedScheme("file"))
+        )
+    }
+
+    func testWebhookDestinationProviderScopingAndBackwardCompatibleDecoding() throws {
+        let legacyJSON = """
+        {
+          "alertsEnabled": true,
+          "lowThresholdPercent": 10,
+          "notifyOnReset": true
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(
+            QuotaDisplaySettings.self,
+            from: Data(legacyJSON.utf8)
+        )
+        XCTAssertTrue(decodedLegacy.alertsEnabled)
+        XCTAssertEqual(decodedLegacy.lowThresholdPercent, 10)
+        XCTAssertEqual(decodedLegacy.webhookDestinations, [])
+
+        let scoped = WebhookDestination(
+            label: "  Claude Channel  ",
+            format: .slack,
+            isEnabled: true,
+            providerKey: "Claude"
+        )
+        XCTAssertEqual(scoped.label, "Claude Channel")
+        XCTAssertEqual(scoped.providerKey, "claude")
+        XCTAssertTrue(scoped.matches(providerKey: "claude"))
+        XCTAssertTrue(scoped.matches(providerKey: "Claude"))
+        XCTAssertFalse(scoped.matches(providerKey: "z.ai"))
+
+        let unscoped = WebhookDestination(
+            label: "",
+            format: .json,
+            isEnabled: true,
+            providerKey: "   "
+        )
+        XCTAssertNil(unscoped.providerKey)
+        XCTAssertTrue(unscoped.matches(providerKey: "claude"))
+        XCTAssertTrue(unscoped.matches(providerKey: "z.ai"))
+        XCTAssertEqual(unscoped.displayTitle(chinese: false), "JSON")
+
+        let settings = QuotaDisplaySettings(
+            alertsEnabled: true,
+            webhookDestinations: [scoped, scoped, unscoped]
+        )
+        XCTAssertEqual(settings.webhookDestinations.count, 2)
+        let encoded = try JSONEncoder().encode(settings)
+        let roundTripped = try JSONDecoder().decode(QuotaDisplaySettings.self, from: encoded)
+        XCTAssertEqual(roundTripped.webhookDestinations, [scoped, unscoped])
+    }
+
+    func testWebhookSlackPayloadSerializationENAndZH() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let resetDate = now.addingTimeInterval(3600)
+        let lowEvent = QuotaAlertEvent(
+            providerKey: "claude",
+            providerName: "Claude",
+            window: .session,
+            kind: .low(remainingPercent: 12.4, thresholdPercent: 15, resetsAt: resetDate)
+        )
+        let resetEvent = QuotaAlertEvent(
+            providerKey: "z.ai",
+            providerName: "Z.ai",
+            window: .weekly,
+            kind: .reset(remainingPercent: 98.0, resetsAt: nil)
+        )
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+
+        let slackLowEN = QuotaWebhookPayloadBuilder.slackPayload(for: lowEvent, chinese: false, calendar: utcCalendar)
+        XCTAssertTrue(slackLowEN.text.contains("Claude"))
+        XCTAssertTrue(slackLowEN.text.contains("5h"))
+        XCTAssertTrue(slackLowEN.text.contains("12%"))
+        XCTAssertTrue(slackLowEN.text.contains("15%"))
+
+        let slackLowZH = QuotaWebhookPayloadBuilder.slackPayload(for: lowEvent, chinese: true, calendar: utcCalendar)
+        XCTAssertTrue(slackLowZH.text.contains("Claude"))
+        XCTAssertTrue(slackLowZH.text.contains("配额偏低"))
+        XCTAssertTrue(slackLowZH.text.contains("12%"))
+
+        let slackResetEN = QuotaWebhookPayloadBuilder.slackPayload(
+            for: resetEvent,
+            chinese: false,
+            calendar: utcCalendar
+        )
+        XCTAssertTrue(slackResetEN.text.contains("Z.ai"))
+        XCTAssertTrue(slackResetEN.text.contains("quota reset"))
+        XCTAssertTrue(slackResetEN.text.contains("98%"))
+
+        let slackTestZH = QuotaWebhookPayloadBuilder.slackTestPayload(
+            destinationLabel: "团队群",
+            thresholdPercent: 15,
+            chinese: true
+        )
+        XCTAssertTrue(slackTestZH.text.contains("团队群"))
+        XCTAssertTrue(slackTestZH.text.contains("测试消息"))
+    }
+
+    func testWebhookJSONPayloadSerializationForAlertAndTest() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let resetDate = now.addingTimeInterval(3600)
+        let lowEvent = QuotaAlertEvent(
+            providerKey: "claude",
+            providerName: "Claude",
+            window: .session,
+            kind: .low(remainingPercent: 12.4, thresholdPercent: 15, resetsAt: resetDate)
+        )
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+
+        let jsonLowData = try QuotaWebhookPayloadBuilder.encodeBody(
+            for: lowEvent,
+            format: .json,
+            now: now,
+            chinese: false,
+            calendar: utcCalendar
+        )
+        let decodedLow = try JSONDecoder().decode(JSONWebhookPayload.self, from: jsonLowData)
+        XCTAssertEqual(decodedLow.source, "zmeter")
+        XCTAssertEqual(decodedLow.type, "low")
+        XCTAssertEqual(decodedLow.providerKey, "claude")
+        XCTAssertEqual(decodedLow.providerName, "Claude")
+        XCTAssertEqual(decodedLow.window, "session")
+        XCTAssertEqual(decodedLow.remainingPercent, 12)
+        XCTAssertEqual(decodedLow.thresholdPercent, 15)
+        XCTAssertEqual(decodedLow.resetsAt, QuotaWebhookPayloadBuilder.iso8601Timestamp(resetDate))
+        XCTAssertEqual(decodedLow.timestamp, QuotaWebhookPayloadBuilder.iso8601Timestamp(now))
+
+        let dest = WebhookDestination(label: "Ops", format: .json, isEnabled: true, providerKey: "claude")
+        let testJSONData = try QuotaWebhookPayloadBuilder.encodeTestBody(
+            for: dest,
+            thresholdPercent: 10,
+            now: now,
+            chinese: false
+        )
+        let decodedTest = try JSONDecoder().decode(JSONWebhookPayload.self, from: testJSONData)
+        XCTAssertEqual(decodedTest.type, "test")
+        XCTAssertEqual(decodedTest.providerKey, "claude")
+        XCTAssertEqual(decodedTest.thresholdPercent, 10)
+        XCTAssertEqual(decodedTest.timestamp, QuotaWebhookPayloadBuilder.iso8601Timestamp(now))
+    }
+
+    func testWebhookDeliveryClientSuccessRequestContract() async throws {
+        let secretURL = try XCTUnwrap(URL(string: "https://hooks.slack.com/services/T111/B222/SUPERSECRETTOKEN"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let dest = WebhookDestination(label: "Team", format: .slack, isEnabled: true)
+
+        final class CapturedBox: @unchecked Sendable {
+            var request: URLRequest?
+        }
+        let captured = CapturedBox()
+
+        let okClient = QuotaWebhookDeliveryClient(
+            timeout: 10,
+            clock: { fixedNow },
+            requestHandler: { request in
+                captured.request = request
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: secretURL, statusCode: 200, httpVersion: nil, headerFields: nil)
+                )
+                return (Data("ok".utf8), response)
+            }
+        )
+
+        let result = await okClient.sendTest(
+            to: dest,
+            url: secretURL,
+            thresholdPercent: 15,
+            now: fixedNow,
+            chinese: false
+        )
+        XCTAssertEqual(result, .success(statusCode: 200, date: fixedNow))
+        XCTAssertEqual(captured.request?.httpMethod, "POST")
+        XCTAssertEqual(captured.request?.timeoutInterval, 10)
+        XCTAssertEqual(
+            captured.request?.value(forHTTPHeaderField: "Content-Type"),
+            "application/json; charset=utf-8"
+        )
+    }
+
+    func testWebhookDeliveryClientConciseErrorsWithoutURLLeak() async throws {
+        let secretURL = try XCTUnwrap(URL(string: "https://hooks.slack.com/services/T111/B222/SUPERSECRETTOKEN"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let dest = WebhookDestination(label: "Team", format: .slack, isEnabled: true)
+
+        let httpErrorClient = QuotaWebhookDeliveryClient(
+            clock: { fixedNow },
+            requestHandler: { _ in
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: secretURL, statusCode: 503, httpVersion: nil, headerFields: nil)
+                )
+                return (Data(), response)
+            }
+        )
+        let httpFailure = await httpErrorClient.sendTest(
+            to: dest,
+            url: secretURL,
+            thresholdPercent: 15,
+            now: fixedNow,
+            chinese: false
+        )
+        XCTAssertEqual(httpFailure, .failure(message: "HTTP 503", date: fixedNow))
+
+        let timeoutClient = QuotaWebhookDeliveryClient(
+            clock: { fixedNow },
+            requestHandler: { _ in throw URLError(.timedOut) }
+        )
+        let timeoutFailure = await timeoutClient.sendTest(
+            to: dest,
+            url: secretURL,
+            thresholdPercent: 15,
+            now: fixedNow,
+            chinese: false
+        )
+        if case let .failure(message, _) = timeoutFailure {
+            XCTAssertFalse(message.contains("SUPERSECRETTOKEN"))
+            XCTAssertFalse(message.contains("hooks.slack.com"))
+            XCTAssertEqual(message, L("Request timed out", chinese: false))
+        } else {
+            XCTFail("Expected timeout failure")
+        }
+    }
+
+    @MainActor
+    func testStoreWebhookKeychainSecretIsolationAndCleanup() throws {
+        let suiteName = "ZMeterWebhookKeychainTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = InMemoryAPIKeyStore()
+        let store = Store(defaults: defaults, keychain: keychain)
+        let dest = WebhookDestination(label: "Team", format: .slack, isEnabled: true, providerKey: "claude")
+        let secretURL = "https://hooks.slack.com/services/T1/B1/CLAUDE_SECRET"
+
+        XCTAssertEqual(
+            store.saveWebhookDestination(dest, rawURL: "http://example.com/insecure"),
+            .insecureRemoteHost
+        )
+        XCTAssertNil(store.saveWebhookDestination(dest, rawURL: secretURL))
+        XCTAssertEqual(keychain.readKey(account: dest.keychainAccount), secretURL)
+        XCTAssertTrue(store.hasWebhookURL(for: dest.id))
+
+        let persistedData = try XCTUnwrap(defaults.data(forKey: QuotaDisplayPersistence.defaultsKey))
+        let persistedJSON = try XCTUnwrap(String(bytes: persistedData, encoding: .utf8))
+        XCTAssertFalse(persistedJSON.contains("CLAUDE_SECRET"))
+        XCTAssertFalse(persistedJSON.contains("hooks.slack.com"))
+
+        store.clearWebhookURL(id: dest.id)
+        XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
+        XCTAssertFalse(store.hasWebhookURL(for: dest.id))
+
+        XCTAssertNil(store.saveWebhookDestination(dest, rawURL: secretURL))
+        store.removeWebhookDestination(id: dest.id)
+        XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
+        XCTAssertFalse(store.quotaSettings.webhookDestinations.contains(where: { $0.id == dest.id }))
+    }
+
+    private actor WebhookURLRecorder {
+        var urls: [String] = []
+        func record(_ url: String) { urls.append(url) }
+        func snapshot() -> [String] { urls }
+    }
+
+    private func makeWebhookTestClient(
+        fixedNow: Date,
+        recorder: WebhookURLRecorder,
+        fanOutExp: XCTestExpectation,
+        testExp: XCTestExpectation
+    ) -> QuotaWebhookDeliveryClient {
+        QuotaWebhookDeliveryClient(
+            clock: { fixedNow },
+            requestHandler: { request in
+                let urlString = request.url?.absoluteString ?? ""
+                await recorder.record(urlString)
+                let bodyText = request.httpBody.flatMap { String(bytes: $0, encoding: .utf8) } ?? ""
+                if bodyText.contains("\"type\":\"test\"") { testExp.fulfill() } else { fanOutExp.fulfill() }
+                let code = urlString.contains("failing") ? 500 : 200
+                let url = try XCTUnwrap(request.url)
+                let resp = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)
+                )
+                return (Data(), resp)
+            }
+        )
+    }
+
+    @MainActor
+    func testStoreWebhookFanOutAndTestSendWhenNotificationsDenied() async throws {
+        let suiteName = "ZMeterWebhookFanOutTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let recorder = WebhookURLRecorder()
+        let fanOutExp = expectation(description: "Matching webhooks delivered")
+        fanOutExp.expectedFulfillmentCount = 2
+        let testExp = expectation(description: "Test webhook delivered")
+        let client = makeWebhookTestClient(
+            fixedNow: fixedNow,
+            recorder: recorder,
+            fanOutExp: fanOutExp,
+            testExp: testExp
+        )
+
+        let store = Store(defaults: defaults, keychain: InMemoryAPIKeyStore(), webhookClient: client, now: { fixedNow })
+        store.notificationAuthStatus = .denied
+
+        let claudeSlack = WebhookDestination(label: "Claude", format: .slack, isEnabled: true, providerKey: "claude")
+        let allJSON = WebhookDestination(label: "Local", format: .json, isEnabled: true, providerKey: nil)
+        let claudeURL = "https://hooks.slack.com/services/T1/B1/CLAUDE_SECRET"
+        let localURL = "http://127.0.0.1:8787/failing-hook"
+        XCTAssertNil(store.saveWebhookDestination(claudeSlack, rawURL: claudeURL))
+        XCTAssertNil(store.saveWebhookDestination(allJSON, rawURL: localURL))
+        XCTAssertNil(store.saveWebhookDestination(
+            WebhookDestination(label: "Z.ai", format: .json, isEnabled: true, providerKey: "z.ai"),
+            rawURL: "https://example.com/zai"
+        ))
+        XCTAssertNil(store.saveWebhookDestination(
+            WebhookDestination(label: "Off", format: .slack, isEnabled: false, providerKey: nil),
+            rawURL: "https://example.com/off"
+        ))
+
+        let event = QuotaAlertEvent(
+            providerKey: "claude",
+            providerName: "Claude",
+            window: .session,
+            kind: .low(remainingPercent: 10, thresholdPercent: 15, resetsAt: nil)
+        )
+        store.deliverAlertEvents([event], now: fixedNow)
+        await fulfillment(of: [fanOutExp], timeout: 2.0)
+        let delivered = await recorder.snapshot()
+        XCTAssertEqual(Set(delivered), Set([claudeURL, localURL]))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(store.webhookDeliveryStatuses[claudeSlack.id], .succeeded(date: fixedNow))
+        XCTAssertEqual(store.webhookDeliveryStatuses[allJSON.id], .failed(message: "HTTP 500", date: fixedNow))
+
+        XCTAssertNil(store.sendTestWebhook(id: allJSON.id))
+        await fulfillment(of: [testExp], timeout: 2.0)
     }
 }

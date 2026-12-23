@@ -1,7 +1,7 @@
 import Foundation
 import ZMeterCore
 
-enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable {
+enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable, Sendable {
     case session
     case weekly
 
@@ -15,8 +15,8 @@ enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable {
     }
 }
 
-struct QuotaAlertEvent: Equatable {
-    enum Kind: Equatable {
+struct QuotaAlertEvent: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
         case low(remainingPercent: Double, thresholdPercent: Int, resetsAt: Date?)
         case reset(remainingPercent: Double, resetsAt: Date?)
     }
@@ -247,40 +247,28 @@ struct QuotaAlertEvaluator {
 }
 
 enum QuotaNotificationContentBuilder {
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let resetDayFormatterEN: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
-
-    private static let resetDayFormatterZH: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d"
-        return formatter
-    }()
-
     static func formatResetStamp(
         _ date: Date,
         chinese: Bool = prefersChinese,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        now: Date = Date()
     ) -> String {
-        if calendar.isDateInToday(date) {
-            return timeFormatter.string(from: date)
-        }
-        return (chinese ? resetDayFormatterZH : resetDayFormatterEN).string(from: date)
+        SharedDateFormatter.shortResetStamp(
+            for: date,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
     }
 
     static func content(
         for event: QuotaAlertEvent,
         chinese: Bool = prefersChinese,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        now: Date = Date()
     ) -> (title: String, body: String) {
         let windowLabel = event.window.localizedLabel(chinese: chinese)
         let clickHint = L("Click to open ZMeter", chinese: chinese)
@@ -292,7 +280,13 @@ enum QuotaNotificationContentBuilder {
                 ? "\(event.displayName) \(windowLabel)配额偏低（剩 \(pct)%）"
                 : "\(event.displayName) \(windowLabel) quota low (\(pct)% left)"
             if let resetsAt {
-                let stamp = formatResetStamp(resetsAt, chinese: chinese, calendar: calendar)
+                let stamp = formatResetStamp(
+                    resetsAt,
+                    chinese: chinese,
+                    calendar: calendar,
+                    locale: locale,
+                    now: now
+                )
                 let body = chinese
                     ? "\(stamp) \(L("resets", chinese: true)) · \(clickHint)"
                     : "\(L("Resets at", chinese: false)) \(stamp) · \(clickHint)"
@@ -306,7 +300,13 @@ enum QuotaNotificationContentBuilder {
                 ? "\(event.displayName) \(windowLabel)配额已重置（剩 \(pct)%）"
                 : "\(event.displayName) \(windowLabel) quota reset (\(pct)% left)"
             if let resetsAt {
-                let stamp = formatResetStamp(resetsAt, chinese: chinese, calendar: calendar)
+                let stamp = formatResetStamp(
+                    resetsAt,
+                    chinese: chinese,
+                    calendar: calendar,
+                    locale: locale,
+                    now: now
+                )
                 let body = chinese
                     ? "\(L("Next reset", chinese: true)) \(stamp) · \(clickHint)"
                     : "\(L("Next reset", chinese: false)) \(stamp) · \(clickHint)"

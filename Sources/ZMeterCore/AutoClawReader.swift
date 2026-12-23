@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AutoClawSummary: Sendable {
+public struct AutoClawSummary: Equatable, Sendable {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
     public var daily: DailyUsageTable = [:]
     public var lastActivity: Date?

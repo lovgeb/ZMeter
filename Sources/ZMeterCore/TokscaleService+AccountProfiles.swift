@@ -34,35 +34,34 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let resolvedKey = resolveAPIKeyWithSource()
             let keyState = APIKeyState(source: resolvedKey.source)
-            var extraEnv: [String: String] = [:]
-            if let apiKey = resolvedKey.key {
-                extraEnv["GLM_API_KEY"] = apiKey
-                extraEnv["ZAI_API_KEY"] = apiKey
-            }
-
+            let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)
             let group = DispatchGroup()
             let concurrent = DispatchQueue.global(qos: .utility)
 
             var tokscaleResult: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
             var ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?
             var agyResult: Result<ProviderQuota?, TokscaleError>?
+            var extensionResults: [(id: String, result: Result<[ProviderQuota], Error>)] = []
 
             group.enter()
             concurrent.async { [self] in
                 defer { group.leave() }
-                tokscaleResult = fetchDefaultTokscaleQuotas(extraEnv: extraEnv)
+                tokscaleResult = runTokscaleQuota(extraEnvironment: extraEnv)
             }
             group.enter()
             concurrent.async { [self] in
                 defer { group.leave() }
-                guard let ompBinary = resolveBinary(for: .omp) else { return }
-                ompResult = fetchCLIQuota(tool: .omp, binary: ompBinary) { try OmpUsageParser.parse(data: $0) }
+                ompResult = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
             }
             group.enter()
             concurrent.async { [self] in
                 defer { group.leave() }
-                guard let agyBinary = resolveBinary(for: .agy) else { return }
-                agyResult = fetchCLIQuota(tool: .agy, binary: agyBinary) { try AgyUsageParser.parse(data: $0) }
+                agyResult = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
+            }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                extensionResults = runEnabledExtensions(queue: concurrent)
             }
 
             let (profileTokQuotas, profileOmpQuotas) = pollActiveProfiles(
@@ -75,7 +74,8 @@ public extension TokscaleService {
             let assembled = Self.assembleQuotaResult(
                 tokscaleResult: Self.mergeTokscaleResult(tokscaleResult, profileQuotas: profileTokQuotas),
                 ompResult: Self.mergeOmpResult(ompResult, profileQuotas: profileOmpQuotas),
-                agyResult: agyResult
+                agyResult: agyResult,
+                extensionResults: extensionResults
             )
             completion(assembled, keyState)
         }
@@ -116,17 +116,45 @@ public extension TokscaleService {
 }
 
 private extension TokscaleService {
-    func fetchDefaultTokscaleQuotas(extraEnv: [String: String]) -> Result<[ProviderQuota], Error> {
-        do {
-            let output = try run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15)
-            let trimmed = trimmingLeadingNoise(output)
-            guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
-                throw TokscaleError.invalidOutput
-            }
-            return .success(QuotaParser.buildAll(from: entries))
-        } catch {
-            return .failure(error)
+    func resolvedDefaultTokscaleEnvironment(apiKey: String?) -> [String: String] {
+        guard resolveBinary(for: .tokscale) != nil else {
+            return Self.quotaExtraEnvironment(for: apiKey)
         }
+        var env = ProviderCredentialRegistry.resolvedTokscaleEnvironment(
+            keychain: keychain,
+            environment: environmentProvider(),
+            localConfigURL: localConfigURL,
+            excludingProvider: "z.ai"
+        )
+        for (envKey, envValue) in Self.quotaExtraEnvironment(for: apiKey) {
+            env[envKey] = envValue
+        }
+        return env
+    }
+
+    func runEnabledExtensions(
+        queue: DispatchQueue
+    ) -> [(id: String, result: Result<[ProviderQuota], Error>)] {
+        let enabledExtensions = extensionHost.discoverExtensions().filter(\.isEnabled)
+        guard !enabledExtensions.isEmpty else { return [] }
+        let extensionLock = NSLock()
+        var extensionSlots = [(id: String, result: Result<[ProviderQuota], Error>)?](
+            repeating: nil,
+            count: enabledExtensions.count
+        )
+        let innerGroup = DispatchGroup()
+        for (index, ext) in enabledExtensions.enumerated() {
+            innerGroup.enter()
+            queue.async { [self] in
+                defer { innerGroup.leave() }
+                let outcome = executeExtension(ext)
+                extensionLock.lock()
+                extensionSlots[index] = (id: ext.id, result: outcome)
+                extensionLock.unlock()
+            }
+        }
+        innerGroup.wait()
+        return extensionSlots.compactMap { $0 }
     }
 
     func pollActiveProfiles(

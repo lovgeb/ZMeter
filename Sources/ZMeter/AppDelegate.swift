@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     nonisolated static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
 
     let store: Store
+    let hotkeyManager: GlobalHotkeyManager
     var statusItem: NSStatusItem?
     let popover = NSPopover()
     private let now: () -> Date
@@ -18,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
+    private(set) var notchHUDController: NotchHUDController?
     private(set) lazy var settingsWindowController = SettingsWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
@@ -40,26 +42,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store: Store,
         now: @escaping () -> Date = Date.init,
         deepLinkRefreshCooldown: TimeInterval = AppDelegate.defaultDeepLinkRefreshCooldown,
-        activateApp: (@MainActor () -> Void)? = nil
+        activateApp: (@MainActor () -> Void)? = nil,
+        hotkeyManager: GlobalHotkeyManager? = nil
     ) {
         self.store = store
+        self.hotkeyManager = hotkeyManager ?? GlobalHotkeyManager()
         self.now = now
         self.deepLinkRefreshCooldown = deepLinkRefreshCooldown
         self.activateApp = activateApp ?? { NSApp.activate(ignoringOtherApps: true) }
         super.init()
     }
-
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let resetDayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
 
     func applicationDidFinishLaunching(_: Notification) {
         store.onUpdate = { [weak self] in self?.updateTitle() }
@@ -73,8 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.onOpenSettings = { [weak self] tab in
             self?.openSettingsWindow(tab: tab)
         }
+        setupGlobalHotkey()
         setupStatusItem()
         setupPopover()
+        setupNotchHUD()
         widgetRefreshObserver = WidgetRefreshObserver { [weak self] in
             self?.handleWidgetRefreshSignal()
         }
@@ -109,17 +103,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func applicationWillTerminate(_: Notification) {
+        store.releaseKeepAwake()
+        hotkeyManager.unregister()
         if ModalPanelCoordinator.suspender === self {
             ModalPanelCoordinator.suspender = nil
         }
         removeOutsideClickMonitor()
         popoverAnchorWindow?.orderOut(nil)
+        notchHUDController?.tearDown()
+        notchHUDController = nil
         ledgerWindowController.close()
         settingsWindowController.close()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         widgetRefreshObserver?.invalidate()
         widgetRefreshObserver = nil
+    }
+
+    func setupNotchHUD() {
+        guard notchHUDController == nil else { return }
+        notchHUDController = NotchHUDController(
+            store: store,
+            onOpenPopover: { [weak self] in
+                guard let self else { return }
+                if !popover.isShown {
+                    showPopover()
+                }
+            },
+            onOpenSettings: { [weak self] in
+                self?.openSettingsWindow(tab: .menuBar)
+            }
+        )
     }
 
     func application(_: NSApplication, open urls: [URL]) {
@@ -281,11 +295,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    private func togglePopover() {
+    private func setupGlobalHotkey() {
+        hotkeyManager.onTrigger = { [weak self] in
+            self?.togglePopover(activateOnOpen: true)
+        }
+        hotkeyManager.onStateChange = { [weak self] state in
+            self?.store.globalHotkeyState = state
+        }
+        store.onGlobalHotkeyChange = { [weak self] hotkey in
+            self?.hotkeyManager.update(hotkey: hotkey)
+        }
+        store.onGlobalHotkeyCaptureChange = { [weak self] capturing in
+            if capturing {
+                self?.hotkeyManager.pause()
+            } else {
+                self?.hotkeyManager.resume()
+            }
+        }
+        store.onDismissPopover = { [weak self] in
+            self?.dismissPopover()
+        }
+        hotkeyManager.update(hotkey: store.quotaSettings.globalHotkey)
+        store.globalHotkeyState = hotkeyManager.state
+    }
+
+    func togglePopover(activateOnOpen: Bool = false) {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            if activateOnOpen {
+                activateApp()
+            }
             showPopover()
+        }
+    }
+
+    func dismissPopover() {
+        if popover.isShown {
+            popover.performClose(nil)
         }
     }
 
@@ -358,6 +405,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
+    static func keepAwakeMenuTitle(
+        status: KeepAwakeStatus,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        status.isHoldingAssertion
+            ? L("Disable Keep Awake", chinese: chinese)
+            : L("Enable Keep Awake", chinese: chinese)
+    }
+
+    private func makeKeepAwakeMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: Self.keepAwakeMenuTitle(status: store.keepAwakeStatus),
+            action: #selector(toggleKeepAwake),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.isEnabled = true
+        item.state = store.keepAwakeStatus.isHoldingAssertion ? .on : .off
+        return item
+    }
+
     static func cliMenuTitle(
         installPath: String?,
         chinese: Bool = prefersChinese
@@ -383,6 +451,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         quotaSettings.target = self
         quotaSettings.isEnabled = true
         menu.addItem(quotaSettings)
+
+        menu.addItem(makeKeepAwakeMenuItem())
 
         let loginTitle = Self.launchAtLoginMenuTitle(for: store.launchAtLoginState)
         let login = NSMenuItem(
@@ -643,7 +713,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             lastError: store.lastError,
             errorMessage: store.errorMessage,
             quotaHealth: store.quotaHealth,
-            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch
+            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+            providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:]
         )
         if button.toolTip != tooltip {
             button.toolTip = tooltip
@@ -666,11 +737,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         errorMessage: String? = nil,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:],
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
     ) -> String {
-        var warningLines: [String] = []
+        var warningLines = providerIncidentWarningLines(from: providerStatuses, chinese: chinese)
         if let errorMessage, !errorMessage.isEmpty {
             warningLines
                 .append("⚠ \(L("Usage refresh failed", chinese: chinese)): \(ZMeterLogger.redact(errorMessage))")
@@ -713,6 +785,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         )
         if !statusBarQuotas.isEmpty {
             lines.append("")
+            if statusBarQuotas.count >= 2 {
+                let orderNames = statusBarQuotas.map(\.provider).joined(separator: " → ")
+                lines.append(chinese ? "从左到右：\(orderNames)" : "Left to right: \(orderNames)")
+            }
             let defaultStyle = StatusBarProviderStyle(quotaStyle: statusBarStyle, ringStyle: ringStyle)
             var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
             for quota in statusBarQuotas {
@@ -734,31 +810,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 }
             }
         }
-        for quota in activeQuotas {
-            lines.append("")
-            lines.append(quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)")
-            for metric in quota.metrics {
-                let value = quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
-                    .flatMap(SafeNumerics.clampedRoundedPercent)
-                    .map { pct in
-                        switch quotaOrientation {
-                        case .remaining:
-                            chinese ? "剩 \(pct)%" : "\(pct)% left"
-                        case .used:
-                            chinese ? "已用 \(pct)%" : "\(pct)% used"
-                        }
-                    } ?? (metric.remainingLabel ?? "")
-                guard !value.isEmpty else { continue }
-                var line = "\(metric.label) \(value)"
-                if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
-                {
-                    line += " · \(summary)"
-                }
-                line += resetsSuffix(metric.resetsAt, chinese: chinese, calendar: calendar)
-                lines.append(line)
-            }
-        }
+        let statusBarKeys = Set(statusBarQuotas.map(\.accountKey))
+        let menuBarQuotas = activeQuotas.filter { statusBarKeys.contains($0.accountKey) }
+        let popoverHeaderQuotas = activeQuotas.filter { !statusBarKeys.contains($0.accountKey) }
+        let sectionContext = TooltipSectionContext(
+            quotaOrientation: quotaOrientation,
+            chinese: chinese,
+            calendar: calendar,
+            now: now
+        )
+        appendQuotaSection(
+            title: L("Menu bar", chinese: chinese),
+            quotas: menuBarQuotas,
+            context: sectionContext,
+            to: &lines
+        )
+        appendQuotaSection(
+            title: L("Popover header", chinese: chinese),
+            quotas: popoverHeaderQuotas,
+            context: sectionContext,
+            to: &lines
+        )
         if !warningLines.isEmpty {
             lines.append("")
             lines.append(contentsOf: warningLines)
@@ -766,11 +838,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         return lines.joined(separator: "\n")
     }
 
-    private static func resetsSuffix(_ date: Date?, chinese: Bool, calendar: Calendar) -> String {
+    private struct TooltipSectionContext {
+        let quotaOrientation: StatusBarQuotaOrientation
+        let chinese: Bool
+        let calendar: Calendar
+        let now: Date
+    }
+
+    private static func appendQuotaSection(
+        title: String,
+        quotas: [ProviderQuota],
+        context: TooltipSectionContext,
+        to lines: inout [String]
+    ) {
+        guard !quotas.isEmpty else { return }
+        lines.append("")
+        lines.append(title)
+        for (index, quota) in quotas.enumerated() {
+            if index > 0 {
+                lines.append("")
+            }
+            lines.append(quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)")
+            for metric in quota.metrics {
+                let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
+                    .flatMap(SafeNumerics.clampedRoundedPercent)
+                    .map { pct in
+                        switch context.quotaOrientation {
+                        case .remaining:
+                            context.chinese ? "剩 \(pct)%" : "\(pct)% left"
+                        case .used:
+                            context.chinese ? "已用 \(pct)%" : "\(pct)% used"
+                        }
+                    } ?? (metric.remainingLabel ?? "")
+                guard !value.isEmpty else { continue }
+                var line = "\(metric.label) \(value)"
+                if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: context.now),
+                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
+                {
+                    line += " · \(summary)"
+                }
+                line += resetsSuffix(
+                    metric.resetsAt,
+                    now: context.now,
+                    chinese: context.chinese,
+                    calendar: context.calendar
+                )
+                lines.append(line)
+            }
+        }
+    }
+
+    private static func resetsSuffix(
+        _ date: Date?,
+        now: Date,
+        chinese: Bool,
+        calendar: Calendar,
+        locale: Locale? = nil
+    ) -> String {
         guard let date else { return "" }
-        let formatter = calendar.isDateInToday(date) ? timeFormatter : resetDayFormatter
-        let stamp = formatter.string(from: date)
+        let stamp = SharedDateFormatter.shortResetStamp(
+            for: date,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
         return chinese ? " · \(stamp) \(L("resets", chinese: chinese))" : " · \(L("resets", chinese: chinese)) \(stamp)"
+    }
+
+    private static func providerIncidentWarningLines(
+        from providerStatuses: [String: ProviderServiceStatus],
+        chinese: Bool
+    ) -> [String] {
+        providerStatuses.values
+            .filter(\.isIncident)
+            .sorted { lhs, rhs in
+                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
+                return lhs.providerName < rhs.providerName
+            }
+            .map { incident in
+                let sev = incident.severity.label(chinese: chinese)
+                let summary = incident.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                return summary.isEmpty
+                    ? "◆ \(incident.providerName) · \(sev)"
+                    : "◆ \(incident.providerName) · \(sev) — \(summary)"
+            }
     }
 
     // MARK: - Actions
@@ -781,6 +933,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     @objc private func openQuotaSettings() {
         openSettingsWindow()
+    }
+
+    @objc private func toggleKeepAwake() {
+        store.toggleKeepAwakeQuickAction()
     }
 
     @objc private func toggleLogin() {

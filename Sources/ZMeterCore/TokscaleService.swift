@@ -170,13 +170,63 @@ public struct ScanError: Equatable {
     }
 }
 
-public enum QuotaSource: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
     case tokscale
     case omp
     case agy
+    case localExtension(id: String)
+
+    public var rawValue: String {
+        switch self {
+        case .tokscale: "tokscale"
+        case .omp: "omp"
+        case .agy: "agy"
+        case let .localExtension(id): "extension:\(id)"
+        }
+    }
 
     public var displayName: String {
-        rawValue
+        displayName(chinese: prefersChinese)
+    }
+
+    public func displayName(chinese: Bool) -> String {
+        switch self {
+        case .tokscale:
+            L("Quota CLI", chinese: chinese)
+        case .omp:
+            L("OAuth Quota", chinese: chinese)
+        case .agy:
+            L("Antigravity", chinese: chinese)
+        case let .localExtension(id):
+            id
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "tokscale":
+            self = .tokscale
+        case "omp":
+            self = .omp
+        case "agy":
+            self = .agy
+        default:
+            if raw.hasPrefix("extension:") {
+                self = .localExtension(id: String(raw.dropFirst("extension:".count)))
+            } else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Unknown QuotaSource '\(raw)'"
+                )
+            }
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -296,8 +346,9 @@ public struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func summaryText(chinese: Bool = prefersChinese) -> String {
+        let sourceName = source.displayName(chinese: chinese)
         guard status == .failed else {
-            return "\(source.displayName): \(status.rawValue)"
+            return "\(sourceName): \(status.rawValue)"
         }
         let category = errorCategory ?? .unknown
         let reason = category.shortLabel(chinese: chinese)
@@ -308,8 +359,8 @@ public struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
         detailParts.append(reason)
         let detail = detailParts.joined(separator: " · ")
         return chinese
-            ? "\(source.displayName) 获取失败（\(detail)）"
-            : "\(source.displayName) failed (\(detail))"
+            ? "\(sourceName) 获取失败（\(detail)）"
+            : "\(sourceName) failed (\(detail))"
     }
 }
 
@@ -357,14 +408,14 @@ public struct QuotaHealthState: Equatable, Sendable {
             return chinese ? "刚刚" : "just now"
         }
         if minutes < 60 {
-            return chinese ? "\(minutes)m前" : "\(minutes)m ago"
+            return chinese ? "\(minutes) 分钟前" : "\(minutes)m ago"
         }
         let hours = minutes / 60
         if hours < 24 {
-            return chinese ? "\(hours)h前" : "\(hours)h ago"
+            return chinese ? "\(hours) 小时前" : "\(hours)h ago"
         }
         let days = hours / 24
-        return chinese ? "\(days)d前" : "\(days)d ago"
+        return chinese ? "\(days) 天前" : "\(days)d ago"
     }
 }
 
@@ -502,26 +553,32 @@ public final class TokscaleService {
     private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
     private let pathLock = NSLock()
     let keychain: APIKeyStoring
-    private let localConfigURL: URL
+    let localConfigURL: URL
     private let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
     private let now: () -> Date
     private let tokscaleCandidatePaths: [String]
     private let ompCandidatePaths: [String]
     private let agyCandidatePaths: [String]
-    private let environmentProvider: () -> [String: String]
+    let environmentProvider: () -> [String: String]
     private let shellWhichProvider: (String) -> String?
     private let isExecutableFile: (String) -> Bool
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
     private let maxStdoutBytes: Int
     private let maxStderrBytes: Int
     private let killGracePeriod: TimeInterval
+    let extensionHost: LocalExtensionHost
     private var cachedBinaries: [CLITool: String] = [:]
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
+
+    public var extensionsDirectoryURL: URL {
+        extensionHost.extensionsDirectoryURL
+    }
 
     public init(
         keychain: APIKeyStoring = KeychainStore.shared,
         localConfigURL: URL? = nil,
+        extensionsDirectoryURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
         negativeCacheTTL: TimeInterval = 900,
         now: @escaping () -> Date = Date.init,
@@ -570,6 +627,11 @@ public final class TokscaleService {
         self.maxStdoutBytes = maxStdoutBytes
         self.maxStderrBytes = maxStderrBytes
         self.killGracePeriod = killGracePeriod
+        extensionHost = LocalExtensionHost(
+            extensionsDirectoryURL: extensionsDirectoryURL,
+            userDefaults: userDefaults,
+            isExecutableFile: isExecutableFile
+        )
     }
 
     private let hourKeyFormatter: DateFormatter = {
@@ -593,62 +655,52 @@ public final class TokscaleService {
         }
     }
 
+    static func quotaExtraEnvironment(for apiKey: String?) -> [String: String] {
+        guard let apiKey else { return [:] }
+        return ["GLM_API_KEY": apiKey, "ZAI_API_KEY": apiKey]
+    }
+
+    func runTokscaleQuota(extraEnvironment: [String: String]) -> Result<[ProviderQuota], Error> {
+        do {
+            let output = try run(["usage", "--json"], extraEnvironment: extraEnvironment, timeout: 15)
+            let trimmed = trimmingLeadingNoise(output)
+            guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
+                throw TokscaleError.invalidOutput
+            }
+            return .success(QuotaParser.buildAll(from: entries))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func runOptionalCLIQuota<T>(
+        tool: CLITool,
+        parse: (Data) throws -> T
+    ) -> Result<T, TokscaleError>? {
+        guard let binary = resolveBinary(for: tool) else { return nil }
+        return fetchCLIQuota(tool: tool, binary: binary, parse: parse)
+    }
+
     public static func assembleQuotaResult(
         tokscaleResult: Result<[ProviderQuota], Error>,
         ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?,
         agyResult: Result<ProviderQuota?, TokscaleError>?,
+        extensionResults: [(id: String, result: Result<[ProviderQuota], Error>)] = [],
         at now: Date = Date(),
         logger: ZMeterLogger = .shared
     ) -> Result<QuotaFetchResult, Error> {
         var sourceHealth: [SourceHealth] = []
-
-        let tokQuotas: [ProviderQuota]
-        let tokError: Error?
-        switch tokscaleResult {
-        case let .success(quotas):
-            tokQuotas = quotas
-            tokError = nil
-            sourceHealth.append(.healthy(source: .tokscale, at: now))
-        case let .failure(error):
-            tokQuotas = []
-            tokError = error
-            recordQuotaSourceFailure(source: .tokscale, error: error, at: now, into: &sourceHealth, logger: logger)
-        }
-
-        let ompQuotas: [ProviderQuota]
-        let ompUnavailable: [String]
-        switch ompResult {
-        case let .some(.success(parsed)):
-            ompQuotas = parsed.quotas
-            ompUnavailable = parsed.unavailableProviders
-            sourceHealth.append(.healthy(source: .omp, at: now))
-        case let .some(.failure(error)):
-            ompQuotas = []
-            ompUnavailable = []
-            recordQuotaSourceFailure(source: .omp, error: error, at: now, into: &sourceHealth, logger: logger)
-        case .none:
-            ompQuotas = []
-            ompUnavailable = []
-            sourceHealth.append(.notInstalled(source: .omp, at: now))
-        }
-
-        let agyQuotas: [ProviderQuota]
-        switch agyResult {
-        case let .some(.success(quota)):
-            agyQuotas = quota.map { [$0] } ?? []
-            sourceHealth.append(.healthy(source: .agy, at: now))
-        case let .some(.failure(error)):
-            agyQuotas = []
-            recordQuotaSourceFailure(source: .agy, error: error, at: now, into: &sourceHealth, logger: logger)
-        case .none:
-            agyQuotas = []
-            sourceHealth.append(.notInstalled(source: .agy, at: now))
-        }
+        let (tokQuotas, tokError) = collectTokscaleResult(tokscaleResult, at: now, into: &sourceHealth, logger: logger)
+        let (ompQuotas, ompUnavailable) = collectOmpResult(ompResult, at: now, into: &sourceHealth, logger: logger)
+        let agyQuotas = collectAgyResult(agyResult, at: now, into: &sourceHealth, logger: logger)
+        let extensionQuotas = collectExtensionResults(extensionResults, at: now, into: &sourceHealth, logger: logger)
 
         if let tokError {
-            if !ompQuotas.isEmpty || !agyQuotas.isEmpty || !ompUnavailable.isEmpty {
+            let hasFallback = !ompQuotas.isEmpty || !agyQuotas.isEmpty
+                || !extensionQuotas.isEmpty || !ompUnavailable.isEmpty
+            if hasFallback {
                 return .success(buildMergedQuotaResult(
-                    tokscale: [], omp: ompQuotas, agy: agyQuotas,
+                    tokscale: [], omp: ompQuotas, agy: agyQuotas, extensions: extensionQuotas,
                     ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
                 ))
             }
@@ -661,9 +713,83 @@ public final class TokscaleService {
         }
 
         return .success(buildMergedQuotaResult(
-            tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas,
+            tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas, extensions: extensionQuotas,
             ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
         ))
+    }
+
+    private static func collectTokscaleResult(
+        _ result: Result<[ProviderQuota], Error>,
+        at now: Date,
+        into sourceHealth: inout [SourceHealth],
+        logger: ZMeterLogger
+    ) -> ([ProviderQuota], Error?) {
+        switch result {
+        case let .success(quotas):
+            sourceHealth.append(.healthy(source: .tokscale, at: now))
+            return (quotas, nil)
+        case let .failure(error):
+            recordQuotaSourceFailure(source: .tokscale, error: error, at: now, into: &sourceHealth, logger: logger)
+            return ([], error)
+        }
+    }
+
+    private static func collectOmpResult(
+        _ result: Result<OmpUsageParser.ParsedResult, TokscaleError>?,
+        at now: Date,
+        into sourceHealth: inout [SourceHealth],
+        logger: ZMeterLogger
+    ) -> ([ProviderQuota], [String]) {
+        switch result {
+        case let .some(.success(parsed)):
+            sourceHealth.append(.healthy(source: .omp, at: now))
+            return (parsed.quotas, parsed.unavailableProviders)
+        case let .some(.failure(error)):
+            recordQuotaSourceFailure(source: .omp, error: error, at: now, into: &sourceHealth, logger: logger)
+            return ([], [])
+        case .none:
+            sourceHealth.append(.notInstalled(source: .omp, at: now))
+            return ([], [])
+        }
+    }
+
+    private static func collectAgyResult(
+        _ result: Result<ProviderQuota?, TokscaleError>?,
+        at now: Date,
+        into sourceHealth: inout [SourceHealth],
+        logger: ZMeterLogger
+    ) -> [ProviderQuota] {
+        switch result {
+        case let .some(.success(quota)):
+            sourceHealth.append(.healthy(source: .agy, at: now))
+            return quota.map { [$0] } ?? []
+        case let .some(.failure(error)):
+            recordQuotaSourceFailure(source: .agy, error: error, at: now, into: &sourceHealth, logger: logger)
+            return []
+        case .none:
+            sourceHealth.append(.notInstalled(source: .agy, at: now))
+            return []
+        }
+    }
+
+    private static func collectExtensionResults(
+        _ results: [(id: String, result: Result<[ProviderQuota], Error>)],
+        at now: Date,
+        into sourceHealth: inout [SourceHealth],
+        logger: ZMeterLogger
+    ) -> [ProviderQuota] {
+        var collected: [ProviderQuota] = []
+        for item in results {
+            let source = QuotaSource.localExtension(id: item.id)
+            switch item.result {
+            case let .success(quotas):
+                collected.append(contentsOf: quotas)
+                sourceHealth.append(.healthy(source: source, at: now))
+            case let .failure(error):
+                recordQuotaSourceFailure(source: source, error: error, at: now, into: &sourceHealth, logger: logger)
+            }
+        }
+        return collected
     }
 
     private static func recordQuotaSourceFailure(
@@ -692,13 +818,53 @@ public final class TokscaleService {
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
         agy: [ProviderQuota],
+        extensions: [ProviderQuota] = [],
         ompUnavailable: [String],
         sourceHealth: [SourceHealth]
     ) -> QuotaFetchResult {
-        let merged = QuotaParser.merge(tokscale: tokscale, omp: omp, agy: agy)
+        let merged = QuotaParser.merge(tokscale: tokscale, omp: omp, agy: agy, extensions: extensions)
         let liveKeys = Set(merged.map(\.canonicalKey))
         let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
         return QuotaFetchResult(quotas: merged, unavailableProviders: unavailable, sourceHealth: sourceHealth)
+    }
+
+    func executeExtension(_ discovered: DiscoveredExtension) -> Result<[ProviderQuota], Error> {
+        if let validationError = discovered.validationError {
+            return .failure(TokscaleError.executionFailed(exitCode: -1, message: ZMeterLogger.redact(validationError)))
+        }
+        guard let manifest = discovered.manifest, let executablePath = discovered.executablePath else {
+            return .failure(TokscaleError.executionFailed(exitCode: -1, message: "Invalid extension manifest"))
+        }
+        let resolvedEnv = LocalExtensionHost.resolvedEnvironment(
+            for: discovered,
+            keychain: keychain,
+            environment: environmentProvider()
+        )
+        if !resolvedEnv.missingRequiredSecrets.isEmpty {
+            let missing = resolvedEnv.missingRequiredSecrets.joined(separator: ", ")
+            return .failure(TokscaleError.executionFailed(
+                exitCode: 401,
+                message: "Missing required secret(s): \(missing)"
+            ))
+        }
+        let timeout = min(manifest.effectiveTimeoutSeconds, LocalExtensionHost.maxTimeoutSeconds)
+        do {
+            let output = try runCommand(
+                argv: [executablePath] + discovered.arguments,
+                extraEnvironment: resolvedEnv.environment,
+                timeout: timeout,
+                toolLabel: manifest.id
+            )
+            let quotas = try LocalExtensionHost.parseQuotaOutput(output)
+            return .success(quotas)
+        } catch let tokError as TokscaleError {
+            return .failure(tokError)
+        } catch {
+            return .failure(TokscaleError.executionFailed(
+                exitCode: -1,
+                message: ZMeterLogger.redact(error.localizedDescription)
+            ))
+        }
     }
 
     private func runCLIQuotaCommand(
@@ -732,10 +898,9 @@ public final class TokscaleService {
         let output: Data
         do {
             output = try runCLIQuotaCommand(tool: tool, binary: binary, extraEnvironment: extraEnvironment)
+        } catch let error as TokscaleError {
+            return .failure(error)
         } catch let initialError {
-            if let tokError = initialError as? TokscaleError, tokError.isOutputLimitExceeded {
-                return .failure(tokError)
-            }
             if let retryBinary = refreshBinaryAfterFailure(for: tool) {
                 do {
                     let retryOutput = try runCLIQuotaCommand(
@@ -948,41 +1113,26 @@ public final class TokscaleService {
         }
     }
 
-    /// Resolves the Z.ai / Zhipu GLM API key in priority order:
-    /// 1. macOS Keychain (`KeychainStore.glmAccount`)
-    /// 2. `GLM_API_KEY` / `ZAI_API_KEY` process environment variables
-    /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`)
+    /// Resolves a provider's API key in priority order:
+    /// 1. macOS Keychain (`KeychainStore.providerAccount(for:)`)
+    /// 2. Mapped process environment variables
+    /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only.
+    public func resolveAPIKeyWithSource(forProvider providerKey: String) -> (key: String?, source: APIKeySource) {
+        ProviderCredentialRegistry.resolveCredential(
+            for: providerKey,
+            keychain: keychain,
+            environment: environmentProvider(),
+            localConfigURL: localConfigURL
+        )
+    }
+
+    /// Backward-compatible Z.ai / Zhipu GLM API key resolution.
     public func resolveAPIKeyWithSource() -> (key: String?, source: APIKeySource) {
-        if let keychainKey = keychain.readKey(account: KeychainStore.glmAccount),
-           !keychainKey.isEmpty
-        {
-            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: KeychainStore.glmAccount)
-            return (keychainKey, .keychain)
-        }
-        let env = environmentProvider()
-        for key in ["GLM_API_KEY", "ZAI_API_KEY"] {
-            if let raw = env[key] {
-                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty {
-                    ZMeterLogger.registerSensitiveValue(value, forKey: KeychainStore.glmAccount)
-                    return (value, .environment)
-                }
-            }
-        }
-        if let data = BoundedFileReader.readData(at: localConfigURL, maxBytes: BoundedFileReader.maxLocalConfigBytes),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let model = json["model"] as? [String: Any],
-           let main = model["main"] as? [String: Any],
-           let rawKey = main["apiKey"] as? String
-        {
-            let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !key.isEmpty {
-                ZMeterLogger.registerSensitiveValue(key, forKey: KeychainStore.glmAccount)
-                return (key, .localConfig)
-            }
-        }
-        ZMeterLogger.registerSensitiveValue(nil, forKey: KeychainStore.glmAccount)
-        return (nil, .none)
+        resolveAPIKeyWithSource(forProvider: "z.ai")
+    }
+
+    public func currentAPIKeySource(forProvider providerKey: String) -> APIKeySource {
+        resolveAPIKeyWithSource(forProvider: providerKey).source
     }
 
     public func resolveAPIKeyState() -> APIKeyState {
@@ -991,11 +1141,20 @@ public final class TokscaleService {
     }
 
     public func currentAPIKeySource() -> APIKeySource {
-        resolveAPIKeyWithSource().source
+        currentAPIKeySource(forProvider: "z.ai")
     }
 
-    public func hasKeychainAPIKey(account: String = KeychainStore.glmAccount) -> Bool {
+    public func hasKeychainAPIKey(forProvider providerKey: String) -> Bool {
+        let account = KeychainStore.providerAccount(for: providerKey)
+        return keychain.readKey(account: account) != nil
+    }
+
+    public func hasKeychainAPIKey(account: String) -> Bool {
         keychain.readKey(account: account) != nil
+    }
+
+    public func hasKeychainAPIKey() -> Bool {
+        hasKeychainAPIKey(forProvider: "z.ai")
     }
 
     public func loadAPIKeyState(completion: @escaping (APIKeyState) -> Void) {
@@ -1005,7 +1164,7 @@ public final class TokscaleService {
     }
 
     @discardableResult
-    public func saveAPIKeyToKeychain(_ value: String, account: String = KeychainStore.glmAccount) -> Bool {
+    public func saveAPIKeyToKeychain(_ value: String, account: String) -> Bool {
         let saved = keychain.saveKey(value, account: account)
         if saved {
             ZMeterLogger.registerSensitiveValue(value, forKey: account)
@@ -1013,19 +1172,32 @@ public final class TokscaleService {
         return saved
     }
 
+    @discardableResult
+    public func saveAPIKeyToKeychain(_ value: String, forProvider providerKey: String) -> Bool {
+        saveAPIKeyToKeychain(value, account: KeychainStore.providerAccount(for: providerKey))
+    }
+
     public func saveAPIKeyToKeychain(
         _ value: String,
+        forProvider providerKey: String = "z.ai",
         completion: @escaping (Bool, APIKeyState) -> Void
     ) {
         credentialQueue.async { [self] in
-            let saved = saveAPIKeyToKeychain(value)
-            let state = saved ? APIKeyState(source: .keychain, hasKeychainKey: true) : resolveAPIKeyState()
+            let saved = saveAPIKeyToKeychain(value, forProvider: providerKey)
+            let state = saved
+                ? APIKeyState(source: .keychain, hasKeychainKey: true)
+                : APIKeyState(source: currentAPIKeySource(forProvider: providerKey))
             completion(saved, state)
         }
     }
 
     @discardableResult
-    public func deleteAPIKeyFromKeychain(account: String = KeychainStore.glmAccount) -> Bool {
+    public func saveAPIKeyToKeychain(_ value: String) -> Bool {
+        saveAPIKeyToKeychain(value, forProvider: "z.ai")
+    }
+
+    @discardableResult
+    public func deleteAPIKeyFromKeychain(account: String) -> Bool {
         let deleted = keychain.deleteKey(account: account)
         if deleted {
             if account == KeychainStore.glmAccount {
@@ -1037,17 +1209,140 @@ public final class TokscaleService {
         return deleted
     }
 
-    func resolveAPIKey() -> String? {
-        resolveAPIKeyWithSource().key
+    @discardableResult
+    public func deleteAPIKeyFromKeychain(forProvider providerKey: String) -> Bool {
+        let account = KeychainStore.providerAccount(for: providerKey)
+        let deleted = keychain.deleteKey(account: account)
+        if deleted {
+            _ = resolveAPIKeyWithSource(forProvider: providerKey)
+        }
+        return deleted
+    }
+
+    @discardableResult
+    public func deleteAPIKeyFromKeychain() -> Bool {
+        deleteAPIKeyFromKeychain(forProvider: "z.ai")
     }
 
     public func deleteAPIKeyFromKeychain(
+        forProvider providerKey: String = "z.ai",
         completion: @escaping (Bool, APIKeyState) -> Void
     ) {
         credentialQueue.async { [self] in
-            let deleted = keychain.deleteKey(account: KeychainStore.glmAccount)
-            let state = resolveAPIKeyState()
-            completion(deleted, state)
+            let account = KeychainStore.providerAccount(for: providerKey)
+            let deleted = keychain.deleteKey(account: account)
+            let resolved = resolveAPIKeyWithSource(forProvider: providerKey)
+            completion(deleted, APIKeyState(source: resolved.source))
+        }
+    }
+
+    public func loadAllProviderKeyStates(
+        for extensions: [DiscoveredExtension],
+        completion: @escaping (
+            [String: APIKeySource],
+            [String: Bool],
+            [String: APIKeySource],
+            [String: Bool]
+        ) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            var sources: [String: APIKeySource] = [:]
+            var presence: [String: Bool] = [:]
+            for descriptor in ProviderCredentialRegistry.builtInProviders {
+                let source = currentAPIKeySource(forProvider: descriptor.canonicalKey)
+                sources[descriptor.canonicalKey] = source
+                presence[descriptor.canonicalKey] = source == .keychain
+            }
+            var extSources: [String: APIKeySource] = [:]
+            var extPresence: [String: Bool] = [:]
+            for ext in extensions {
+                guard let manifest = ext.manifest else { continue }
+                for secret in manifest.secrets {
+                    let slot = "\(manifest.id)::\(secret.id)"
+                    let source = resolveExtensionSecret(secret, extensionID: manifest.id).source
+                    extSources[slot] = source
+                    extPresence[slot] = source == .keychain
+                }
+            }
+            completion(sources, presence, extSources, extPresence)
+        }
+    }
+
+    public func resolvedTokscaleEnvironment() -> [String: String] {
+        ProviderCredentialRegistry.resolvedTokscaleEnvironment(
+            keychain: keychain,
+            environment: environmentProvider(),
+            localConfigURL: localConfigURL
+        )
+    }
+
+    public func discoverExtensions() -> [DiscoveredExtension] {
+        extensionHost.discoverExtensions()
+    }
+
+    public func isExtensionEnabled(_ extensionID: String) -> Bool {
+        extensionHost.isExtensionEnabled(extensionID)
+    }
+
+    public func setExtensionEnabled(_ enabled: Bool, extensionID: String) {
+        extensionHost.setExtensionEnabled(enabled, extensionID: extensionID)
+    }
+
+    public func resolveExtensionSecret(
+        _ secret: ExtensionSecretDescriptor,
+        extensionID: String
+    ) -> (value: String?, source: APIKeySource) {
+        LocalExtensionHost.resolveSecret(
+            secret,
+            extensionID: extensionID,
+            keychain: keychain,
+            environment: environmentProvider()
+        )
+    }
+
+    public func hasKeychainExtensionSecret(extensionID: String, secretID: String) -> Bool {
+        let account = KeychainStore.extensionSecretAccount(extensionID: extensionID, secretID: secretID)
+        return keychain.readKey(account: account) != nil
+    }
+
+    @discardableResult
+    public func saveExtensionSecret(_ value: String, extensionID: String, secretID: String) -> Bool {
+        let account = KeychainStore.extensionSecretAccount(extensionID: extensionID, secretID: secretID)
+        let saved = keychain.saveKey(value, account: account)
+        if saved {
+            ZMeterLogger.registerSensitiveValue(value, forKey: account)
+        }
+        return saved
+    }
+
+    public func saveExtensionSecret(
+        _ value: String,
+        extensionID: String,
+        secretID: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(saveExtensionSecret(value, extensionID: extensionID, secretID: secretID))
+        }
+    }
+
+    @discardableResult
+    public func deleteExtensionSecret(extensionID: String, secretID: String) -> Bool {
+        let account = KeychainStore.extensionSecretAccount(extensionID: extensionID, secretID: secretID)
+        let deleted = keychain.deleteKey(account: account)
+        if deleted {
+            ZMeterLogger.registerSensitiveValue(nil, forKey: account)
+        }
+        return deleted
+    }
+
+    public func deleteExtensionSecret(
+        extensionID: String,
+        secretID: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(deleteExtensionSecret(extensionID: extensionID, secretID: secretID))
         }
     }
 

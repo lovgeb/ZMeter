@@ -106,6 +106,9 @@ bundle: xcodeproj
 		esac; \
 		mkdir -p .build; \
 		cp -R "$(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app" "$(APP)"; \
+		codesign -d --entitlements :- "$(APP)" 2>/dev/null | grep -Fq "$$TEAM.com.zmeter.menubar" || { \
+			echo "Error: App Group entitlement ($$TEAM.com.zmeter.menubar) missing on $(APP)" >&2; exit 1; \
+		}; \
 	else \
 		xcodebuild \
 			-project "$(APP_NAME).xcodeproj" \

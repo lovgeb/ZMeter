@@ -1,15 +1,36 @@
 import Foundation
 
+/// Resolves active UI language dynamically from `ZMETER_LANG` override or
+/// current `Locale.preferredLanguages`.
+public enum AppLanguage {
+    public static func prefersChinese(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> Bool {
+        let rawOverride = environment["ZMETER_LANG"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if let override = rawOverride, !override.isEmpty {
+            if override.hasPrefix("en") { return false }
+            if override.hasPrefix("zh") { return true }
+        }
+        return preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    }
+}
+
 /// Minimal localization: Chinese UI when the system's preferred language is
 /// Chinese, English otherwise. `L(_:)` translates a fixed English key.
 /// `ZMETER_LANG=en|zh` overrides for deterministic visual verification.
-public let prefersChinese: Bool = {
-    if let override = ProcessInfo.processInfo.environment["ZMETER_LANG"]?.lowercased() {
-        if override.hasPrefix("en") { return false }
-        if override.hasPrefix("zh") { return true }
+public var prefersChinese: Bool {
+    AppLanguage.prefersChinese()
+}
+
+/// Exposes localization maps for verification and glossary consistency checks.
+public enum LocalizationCatalog {
+    public static var chineseTranslations: [String: String] {
+        zhMap
     }
-    return Locale.preferredLanguages.first?.hasPrefix("zh") == true
-}()
+}
 
 public func L(_ en: String) -> String {
     L(en, chinese: prefersChinese)
@@ -125,14 +146,14 @@ private let zhMap: [String: String] = [
     "Month (tab)": "月",
     "Year": "年",
     "BY MODEL": "按模型",
-    "BY AGENT": "按智能体",
+    "BY AGENT": "按 Agent",
     "Today": "今日",
     "All": "全部",
     "No usage in this period": "该周期暂无用量",
     "Tracked share": "订阅覆盖",
     "Untracked": "未归类/其他",
     "covered": "已覆盖",
-    "Contributing agents": "归属智能体",
+    "Contributing agents": "归属 Agent",
     "vs yest": "较昨日",
     "vs prev day": "较前日",
     "vs last wk": "较上周",
@@ -171,6 +192,7 @@ private let zhMap: [String: String] = [
     "Max 3": "最多 3 家",
     "Keep 1–3 providers in menu bar": "状态栏至少保留 1 家、最多 3 家",
     "No 5h/weekly quota detected": "暂未检测到 5 小时 / 周配额",
+    "live quota unavailable": "暂无实时配额",
     "Move up": "上移",
     "Move down": "下移",
     "Rings legend": "外环 5 小时剩余 · 内环 周剩余",
@@ -190,18 +212,20 @@ private let zhMap: [String: String] = [
     "Remaining": "剩余",
     "Used": "已用",
     "Inner ring": "内环样式",
-    "7-Day": "彩虹七段",
-    "7-Fill": "七色累加",
+    "Segmented": "彩虹七段",
+    "Progressive": "七色累加",
     "Classic": "单色",
     "Classic rings short": "单色双环",
-    "Rings · 7-Day": "双环 · 彩虹七段",
-    "Rings · 7-Fill": "双环 · 七色累加",
+    "Rings · Segmented": "双环 · 彩虹七段",
+    "Rings · Progressive": "双环 · 七色累加",
     "Rings · Classic": "双环 · 单色",
     "Mixed styles legend": "已按跟踪对象分别设置",
     "SETTINGS": "设置",
     "Settings": "设置",
     "Settings…": "设置…",
-    "TOP BAR": "顶部栏补充",
+    "POPOVER HEADER": "弹窗顶部栏",
+    "Menu bar": "状态栏",
+    "Popover header": "弹窗顶部栏",
     "No usage today": "今日暂无用量",
     "Daily avg": "日均",
     "Peak": "峰值",
@@ -209,7 +233,7 @@ private let zhMap: [String: String] = [
     "Output share": "输出占比",
     "unused": "未使用",
     "Last refreshed": "上次刷新",
-    "Click to inspect in By Agent": "点击在按智能体中查看",
+    "Click to inspect in By Agent": "点击在按 Agent 中查看",
     "No usage this month": "本月暂无用量",
     "Yesterday": "昨日",
     "30D avg": "30天日均",
@@ -222,7 +246,7 @@ private let zhMap: [String: String] = [
     "Unpin token breakdown": "选择以取消固定 Token 构成",
     "Pin model details": "选择以固定模型详情",
     "Unpin model details": "选择以取消固定模型详情",
-    "Filter by agent": "选择以按智能体筛选",
+    "Filter by agent": "选择以按 Agent 筛选",
     "Mon": "周一",
     "Wed": "周三",
     "Fri": "周五",
@@ -299,7 +323,8 @@ private let zhMap: [String: String] = [
     "Save & Test": "保存并测试",
     "Testing…": "测试中…",
     "Clear": "清除",
-    "Keys are stored securely in macOS Keychain. Auto-detected via tokscale & omp.": "密钥安全存储在 macOS 钥匙串中。同时自动检测 tokscale 与 omp。",
+    "Keys are stored securely in macOS Keychain. Subscriptions are detected automatically.":
+        "密钥安全存储在 macOS 钥匙串中，订阅配额会自动检测。",
     "Failed to save API key to Keychain": "保存到 macOS 钥匙串失败",
     "Connected — live quota updated": "已连接 — 实时配额已更新",
     "Key saved — no Z.ai quota returned yet": "已保存 — 暂未返回 Z.ai 配额",
@@ -419,6 +444,16 @@ private let zhMap: [String: String] = [
     "Restore all": "全部恢复",
     "Show less": "收起更多",
     "Collapse": "收起",
+    "NOTCH HUD": "刘海悬浮窗",
+    "Notch Live Activity": "刘海实时活动",
+    "Show on external displays": "在外接显示器显示",
+    "Auto-hide when idle": "空闲时自动隐藏",
+    "Active Agents": "活跃 Agent",
+    "Quotas": "订阅配额",
+    "No quota data": "暂无配额数据",
+    "Idle": "空闲",
+    "Low quota": "配额偏低",
+    "Hover to expand agents and quotas": "悬停展开活跃 Agent 与配额",
     "PORTABLE PREFERENCES": "便携偏好设置",
     "Versioned JSON": "版本化 JSON",
     "Display, alerts & subscriptions": "显示样式、提醒与订阅",
@@ -450,6 +485,97 @@ private let zhMap: [String: String] = [
     "Saved in Keychain": "已保存至钥匙串",
     "No key saved": "未保存密钥",
     "No quota returned for this profile": "该账号暂未返回配额数据",
+    "Monitor AI coding agent quotas and today's token usage at a glance.": "一目了然地查看 AI 编程 Agent 配额与今日 Token 用量。",
+    "Wk": "周",
+    "No quota": "暂无配额",
+    "No active quota providers": "暂无活跃配额服务商",
+    "Refresh ZMeter": "刷新 ZMeter",
+    "Open ZMeter": "打开 ZMeter",
+    "Open ZMeter to sync quotas": "打开 ZMeter 以同步配额",
+    "Click to launch and refresh usage.": "点击以启动并刷新用量。",
+    "Quota CLI": "配额 CLI",
+    "OAuth Quota": "OAuth 配额",
+    "Antigravity": "Antigravity",
+    "Preferences file is empty.": "偏好设置文件为空。",
+    "Invalid JSON in preferences file: %@": "偏好设置文件 JSON 格式无效：%@",
+    "Preferences JSON root must be an object.": "偏好设置 JSON 根节点必须是对象。",
+    "Unsupported top-level key(s): %@.": "不支持的顶层字段：%@。",
+    "Missing required field 'schemaVersion'.": "缺少必填字段 'schemaVersion'。",
+    "Unsupported schemaVersion %@. Expected %@.": "不支持的 schemaVersion %@，期望 %@。",
+    "Missing required field '%@'.": "缺少必填字段 '%@'。",
+    "Invalid value for field '%@'.": "字段 '%@' 的值无效。",
+    "Preferences file not found: %@": "未找到偏好设置文件：%@",
+    "Preferences file exceeds the %@ byte safety limit.": "偏好设置文件超过 %@ 字节安全上限。",
+    "Could not read preferences file: %@": "无法读取偏好设置文件：%@",
+    "Could not write preferences file: %@": "无法写入偏好设置文件：%@",
+    "KEEP AWAKE": "防休眠",
+    "Keep Awake": "防休眠",
+    "Automatic": "自动",
+    "Cooldown": "冷却时间",
+    "Prevent display sleep": "防止显示器休眠",
+    "Keeps your Mac awake while coding agents work and during cooldown.": "在编程 Agent 运行及冷却期间保持 Mac 唤醒。",
+    "Active · Auto": "运行中 · 自动",
+    "Active · Manual": "运行中 · 手动",
+    "Standby · Auto": "待命 · 自动",
+    "Enable Keep Awake": "开启防休眠",
+    "Disable Keep Awake": "关闭防休眠",
+    "Keep Awake: Active (Auto)": "防休眠：运行中（自动）",
+    "Keep Awake: Active (Manual)": "防休眠：运行中（手动）",
+    "Keep Awake: Cooldown": "防休眠：冷却中",
+    "Keep Awake: Standby (Auto)": "防休眠：待命（自动）",
+    "Keep Awake: Off": "防休眠：关闭",
+    "Click to enable manual Keep Awake": "点击开启手动防休眠",
+    "Click to disable Keep Awake": "点击关闭防休眠",
+    "Preventing system sleep": "正在阻止系统休眠",
+    "Preventing display sleep": "正在阻止显示器休眠",
+    "Operational": "运行正常",
+    "Degraded": "性能下降",
+    "Partial outage": "部分中断",
+    "Major outage": "严重中断",
+    "Maintenance": "计划维护",
+    "Open Status Page": "查看状态页",
+    "Provider status": "服务状态",
+    "Provider status checks": "服务商状态检查",
+    "Show outage badges for tracked providers": "为已跟踪的服务商显示故障徽标",
+    "Webhooks": "Webhook 推送",
+    "Add webhook": "添加 Webhook",
+    "Send alerts to Slack or JSON endpoints": "向 Slack 频道或 JSON 接口推送配额提醒",
+    "All providers": "全部服务商",
+    "Provider scope": "服务商范围",
+    "Format": "格式",
+    "Label": "名称",
+    "Webhook name (optional)": "Webhook 名称（可选）",
+    "Enter webhook URL": "输入 Webhook URL",
+    "Clear URL": "清除 URL",
+    "URL not set": "未设置 URL",
+    "Delivered": "已发送",
+    "Sending…": "发送中…",
+    "Enter a webhook URL": "请输入 Webhook URL",
+    "Invalid webhook URL": "Webhook URL 格式无效",
+    "Only https:// or local http:// URLs are supported": "仅支持 https:// 或本地网络 http:// 地址",
+    "Remote endpoints must use https://": "远程接口必须使用 https://",
+    "Failed to save webhook URL to Keychain": "保存 Webhook URL 到钥匙串失败",
+    "Request timed out": "请求超时",
+    "Cannot connect to host": "无法连接到目标主机",
+    "Host not found": "找不到目标主机",
+    "Network request failed": "网络请求失败",
+    "Invalid server response": "服务器响应无效",
+    "Webhook URLs are stored securely in macOS Keychain.": "Webhook URL 安全存储在 macOS 钥匙串中。",
+    "Enter %@ API key": "输入 %@ API Key",
+    "Enter %@": "输入 %@",
+    "Key saved — no %@ quota returned yet": "已保存 — 暂未返回 %@ 配额",
+    "Secret saved — extension updated": "密钥已保存 — 扩展已更新",
+    "Secret saved — extension reported an error": "密钥已保存 — 扩展返回错误",
+    "LOCAL EXTENSIONS": "本地扩展",
+    "Reload": "重新加载",
+    "Extensions": "扩展目录",
+    "Open Extensions Folder": "打开扩展目录",
+    "Reload local extensions": "重新加载本地扩展",
+    "Disabled": "已停用",
+    "Invalid manifest": "清单无效",
+    "Required": "必填",
+    "No local extensions found": "未发现本地扩展",
+    "Drop manifest.json + script in ~/.config/zmeter/extensions/": "将 manifest.json 与脚本放入 ~/.config/zmeter/extensions/",
     "ZMeter · Settings": "ZMeter · 设置",
     "General": "通用",
     "Menu Bar & Top Bar": "状态栏与顶部栏",
@@ -463,7 +589,15 @@ private let zhMap: [String: String] = [
     "Collecting samples…": "正在采集样本…",
     "Waiting for samples": "等待样本",
     "Show burndown chart": "展开消耗趋势图",
-    "Hide burndown chart": "收起消耗趋势图"
+    "Hide burndown chart": "收起消耗趋势图",
+    "Global Shortcut": "全局快捷键",
+    "Toggle popover from anywhere": "在任意应用中呼出或收起面板",
+    "Record shortcut": "录制快捷键",
+    "Press shortcut…": "请按下快捷键…",
+    "Clear shortcut": "清除快捷键",
+    "Cancel shortcut recording": "取消录制快捷键",
+    "Include ⌘, ⌥, ⌃, or ⇧": "请至少包含 ⌘、⌥、⌃ 或 ⇧ 修饰键",
+    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

@@ -141,9 +141,8 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         provider = decodedProvider
         let decodedCanonical = try container.decodeIfPresent(String.self, forKey: .canonicalKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedCanonical = (decodedCanonical?.isEmpty == false)
-            ? decodedCanonical ?? QuotaParser.canonicalKey(for: decodedProvider)
-            : QuotaParser.canonicalKey(for: decodedProvider)
+        let resolvedCanonical = (decodedCanonical?.isEmpty == false ? decodedCanonical : nil)
+            ?? QuotaParser.canonicalKey(for: decodedProvider)
         canonicalKey = resolvedCanonical
         let decodedAccount = try container.decodeIfPresent(String.self, forKey: .accountKey)
             .map { QuotaParser.accountKey(for: $0) } ?? ""
@@ -151,7 +150,7 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         let decodedLabel = try container.decodeIfPresent(String.self, forKey: .accountLabel)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         accountLabel = (decodedLabel?.isEmpty == false) ? decodedLabel : nil
-        plan = try container.decode(String.self, forKey: .plan)
+        plan = try container.decodeIfPresent(String.self, forKey: .plan) ?? ""
         sessionRemainingPercent = try container
             .decodeIfPresent(Double.self, forKey: .sessionRemainingPercent)
             .flatMap(SafeNumerics.clampedPercent)
@@ -166,7 +165,7 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         weeklyWindowDuration = try QuotaWindowDuration.sanitized(
             container.decodeIfPresent(TimeInterval.self, forKey: .weeklyWindowDuration)
         )
-        metrics = try container.decode([QuotaMetricItem].self, forKey: .metrics)
+        metrics = try container.decodeIfPresent([QuotaMetricItem].self, forKey: .metrics) ?? []
     }
 
     public var hasWindowQuota: Bool {
@@ -179,6 +178,10 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
             return "\(provider) (\(accountLabel))"
         }
         return provider
+    }
+
+    public var monogram: String {
+        QuotaParser.monogram(forProvider: canonicalKey.isEmpty ? provider : canonicalKey)
     }
 
     /// Returns a copy tagged with a specific `accountKey` and optional `accountLabel`.
@@ -326,6 +329,28 @@ public enum QuotaParser {
         }
     }
 
+    private static let canonicalMonograms: [String: String] = [
+        "z.ai": "Z",
+        "google-one": "G",
+        "claude": "C",
+        "codex": "X",
+        "kimi": "K",
+        "minimax": "M",
+        "opencode-go": "O"
+    ]
+
+    public static func monogram(forProvider raw: String) -> String {
+        let key = canonicalKey(for: raw)
+        if let mapped = canonicalMonograms[key] {
+            return mapped
+        }
+        let candidate = displayName(forProvider: raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = candidate.first(where: { $0.isLetter || $0.isNumber }) ?? candidate.first else {
+            return ""
+        }
+        return String(first).uppercased()
+    }
+
     public static func build(from entries: [UsageEntry]) -> ProviderQuota? {
         buildAll(from: entries).first { $0.canonicalKey == "z.ai" }
     }
@@ -377,18 +402,19 @@ public enum QuotaParser {
         return sortQuotas(mapped)
     }
 
-    /// Merges live quotas from `agy`, `tokscale`, and `omp` by `accountKey`.
-    /// Official first-party `agy` takes precedence over `tokscale` and `omp` on key collision,
+    /// Merges live quotas from `agy`, `tokscale`, `omp`, and local extensions by `accountKey`.
+    /// Official first-party `agy` takes precedence over `tokscale`, `omp`, and local extensions on key collision,
     /// while still allowing a later source carrying 5h/weekly window metrics to replace one without.
     public static func merge(
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
-        agy: [ProviderQuota] = []
+        agy: [ProviderQuota] = [],
+        extensions: [ProviderQuota] = []
     ) -> [ProviderQuota] {
         var byKey: [String: ProviderQuota] = [:]
         var keyOrder: [String] = []
 
-        for source in [agy, tokscale, omp] {
+        for source in [agy, tokscale, omp, extensions] {
             for item in source {
                 let key = item.accountKey
                 if let existing = byKey[key] {
@@ -802,8 +828,8 @@ public enum AgyUsageParser {
 
 // Shapes for `tokscale hourly --today --json` (current-hour activity).
 
-public struct HourlyJSON: Decodable {
-    public struct Entry: Decodable {
+public struct HourlyJSON: Decodable, Equatable {
+    public struct Entry: Decodable, Equatable {
         public let hour: String
         public let clients: [String]
         public let models: [String]?
@@ -823,15 +849,15 @@ public struct HourlyJSON: Decodable {
 
 // Shapes for `tokscale graph --no-spinner` JSON output (all clients).
 
-public struct GraphJSON: Decodable {
+public struct GraphJSON: Decodable, Equatable {
     /// fields are var so SnapshotBuilder can fold merged-in clients
     /// (AutoClaw, DevEco, T3, Antigravity) into the decoded payload
-    public struct Summary: Decodable {
+    public struct Summary: Decodable, Equatable {
         public var totalTokens: Int
         public var totalCost: Double? = nil
     }
 
-    public struct TokenBreakdown: Decodable {
+    public struct TokenBreakdown: Decodable, Equatable {
         public var input: Int
         public var output: Int
         public var cacheRead: Int
@@ -843,13 +869,13 @@ public struct GraphJSON: Decodable {
         }
     }
 
-    public struct Totals: Decodable {
+    public struct Totals: Decodable, Equatable {
         public var tokens: Int
         public var messages: Int
         public var cost: Double? = nil
     }
 
-    public struct ClientRow: Decodable {
+    public struct ClientRow: Decodable, Equatable {
         public var client: String
         public var modelId: String
         public var providerId: String? = nil
@@ -877,7 +903,7 @@ public struct GraphJSON: Decodable {
         }
     }
 
-    public struct Contribution: Decodable {
+    public struct Contribution: Decodable, Equatable {
         public let date: String
         public var totals: Totals
         public var clients: [ClientRow]
