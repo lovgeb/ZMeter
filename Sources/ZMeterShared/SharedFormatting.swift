@@ -42,3 +42,31 @@ public enum WidgetResetFormatter {
         quotas.compactMap { nextResetDate(for: $0, after: now) }.min()
     }
 }
+
+public enum WidgetFreshnessFormatter {
+    public static func compactAge(from referenceDate: Date, to now: Date = Date()) -> String {
+        let elapsed = max(0, now.timeIntervalSince(referenceDate))
+        if elapsed < 60 {
+            return "<1m"
+        }
+        let minutes = Int(elapsed / 60)
+        if minutes < 60 {
+            return "\(minutes)m"
+        }
+        let hours = minutes / 60
+        if hours < 24 {
+            return "\(hours)h"
+        }
+        let days = hours / 24
+        return "\(days)d"
+    }
+
+    public static func staleBadgeText(for snapshot: WidgetSnapshot, now: Date = Date()) -> String {
+        "Stale · \(compactAge(from: snapshot.freshnessReferenceDate, to: now))"
+    }
+
+    public static func staleAccessibilityLabel(for snapshot: WidgetSnapshot, now: Date = Date()) -> String {
+        let age = compactAge(from: snapshot.freshnessReferenceDate, to: now)
+        return "Stale data, last updated \(age) ago"
+    }
+}

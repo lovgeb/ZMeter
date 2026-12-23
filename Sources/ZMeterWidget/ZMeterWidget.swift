@@ -54,14 +54,36 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<ZMeterWidgetEntry>) -> Void) {
         let now = Date()
         let stored = store.load()
-        let entry = ZMeterWidgetEntry(date: now, snapshot: stored, isPlaceholder: false)
+        let entries = Self.makeEntries(for: stored, now: now)
         let nextRefresh = Self.nextRefreshDate(
             for: stored,
             providerKey: nil,
             scope: Self.displayScope(for: context.family),
             now: now
         )
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+    }
+
+    static func makeEntries(
+        for snapshot: WidgetSnapshot?,
+        selectedProviderKey: String? = nil,
+        now: Date = Date(),
+        maxAge: TimeInterval = WidgetSnapshot.defaultMaxAge,
+        calendar: Calendar = .current
+    ) -> [ZMeterWidgetEntry] {
+        WidgetTimelinePlanner.entryDates(
+            for: snapshot,
+            now: now,
+            maxAge: maxAge,
+            calendar: calendar
+        ).map { entryDate in
+            ZMeterWidgetEntry(
+                date: entryDate,
+                snapshot: snapshot,
+                isPlaceholder: false,
+                selectedProviderKey: selectedProviderKey
+            )
+        }
     }
 
     static func displayScope(for family: WidgetFamily) -> WidgetDisplayScope {
@@ -162,11 +184,10 @@ struct ZMeterQuotaWidget: Widget {
             let now = Date()
             let stored = store.load()
             let providerKey = configuration.provider?.canonicalProviderKey
-            let entry = ZMeterWidgetEntry(
-                date: now,
-                snapshot: stored,
-                isPlaceholder: false,
-                selectedProviderKey: providerKey
+            let entries = ZMeterWidgetTimelineProvider.makeEntries(
+                for: stored,
+                selectedProviderKey: providerKey,
+                now: now
             )
             let nextRefresh = ZMeterWidgetTimelineProvider.nextRefreshDate(
                 for: stored,
@@ -174,7 +195,7 @@ struct ZMeterQuotaWidget: Widget {
                 scope: ZMeterWidgetTimelineProvider.displayScope(for: context.family),
                 now: now
             )
-            return Timeline(entries: [entry], policy: .after(nextRefresh))
+            return Timeline(entries: entries, policy: .after(nextRefresh))
         }
     }
 
