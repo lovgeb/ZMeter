@@ -705,8 +705,8 @@ public enum AgyUsageParser {
 
 // Shapes for `tokscale hourly --today --json` (current-hour activity).
 
-public struct HourlyJSON: Decodable {
-    public struct Entry: Decodable {
+public struct HourlyJSON: Decodable, Equatable {
+    public struct Entry: Decodable, Equatable {
         public let hour: String
         public let clients: [String]
         public let models: [String]?
@@ -726,15 +726,15 @@ public struct HourlyJSON: Decodable {
 
 // Shapes for `tokscale graph --no-spinner` JSON output (all clients).
 
-public struct GraphJSON: Decodable {
+public struct GraphJSON: Decodable, Equatable {
     /// fields are var so SnapshotBuilder can fold merged-in clients
     /// (AutoClaw, DevEco, T3, Antigravity) into the decoded payload
-    public struct Summary: Decodable {
+    public struct Summary: Decodable, Equatable {
         public var totalTokens: Int
         public var totalCost: Double? = nil
     }
 
-    public struct TokenBreakdown: Decodable {
+    public struct TokenBreakdown: Decodable, Equatable {
         public var input: Int
         public var output: Int
         public var cacheRead: Int
@@ -746,13 +746,13 @@ public struct GraphJSON: Decodable {
         }
     }
 
-    public struct Totals: Decodable {
+    public struct Totals: Decodable, Equatable {
         public var tokens: Int
         public var messages: Int
         public var cost: Double? = nil
     }
 
-    public struct ClientRow: Decodable {
+    public struct ClientRow: Decodable, Equatable {
         public var client: String
         public var modelId: String
         public var providerId: String? = nil
@@ -780,7 +780,7 @@ public struct GraphJSON: Decodable {
         }
     }
 
-    public struct Contribution: Decodable {
+    public struct Contribution: Decodable, Equatable {
         public let date: String
         public var totals: Totals
         public var clients: [ClientRow]

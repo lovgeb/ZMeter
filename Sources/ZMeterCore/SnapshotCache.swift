@@ -130,6 +130,22 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
     public func isStale(maxAge: TimeInterval, now: Date = Date()) -> Bool {
         ageSeconds(relativeTo: now) > maxAge
     }
+
+    /// Compares all semantic payload fields while ignoring `generatedAt`.
+    public func hasSameSemanticContent(as other: CachedSnapshot) -> Bool {
+        schemaVersion == other.schemaVersion
+            && quotaUpdatedAt == other.quotaUpdatedAt
+            && isQuotaStale == other.isQuotaStale
+            && activeDays == other.activeDays
+            && today == other.today
+            && week == other.week
+            && month == other.month
+            && all == other.all
+            && agents == other.agents
+            && liveAgents == other.liveAgents
+            && quotas == other.quotas
+            && statusBarProviderKeys == other.statusBarProviderKeys
+    }
 }
 
 /// Atomic JSON cache writer and reader for `~/Library/Caches/ZMeter/snapshot.json`.
