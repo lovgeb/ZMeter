@@ -217,10 +217,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var refreshInterval: RefreshInterval = .auto
     public var notchHUDEnabled: Bool = false
     public var notchHUDShowOnExternalDisplays: Bool = false
-    public var notchHUDAutoHideWhenIdle: Bool = false,
+    public var notchHUDAutoHideWhenIdle: Bool = false
     public var keepAwakeMode: KeepAwakeMode = .off
     public var keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes
     public var keepAwakePreventDisplaySleep: Bool = false
+    public var globalHotkey: GlobalHotkey? = .defaultToggle
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -243,7 +244,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notchHUDAutoHideWhenIdle: Bool = false,
         keepAwakeMode: KeepAwakeMode = .off,
         keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes,
-        keepAwakePreventDisplaySleep: Bool = false
+        keepAwakePreventDisplaySleep: Bool = false,
+        globalHotkey: GlobalHotkey? = .defaultToggle
     ) {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
@@ -272,6 +274,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.keepAwakeMode = keepAwakeMode
         self.keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes)
         self.keepAwakePreventDisplaySleep = keepAwakePreventDisplaySleep
+        self.globalHotkey = globalHotkey?.sanitized
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -294,6 +297,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case keepAwakeMode
         case keepAwakeCooldownMinutes
         case keepAwakePreventDisplaySleep
+        case globalHotkey
     }
 
     public init(from decoder: Decoder) throws {
@@ -356,6 +360,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             Bool.self,
             forKey: .keepAwakePreventDisplaySleep
         ) ?? false
+        if container.contains(.globalHotkey) {
+            globalHotkey = try container.decodeIfPresent(GlobalHotkey.self, forKey: .globalHotkey)?.sanitized
+        } else {
+            globalHotkey = .defaultToggle
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -390,13 +399,13 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(notchHUDEnabled, forKey: .notchHUDEnabled)
         try container.encode(notchHUDShowOnExternalDisplays, forKey: .notchHUDShowOnExternalDisplays)
         try container.encode(notchHUDAutoHideWhenIdle, forKey: .notchHUDAutoHideWhenIdle)
-        ) ?? false
         try container.encode(keepAwakeMode, forKey: .keepAwakeMode)
         try container.encode(
             Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes),
             forKey: .keepAwakeCooldownMinutes
         )
         try container.encode(keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
+        try container.encode(globalHotkey?.sanitized, forKey: .globalHotkey)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -693,6 +702,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         keepAwakePreventDisplaySleep = prevent
     }
 
+    public mutating func setGlobalHotkey(_ hotkey: GlobalHotkey?) {
+        globalHotkey = hotkey?.sanitized
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarStyle: statusBarStyle,
@@ -713,7 +726,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             notchHUDAutoHideWhenIdle: notchHUDAutoHideWhenIdle,
             keepAwakeMode: keepAwakeMode,
             keepAwakeCooldownMinutes: keepAwakeCooldownMinutes,
-            keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep
+            keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep,
+            globalHotkey: globalHotkey?.sanitized
         )
     }
 

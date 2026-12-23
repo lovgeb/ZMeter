@@ -519,7 +519,15 @@ private let zhMap: [String: String] = [
     "Collecting samples…": "正在采集样本…",
     "Waiting for samples": "等待样本",
     "Show burndown chart": "展开消耗趋势图",
-    "Hide burndown chart": "收起消耗趋势图"
+    "Hide burndown chart": "收起消耗趋势图",
+    "Global Shortcut": "全局快捷键",
+    "Toggle popover from anywhere": "在任意应用中呼出或收起面板",
+    "Record shortcut": "录制快捷键",
+    "Press shortcut…": "请按下快捷键…",
+    "Clear shortcut": "清除快捷键",
+    "Cancel shortcut recording": "取消录制快捷键",
+    "Include ⌘, ⌥, ⌃, or ⇧": "请至少包含 ⌘、⌥、⌃ 或 ⇧ 修饰键",
+    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     nonisolated static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
 
     let store: Store
+    let hotkeyManager: GlobalHotkeyManager
     var statusItem: NSStatusItem?
     let popover = NSPopover()
     private let now: () -> Date
@@ -41,9 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store: Store,
         now: @escaping () -> Date = Date.init,
         deepLinkRefreshCooldown: TimeInterval = AppDelegate.defaultDeepLinkRefreshCooldown,
-        activateApp: (@MainActor () -> Void)? = nil
+        activateApp: (@MainActor () -> Void)? = nil,
+        hotkeyManager: GlobalHotkeyManager? = nil
     ) {
         self.store = store
+        self.hotkeyManager = hotkeyManager ?? GlobalHotkeyManager()
         self.now = now
         self.deepLinkRefreshCooldown = deepLinkRefreshCooldown
         self.activateApp = activateApp ?? { NSApp.activate(ignoringOtherApps: true) }
@@ -62,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.onOpenSettings = { [weak self] tab in
             self?.openSettingsWindow(tab: tab)
         }
+        setupGlobalHotkey()
         setupStatusItem()
         setupPopover()
         setupNotchHUD()
@@ -100,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func applicationWillTerminate(_: Notification) {
         store.releaseKeepAwake()
+        hotkeyManager.unregister()
         if ModalPanelCoordinator.suspender === self {
             ModalPanelCoordinator.suspender = nil
         }
@@ -290,11 +295,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    private func togglePopover() {
+    private func setupGlobalHotkey() {
+        hotkeyManager.onTrigger = { [weak self] in
+            self?.togglePopover(activateOnOpen: true)
+        }
+        hotkeyManager.onStateChange = { [weak self] state in
+            self?.store.globalHotkeyState = state
+        }
+        store.onGlobalHotkeyChange = { [weak self] hotkey in
+            self?.hotkeyManager.update(hotkey: hotkey)
+        }
+        store.onGlobalHotkeyCaptureChange = { [weak self] capturing in
+            if capturing {
+                self?.hotkeyManager.pause()
+            } else {
+                self?.hotkeyManager.resume()
+            }
+        }
+        store.onDismissPopover = { [weak self] in
+            self?.dismissPopover()
+        }
+        hotkeyManager.update(hotkey: store.quotaSettings.globalHotkey)
+        store.globalHotkeyState = hotkeyManager.state
+    }
+
+    func togglePopover(activateOnOpen: Bool = false) {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            if activateOnOpen {
+                activateApp()
+            }
             showPopover()
+        }
+    }
+
+    func dismissPopover() {
+        if popover.isShown {
+            popover.performClose(nil)
         }
     }
 

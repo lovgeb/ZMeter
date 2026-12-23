@@ -72,6 +72,7 @@ struct QuotaSettingsView: View {
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
         return VStack(alignment: .leading, spacing: 10) {
             launchAtLoginSection()
+            GlobalHotkeyRecorderRow()
             refreshCadenceSection()
             CardHairline()
             KeepAwakeSettingsSection()
