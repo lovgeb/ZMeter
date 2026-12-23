@@ -83,6 +83,7 @@ import Foundation
         public var weeklyResetsAt: Date?
         public var weeklyWindowDuration: TimeInterval?
         public var now: Date
+        public var monogram: String?
 
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -97,7 +98,8 @@ import Foundation
             sessionWindowDuration: TimeInterval? = nil,
             weeklyResetsAt: Date? = nil,
             weeklyWindowDuration: TimeInterval? = nil,
-            now: Date = Date()
+            now: Date = Date(),
+            monogram: String? = nil
         ) {
             self.session = session
             self.weekly = weekly
@@ -109,6 +111,7 @@ import Foundation
             self.weeklyResetsAt = weeklyResetsAt
             self.weeklyWindowDuration = weeklyWindowDuration
             self.now = now
+            self.monogram = monogram
         }
 
         public var body: some View {
@@ -127,6 +130,14 @@ import Foundation
                     elapsedFraction: sessionPace?.hasElapsedMarker == true ? sessionPace?.elapsedFraction : nil
                 )
                 innerWeeklyRing
+                if let monogram, !monogram.isEmpty {
+                    Text(monogram)
+                        .font(.system(size: compact ? 5.5 : 6.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .allowsHitTesting(false)
+                }
             }
         }
 
@@ -330,12 +341,9 @@ import Foundation
             weeklyPercent: Double?,
             orientation: StatusBarQuotaOrientation
         ) -> ProgressiveRingSpec {
-            switch orientation {
-            case .remaining:
-                progressiveRemainingSpecs(weeklyPercent: weeklyPercent)
-            case .used:
-                progressiveUsedSpecs(weeklyPercent: weeklyPercent)
-            }
+            orientation == .used
+                ? progressiveUsedSpecs(weeklyPercent: weeklyPercent)
+                : progressiveRemainingSpecs(weeklyPercent: weeklyPercent)
         }
 
         static func progressiveRemainingSpecs(weeklyPercent: Double?) -> ProgressiveRingSpec {
@@ -344,9 +352,7 @@ import Foundation
                 return ProgressiveRingSpec(unusedEnd: 0.0, segments: [])
             }
             let remaining = snappedFraction(weeklyPercent / 100.0)
-            guard remaining > epsilon else {
-                return ProgressiveRingSpec(unusedEnd: 0.0, segments: [])
-            }
+            guard remaining > epsilon else { return ProgressiveRingSpec(unusedEnd: 0.0, segments: []) }
             let slot = 1.0 / Double(dayCount)
             let remainingDays = remaining * Double(dayCount)
             var specs: [QuotaRingSegmentSpec] = []
@@ -355,13 +361,10 @@ import Foundation
                 guard segRemaining > epsilon else { continue }
                 let slotStart = Double(dayIndex) * slot
                 let end = (dayIndex == dayCount - 1 && segRemaining >= 1.0)
-                    ? 1.0
-                    : min(1.0, slotStart + segRemaining * slot)
-                specs.append(
-                    QuotaRingSegmentSpec(
-                        index: dayIndex, colorIndex: dayIndex, start: slotStart, end: end, activeFraction: segRemaining
-                    )
-                )
+                    ? 1.0 : min(1.0, slotStart + segRemaining * slot)
+                specs.append(QuotaRingSegmentSpec(
+                    index: dayIndex, colorIndex: dayIndex, start: slotStart, end: end, activeFraction: segRemaining
+                ))
             }
             return ProgressiveRingSpec(unusedEnd: remaining, segments: specs)
         }
@@ -381,15 +384,13 @@ import Foundation
                 guard segUsed > epsilon else { continue }
                 let slotEnd = (dayIndex == 0) ? 1.0 : Double(dayCount - dayIndex) * slot
                 let start = (dayIndex == dayCount - 1 && segUsed >= 1.0) ? 0.0 : max(0.0, slotEnd - segUsed * slot)
-                specs.append(
-                    QuotaRingSegmentSpec(
-                        index: dayIndex,
-                        colorIndex: (dayCount - 1) - dayIndex,
-                        start: start,
-                        end: slotEnd,
-                        activeFraction: segUsed
-                    )
-                )
+                specs.append(QuotaRingSegmentSpec(
+                    index: dayIndex,
+                    colorIndex: (dayCount - 1) - dayIndex,
+                    start: start,
+                    end: slotEnd,
+                    activeFraction: segUsed
+                ))
             }
             return ProgressiveRingSpec(unusedEnd: 1.0 - used, segments: specs)
         }

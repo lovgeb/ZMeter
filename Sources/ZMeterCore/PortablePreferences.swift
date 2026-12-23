@@ -125,32 +125,60 @@ public enum PortablePreferencesError: Error, LocalizedError, Equatable, Sendable
     case fileWriteFailed(String)
 
     public var errorDescription: String? {
+        localizedDescription(chinese: prefersChinese)
+    }
+
+    public func localizedDescription(chinese: Bool) -> String {
+        if let ioMessage = fileErrorDescription(chinese: chinese) {
+            return ioMessage
+        }
+        return validationErrorDescription(chinese: chinese)
+    }
+
+    private func validationErrorDescription(chinese: Bool) -> String {
         switch self {
         case .emptyInput:
-            return "Preferences file is empty."
+            return L("Preferences file is empty.", chinese: chinese)
         case let .malformedJSON(detail):
-            return "Invalid JSON in preferences file: \(detail)"
+            return String(format: L("Invalid JSON in preferences file: %@", chinese: chinese), detail)
         case .invalidRootObject:
-            return "Preferences JSON root must be an object."
+            return L("Preferences JSON root must be an object.", chinese: chinese)
         case let .unknownTopLevelKeys(keys):
             let list = keys.joined(separator: ", ")
-            return "Unsupported top-level key(s): \(list)."
+            return String(format: L("Unsupported top-level key(s): %@.", chinese: chinese), list)
         case .missingSchemaVersion:
-            return "Missing required field 'schemaVersion'."
+            return L("Missing required field 'schemaVersion'.", chinese: chinese)
         case let .unsupportedSchemaVersion(found, supported):
-            return "Unsupported schemaVersion \(found). Expected \(supported)."
+            return String(
+                format: L("Unsupported schemaVersion %@. Expected %@.", chinese: chinese),
+                String(found),
+                String(supported)
+            )
         case let .missingRequiredField(field):
-            return "Missing required field '\(field)'."
+            return String(format: L("Missing required field '%@'.", chinese: chinese), field)
         case let .invalidField(field):
-            return "Invalid value for field '\(field)'."
+            return String(format: L("Invalid value for field '%@'.", chinese: chinese), field)
+        case .fileNotFound, .fileTooLarge, .fileReadFailed, .fileWriteFailed:
+            return ""
+        }
+    }
+
+    private func fileErrorDescription(chinese: Bool) -> String? {
+        switch self {
         case let .fileNotFound(path):
-            return "Preferences file not found: \(path)"
+            String(format: L("Preferences file not found: %@", chinese: chinese), path)
         case let .fileTooLarge(maxBytes):
-            return "Preferences file exceeds the \(maxBytes) byte safety limit."
+            String(
+                format: L("Preferences file exceeds the %@ byte safety limit.", chinese: chinese),
+                String(maxBytes)
+            )
         case let .fileReadFailed(detail):
-            return "Could not read preferences file: \(detail)"
+            String(format: L("Could not read preferences file: %@", chinese: chinese), detail)
         case let .fileWriteFailed(detail):
-            return "Could not write preferences file: \(detail)"
+            String(format: L("Could not write preferences file: %@", chinese: chinese), detail)
+        case .emptyInput, .malformedJSON, .invalidRootObject, .unknownTopLevelKeys,
+             .missingSchemaVersion, .unsupportedSchemaVersion, .missingRequiredField, .invalidField:
+            nil
         }
     }
 }
