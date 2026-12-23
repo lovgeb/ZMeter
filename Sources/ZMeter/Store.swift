@@ -211,6 +211,9 @@ final class Store: ObservableObject {
     @Published private(set) var keepAwakeStatus: KeepAwakeStatus = .inactive
     @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
     @Published var isRecordingGlobalHotkey = false
+    @Published var webhookConfiguredIDs: Set<UUID> = []
+    @Published var webhookDeliveryStatuses: [UUID: WebhookDeliveryStatus] = [:]
+    @Published var testingWebhookIDs: Set<UUID> = []
 
     let statusBarState = StatusBarState()
     let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
@@ -333,6 +336,8 @@ final class Store: ObservableObject {
     private let service: TokscaleService
     let providerStatusService: ProviderStatusService
     private let defaults: UserDefaults
+    private let keychain: APIKeyStoring
+    private let webhookClient: QuotaWebhookDeliveryClient
     private let installedAgentDetector: InstalledAgentDetector
     private let ompReader: OmpReader
     let now: () -> Date
@@ -418,6 +423,8 @@ final class Store: ObservableObject {
         service: TokscaleService = TokscaleService(),
         providerStatusService: ProviderStatusService = ProviderStatusService(),
         defaults: UserDefaults = ZMeterDefaults.shared,
+        keychain: APIKeyStoring = KeychainStore.shared,
+        webhookClient: QuotaWebhookDeliveryClient = QuotaWebhookDeliveryClient(),
         installedAgentDetector: InstalledAgentDetector = .shared,
         ompReader: OmpReader = .shared,
         now: @escaping () -> Date = Date.init,
@@ -432,6 +439,8 @@ final class Store: ObservableObject {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
+        self.keychain = keychain
+        self.webhookClient = webhookClient
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
@@ -462,6 +471,7 @@ final class Store: ObservableObject {
             self?.keepAwakeStatus = status
         }
         syncKeepAwake()
+        refreshWebhookKeychainState()
         syncStatusBarState()
     }
 
@@ -1338,6 +1348,126 @@ final class Store: ObservableObject {
         notificationManager.openSystemNotificationSettings()
     }
 
+    func hasWebhookURL(for id: UUID) -> Bool {
+        webhookConfiguredIDs.contains(id)
+    }
+
+    func refreshWebhookKeychainState() {
+        var configured = Set<UUID>()
+        for destination in quotaSettings.webhookDestinations {
+            let account = destination.keychainAccount
+            if let saved = keychain.readKey(account: account), !saved.isEmpty {
+                ZMeterLogger.registerSensitiveValue(saved, forKey: account)
+                configured.insert(destination.id)
+            }
+        }
+        webhookConfiguredIDs = configured
+    }
+
+    @discardableResult
+    func saveWebhookDestination(
+        _ destination: WebhookDestination,
+        rawURL: String? = nil
+    ) -> WebhookURLValidationError? {
+        let cleaned = destination.sanitized
+        if let rawURL {
+            let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                switch WebhookURLValidator.validate(trimmed) {
+                case let .failure(error):
+                    return error
+                case let .success(validatedURL):
+                    let absolute = validatedURL.absoluteString
+                    guard keychain.saveKey(absolute, account: cleaned.keychainAccount) else {
+                        return .keychainSaveFailed
+                    }
+                    ZMeterLogger.registerSensitiveValue(absolute, forKey: cleaned.keychainAccount)
+                }
+            }
+        }
+
+        var next = quotaSettings
+        next.upsertWebhookDestination(cleaned)
+        applyQuotaSettings(next)
+        refreshWebhookKeychainState()
+        return nil
+    }
+
+    func setWebhookDestinationEnabled(_ enabled: Bool, id: UUID) {
+        var next = quotaSettings
+        next.setWebhookDestinationEnabled(enabled, id: id)
+        applyQuotaSettings(next)
+    }
+
+    func clearWebhookURL(id: UUID) {
+        let account = KeychainStore.webhookURLAccount(for: id)
+        keychain.deleteKey(account: account)
+        ZMeterLogger.registerSensitiveValue(nil, forKey: account)
+        webhookDeliveryStatuses.removeValue(forKey: id)
+        refreshWebhookKeychainState()
+    }
+
+    func removeWebhookDestination(id: UUID) {
+        let account = KeychainStore.webhookURLAccount(for: id)
+        keychain.deleteKey(account: account)
+        ZMeterLogger.registerSensitiveValue(nil, forKey: account)
+        webhookDeliveryStatuses.removeValue(forKey: id)
+        testingWebhookIDs.remove(id)
+        var next = quotaSettings
+        next.removeWebhookDestination(id: id)
+        applyQuotaSettings(next)
+        refreshWebhookKeychainState()
+    }
+
+    @discardableResult
+    func sendTestWebhook(id: UUID, pendingURL: String? = nil) -> WebhookURLValidationError? {
+        guard let destination = quotaSettings.webhookDestinations.first(where: { $0.id == id }) else {
+            return .empty
+        }
+        let resolvedURL: URL
+        if let pendingURL, !pendingURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            switch WebhookURLValidator.validate(pendingURL) {
+            case let .failure(error):
+                return error
+            case let .success(validatedURL):
+                let absolute = validatedURL.absoluteString
+                guard keychain.saveKey(absolute, account: destination.keychainAccount) else {
+                    return .keychainSaveFailed
+                }
+                ZMeterLogger.registerSensitiveValue(absolute, forKey: destination.keychainAccount)
+                refreshWebhookKeychainState()
+                resolvedURL = validatedURL
+            }
+        } else {
+            guard let stored = keychain.readKey(account: destination.keychainAccount) else {
+                return .empty
+            }
+            switch WebhookURLValidator.validate(stored) {
+            case let .failure(error):
+                return error
+            case let .success(validatedURL):
+                ZMeterLogger.registerSensitiveValue(stored, forKey: destination.keychainAccount)
+                resolvedURL = validatedURL
+            }
+        }
+
+        let threshold = quotaSettings.lowThresholdPercent
+        let timestamp = now()
+        testingWebhookIDs.insert(id)
+        Task { [weak self, webhookClient] in
+            let result = await webhookClient.sendTest(
+                to: destination,
+                url: resolvedURL,
+                thresholdPercent: threshold,
+                now: timestamp
+            )
+            guard let self else { return }
+            testingWebhookIDs.remove(id)
+            webhookDeliveryStatuses[id] = result.deliveryStatus
+        }
+        return nil
+    }
+
     func applyQuotaSettings(_ next: QuotaDisplaySettings) {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
@@ -2210,6 +2340,7 @@ final class Store: ObservableObject {
             quotaSettings = QuotaDisplayPersistence.load(from: defaults)
             subscriptions = SubscriptionPersistence.load(from: defaults)
             syncKeepAwake()
+            refreshWebhookKeychainState()
             scheduleNextRefresh()
             updateReadoutCountdownTimer()
             onGlobalHotkeyChange?(quotaSettings.globalHotkey)
@@ -2319,8 +2450,34 @@ final class Store: ObservableObject {
             settings: quotaSettings,
             now: now
         )
+        deliverAlertEvents(events, now: now)
+    }
+
+    func deliverAlertEvents(_ events: [QuotaAlertEvent], now: Date = Date()) {
         for event in events {
             notificationManager.deliver(event)
+            deliverEventToWebhooks(event, now: now)
+        }
+    }
+
+    private func deliverEventToWebhooks(_ event: QuotaAlertEvent, now: Date) {
+        let matching = quotaSettings.webhookDestinations.filter { destination in
+            destination.isEnabled && destination.matches(providerKey: event.providerKey)
+        }
+        for destination in matching {
+            guard let stored = keychain.readKey(account: destination.keychainAccount),
+                  case let .success(url) = WebhookURLValidator.validate(stored) else { continue }
+            ZMeterLogger.registerSensitiveValue(stored, forKey: destination.keychainAccount)
+            Task { [weak self, webhookClient] in
+                let result = await webhookClient.deliver(
+                    event: event,
+                    to: destination,
+                    url: url,
+                    now: now
+                )
+                guard let self else { return }
+                webhookDeliveryStatuses[destination.id] = result.deliveryStatus
+            }
         }
     }
 

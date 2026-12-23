@@ -944,6 +944,7 @@ struct QuotaSettingsView: View {
             alertsThresholdRow(settings: settings)
             alertsResetRow(settings: settings)
             alertsPermissionRow(status: store.notificationAuthStatus)
+            QuotaWebhookSettingsSection(settings: settings)
         }
     }
 

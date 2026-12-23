@@ -16065,4 +16065,381 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(store.prerequisites?.hasKeychainAPIKey, true)
         XCTAssertEqual(keychain.mainThreadCalls, 0)
     }
+
+    func testWebhookURLValidatorAllowsHTTPSAndLocalHTTPOnly() {
+        let validURLs = [
+            "https://hooks.slack.com/services/T000/B000/SECRET",
+            "https://example.com/webhook",
+            "http://localhost:8080/hooks/zmeter",
+            "http://127.0.0.1:9000/alerts",
+            "http://[::1]:8080/alerts",
+            "http://macmini.local:3000/zmeter"
+        ]
+        for raw in validURLs {
+            switch WebhookURLValidator.validate(raw) {
+            case .success:
+                break
+            case let .failure(error):
+                XCTFail("Expected \(raw) to be valid, got \(error)")
+            }
+        }
+
+        XCTAssertEqual(WebhookURLValidator.validate("   "), .failure(.empty))
+        XCTAssertEqual(WebhookURLValidator.validate("not a url"), .failure(.malformedURL))
+        XCTAssertEqual(WebhookURLValidator.validate("https://"), .failure(.malformedURL))
+        XCTAssertEqual(
+            WebhookURLValidator.validate("http://example.com/hook"),
+            .failure(.insecureRemoteHost)
+        )
+        XCTAssertEqual(
+            WebhookURLValidator.validate("http://192.168.1.50/hook"),
+            .failure(.insecureRemoteHost)
+        )
+        XCTAssertEqual(
+            WebhookURLValidator.validate("ftp://localhost/hook"),
+            .failure(.unsupportedScheme("ftp"))
+        )
+        XCTAssertEqual(
+            WebhookURLValidator.validate("file:///tmp/hook"),
+            .failure(.unsupportedScheme("file"))
+        )
+    }
+
+    func testWebhookDestinationProviderScopingAndBackwardCompatibleDecoding() throws {
+        let legacyJSON = """
+        {
+          "alertsEnabled": true,
+          "lowThresholdPercent": 10,
+          "notifyOnReset": true
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(
+            QuotaDisplaySettings.self,
+            from: Data(legacyJSON.utf8)
+        )
+        XCTAssertTrue(decodedLegacy.alertsEnabled)
+        XCTAssertEqual(decodedLegacy.lowThresholdPercent, 10)
+        XCTAssertEqual(decodedLegacy.webhookDestinations, [])
+
+        let scoped = WebhookDestination(
+            label: "  Claude Channel  ",
+            format: .slack,
+            isEnabled: true,
+            providerKey: "Claude"
+        )
+        XCTAssertEqual(scoped.label, "Claude Channel")
+        XCTAssertEqual(scoped.providerKey, "claude")
+        XCTAssertTrue(scoped.matches(providerKey: "claude"))
+        XCTAssertTrue(scoped.matches(providerKey: "Claude"))
+        XCTAssertFalse(scoped.matches(providerKey: "z.ai"))
+
+        let unscoped = WebhookDestination(
+            label: "",
+            format: .json,
+            isEnabled: true,
+            providerKey: "   "
+        )
+        XCTAssertNil(unscoped.providerKey)
+        XCTAssertTrue(unscoped.matches(providerKey: "claude"))
+        XCTAssertTrue(unscoped.matches(providerKey: "z.ai"))
+        XCTAssertEqual(unscoped.displayTitle(chinese: false), "JSON")
+
+        let settings = QuotaDisplaySettings(
+            alertsEnabled: true,
+            webhookDestinations: [scoped, scoped, unscoped]
+        )
+        XCTAssertEqual(settings.webhookDestinations.count, 2)
+        let encoded = try JSONEncoder().encode(settings)
+        let roundTripped = try JSONDecoder().decode(QuotaDisplaySettings.self, from: encoded)
+        XCTAssertEqual(roundTripped.webhookDestinations, [scoped, unscoped])
+    }
+
+    func testWebhookSlackPayloadSerializationENAndZH() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let resetDate = now.addingTimeInterval(3600)
+        let lowEvent = QuotaAlertEvent(
+            providerKey: "claude",
+            providerName: "Claude",
+            window: .session,
+            kind: .low(remainingPercent: 12.4, thresholdPercent: 15, resetsAt: resetDate)
+        )
+        let resetEvent = QuotaAlertEvent(
+            providerKey: "z.ai",
+            providerName: "Z.ai",
+            window: .weekly,
+            kind: .reset(remainingPercent: 98.0, resetsAt: nil)
+        )
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+
+        let slackLowEN = QuotaWebhookPayloadBuilder.slackPayload(for: lowEvent, chinese: false, calendar: utcCalendar)
+        XCTAssertTrue(slackLowEN.text.contains("Claude"))
+        XCTAssertTrue(slackLowEN.text.contains("5h"))
+        XCTAssertTrue(slackLowEN.text.contains("12%"))
+        XCTAssertTrue(slackLowEN.text.contains("15%"))
+
+        let slackLowZH = QuotaWebhookPayloadBuilder.slackPayload(for: lowEvent, chinese: true, calendar: utcCalendar)
+        XCTAssertTrue(slackLowZH.text.contains("Claude"))
+        XCTAssertTrue(slackLowZH.text.contains("配额偏低"))
+        XCTAssertTrue(slackLowZH.text.contains("12%"))
+
+        let slackResetEN = QuotaWebhookPayloadBuilder.slackPayload(
+            for: resetEvent,
+            chinese: false,
+            calendar: utcCalendar
+        )
+        XCTAssertTrue(slackResetEN.text.contains("Z.ai"))
+        XCTAssertTrue(slackResetEN.text.contains("quota reset"))
+        XCTAssertTrue(slackResetEN.text.contains("98%"))
+
+        let slackTestZH = QuotaWebhookPayloadBuilder.slackTestPayload(
+            destinationLabel: "团队群",
+            thresholdPercent: 15,
+            chinese: true
+        )
+        XCTAssertTrue(slackTestZH.text.contains("团队群"))
+        XCTAssertTrue(slackTestZH.text.contains("测试消息"))
+    }
+
+    func testWebhookJSONPayloadSerializationForAlertAndTest() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let resetDate = now.addingTimeInterval(3600)
+        let lowEvent = QuotaAlertEvent(
+            providerKey: "claude",
+            providerName: "Claude",
+            window: .session,
+            kind: .low(remainingPercent: 12.4, thresholdPercent: 15, resetsAt: resetDate)
+        )
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+
+        let jsonLowData = try QuotaWebhookPayloadBuilder.encodeBody(
+            for: lowEvent,
+            format: .json,
+            now: now,
+            chinese: false,
+            calendar: utcCalendar
+        )
+        let decodedLow = try JSONDecoder().decode(JSONWebhookPayload.self, from: jsonLowData)
+        XCTAssertEqual(decodedLow.source, "zmeter")
+        XCTAssertEqual(decodedLow.type, "low")
+        XCTAssertEqual(decodedLow.providerKey, "claude")
+        XCTAssertEqual(decodedLow.providerName, "Claude")
+        XCTAssertEqual(decodedLow.window, "session")
+        XCTAssertEqual(decodedLow.remainingPercent, 12)
+        XCTAssertEqual(decodedLow.thresholdPercent, 15)
+        XCTAssertEqual(decodedLow.resetsAt, QuotaWebhookPayloadBuilder.iso8601Timestamp(resetDate))
+        XCTAssertEqual(decodedLow.timestamp, QuotaWebhookPayloadBuilder.iso8601Timestamp(now))
+
+        let dest = WebhookDestination(label: "Ops", format: .json, isEnabled: true, providerKey: "claude")
+        let testJSONData = try QuotaWebhookPayloadBuilder.encodeTestBody(
+            for: dest,
+            thresholdPercent: 10,
+            now: now,
+            chinese: false
+        )
+        let decodedTest = try JSONDecoder().decode(JSONWebhookPayload.self, from: testJSONData)
+        XCTAssertEqual(decodedTest.type, "test")
+        XCTAssertEqual(decodedTest.providerKey, "claude")
+        XCTAssertEqual(decodedTest.thresholdPercent, 10)
+        XCTAssertEqual(decodedTest.timestamp, QuotaWebhookPayloadBuilder.iso8601Timestamp(now))
+    }
+
+    func testWebhookDeliveryClientSuccessRequestContract() async throws {
+        let secretURL = try XCTUnwrap(URL(string: "https://hooks.slack.com/services/T111/B222/SUPERSECRETTOKEN"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let dest = WebhookDestination(label: "Team", format: .slack, isEnabled: true)
+
+        final class CapturedBox: @unchecked Sendable {
+            var request: URLRequest?
+        }
+        let captured = CapturedBox()
+
+        let okClient = QuotaWebhookDeliveryClient(
+            timeout: 10,
+            clock: { fixedNow },
+            requestHandler: { request in
+                captured.request = request
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: secretURL, statusCode: 200, httpVersion: nil, headerFields: nil)
+                )
+                return (Data("ok".utf8), response)
+            }
+        )
+
+        let result = await okClient.sendTest(
+            to: dest,
+            url: secretURL,
+            thresholdPercent: 15,
+            now: fixedNow,
+            chinese: false
+        )
+        XCTAssertEqual(result, .success(statusCode: 200, date: fixedNow))
+        XCTAssertEqual(captured.request?.httpMethod, "POST")
+        XCTAssertEqual(captured.request?.timeoutInterval, 10)
+        XCTAssertEqual(
+            captured.request?.value(forHTTPHeaderField: "Content-Type"),
+            "application/json; charset=utf-8"
+        )
+    }
+
+    func testWebhookDeliveryClientConciseErrorsWithoutURLLeak() async throws {
+        let secretURL = try XCTUnwrap(URL(string: "https://hooks.slack.com/services/T111/B222/SUPERSECRETTOKEN"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let dest = WebhookDestination(label: "Team", format: .slack, isEnabled: true)
+
+        let httpErrorClient = QuotaWebhookDeliveryClient(
+            clock: { fixedNow },
+            requestHandler: { _ in
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: secretURL, statusCode: 503, httpVersion: nil, headerFields: nil)
+                )
+                return (Data(), response)
+            }
+        )
+        let httpFailure = await httpErrorClient.sendTest(
+            to: dest,
+            url: secretURL,
+            thresholdPercent: 15,
+            now: fixedNow,
+            chinese: false
+        )
+        XCTAssertEqual(httpFailure, .failure(message: "HTTP 503", date: fixedNow))
+
+        let timeoutClient = QuotaWebhookDeliveryClient(
+            clock: { fixedNow },
+            requestHandler: { _ in throw URLError(.timedOut) }
+        )
+        let timeoutFailure = await timeoutClient.sendTest(
+            to: dest,
+            url: secretURL,
+            thresholdPercent: 15,
+            now: fixedNow,
+            chinese: false
+        )
+        if case let .failure(message, _) = timeoutFailure {
+            XCTAssertFalse(message.contains("SUPERSECRETTOKEN"))
+            XCTAssertFalse(message.contains("hooks.slack.com"))
+            XCTAssertEqual(message, L("Request timed out", chinese: false))
+        } else {
+            XCTFail("Expected timeout failure")
+        }
+    }
+
+    @MainActor
+    func testStoreWebhookKeychainSecretIsolationAndCleanup() throws {
+        let suiteName = "ZMeterWebhookKeychainTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = InMemoryAPIKeyStore()
+        let store = Store(defaults: defaults, keychain: keychain)
+        let dest = WebhookDestination(label: "Team", format: .slack, isEnabled: true, providerKey: "claude")
+        let secretURL = "https://hooks.slack.com/services/T1/B1/CLAUDE_SECRET"
+
+        XCTAssertEqual(
+            store.saveWebhookDestination(dest, rawURL: "http://example.com/insecure"),
+            .insecureRemoteHost
+        )
+        XCTAssertNil(store.saveWebhookDestination(dest, rawURL: secretURL))
+        XCTAssertEqual(keychain.readKey(account: dest.keychainAccount), secretURL)
+        XCTAssertTrue(store.hasWebhookURL(for: dest.id))
+
+        let persistedData = try XCTUnwrap(defaults.data(forKey: QuotaDisplayPersistence.defaultsKey))
+        let persistedJSON = try XCTUnwrap(String(bytes: persistedData, encoding: .utf8))
+        XCTAssertFalse(persistedJSON.contains("CLAUDE_SECRET"))
+        XCTAssertFalse(persistedJSON.contains("hooks.slack.com"))
+
+        store.clearWebhookURL(id: dest.id)
+        XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
+        XCTAssertFalse(store.hasWebhookURL(for: dest.id))
+
+        XCTAssertNil(store.saveWebhookDestination(dest, rawURL: secretURL))
+        store.removeWebhookDestination(id: dest.id)
+        XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
+        XCTAssertFalse(store.quotaSettings.webhookDestinations.contains(where: { $0.id == dest.id }))
+    }
+
+    private actor WebhookURLRecorder {
+        var urls: [String] = []
+        func record(_ url: String) { urls.append(url) }
+        func snapshot() -> [String] { urls }
+    }
+
+    private func makeWebhookTestClient(
+        fixedNow: Date,
+        recorder: WebhookURLRecorder,
+        fanOutExp: XCTestExpectation,
+        testExp: XCTestExpectation
+    ) -> QuotaWebhookDeliveryClient {
+        QuotaWebhookDeliveryClient(
+            clock: { fixedNow },
+            requestHandler: { request in
+                let urlString = request.url?.absoluteString ?? ""
+                await recorder.record(urlString)
+                let bodyText = request.httpBody.flatMap { String(bytes: $0, encoding: .utf8) } ?? ""
+                if bodyText.contains("\"type\":\"test\"") { testExp.fulfill() } else { fanOutExp.fulfill() }
+                let code = urlString.contains("failing") ? 500 : 200
+                let url = try XCTUnwrap(request.url)
+                let resp = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)
+                )
+                return (Data(), resp)
+            }
+        )
+    }
+
+    @MainActor
+    func testStoreWebhookFanOutAndTestSendWhenNotificationsDenied() async throws {
+        let suiteName = "ZMeterWebhookFanOutTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let recorder = WebhookURLRecorder()
+        let fanOutExp = expectation(description: "Matching webhooks delivered")
+        fanOutExp.expectedFulfillmentCount = 2
+        let testExp = expectation(description: "Test webhook delivered")
+        let client = makeWebhookTestClient(
+            fixedNow: fixedNow,
+            recorder: recorder,
+            fanOutExp: fanOutExp,
+            testExp: testExp
+        )
+
+        let store = Store(defaults: defaults, keychain: InMemoryAPIKeyStore(), webhookClient: client, now: { fixedNow })
+        store.notificationAuthStatus = .denied
+
+        let claudeSlack = WebhookDestination(label: "Claude", format: .slack, isEnabled: true, providerKey: "claude")
+        let allJSON = WebhookDestination(label: "Local", format: .json, isEnabled: true, providerKey: nil)
+        let claudeURL = "https://hooks.slack.com/services/T1/B1/CLAUDE_SECRET"
+        let localURL = "http://127.0.0.1:8787/failing-hook"
+        XCTAssertNil(store.saveWebhookDestination(claudeSlack, rawURL: claudeURL))
+        XCTAssertNil(store.saveWebhookDestination(allJSON, rawURL: localURL))
+        XCTAssertNil(store.saveWebhookDestination(
+            WebhookDestination(label: "Z.ai", format: .json, isEnabled: true, providerKey: "z.ai"),
+            rawURL: "https://example.com/zai"
+        ))
+        XCTAssertNil(store.saveWebhookDestination(
+            WebhookDestination(label: "Off", format: .slack, isEnabled: false, providerKey: nil),
+            rawURL: "https://example.com/off"
+        ))
+
+        let event = QuotaAlertEvent(
+            providerKey: "claude",
+            providerName: "Claude",
+            window: .session,
+            kind: .low(remainingPercent: 10, thresholdPercent: 15, resetsAt: nil)
+        )
+        store.deliverAlertEvents([event], now: fixedNow)
+        await fulfillment(of: [fanOutExp], timeout: 2.0)
+        let delivered = await recorder.snapshot()
+        XCTAssertEqual(Set(delivered), Set([claudeURL, localURL]))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(store.webhookDeliveryStatuses[claudeSlack.id], .succeeded(date: fixedNow))
+        XCTAssertEqual(store.webhookDeliveryStatuses[allJSON.id], .failed(message: "HTTP 500", date: fixedNow))
+
+        XCTAssertNil(store.sendTestWebhook(id: allJSON.id))
+        await fulfillment(of: [testExp], timeout: 2.0)
+    }
 }
