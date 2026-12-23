@@ -126,9 +126,12 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        canonicalKey = try container.decode(String.self, forKey: .canonicalKey)
         provider = try container.decode(String.self, forKey: .provider)
-        plan = try container.decode(String.self, forKey: .plan)
+        let decodedKey = try container.decodeIfPresent(String.self, forKey: .canonicalKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        canonicalKey = (decodedKey?.isEmpty == false ? decodedKey : nil)
+            ?? QuotaParser.canonicalKey(for: provider)
+        plan = try container.decodeIfPresent(String.self, forKey: .plan) ?? ""
         sessionRemainingPercent = try container
             .decodeIfPresent(Double.self, forKey: .sessionRemainingPercent)
             .flatMap(SafeNumerics.clampedPercent)
@@ -143,7 +146,7 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         weeklyWindowDuration = try QuotaWindowDuration.sanitized(
             container.decodeIfPresent(TimeInterval.self, forKey: .weeklyWindowDuration)
         )
-        metrics = try container.decode([QuotaMetricItem].self, forKey: .metrics)
+        metrics = try container.decodeIfPresent([QuotaMetricItem].self, forKey: .metrics) ?? []
     }
 
     public var hasWindowQuota: Bool {
@@ -287,18 +290,19 @@ public enum QuotaParser {
         return sortQuotas(mapped)
     }
 
-    /// Merges live quotas from `agy`, `tokscale`, and `omp` by canonical provider key.
-    /// Official first-party `agy` takes precedence over `tokscale` and `omp` on key collision,
+    /// Merges live quotas from `agy`, `tokscale`, `omp`, and local extensions by canonical provider key.
+    /// Official first-party `agy` takes precedence over `tokscale`, `omp`, and local extensions on key collision,
     /// while still allowing a later source carrying 5h/weekly window metrics to replace one without.
     public static func merge(
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
-        agy: [ProviderQuota] = []
+        agy: [ProviderQuota] = [],
+        extensions: [ProviderQuota] = []
     ) -> [ProviderQuota] {
         var byKey: [String: ProviderQuota] = [:]
         var keyOrder: [String] = []
 
-        for source in [agy, tokscale, omp] {
+        for source in [agy, tokscale, omp, extensions] {
             for item in source {
                 let key = item.canonicalKey
                 if let existing = byKey[key] {
