@@ -50,18 +50,6 @@ struct DashboardView: View {
         self.previewHoveredTimeModel = previewHoveredTimeModel
     }
 
-    static let resetTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let resetDayTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d HH:mm"
-        return formatter
-    }()
-
     private static let isoDayInputFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
@@ -196,6 +184,22 @@ struct DashboardView: View {
                 selectedModelAgent = nil
             }
         }
+        .onExitCommand {
+            handleEscapeCommand()
+        }
+    }
+
+    private func handleEscapeCommand() {
+        guard !store.isRecordingGlobalHotkey, !KeyboardShortcutGuard.isTextInputActive() else { return }
+        store.dismissPopover()
+    }
+
+    private func selectPeriodFromShortcut(_ period: TimePeriod) {
+        guard !store.isRecordingGlobalHotkey, !KeyboardShortcutGuard.isTextInputActive() else { return }
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            selectedPeriod = period
+            periodOffset = 0
+        }
     }
 
     private func resetSelectionsAfterPeriodChange(period: TimePeriod, offset: Int) {
@@ -256,6 +260,31 @@ struct DashboardView: View {
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.top, extraTopEmpty ? 9 : 7)
         .padding(.bottom, 8)
+        .background {
+            periodKeyboardShortcuts(canGoBack: canGoBack, canGoForward: canGoForward)
+        }
+    }
+
+    private func periodKeyboardShortcuts(canGoBack: Bool, canGoForward: Bool) -> some View {
+        let recording = store.isRecordingGlobalHotkey
+        return ZStack {
+            PopoverShortcutTrigger("1", isDisabled: recording) { selectPeriodFromShortcut(.day) }
+            PopoverShortcutTrigger("2", isDisabled: recording) { selectPeriodFromShortcut(.week) }
+            PopoverShortcutTrigger("3", isDisabled: recording) { selectPeriodFromShortcut(.month) }
+            PopoverShortcutTrigger("4", isDisabled: recording) { selectPeriodFromShortcut(.year) }
+            PopoverShortcutTrigger("[", isDisabled: !canGoBack || recording) {
+                guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                stepPeriod(-1)
+            }
+            PopoverShortcutTrigger("]", isDisabled: !canGoForward || recording) {
+                guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                stepPeriod(1)
+            }
+            PopoverShortcutTrigger("0", isDisabled: recording) {
+                guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                jumpToCurrentPeriod()
+            }
+        }
     }
 
     private func canStepBackward(from period: PeriodSnapshot) -> Bool {
@@ -320,6 +349,9 @@ struct DashboardView: View {
                     onRetry: { store.refresh(force: true) },
                     onDismiss: { store.dismissError() }
                 )
+            }
+            if !store.visibleProviderIncidents.isEmpty {
+                ProviderOutageBannerListView()
             }
             if store.quotaHealth.isDegraded && !store.quotaHealth.isDismissed {
                 quotaHealthBanner()
@@ -1567,19 +1599,27 @@ struct DashboardView: View {
                 pieces.append("· \(summary)")
             }
             if let resetsAt = metric.resetsAt {
-                pieces.append("· \(L("resets", chinese: chinese)) \(resetStamp(resetsAt, calendar: calendar))")
+                let stamp = resetStamp(resetsAt, now: now, calendar: calendar, chinese: chinese)
+                pieces.append("· \(L("resets", chinese: chinese)) \(stamp)")
             }
             lines.append(pieces.joined(separator: " "))
         }
         return lines.joined(separator: "\n")
     }
 
-    private static func resetStamp(_ date: Date?, calendar: Calendar = .current) -> String {
+    private static func resetStamp(
+        _ date: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        chinese: Bool = prefersChinese
+    ) -> String {
         guard let date else { return "—" }
-        let formatter = calendar.isDateInToday(date)
-            ? Self.resetTimeFormatter
-            : Self.resetDayTimeFormatter
-        return formatter.string(from: date)
+        return SharedDateFormatter.detailedResetStamp(
+            for: date,
+            now: now,
+            calendar: calendar,
+            chinese: chinese
+        )
     }
 
     struct TimeFooterMetrics: Equatable {
@@ -2722,7 +2762,7 @@ struct BottomDockBarView: View {
         let summary = periodSummary ?? store.periodSubscriptionSummary(for: activePeriod)
         let costSummary = summary.dockSummary
         let todayActiveAgents = snapshot?.agents.filter { $0.isActiveToday && store.isAgentInstalled($0.id) } ?? []
-        let maxIcons = costSummary.amount.count > 9 ? 4 : 5
+        let maxIcons = costSummary.amount.count > 9 ? 3 : 4
 
         HStack(alignment: .center, spacing: 6) {
             if live.isEmpty {
@@ -2768,6 +2808,8 @@ struct BottomDockBarView: View {
             )
             .layoutPriority(1)
 
+            KeepAwakeDockButton()
+
             if let snapshot {
                 exportMenu(snapshot, activePeriod: activePeriod)
             }
@@ -2783,12 +2825,24 @@ struct BottomDockBarView: View {
         }
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.vertical, 6.5)
+        .background {
+            ZStack {
+                PopoverShortcutTrigger("r", isDisabled: store.isRecordingGlobalHotkey) {
+                    guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                    store.refresh(force: true)
+                }
+                PopoverShortcutTrigger(",", isDisabled: store.isRecordingGlobalHotkey) {
+                    guard !KeyboardShortcutGuard.isTextInputActive() else { return }
+                    store.openSettings()
+                }
+            }
+        }
     }
 
     private func idleLiveTooltip(snapshot: UsageSnapshot?, activeAgents: [AgentUsage]) -> String {
         var lines: [String] = [L("All agents idle")]
         if let lastRefresh = store.lastRefresh {
-            lines.append("\(L("Last refreshed")) \(DashboardView.resetTimeFormatter.string(from: lastRefresh))")
+            lines.append("\(L("Last refreshed")) \(SharedDateFormatter.timeOfDay(for: lastRefresh))")
         }
         if !activeAgents.isEmpty {
             let names = activeAgents.prefix(6)

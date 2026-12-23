@@ -5,7 +5,7 @@ private struct AntigravitySummariesState {
     var latestActiveModified: Date?
 }
 
-public struct AntigravitySummary: Sendable {
+public struct AntigravitySummary: Equatable, Sendable {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
     public var daily: DailyUsageTable = [:]
     public var lastActivity: Date?
