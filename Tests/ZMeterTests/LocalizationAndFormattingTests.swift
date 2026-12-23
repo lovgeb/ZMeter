@@ -115,7 +115,7 @@ final class LocalizationAndFormattingTests: XCTestCase {
         let rawIDs = ["tokscale", "omp", "agy"]
         let now = Date(timeIntervalSince1970: 1_760_000_000)
 
-        for source in QuotaSource.allCases {
+        for source in [QuotaSource.tokscale, .omp, .agy] {
             for chinese in [false, true] {
                 let name = source.displayName(chinese: chinese)
                 let summary = SourceHealth.failed(

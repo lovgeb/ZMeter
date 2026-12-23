@@ -271,7 +271,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             showMonogram: Bool
         ) -> some View {
             let severity = quota.flatMap { providerSeverities[$0.canonicalKey] }
-            singleGaugeBase(quota: quota, style: style, compact: compact)
+            singleGaugeBase(quota: quota, style: style, compact: compact, showMonogram: showMonogram)
                 .overlay(alignment: .topTrailing) {
                     if let severity, severity.isIncident {
                         outageBadge(for: severity)
@@ -297,7 +297,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         private func singleGaugeBase(
             quota: ProviderQuota?,
             style: StatusBarProviderStyle,
-            compact: Bool
+            compact: Bool,
+            showMonogram: Bool
         ) -> some View {
             let session = quota?.sessionRemainingPercent
             let weekly = quota?.weeklyRemainingPercent
