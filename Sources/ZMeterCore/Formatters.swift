@@ -45,12 +45,6 @@ public enum Fmt {
         return formatter
     }()
 
-    private static let isoDayInputFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
     private static func withDateFormatterLock<T>(_ body: () -> T) -> T {
         dateFormatterLock.lock()
         defer { dateFormatterLock.unlock() }
@@ -90,18 +84,13 @@ public enum Fmt {
     }
 
     /// Formats an ISO `"yyyy-MM-dd"` day key into `"M/d"` (or `"yyyy/M/d"` when `includeYear` is `true`).
-    /// Falls back to `"yyyy-MM-dd"` parsing or returns `key` unchanged if unparseable.
+    /// Returns `key` unchanged if it is not a hyphen-separated `"yyyy-MM-dd"` key.
     public static func shortDay(_ key: String, includeYear: Bool = false) -> String {
         let parts = key.split(separator: "-", omittingEmptySubsequences: false)
-        if parts.count == 3 {
-            if let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) {
-                return includeYear ? "\(year)/\(month)/\(day)" : "\(month)/\(day)"
-            }
+        if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) {
+            return includeYear ? "\(year)/\(month)/\(day)" : "\(month)/\(day)"
         }
-        return withDateFormatterLock {
-            guard let parsed = isoDayInputFormatter.date(from: key) else { return key }
-            return numericMonthDayFormatter.string(from: parsed)
-        }
+        return key
     }
 
     public static func tokens(_ n: Int) -> String {
