@@ -1,7 +1,7 @@
 import Foundation
 import ZMeterCore
 
-enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable {
+enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable, Sendable {
     case session
     case weekly
 
@@ -15,8 +15,8 @@ enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable {
     }
 }
 
-struct QuotaAlertEvent: Equatable {
-    enum Kind: Equatable {
+struct QuotaAlertEvent: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
         case low(remainingPercent: Double, thresholdPercent: Int, resetsAt: Date?)
         case reset(remainingPercent: Double, resetsAt: Date?)
     }
@@ -204,19 +204,25 @@ enum QuotaNotificationContentBuilder {
     static func formatResetStamp(
         _ date: Date,
         chinese: Bool = prefersChinese,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        now: Date = Date()
     ) -> String {
-        Fmt.resetStamp(
-            date,
-            style: chinese ? .numericMonthDay : .monthDayPOSIX,
-            calendar: calendar
+        SharedDateFormatter.shortResetStamp(
+            for: date,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
         )
     }
 
     static func content(
         for event: QuotaAlertEvent,
         chinese: Bool = prefersChinese,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        now: Date = Date()
     ) -> (title: String, body: String) {
         let windowLabel = event.window.localizedLabel(chinese: chinese)
         let clickHint = L("Click to open ZMeter", chinese: chinese)
@@ -228,7 +234,13 @@ enum QuotaNotificationContentBuilder {
                 ? "\(event.providerName) \(windowLabel)配额偏低（剩 \(pct)%）"
                 : "\(event.providerName) \(windowLabel) quota low (\(pct)% left)"
             if let resetsAt {
-                let stamp = formatResetStamp(resetsAt, chinese: chinese, calendar: calendar)
+                let stamp = formatResetStamp(
+                    resetsAt,
+                    chinese: chinese,
+                    calendar: calendar,
+                    locale: locale,
+                    now: now
+                )
                 let body = chinese
                     ? "\(stamp) \(L("resets", chinese: true)) · \(clickHint)"
                     : "\(L("Resets at", chinese: false)) \(stamp) · \(clickHint)"
@@ -242,7 +254,13 @@ enum QuotaNotificationContentBuilder {
                 ? "\(event.providerName) \(windowLabel)配额已重置（剩 \(pct)%）"
                 : "\(event.providerName) \(windowLabel) quota reset (\(pct)% left)"
             if let resetsAt {
-                let stamp = formatResetStamp(resetsAt, chinese: chinese, calendar: calendar)
+                let stamp = formatResetStamp(
+                    resetsAt,
+                    chinese: chinese,
+                    calendar: calendar,
+                    locale: locale,
+                    now: now
+                )
                 let body = chinese
                     ? "\(L("Next reset", chinese: true)) \(stamp) · \(clickHint)"
                     : "\(L("Next reset", chinese: false)) \(stamp) · \(clickHint)"

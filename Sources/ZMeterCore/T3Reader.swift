@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// One agent running inside a host tool (T3 Code, OpenChamber).
-public struct HostedAgent: Sendable {
+public struct HostedAgent: Equatable, Sendable {
     public let agentID: String
     /// model id the agent runs now, where the host knows one
     public let model: String?
@@ -31,7 +31,7 @@ public struct HostedAgent: Sendable {
 ///    October while T3 burns millions of tokens a day. claudeAgent /
 ///    opencode / codebuddy are excluded — tokscale already counts those
 ///    from the agents' own session logs.
-public struct T3Summary: Sendable {
+public struct T3Summary: Equatable, Sendable {
     public var hosted: [HostedAgent] = []
     /// day key → model id → usage for the merge providers only
     public var daily: DailyUsageTable = [:]

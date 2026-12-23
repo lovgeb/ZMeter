@@ -227,14 +227,18 @@ enum ExportCardStyle {
     static let canvasTop = Color(red: 0.968, green: 0.974, blue: 0.984)
     static let canvasBottom = Color(red: 0.948, green: 0.956, blue: 0.970)
 
-    static let stampFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = prefersChinese ? "yyyy年M月d日 HH:mm" : "MMM d, HH:mm"
-        return formatter
-    }()
-
-    static func formattedStamp(from date: Date) -> String {
-        stampFormatter.string(from: date)
+    static func formattedStamp(
+        from date: Date,
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        SharedDateFormatter.exportTimestamp(
+            for: date,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
     }
 }
 
