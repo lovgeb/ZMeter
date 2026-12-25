@@ -151,7 +151,7 @@ public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable,
     public init(quotaStyle: StatusBarQuotaStyle, ringStyle: StatusBarRingStyle) {
         switch quotaStyle {
         case .bars:
-            self = .bars
+            self = ringStyle == .monochrome ? .monochromeBars : .bars
         case .rings:
             switch ringStyle {
             case .rainbowSegments: self = .rainbowRings
@@ -718,6 +718,22 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public mutating func setQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
         quotaOrientation = orientation
+    }
+
+    public mutating func setDefaultProviderStyle(_ style: StatusBarProviderStyle) {
+        statusBarStyle = style.quotaStyle
+        switch style {
+        case .rainbowRings:
+            ringStyle = .rainbowSegments
+        case .progressiveRings:
+            ringStyle = .progressiveRainbow
+        case .monochromeRings, .monochromeBars:
+            ringStyle = .monochrome
+        case .bars:
+            if ringStyle == .monochrome {
+                ringStyle = .rainbowSegments
+            }
+        }
     }
 
     public mutating func setProviderStyle(_ style: StatusBarProviderStyle?, forProvider rawKey: String) {

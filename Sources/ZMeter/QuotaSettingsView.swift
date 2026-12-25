@@ -3,7 +3,7 @@ import SwiftUI
 import ZMeterCore
 
 /// Tabbed settings content rendered inside the detached Settings macOS window.
-/// Organizes General, Menu Bar & Top Bar, Providers & Keys, and Alerts & CLI
+/// Organizes General, Menu Bar, Providers, Alerts, and CLI
 /// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {
     @EnvironmentObject var store: Store
@@ -70,14 +70,11 @@ struct QuotaSettingsView: View {
                 providersTabContent
             case .alerts:
                 alertsTabContent
+            case .cli:
+                cliTabContent
             }
         }
         .cardSurface(.elevated)
-        .onAppear {
-            store.refreshLaunchAtLoginStatus()
-            store.refreshNotificationAuthorizationStatus()
-            store.refreshCLIInstallPath()
-        }
         .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
             if isEmpty {
                 showHiddenProviders = false
@@ -121,7 +118,11 @@ struct QuotaSettingsView: View {
     private var alertsTabContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             alertsSection(settings: store.quotaSettings)
-            CardHairline()
+        }
+    }
+
+    private var cliTabContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
             commandLineSection()
         }
     }
@@ -278,6 +279,8 @@ struct QuotaSettingsView: View {
                     )
                 }
 
+                defaultStyleRow(settings: settings)
+
                 styleLegendStrip(
                     mode: previewMode,
                     orientation: settings.quotaOrientation,
@@ -338,6 +341,28 @@ struct QuotaSettingsView: View {
                 showAvailableTopBarProviders = false
             }
         }
+    }
+
+    private func defaultStyleRow(settings: QuotaDisplaySettings) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Default style"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Text(L("Used for new providers and empty widgets"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 6)
+            DefaultStyleMenuButton(selectedStyle: settings.defaultProviderStyle) { chosen in
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    store.setDefaultProviderStyle(chosen)
+                }
+            }
+        }
+        .hoverRowHighlight()
     }
 
     static func unavailableQuotaNotice(
@@ -411,7 +436,7 @@ struct QuotaSettingsView: View {
     private func diagnosticsFooterSection(visibleUnavailable: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 6) {
-                Text(L("Keys are stored securely in macOS Keychain. Subscriptions are detected automatically."))
+                Text(L("Subscriptions are detected automatically."))
                     .font(ZType.micro)
                     .foregroundStyle(Color.secondary.opacity(0.82))
                     .fixedSize(horizontal: false, vertical: true)
@@ -1541,7 +1566,8 @@ struct QuotaSettingsView: View {
             if item.isSelected {
                 ProviderStyleMenuButton(
                     providerName: item.displayName,
-                    effectiveStyle: settings.resolvedStyle(forProvider: item.key)
+                    customStyle: settings.customStyle(forProvider: item.key),
+                    defaultStyle: settings.defaultProviderStyle
                 ) { chosen in
                     withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                         store.setStatusBarProviderStyle(chosen, forProvider: item.key)
@@ -2075,12 +2101,108 @@ private struct QuotaSettingsPreviewWell: View {
     }
 }
 
-private struct ProviderStyleMenuButton: View {
-    let providerName: String
-    let effectiveStyle: StatusBarProviderStyle
+@MainActor
+private func renderStyleGlyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
+    let renderer = ImageRenderer(
+        content: StatusBarStyleGlyph(style: style)
+            .foregroundStyle(.primary)
+            .environment(\.colorScheme, colorScheme)
+    )
+    renderer.scale = 2
+    guard let image = renderer.nsImage else { return nil }
+    image.size = NSSize(width: 12, height: 12)
+    return image
+}
+
+private struct DefaultStyleMenuButton: View {
+    let selectedStyle: StatusBarProviderStyle
     let onSelect: (StatusBarProviderStyle) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let tooltipText = "\(L("Default style")): \(selectedStyle.menuTitle)"
+
+        NativeMenuPill(
+            items: {
+                menuItems()
+            },
+            yOffset: 4,
+            animateHover: true,
+            capsuleHitShape: true,
+            accessibilityLabel: tooltipText,
+            label: { hovering in
+                HStack(alignment: .center, spacing: 5) {
+                    StatusBarStyleGlyph(style: selectedStyle)
+                        .foregroundStyle(.primary)
+                    Text(selectedStyle.menuTitle)
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 6.5, weight: .semibold))
+                        .foregroundStyle(Color.secondary.opacity(0.8))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 22, alignment: .center)
+                .background(pillFillColor(hovering: hovering), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(pillBorderColor(hovering: hovering), lineWidth: 0.5)
+                }
+            }
+        )
+        .fixedSize()
+        .help(tooltipText)
+    }
+
+    private func pillFillColor(hovering: Bool) -> Color {
+        Color.primary.opacity(
+            colorScheme == .dark
+                ? (hovering ? 0.14 : 0.09)
+                : (hovering ? 0.09 : 0.055)
+        )
+    }
+
+    private func pillBorderColor(hovering: Bool) -> Color {
+        Color.primary.opacity(
+            colorScheme == .dark
+                ? (hovering ? 0.18 : 0.11)
+                : (hovering ? 0.13 : 0.08)
+        )
+    }
+
+    @MainActor
+    private func menuItems() -> [NativeMenuItem] {
+        StatusBarProviderStyle.allCases.map { option in
+            NativeMenuItem(
+                title: option.menuTitle,
+                isSelected: selectedStyle == option,
+                image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
+            ) {
+                onSelect(option)
+            }
+        }
+    }
+}
+
+private struct ProviderStyleMenuButton: View {
+    let providerName: String
+    let customStyle: StatusBarProviderStyle?
+    let defaultStyle: StatusBarProviderStyle
+    let onSelect: (StatusBarProviderStyle?) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var effectiveStyle: StatusBarProviderStyle {
+        customStyle ?? defaultStyle
+    }
+
+    private var pillLabel: String {
+        if let customStyle {
+            return customStyle.shortTitle
+        }
+        return String(format: L("Default · %@"), defaultStyle.shortTitle)
+    }
 
     var body: some View {
         let tooltipText = prefersChinese
@@ -2099,7 +2221,7 @@ private struct ProviderStyleMenuButton: View {
                 HStack(alignment: .center, spacing: 4) {
                     StatusBarStyleGlyph(style: effectiveStyle)
                         .foregroundStyle(.primary)
-                    Text(effectiveStyle.shortTitle)
+                    Text(pillLabel)
                         .font(ZType.microMedium)
                         .foregroundStyle(hovering ? Color.primary : Color.secondary)
                         .lineLimit(1)
@@ -2137,27 +2259,25 @@ private struct ProviderStyleMenuButton: View {
 
     @MainActor
     private func menuItems() -> [NativeMenuItem] {
-        StatusBarProviderStyle.allCases.map { option in
+        var items: [NativeMenuItem] = [
+            NativeMenuItem(
+                title: String(format: L("Use Default (%@)"), defaultStyle.shortTitle),
+                isSelected: customStyle == nil,
+                image: renderStyleGlyphImage(for: defaultStyle, colorScheme: colorScheme)
+            ) {
+                onSelect(nil)
+            },
+            .separator
+        ]
+        items.append(contentsOf: StatusBarProviderStyle.allCases.map { option in
             NativeMenuItem(
                 title: option.menuTitle,
-                isSelected: effectiveStyle == option,
-                image: glyphImage(for: option, colorScheme: colorScheme)
+                isSelected: customStyle == option,
+                image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
             ) {
                 onSelect(option)
             }
-        }
-    }
-
-    @MainActor
-    private func glyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
-        let renderer = ImageRenderer(
-            content: StatusBarStyleGlyph(style: style)
-                .foregroundStyle(.primary)
-                .environment(\.colorScheme, colorScheme)
-        )
-        renderer.scale = 2
-        guard let image = renderer.nsImage else { return nil }
-        image.size = NSSize(width: 12, height: 12)
-        return image
+        })
+        return items
     }
 }
