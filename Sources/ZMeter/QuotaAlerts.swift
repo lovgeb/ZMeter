@@ -1,5 +1,6 @@
 import Foundation
 import ZMeterCore
+import ZMeterShared
 
 enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable, Sendable {
     case session
@@ -18,6 +19,12 @@ enum QuotaAlertWindow: String, CaseIterable, Equatable, Hashable, Sendable {
 struct QuotaAlertEvent: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case low(remainingPercent: Double, thresholdPercent: Int, resetsAt: Date?)
+        case pace(
+            remainingPercent: Double,
+            projectedDepletionDate: Date,
+            shortfallBeforeReset: TimeInterval,
+            resetsAt: Date?
+        )
         case reset(remainingPercent: Double, resetsAt: Date?)
         case authExpired(source: QuotaSource, reauthCommand: String?)
     }
@@ -61,8 +68,8 @@ enum QuotaNotificationAuthStatus: Equatable {
     case unavailable
 }
 
-/// Evaluates quota poll snapshots to detect threshold crossings and window resets
-/// with hysteresis and per-cycle deduplication.
+/// Evaluates quota poll snapshots to detect multi-tier threshold crossings,
+/// burn-rate pace warnings, and window resets with per-tier hysteresis and per-cycle deduplication.
 struct QuotaAlertEvaluator {
     struct WindowKey: Hashable {
         let accountKey: String
@@ -72,7 +79,12 @@ struct QuotaAlertEvaluator {
     private struct WindowState: Equatable {
         var lastRemainingPercent: Double
         var lastResetsAt: Date?
-        var isLowAlerted: Bool
+        var alertedThresholds: Set<Int>
+        var isPaceAlerted: Bool
+
+        var hasActiveAlert: Bool {
+            !alertedThresholds.isEmpty || isPaceAlerted
+        }
     }
 
     private struct SourceAuthState: Equatable {
@@ -86,15 +98,16 @@ struct QuotaAlertEvaluator {
         let resetsAt: Date?
     }
 
-    private struct EvalThresholds {
-        let threshold: Double
-        let sanitizedThreshold: Int
-        let rearmLevel: Double
+    private struct EvalContext {
+        let thresholds: [Int]
+        let thresholdSet: Set<Int>
+        let paceAlertsEnabled: Bool
+        let notifyOnReset: Bool
         let now: Date
         let isActive: Bool
     }
 
-    /// Percentage points above the threshold required before a low-quota alert
+    /// Percentage points above a threshold required before that threshold
     /// can re-arm without an explicit window reset.
     static let hysteresisMargin: Double = 5.0
     /// Minimum advance in `resetsAt` treated as a new reset cycle (ignores API jitter).
@@ -114,15 +127,15 @@ struct QuotaAlertEvaluator {
         configuredWebhookIDs: Set<UUID> = [],
         now: Date = Date()
     ) -> [QuotaAlertEvent] {
-        let sanitized = QuotaDisplaySettings.sanitizeThreshold(settings.lowThresholdPercent)
-        let threshold = Double(sanitized)
+        let sanitizedThresholds = QuotaDisplaySettings.sanitizeThresholds(settings.alertThresholds)
         let hasActiveWebhook = settings.webhookDestinations.contains { destination in
             destination.isEnabled && configuredWebhookIDs.contains(destination.id)
         }
-        let ctx = EvalThresholds(
-            threshold: threshold,
-            sanitizedThreshold: sanitized,
-            rearmLevel: threshold + Self.hysteresisMargin,
+        let ctx = EvalContext(
+            thresholds: sanitizedThresholds,
+            thresholdSet: Set(sanitizedThresholds),
+            paceAlertsEnabled: settings.paceAlertsEnabled,
+            notifyOnReset: settings.notifyOnReset,
             now: now,
             isActive: settings.alertsEnabled || hasActiveWebhook
         )
@@ -139,9 +152,7 @@ struct QuotaAlertEvaluator {
             ].compactMap { $0 }
 
             for sample in samples {
-                if let event = evaluateSample(sample, quota: quota, settings: settings, ctx: ctx) {
-                    events.append(event)
-                }
+                events.append(contentsOf: evaluateSample(sample, quota: quota, ctx: ctx))
             }
         }
 
@@ -212,62 +223,159 @@ struct QuotaAlertEvaluator {
         guard !normalized.isEmpty else { return }
         states = states.filter { $0.key.accountKey != normalized }
     }
+}
 
+extension QuotaAlertEvaluator {
     private mutating func evaluateSample(
         _ sample: WindowSample,
         quota: ProviderQuota,
-        settings: QuotaDisplaySettings,
-        ctx: EvalThresholds
-    ) -> QuotaAlertEvent? {
+        ctx: EvalContext
+    ) -> [QuotaAlertEvent] {
         let key = WindowKey(accountKey: quota.accountKey, window: sample.window)
+        let pace = ctx.paceAlertsEnabled ? Self.paceAssessment(for: sample.window, quota: quota, now: ctx.now) : nil
+
         guard let previous = states[key], ctx.isActive else {
-            states[key] = WindowState(
-                lastRemainingPercent: sample.remaining,
-                lastResetsAt: sample.resetsAt,
-                isLowAlerted: sample.remaining <= ctx.threshold
-            )
-            return nil
+            states[key] = Self.baselineState(sample: sample, thresholds: ctx.thresholds, pace: pace)
+            return []
         }
 
         if Self.isResetTransition(previous: previous, sample: sample, ctx: ctx) {
-            states[key] = WindowState(
-                lastRemainingPercent: sample.remaining,
-                lastResetsAt: sample.resetsAt,
-                isLowAlerted: sample.remaining <= ctx.threshold
-            )
-            guard previous.isLowAlerted, settings.notifyOnReset else { return nil }
-            return Self.makeEvent(
-                quota: quota,
-                window: sample.window,
-                kind: .reset(remainingPercent: sample.remaining, resetsAt: sample.resetsAt)
-            )
-        }
-
-        var nextLowAlerted = previous.isLowAlerted
-        var event: QuotaAlertEvent?
-        if previous.isLowAlerted {
-            if sample.remaining >= ctx.rearmLevel {
-                nextLowAlerted = false
-            }
-        } else if sample.remaining <= ctx.threshold {
-            event = Self.makeEvent(
-                quota: quota,
-                window: sample.window,
-                kind: .low(
-                    remainingPercent: sample.remaining,
-                    thresholdPercent: ctx.sanitizedThreshold,
-                    resetsAt: sample.resetsAt
+            states[key] = Self.baselineState(sample: sample, thresholds: ctx.thresholds, pace: pace)
+            guard previous.hasActiveAlert, ctx.notifyOnReset else { return [] }
+            return [
+                Self.makeEvent(
+                    quota: quota,
+                    window: sample.window,
+                    kind: .reset(remainingPercent: sample.remaining, resetsAt: sample.resetsAt)
                 )
-            )
-            nextLowAlerted = true
+            ]
         }
 
+        var events: [QuotaAlertEvent] = []
+        let nextAlerted = Self.evaluateThresholds(
+            previousAlerted: previous.alertedThresholds,
+            sample: sample,
+            quota: quota,
+            ctx: ctx,
+            events: &events
+        )
+        let paceResult = Self.evaluatePace(
+            previousAlerted: previous.isPaceAlerted,
+            assessment: pace,
+            sample: sample,
+            quota: quota,
+            enabled: ctx.paceAlertsEnabled
+        )
+        if let paceEvent = paceResult.event {
+            events.append(paceEvent)
+        }
         states[key] = WindowState(
             lastRemainingPercent: sample.remaining,
             lastResetsAt: sample.resetsAt,
-            isLowAlerted: nextLowAlerted
+            alertedThresholds: nextAlerted,
+            isPaceAlerted: paceResult.isAlerted
         )
-        return event
+        return events
+    }
+
+    private struct PaceEvalResult {
+        let isAlerted: Bool
+        let event: QuotaAlertEvent?
+    }
+
+    private static func baselineState(
+        sample: WindowSample,
+        thresholds: [Int],
+        pace: QuotaPaceAssessment?
+    ) -> WindowState {
+        WindowState(
+            lastRemainingPercent: sample.remaining,
+            lastResetsAt: sample.resetsAt,
+            alertedThresholds: crossedThresholds(remaining: sample.remaining, thresholds: thresholds),
+            isPaceAlerted: isRunningHotWithShortfall(pace)
+        )
+    }
+
+    private static func evaluateThresholds(
+        previousAlerted: Set<Int>,
+        sample: WindowSample,
+        quota: ProviderQuota,
+        ctx: EvalContext,
+        events: inout [QuotaAlertEvent]
+    ) -> Set<Int> {
+        var nextAlerted = previousAlerted.filter { threshold in
+            ctx.thresholdSet.contains(threshold) && sample.remaining < Double(threshold) + hysteresisMargin
+        }
+
+        for threshold in ctx.thresholds where sample.remaining <= Double(threshold) {
+            guard !nextAlerted.contains(threshold) else { continue }
+            nextAlerted.insert(threshold)
+            events.append(
+                makeEvent(
+                    quota: quota,
+                    window: sample.window,
+                    kind: .low(
+                        remainingPercent: sample.remaining,
+                        thresholdPercent: threshold,
+                        resetsAt: sample.resetsAt
+                    )
+                )
+            )
+        }
+        return nextAlerted
+    }
+
+    private static func evaluatePace(
+        previousAlerted: Bool,
+        assessment: QuotaPaceAssessment?,
+        sample: WindowSample,
+        quota: ProviderQuota,
+        enabled: Bool
+    ) -> PaceEvalResult {
+        let noEvent = PaceEvalResult(isAlerted: false, event: nil)
+        guard enabled else { return noEvent }
+
+        if previousAlerted {
+            let rearmed = assessment?.tier == .onTrack || assessment?.tier == .roomToSpare
+            return PaceEvalResult(isAlerted: !rearmed, event: nil)
+        }
+
+        guard let assessment, assessment.tier == .runningHot, let shortfall = assessment.shortfallBeforeReset,
+              let depletionDate = assessment.projectedDepletionDate else { return noEvent }
+
+        let event = makeEvent(
+            quota: quota,
+            window: sample.window,
+            kind: .pace(
+                remainingPercent: sample.remaining,
+                projectedDepletionDate: depletionDate,
+                shortfallBeforeReset: shortfall,
+                resetsAt: sample.resetsAt
+            )
+        )
+        return PaceEvalResult(isAlerted: true, event: event)
+    }
+
+    private static func paceAssessment(
+        for window: QuotaAlertWindow,
+        quota: ProviderQuota,
+        now: Date
+    ) -> QuotaPaceAssessment? {
+        switch window {
+        case .session:
+            QuotaPaceCalculator.evaluateSession(for: quota, now: now)
+        case .weekly:
+            QuotaPaceCalculator.evaluateWeekly(for: quota, now: now)
+        }
+    }
+
+    private static func isRunningHotWithShortfall(_ assessment: QuotaPaceAssessment?) -> Bool {
+        guard let assessment else { return false }
+        return assessment.tier == .runningHot && assessment.shortfallBeforeReset != nil
+    }
+
+    private static func crossedThresholds(remaining: Double, thresholds: [Int]) -> Set<Int> {
+        Set(thresholds.filter { remaining <= Double($0) })
     }
 
     private static func makeEvent(
@@ -288,9 +396,11 @@ struct QuotaAlertEvaluator {
     private static func isResetTransition(
         previous: WindowState,
         sample: WindowSample,
-        ctx: EvalThresholds
+        ctx: EvalContext
     ) -> Bool {
-        guard sample.remaining > ctx.threshold else { return false }
+        if let highestThreshold = ctx.thresholds.first {
+            guard sample.remaining > Double(highestThreshold) else { return false }
+        }
 
         if let prevReset = previous.lastResetsAt,
            let nextReset = sample.resetsAt,
@@ -306,126 +416,16 @@ struct QuotaAlertEvaluator {
             return true
         }
 
-        if previous.isLowAlerted,
-           sample.remaining >= ctx.rearmLevel,
-           sample.remaining - previous.lastRemainingPercent >= resetJumpThreshold || sample.remaining >= 80.0
-        {
-            return true
+        if previous.hasActiveAlert {
+            let rearmFloor = previous.alertedThresholds.max().map { Double($0) + hysteresisMargin } ?? 0
+            let recoveredEnough = sample.remaining >= rearmFloor
+            let jumpedEnough = sample.remaining - previous.lastRemainingPercent >= resetJumpThreshold
+                || sample.remaining >= 80.0
+            if recoveredEnough, jumpedEnough {
+                return true
+            }
         }
 
         return false
-    }
-}
-
-enum QuotaNotificationContentBuilder {
-    static func formatResetStamp(
-        _ date: Date,
-        chinese: Bool = prefersChinese,
-        calendar: Calendar = .current,
-        locale: Locale? = nil,
-        now: Date = Date()
-    ) -> String {
-        SharedDateFormatter.shortResetStamp(
-            for: date,
-            now: now,
-            calendar: calendar,
-            locale: locale,
-            chinese: chinese
-        )
-    }
-
-    static func content(
-        for event: QuotaAlertEvent,
-        chinese: Bool = prefersChinese,
-        calendar: Calendar = .current,
-        locale: Locale? = nil,
-        now: Date = Date()
-    ) -> (title: String, body: String) {
-        let windowLabel = event.window.localizedLabel(chinese: chinese)
-        let clickHint = L("Click to open ZMeter", chinese: chinese)
-
-        switch event.kind {
-        case let .low(remainingPercent, _, resetsAt):
-            let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
-            let title = chinese
-                ? "\(event.displayName) \(windowLabel)配额偏低（剩 \(pct)%）"
-                : "\(event.displayName) \(windowLabel) quota low (\(pct)% left)"
-            if let resetsAt {
-                let stamp = formatResetStamp(
-                    resetsAt,
-                    chinese: chinese,
-                    calendar: calendar,
-                    locale: locale,
-                    now: now
-                )
-                let body = chinese
-                    ? "\(stamp) \(L("resets", chinese: true)) · \(clickHint)"
-                    : "\(L("Resets at", chinese: false)) \(stamp) · \(clickHint)"
-                return (title, body)
-            }
-            return (title, clickHint)
-
-        case let .reset(remainingPercent, resetsAt):
-            let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
-            let title = chinese
-                ? "\(event.displayName) \(windowLabel)配额已重置（剩 \(pct)%）"
-                : "\(event.displayName) \(windowLabel) quota reset (\(pct)% left)"
-            if let resetsAt {
-                let stamp = formatResetStamp(
-                    resetsAt,
-                    chinese: chinese,
-                    calendar: calendar,
-                    locale: locale,
-                    now: now
-                )
-                let body = chinese
-                    ? "\(L("Next reset", chinese: true)) \(stamp) · \(clickHint)"
-                    : "\(L("Next reset", chinese: false)) \(stamp) · \(clickHint)"
-                return (title, body)
-            }
-            let available = L("Quota is available again", chinese: chinese)
-            return (title, "\(available) · \(clickHint)")
-
-        case let .authExpired(source, reauthCommand):
-            return authExpiredContent(
-                source: source,
-                reauthCommand: reauthCommand,
-                clickHint: clickHint,
-                chinese: chinese
-            )
-        }
-    }
-
-    private static func authExpiredContent(
-        source: QuotaSource,
-        reauthCommand: String?,
-        clickHint: String,
-        chinese: Bool
-    ) -> (title: String, body: String) {
-        let sourceName = source.displayName(chinese: chinese)
-        let title = chinese
-            ? "\(sourceName) 凭据已过期"
-            : "\(sourceName) credentials expired"
-        if let command = reauthCommand, !command.isEmpty {
-            let body = chinese
-                ? "在终端运行 \(command) · \(clickHint)"
-                : "Run \(command) in Terminal · \(clickHint)"
-            return (title, body)
-        }
-        let fallback = L("Sign in again in Providers & Keys", chinese: chinese)
-        return (title, "\(fallback) · \(clickHint)")
-    }
-
-    static func testContent(
-        thresholdPercent: Int,
-        chinese: Bool = prefersChinese
-    ) -> (title: String, body: String) {
-        let threshold = QuotaDisplaySettings.sanitizeThreshold(thresholdPercent)
-        let title = L("ZMeter quota alerts active", chinese: chinese)
-        let clickHint = L("Click to open ZMeter", chinese: chinese)
-        let body = chinese
-            ? "剩余配额 ≤ \(threshold)% 时提醒 · \(clickHint)"
-            : "Low-quota warning at \(threshold)% · \(clickHint)"
-        return (title, body)
     }
 }

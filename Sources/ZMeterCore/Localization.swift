@@ -727,7 +727,15 @@ private let zhMap: [String: String] = [
     "Limiting": "当前受限",
     "Weekly": "本周",
     "Include in auto-selection": "纳入自动选择",
-    "Exclude from auto-selection": "从自动选择中排除"
+    "Exclude from auto-selection": "从自动选择中排除",
+    "Alert thresholds": "提醒阈值",
+    "Triggers once per level as remaining quota drops (up to 5)": "剩余配额每降至设定比例时提醒一次（最多 5 个）",
+    "Warn on fast burn rate": "消耗过快提醒",
+    "Alerts once when current pace will run out before reset": "按当前速率预计在重置前用尽时提醒一次",
+    "Custom threshold percentage": "自定义阈值百分比",
+    "Remove %d%% threshold": "移除 %d%% 阈值",
+    "Quota alerts ready": "配额提醒已就绪",
+    "Fast burn alerts on": "已开启快速消耗预警"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
