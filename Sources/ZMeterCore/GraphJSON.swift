@@ -1919,6 +1919,35 @@ public enum SnapshotBuilder {
         }
     }
 
+    private struct CalendarContext {
+        let formatter: DateFormatter
+        let startOfToday: Date
+        let weekCalendar: Calendar
+        let weekStartDate: Date
+    }
+
+    private static func makeCalendarContext(now: Date, calendar: Calendar) -> CalendarContext {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+
+        let startOfToday = calendar.startOfDay(for: now)
+        var weekCalendar = calendar
+        weekCalendar.firstWeekday = 2 // Monday
+        let weekInterval = weekCalendar.dateInterval(of: .weekOfYear, for: startOfToday)
+        let weekStartDate = weekInterval?.start
+            ?? weekCalendar.date(byAdding: .day, value: -6, to: startOfToday)
+            ?? startOfToday
+
+        return CalendarContext(
+            formatter: formatter,
+            startOfToday: startOfToday,
+            weekCalendar: weekCalendar,
+            weekStartDate: weekStartDate
+        )
+    }
+
     public static func build(from json: GraphJSON, autoclaw: AutoClawSummary? = nil,
                              deveco: DevecoSummary? = nil, t3: T3Summary? = nil,
                              antigravity: AntigravitySummary? = nil,
@@ -1939,17 +1968,12 @@ public enum SnapshotBuilder {
                           providerId: "google-antigravity",
                           indexByDate: &indexByDate, into: &json)
         }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-
-        let startOfToday = calendar.startOfDay(for: now)
+        let calendarContext = makeCalendarContext(now: now, calendar: calendar)
+        let formatter = calendarContext.formatter
+        let startOfToday = calendarContext.startOfToday
+        let weekCalendar = calendarContext.weekCalendar
+        let weekStartDate = calendarContext.weekStartDate
         let todayKey = formatter.string(from: startOfToday)
-        var weekCalendar = calendar
-        weekCalendar.firstWeekday = 2 // Monday
-        let weekInterval = weekCalendar.dateInterval(of: .weekOfYear, for: startOfToday)
-        let weekStartDate = weekInterval?.start ?? weekCalendar.date(byAdding: .day, value: -6, to: startOfToday)!
         let weekStartKey = formatter.string(from: weekStartDate)
 
         let recentStartDate = calendar.date(byAdding: .day, value: -(recentDaysCount - 1), to: startOfToday)!
@@ -2389,26 +2413,17 @@ public enum SnapshotBuilder {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> PeriodSnapshot {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-
-        let startOfToday = calendar.startOfDay(for: now)
-        var weekCalendar = calendar
-        weekCalendar.firstWeekday = 2 // Monday
-        let weekInterval = weekCalendar.dateInterval(of: .weekOfYear, for: startOfToday)
-        let weekStartDate = weekInterval?.start ?? weekCalendar.date(byAdding: .day, value: -6, to: startOfToday)!
+        let calendarContext = makeCalendarContext(now: now, calendar: calendar)
 
         let accumulator = makePeriodAccumulator(
             period,
             offset: offset,
             now: now,
             calendar: calendar,
-            formatter: formatter,
-            startOfToday: startOfToday,
-            weekCalendar: weekCalendar,
-            weekStartDate: weekStartDate
+            formatter: calendarContext.formatter,
+            startOfToday: calendarContext.startOfToday,
+            weekCalendar: calendarContext.weekCalendar,
+            weekStartDate: calendarContext.weekStartDate
         )
 
         for day in days {
