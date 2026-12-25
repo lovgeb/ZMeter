@@ -38,16 +38,21 @@ public struct CLIInstallResult: Equatable, Sendable {
 }
 
 /// Symlinks the bundled `zmeter` CLI binary from `ZMeter.app/Contents/Helpers/zmeter`
-/// into `/usr/local/bin/zmeter`, falling back to `~/.local/bin/zmeter` when
-/// `/usr/local/bin` is not writable.
+/// into `/opt/homebrew/bin/zmeter` (when writable on Apple Silicon), then `/usr/local/bin/zmeter`,
+/// falling back to `~/.local/bin/zmeter`.
 public enum CLIInstaller {
     public static let binaryName = "zmeter"
+    public static let homebrewInstallDirectory = URL(filePath: "/opt/homebrew/bin", directoryHint: .isDirectory)
     public static let quickStartCommand = "zmeter statusline"
     public static let primaryInstallDirectory = URL(filePath: "/usr/local/bin", directoryHint: .isDirectory)
 
     public static var fallbackInstallDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".local/bin", directoryHint: .isDirectory)
+    }
+
+    public static var defaultInstallDirectories: [URL] {
+        [homebrewInstallDirectory, primaryInstallDirectory, fallbackInstallDirectory]
     }
 
     public static func isDirectoryOnPATH(
@@ -123,11 +128,10 @@ public enum CLIInstaller {
     }
 
     public static func existingInstallPath(
-        primaryDir: URL = primaryInstallDirectory,
-        fallbackDir: URL = fallbackInstallDirectory,
+        candidateDirs: [URL] = defaultInstallDirectories,
         fileManager: FileManager = .default
     ) -> String? {
-        for dir in [primaryDir, fallbackDir] {
+        for dir in candidateDirs {
             let candidate = dir.appending(component: binaryName, directoryHint: .notDirectory)
             let candidatePath = candidate.path(percentEncoded: false)
             if fileManager.fileExists(atPath: candidatePath)
@@ -139,10 +143,17 @@ public enum CLIInstaller {
         return nil
     }
 
+    public static func existingInstallPath(
+        primaryDir: URL,
+        fallbackDir: URL = fallbackInstallDirectory,
+        fileManager: FileManager = .default
+    ) -> String? {
+        existingInstallPath(candidateDirs: [primaryDir, fallbackDir], fileManager: fileManager)
+    }
+
     public static func installBundledCLI(
         bundle: Bundle = .main,
-        primaryDir: URL = primaryInstallDirectory,
-        fallbackDir: URL = fallbackInstallDirectory,
+        candidateDirs: [URL] = defaultInstallDirectories,
         fileManager: FileManager = .default
     ) throws -> CLIInstallResult {
         guard let sourceURL = bundledBinaryURL(bundle: bundle, fileManager: fileManager) else {
@@ -154,16 +165,27 @@ public enum CLIInstaller {
         }
         return try install(
             sourceURL: sourceURL,
-            primaryDir: primaryDir,
-            fallbackDir: fallbackDir,
+            candidateDirs: candidateDirs,
             fileManager: fileManager
         )
     }
 
     public static func install(
         sourceURL: URL,
-        primaryDir: URL = primaryInstallDirectory,
+        primaryDir: URL,
         fallbackDir: URL = fallbackInstallDirectory,
+        fileManager: FileManager = .default
+    ) throws -> CLIInstallResult {
+        try install(
+            sourceURL: sourceURL,
+            candidateDirs: [primaryDir, fallbackDir],
+            fileManager: fileManager
+        )
+    }
+
+    public static func install(
+        sourceURL: URL,
+        candidateDirs: [URL] = defaultInstallDirectories,
         fileManager: FileManager = .default
     ) throws -> CLIInstallResult {
         let resolvedSource = sourceURL.standardizedFileURL
@@ -172,15 +194,12 @@ public enum CLIInstaller {
             throw CLIInstallError.bundledBinaryNotFound(expectedPath: resolvedSourcePath)
         }
 
-        let targetDir: URL
-        let usedFallback: Bool
-        if canUseDirectory(primaryDir, fileManager: fileManager) {
-            targetDir = primaryDir
-            usedFallback = false
-        } else {
-            targetDir = fallbackDir
-            usedFallback = true
-        }
+        let dirs = candidateDirs.isEmpty ? defaultInstallDirectories : candidateDirs
+        let fallbackDir = dirs.last ?? fallbackInstallDirectory
+        let preferredDirs = dirs.dropLast()
+        let selectedPreferred = preferredDirs.first { canUseDirectory($0, fileManager: fileManager) }
+        let targetDir = selectedPreferred ?? fallbackDir
+        let usedFallback = selectedPreferred == nil && dirs.count > 1
 
         let destination = targetDir.appending(component: binaryName, directoryHint: .notDirectory)
         let destinationPath = destination.path(percentEncoded: false)
@@ -222,10 +241,7 @@ public enum CLIInstaller {
 
     private static func isSymlink(atPath path: String, fileManager: FileManager) -> Bool {
         guard let attrs = try? fileManager.attributesOfItem(atPath: path),
-              let fileType = attrs[.type] as? FileAttributeType else
-        {
-            return false
-        }
+              let fileType = attrs[.type] as? FileAttributeType else { return false }
         return fileType == .typeSymbolicLink
     }
 

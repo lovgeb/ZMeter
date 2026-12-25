@@ -130,9 +130,9 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         let copy = QuotaNotificationContentBuilder.content(for: event)
         let identifier = switch event.kind {
         case .low:
-            "zmeter.quota.\(event.providerKey).\(event.window.rawValue).low"
+            "zmeter.quota.\(event.accountKey).\(event.window.rawValue).low"
         case .reset:
-            "zmeter.quota.\(event.providerKey).\(event.window.rawValue).reset"
+            "zmeter.quota.\(event.accountKey).\(event.window.rawValue).reset"
         case let .authExpired(source, _):
             "zmeter.quota.auth.\(source.rawValue)"
         }

@@ -1083,11 +1083,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             let defaultStyle = StatusBarProviderStyle(quotaStyle: statusBarStyle, ringStyle: ringStyle)
             var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
             for quota in statusBarQuotas {
-                let style = providerStyles[quota.canonicalKey] ?? defaultStyle
+                let style = providerStyles[quota.accountKey] ?? defaultStyle
                 if let idx = groups.firstIndex(where: { $0.style == style }) {
-                    groups[idx].providers.append(quota.provider)
+                    groups[idx].providers.append(quota.displayTitle)
                 } else {
-                    groups.append((style: style, providers: [quota.provider]))
+                    groups.append((style: style, providers: [quota.displayTitle]))
                 }
             }
             if groups.count == 1, let only = groups.first {
@@ -1101,9 +1101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 }
             }
         }
-        let statusBarKeys = Set(statusBarQuotas.map(\.canonicalKey))
-        let menuBarQuotas = activeQuotas.filter { statusBarKeys.contains($0.canonicalKey) }
-        let popoverHeaderQuotas = activeQuotas.filter { !statusBarKeys.contains($0.canonicalKey) }
+        let statusBarKeys = Set(statusBarQuotas.map(\.accountKey))
+        let menuBarQuotas = activeQuotas.filter { statusBarKeys.contains($0.accountKey) }
+        let popoverHeaderQuotas = activeQuotas.filter { !statusBarKeys.contains($0.accountKey) }
         appendQuotaSection(
             title: L("Menu bar", chinese: chinese),
             quotas: menuBarQuotas,
@@ -1160,7 +1160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             if index > 0 {
                 lines.append("")
             }
-            lines.append(quota.plan.isEmpty ? quota.provider : "\(quota.provider) · \(quota.plan)")
+            lines.append(quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)")
             for metric in quota.metrics {
                 let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
                     .flatMap(SafeNumerics.clampedRoundedPercent)

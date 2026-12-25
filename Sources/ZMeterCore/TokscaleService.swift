@@ -564,27 +564,27 @@ public final class TokscaleService {
     }
 
     private let graphQueue = DispatchQueue(label: "zmeter.tokscale.graph", qos: .utility)
-    private let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
+    let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
     private let pathLock = NSLock()
-    private let keychain: APIKeyStoring
-    private let localConfigURL: URL
+    let keychain: APIKeyStoring
+    let localConfigURL: URL
     private let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
     private let now: () -> Date
     private let tokscaleCandidatePaths: [String]
     private let ompCandidatePaths: [String]
     private let agyCandidatePaths: [String]
-    private let environmentProvider: () -> [String: String]
+    let environmentProvider: () -> [String: String]
     private let shellWhichProvider: (String) -> String?
     private let isExecutableFile: (String) -> Bool
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
     private let maxStdoutBytes: Int
     private let maxStderrBytes: Int
     private let killGracePeriod: TimeInterval
-    private let extensionHost: LocalExtensionHost
+    let extensionHost: LocalExtensionHost
     private var cachedBinaries: [CLITool: String] = [:]
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
 
@@ -672,89 +672,12 @@ public final class TokscaleService {
         }
     }
 
-    public func fetchQuota(completion: @escaping (Result<QuotaFetchResult, Error>) -> Void) {
-        fetchQuota { result, _ in
-            completion(result)
-        }
-    }
-
-    private static func quotaExtraEnvironment(for apiKey: String?) -> [String: String] {
+    static func quotaExtraEnvironment(for apiKey: String?) -> [String: String] {
         guard let apiKey else { return [:] }
         return ["GLM_API_KEY": apiKey, "ZAI_API_KEY": apiKey]
     }
 
-    public func fetchQuota(
-        completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
-    ) {
-        quotaQueue.async { [self] in
-            let resolvedKey = resolveAPIKeyWithSource()
-            let keyState = APIKeyState(source: resolvedKey.source)
-            let extraEnv: [String: String]
-            if resolveBinary(for: .tokscale) != nil {
-                var env = ProviderCredentialRegistry.resolvedTokscaleEnvironment(
-                    keychain: keychain,
-                    environment: environmentProvider(),
-                    localConfigURL: localConfigURL,
-                    excludingProvider: "z.ai"
-                )
-                for (envKey, envValue) in Self.quotaExtraEnvironment(for: resolvedKey.key) {
-                    env[envKey] = envValue
-                }
-                extraEnv = env
-            } else {
-                extraEnv = Self.quotaExtraEnvironment(for: resolvedKey.key)
-            }
-            let enabledExtensions = extensionHost.discoverExtensions().filter(\.isEnabled)
-            let group = DispatchGroup()
-            let concurrent = DispatchQueue.global(qos: .utility)
-
-            var tokscaleResult: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
-            var ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?
-            var agyResult: Result<ProviderQuota?, TokscaleError>?
-            let extensionLock = NSLock()
-            var extensionSlots = [(id: String, result: Result<[ProviderQuota], Error>)?](
-                repeating: nil,
-                count: enabledExtensions.count
-            )
-
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                tokscaleResult = runTokscaleQuota(extraEnvironment: extraEnv)
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                ompResult = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                agyResult = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
-            }
-            for (index, ext) in enabledExtensions.enumerated() {
-                group.enter()
-                concurrent.async { [self] in
-                    defer { group.leave() }
-                    let outcome = executeExtension(ext)
-                    extensionLock.lock()
-                    extensionSlots[index] = (id: ext.id, result: outcome)
-                    extensionLock.unlock()
-                }
-            }
-
-            group.wait()
-            let assembled = Self.assembleQuotaResult(
-                tokscaleResult: tokscaleResult,
-                ompResult: ompResult,
-                agyResult: agyResult,
-                extensionResults: extensionSlots.compactMap { $0 }
-            )
-            completion(assembled, keyState)
-        }
-    }
-
-    private func runTokscaleQuota(extraEnvironment: [String: String]) -> Result<[ProviderQuota], Error> {
+    func runTokscaleQuota(extraEnvironment: [String: String]) -> Result<[ProviderQuota], Error> {
         do {
             let output = try run(["usage", "--json"], extraEnvironment: extraEnvironment, timeout: 15)
             let trimmed = trimmingLeadingNoise(output)
@@ -767,7 +690,7 @@ public final class TokscaleService {
         }
     }
 
-    private func runOptionalCLIQuota<T>(
+    func runOptionalCLIQuota<T>(
         tool: CLITool,
         parse: (Data) throws -> T
     ) -> Result<T, TokscaleError>? {
@@ -922,7 +845,7 @@ public final class TokscaleService {
         return QuotaFetchResult(quotas: merged, unavailableProviders: unavailable, sourceHealth: sourceHealth)
     }
 
-    private func executeExtension(_ discovered: DiscoveredExtension) -> Result<[ProviderQuota], Error> {
+    func executeExtension(_ discovered: DiscoveredExtension) -> Result<[ProviderQuota], Error> {
         if let validationError = discovered.validationError {
             return .failure(TokscaleError.executionFailed(exitCode: -1, message: ZMeterLogger.redact(validationError)))
         }
@@ -961,8 +884,17 @@ public final class TokscaleService {
         }
     }
 
-    private func runCLIQuotaCommand(tool: CLITool, binary: String) throws -> Data {
-        try runCommand(argv: [binary, "usage", "--json"], extraEnvironment: [:], timeout: 12, toolLabel: tool.command)
+    private func runCLIQuotaCommand(
+        tool: CLITool,
+        binary: String,
+        extraEnvironment: [String: String] = [:]
+    ) throws -> Data {
+        try runCommand(
+            argv: [binary, "usage", "--json"],
+            extraEnvironment: extraEnvironment,
+            timeout: 12,
+            toolLabel: tool.command
+        )
     }
 
     private func parseCLIQuotaOutput<T>(_ output: Data, parse: (Data) throws -> T) -> Result<T, TokscaleError> {
@@ -974,20 +906,25 @@ public final class TokscaleService {
         }
     }
 
-    private func fetchCLIQuota<T>(
+    func fetchCLIQuota<T>(
         tool: CLITool,
         binary: String,
+        extraEnvironment: [String: String] = [:],
         parse: (Data) throws -> T
     ) -> Result<T, TokscaleError> {
         let output: Data
         do {
-            output = try runCLIQuotaCommand(tool: tool, binary: binary)
+            output = try runCLIQuotaCommand(tool: tool, binary: binary, extraEnvironment: extraEnvironment)
         } catch let error as TokscaleError {
             return .failure(error)
         } catch let initialError {
             if let retryBinary = refreshBinaryAfterFailure(for: tool) {
                 do {
-                    let retryOutput = try runCLIQuotaCommand(tool: tool, binary: retryBinary)
+                    let retryOutput = try runCLIQuotaCommand(
+                        tool: tool,
+                        binary: retryBinary,
+                        extraEnvironment: extraEnvironment
+                    )
                     return parseCLIQuotaOutput(retryOutput, parse: parse)
                 } catch let retryError {
                     return .failure(Self.asTokscaleError(retryError))
@@ -1008,6 +945,7 @@ public final class TokscaleService {
     public static let maxPerClientHourlyQueries = 16
     private static let maxClientFilterLength = 64
     private static let maxHourlyConcurrency = 3
+    public static let maxProfileQuotaConcurrency = 3
 
     /// Accepts only non-empty ASCII identifiers matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
     /// so CLI flags (leading `-`), whitespace, control characters, and oversized strings are rejected.
@@ -1228,6 +1166,10 @@ public final class TokscaleService {
         return keychain.readKey(account: account) != nil
     }
 
+    public func hasKeychainAPIKey(account: String) -> Bool {
+        keychain.readKey(account: account) != nil
+    }
+
     public func hasKeychainAPIKey() -> Bool {
         hasKeychainAPIKey(forProvider: "z.ai")
     }
@@ -1239,13 +1181,17 @@ public final class TokscaleService {
     }
 
     @discardableResult
-    public func saveAPIKeyToKeychain(_ value: String, forProvider providerKey: String) -> Bool {
-        let account = KeychainStore.providerAccount(for: providerKey)
+    public func saveAPIKeyToKeychain(_ value: String, account: String) -> Bool {
         let saved = keychain.saveKey(value, account: account)
         if saved {
             ZMeterLogger.registerSensitiveValue(value, forKey: account)
         }
         return saved
+    }
+
+    @discardableResult
+    public func saveAPIKeyToKeychain(_ value: String, forProvider providerKey: String) -> Bool {
+        saveAPIKeyToKeychain(value, account: KeychainStore.providerAccount(for: providerKey))
     }
 
     public func saveAPIKeyToKeychain(
@@ -1265,6 +1211,19 @@ public final class TokscaleService {
     @discardableResult
     public func saveAPIKeyToKeychain(_ value: String) -> Bool {
         saveAPIKeyToKeychain(value, forProvider: "z.ai")
+    }
+
+    @discardableResult
+    public func deleteAPIKeyFromKeychain(account: String) -> Bool {
+        let deleted = keychain.deleteKey(account: account)
+        if deleted {
+            if account == KeychainStore.glmAccount {
+                _ = resolveAPIKeyWithSource()
+            } else {
+                ZMeterLogger.registerSensitiveValue(nil, forKey: account)
+            }
+        }
+        return deleted
     }
 
     @discardableResult
@@ -1483,7 +1442,7 @@ public final class TokscaleService {
         process.environment = environment
     }
 
-    private func run(
+    func run(
         _ arguments: [String],
         extraEnvironment: [String: String] = [:],
         timeout: TimeInterval = 30
@@ -1788,7 +1747,7 @@ public final class TokscaleService {
         return lines.last(where: { FileManager.default.isExecutableFile(atPath: $0) })
     }
 
-    private func trimmingLeadingNoise(_ data: Data) -> Data {
+    func trimmingLeadingNoise(_ data: Data) -> Data {
         let candidates = [
             data.firstIndex(of: UInt8(ascii: "{")),
             data.firstIndex(of: UInt8(ascii: "["))

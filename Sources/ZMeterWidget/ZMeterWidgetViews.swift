@@ -87,7 +87,7 @@ struct ZMeterSmallWidgetView: View {
         nextReset: Date?
     ) -> some View {
         HStack(alignment: .center, spacing: 6) {
-            Text(primaryItem?.quota.provider ?? "ZMeter")
+            Text(primaryItem?.quota.displayTitle ?? "ZMeter")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -313,7 +313,7 @@ struct ZMeterMediumWidgetView: View {
 
     private func providerIdentity(quota: ProviderQuota) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(quota.provider)
+            Text(quota.displayTitle)
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)

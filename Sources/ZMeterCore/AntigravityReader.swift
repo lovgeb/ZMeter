@@ -67,7 +67,9 @@ public final class AntigravityReader {
     private let customBrainRoot: URL?
     private let customManifestURL: URL?
     private let customSummariesDBURL: URL?
-    private var cacheStore: ReaderTranscriptCacheStore<CachedSession>
+    private let cacheName: String?
+    private let cacheDir: URL
+    private var cache: PartitionedDictionaryCache<CachedSession>
     private var manifestCache: (mtime: Date, size: Int, watermarks: [String: Date])?
     private var summariesCache: AntigravitySummariesState?
 
@@ -89,12 +91,16 @@ public final class AntigravityReader {
         brainRoot: URL? = nil,
         manifestURL: URL? = nil,
         summariesDBURL: URL? = nil,
-        cacheName: String? = "antigravity-v1.json"
+        cacheName: String? = "antigravity-v1.json",
+        cacheDir: URL = ReaderDiskCache.cacheDir,
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
     ) {
         customBrainRoot = brainRoot
         customManifestURL = manifestURL
         customSummariesDBURL = summariesDBURL
-        cacheStore = ReaderTranscriptCacheStore(cacheName: cacheName)
+        self.cacheName = cacheName
+        self.cacheDir = cacheDir
+        cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
     }
 
     private var brainRoot: URL {
@@ -122,8 +128,9 @@ public final class AntigravityReader {
         lock.lock()
         defer { lock.unlock() }
 
-        cacheStore.loadIfNeeded()
-        let cacheWindow = TranscriptCacheWindow.current(using: dates, now: nowProvider())
+        let now = nowProvider()
+        cache.loadTranscriptIfNeeded(name: cacheName, in: cacheDir, now: now)
+        let cacheWindow = TranscriptCacheWindow.current(using: dates, now: now)
 
         let fm = FileManager.default
         let sessionDirs: [URL]
@@ -135,7 +142,7 @@ public final class AntigravityReader {
             )
         } catch {
             if !fm.fileExists(atPath: brainRoot.path(percentEncoded: false)) {
-                clearMissingBrainRootState()
+                clearMissingBrainRootState(now: now)
                 return AntigravitySummary()
             }
             return mergedFromCache(now: cacheWindow.now, nowHourStamp: cacheWindow.nowHourStamp)
@@ -148,6 +155,7 @@ public final class AntigravityReader {
         var merged = AntigravitySummary()
         var latestReplies: [(date: Date, model: String)] = []
         var activeIDs = Set<String>()
+        var updatedIDs = Set<String>()
 
         for dir in sessionDirs {
             let isDir = (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
@@ -177,34 +185,27 @@ public final class AntigravityReader {
             activeIDs.insert(sessionID)
 
             let stat = TranscriptFileStat(mtime: mtime, size: size)
-            guard let entry = cacheStore.resolve(
-                key: sessionID,
-                stat: stat,
-                window: cacheWindow,
+            guard let entry = cache.resolveTranscript(
+                key: sessionID, stat: stat, window: cacheWindow, updatedKeys: &updatedIDs,
                 canReuse: { $0.minTimestamp == minTimestamp },
-                parse: { existing in
-                    tailParse(
-                        transcriptURL,
-                        existing: existing,
-                        stat: stat,
-                        minTimestamp: minTimestamp,
-                        window: cacheWindow
-                    )
-                }
+                parse: { tailParse(
+                    transcriptURL,
+                    existing: $0,
+                    stat: stat,
+                    minTimestamp: minTimestamp,
+                    window: cacheWindow
+                ) }
             ) else { continue }
 
             accumulate(
-                entry,
-                mtime: mtime,
-                nowHourStamp: cacheWindow.nowHourStamp,
-                into: &merged,
-                latestReplies: &latestReplies
+                entry, mtime: mtime, nowHourStamp: cacheWindow.nowHourStamp,
+                into: &merged, latestReplies: &latestReplies
             )
         }
 
-        cacheStore.prune(keeping: activeIDs)
-        cacheStore.saveIfDirty()
-
+        cache.finishTranscriptSync(
+            keeping: activeIDs, updatedKeys: updatedIDs, name: cacheName, in: cacheDir, now: now
+        )
         finalize(&merged, latestReplies: latestReplies, now: cacheWindow.now)
         return merged
     }
@@ -212,7 +213,7 @@ public final class AntigravityReader {
     private func mergedFromCache(now: Date, nowHourStamp: String) -> AntigravitySummary {
         var merged = AntigravitySummary()
         var latestReplies: [(date: Date, model: String)] = []
-        for entry in cacheStore.values {
+        cache.forEachEntry { _, entry in
             accumulate(
                 entry,
                 mtime: Date(timeIntervalSince1970: entry.mtime),
@@ -334,9 +335,9 @@ public final class AntigravityReader {
 }
 
 private extension AntigravityReader {
-    func clearMissingBrainRootState() {
+    func clearMissingBrainRootState(now: Date) {
         summariesCache = nil
-        cacheStore.clearAndSaveIfNeeded()
+        cache.clearAndPersist(name: cacheName, in: cacheDir, now: now)
     }
 
     /// Lightweight read-only check on `conversation_summaries.db` so long tool

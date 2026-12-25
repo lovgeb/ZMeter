@@ -184,8 +184,8 @@
             render(quickAddCard, appearance: .darkAqua, to: dir.appending(component: "subscription_quick_add_dark.png"))
 
             // 6. Hero Quotas in Chinese Dark Mode (with deterministic fallback if remote quotas haven't arrived)
-            let shownIDs = Set(store.statusBarQuotas.map(\.canonicalKey))
-            let existingExtraQuotas = store.quotas.filter { !shownIDs.contains($0.canonicalKey) && !$0.metrics.isEmpty }
+            let shownIDs = Set(store.statusBarQuotas.map(\.accountKey))
+            let existingExtraQuotas = store.quotas.filter { !shownIDs.contains($0.accountKey) && !$0.metrics.isEmpty }
             let zhQuotas = existingExtraQuotas.isEmpty ? sampleExtraQuotas() : store.quotas
             let quotasZhDark = DashboardView(
                 unclipped: true,
