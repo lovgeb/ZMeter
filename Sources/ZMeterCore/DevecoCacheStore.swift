@@ -57,6 +57,7 @@ struct DevecoCacheStore {
     private var hotDirty = false
     private var forceColdWrite = false
     private var pendingLegacyName: String?
+    private(set) var needsLegacyV1Rebuild = false
 
     init(
         hotWindow: TimeInterval = ReaderDiskCache.defaultHotWindow,
@@ -156,6 +157,7 @@ struct DevecoCacheStore {
             }
             globalWatermark = maxWatermark
             partitionLoadedSessions(converted, now: now)
+            needsLegacyV1Rebuild = true
             markMigrating(from: candidate)
             return
         }
@@ -184,6 +186,7 @@ struct DevecoCacheStore {
 
     mutating func replaceAllSessions(_ rebuilt: [String: DevecoCachedSession], now: Date) {
         partitionLoadedSessions(rebuilt, now: now)
+        needsLegacyV1Rebuild = false
         coldDirty = true
         hotDirty = true
         forceColdWrite = true
@@ -195,6 +198,7 @@ struct DevecoCacheStore {
         totalRows = 0
         coldSessions.removeAll()
         hotSessions.removeAll()
+        needsLegacyV1Rebuild = false
         coldDirty = true
         hotDirty = true
         forceColdWrite = true

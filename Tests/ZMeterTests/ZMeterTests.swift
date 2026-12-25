@@ -447,7 +447,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNotNil(activeSummary.lastWrite)
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
-        // Missing table (SQLite query error): still falls back to scratch copy once
+        // Missing table (deterministic SQLITE_ERROR): fails without scratch copy
         let brokenDBURL = root.appending(component: "broken_summaries.db")
         var brokenDB: OpaquePointer?
         XCTAssertEqual(sqlite3_open(brokenDBURL.path(percentEncoded: false), &brokenDB), SQLITE_OK)
@@ -462,7 +462,7 @@ final class ZMeterTests: XCTestCase {
         )
         let brokenSummary = brokenReader.summarySync()
         XCTAssertNil(brokenSummary.lastWrite)
-        XCTAssertEqual(copiedPrefixes, ["agy-sum"])
+        XCTAssertTrue(copiedPrefixes.isEmpty)
 
         let tempContents = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
@@ -778,7 +778,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(emptyAttempts, 1)
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
-        // SQLite error (missing table) -> throws, falls back to copy and retries once
+        // Deterministic SQLite error (missing table) -> throws immediately with zero copies
         var errorAttempts = 0
         XCTAssertThrowsError(
             try ReadOnlySQLite
@@ -787,8 +787,8 @@ final class ZMeterTests: XCTestCase {
                     return try ro.exists("SELECT 1 FROM missing_table LIMIT 1")
                 }
         )
-        XCTAssertEqual(errorAttempts, 2)
-        XCTAssertEqual(copiedPrefixes, ["test-exists-error"])
+        XCTAssertEqual(errorAttempts, 1)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
 
         let tempContents = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
@@ -1468,7 +1468,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(emptySummary.lastActivity)
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
-        // Missing session_v2 table (SQLite query error) still falls back to scratch copy once
+        // Missing session_v2 table (deterministic SQLITE_ERROR) fails immediately without copying
         let brokenDBURL = dir.appending(component: "broken-opencode.db")
         var brokenDB: OpaquePointer?
         XCTAssertEqual(sqlite3_open(brokenDBURL.path(percentEncoded: false), &brokenDB), SQLITE_OK)
@@ -1478,7 +1478,7 @@ final class ZMeterTests: XCTestCase {
         let brokenSummary = OpenChamberReader(dbURL: brokenDBURL).summarySync()
         XCTAssertTrue(brokenSummary.hosted.isEmpty)
         XCTAssertNil(brokenSummary.lastActivity)
-        XCTAssertEqual(copiedPrefixes, ["openchamber"])
+        XCTAssertTrue(copiedPrefixes.isEmpty)
 
         let tempContents = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
@@ -12438,13 +12438,16 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(directAttempts, 1)
         XCTAssertTrue(copyPrefixes.isEmpty)
 
+        var errorAttempts = 0
         XCTAssertThrowsError(
             try ReadOnlySQLite
                 .withDatabase(at: agyDBURL.path(percentEncoded: false), tempPrefix: "test-bad-sql") { db in
-                    try db.exists("SELECT 1 FROM missing_table LIMIT 1")
+                    errorAttempts += 1
+                    return try db.exists("SELECT 1 FROM missing_table LIMIT 1")
                 }
         )
-        XCTAssertEqual(copyPrefixes, ["test-bad-sql"])
+        XCTAssertEqual(errorAttempts, 1)
+        XCTAssertTrue(copyPrefixes.isEmpty)
     }
 
     func testAntigravityReaderPreservesCacheOnTransientBrainRootAndManifestErrors() throws {
