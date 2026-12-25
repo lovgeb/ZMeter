@@ -90,7 +90,7 @@ final class Store: ObservableObject {
 
     @Published var quotas: [ProviderQuota] = [] {
         didSet {
-            if quotaSettings.readoutMode.showsResetCountdown {
+            if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
                 _statusBarNow = now()
             }
             _ = syncStatusBarState()
@@ -116,13 +116,20 @@ final class Store: ObservableObject {
 
     @Published var quotaSettings: QuotaDisplaySettings {
         didSet {
-            if quotaSettings.readoutMode.showsResetCountdown {
+            let modeChanged = oldValue.statusBarSourceMode != quotaSettings.statusBarSourceMode
+            if modeChanged || quotaSettings.statusBarSourceMode == .pinned {
+                limitingQuotaSelection = nil
+            }
+            if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
                 _statusBarNow = now()
             }
             _ = syncStatusBarState()
             scheduleReadoutCountdownTimer(at: _statusBarNow)
         }
     }
+
+    /// In-memory hysteresis state for `Auto: Limiting` menu bar selection.
+    @Published private(set) var limitingQuotaSelection: LimitingQuotaSelection?
 
     private var _statusBarNow: Date
     var statusBarNow: Date {
@@ -263,7 +270,19 @@ final class Store: ObservableObject {
 
     @discardableResult
     private func syncStatusBarState() -> Bool {
-        statusBarState.update(
+        let previousLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? limitingQuotaSelection : nil
+        let resolvedMode = StatusBarQuotaMode.resolve(
+            from: quotas,
+            settings: quotaSettings,
+            context: quotaDefaultContext,
+            previousLimitingSelection: previousLimiting,
+            now: _statusBarNow
+        )
+        let nextLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? resolvedMode.limitingSelection : nil
+        if limitingQuotaSelection != nextLimiting {
+            limitingQuotaSelection = nextLimiting
+        }
+        return statusBarState.update(
             snapshot: snapshot,
             quotas: quotas,
             quotaSettings: quotaSettings,
@@ -271,7 +290,8 @@ final class Store: ObservableObject {
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: quotaSettings.providerStatusChecksEnabled ? providerStatuses : [:],
-            statusBarNow: _statusBarNow
+            statusBarNow: _statusBarNow,
+            resolvedMode: resolvedMode
         )
     }
 
@@ -294,7 +314,10 @@ final class Store: ObservableObject {
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
     var statusBarQuotas: [ProviderQuota] {
-        quotaSettings.resolvedStatusBarQuotas(from: quotas, context: quotaDefaultContext)
+        if quotaSettings.statusBarSourceMode == .autoLimiting {
+            return statusBarState.content.mode.displayedQuotas
+        }
+        return quotaSettings.resolvedStatusBarQuotas(from: quotas, context: quotaDefaultContext)
     }
 
     /// Supplementary providers opted into the Today card (strictly excludes status bar providers).
@@ -538,6 +561,12 @@ final class Store: ObservableObject {
     }
 
     var primaryResetCountdownDate: Date? {
+        if let primaryItem = statusBarState.content.mode.items.first {
+            if primaryItem.limitingWindow == .weekly {
+                return primaryItem.quota.weeklyResetsAt ?? primaryItem.quota.sessionResetsAt
+            }
+            return primaryItem.quota.sessionResetsAt ?? primaryItem.quota.weeklyResetsAt
+        }
         let primary = quota
         return primary?.sessionResetsAt ?? primary?.weeklyResetsAt
     }
@@ -1496,6 +1525,12 @@ final class Store: ObservableObject {
         SubscriptionPersistence.save(subscriptions, to: defaults)
     }
 
+    func setStatusBarSourceMode(_ mode: StatusBarQuotaSourceMode) {
+        var next = quotaSettings
+        next.setStatusBarSourceMode(mode)
+        applyQuotaSettings(next)
+    }
+
     func setStatusBarReadoutMode(_ mode: StatusBarReadoutMode) {
         var next = quotaSettings
         next.setReadoutMode(mode)
@@ -1861,8 +1896,19 @@ final class Store: ObservableObject {
         syncKeepAwake()
         persistSnapshotCache()
         let context = quotaDefaultContext
-        let previousMode = StatusBarQuotaMode.resolve(from: quotas, settings: previous, context: context)
-        let nextMode = StatusBarQuotaMode.resolve(from: quotas, settings: sanitized, context: context)
+        let previousMode = StatusBarQuotaMode.resolve(
+            from: quotas,
+            settings: previous,
+            context: context,
+            now: _statusBarNow
+        )
+        let nextMode = StatusBarQuotaMode.resolve(
+            from: quotas,
+            settings: sanitized,
+            context: context,
+            previousLimitingSelection: sanitized.statusBarSourceMode == .autoLimiting ? limitingQuotaSelection : nil,
+            now: _statusBarNow
+        )
         let widgetDisplayChanged = previousMode != nextMode
             || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
             || previous.providerStyles != sanitized.providerStyles

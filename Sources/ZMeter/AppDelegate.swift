@@ -995,7 +995,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             errorMessage: store.errorMessage,
             quotaHealth: store.quotaHealth,
             lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
-            providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:]
+            providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:],
+            limitingSelection: store.limitingQuotaSelection
         )
         if button.toolTip != tooltip {
             button.toolTip = tooltip
@@ -1019,6 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
+        limitingSelection: LimitingQuotaSelection? = nil,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
@@ -1065,8 +1067,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
                 + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
         )
+        let sectionContext = TooltipSectionContext(
+            quotaOrientation: quotaOrientation,
+            chinese: chinese,
+            calendar: calendar,
+            now: now
+        )
         if !statusBarQuotas.isEmpty {
             lines.append("")
+            appendLimitingTooltipLine(limitingSelection, context: sectionContext, to: &lines)
             if statusBarQuotas.count >= 2 {
                 let orderNames = statusBarQuotas.map(\.provider).joined(separator: " → ")
                 lines.append(chinese ? "从左到右：\(orderNames)" : "Left to right: \(orderNames)")
@@ -1095,12 +1104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         let statusBarKeys = Set(statusBarQuotas.map(\.canonicalKey))
         let menuBarQuotas = activeQuotas.filter { statusBarKeys.contains($0.canonicalKey) }
         let popoverHeaderQuotas = activeQuotas.filter { !statusBarKeys.contains($0.canonicalKey) }
-        let sectionContext = TooltipSectionContext(
-            quotaOrientation: quotaOrientation,
-            chinese: chinese,
-            calendar: calendar,
-            now: now
-        )
         appendQuotaSection(
             title: L("Menu bar", chinese: chinese),
             quotas: menuBarQuotas,
@@ -1125,6 +1128,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         let chinese: Bool
         let calendar: Calendar
         let now: Date
+    }
+
+    private static func appendLimitingTooltipLine(
+        _ selection: LimitingQuotaSelection?,
+        context: TooltipSectionContext,
+        to lines: inout [String]
+    ) {
+        guard let selection else { return }
+        lines.append(
+            LimitingQuotaFormatter.tooltipHeaderLine(
+                for: selection,
+                orientation: context.quotaOrientation,
+                now: context.now,
+                calendar: context.calendar,
+                chinese: context.chinese
+            )
+        )
     }
 
     private static func appendQuotaSection(

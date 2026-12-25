@@ -1,0 +1,292 @@
+import SwiftUI
+import ZMeterCore
+import ZMeterShared
+
+private struct LimitingMetricChipStyle {
+    let label: String
+    let percentText: String
+    let remainingPercent: Double?
+    let isLimiting: Bool
+    let isEligible: Bool
+}
+
+extension QuotaSettingsView {
+    func autoLimitingHeaderBadge(colorScheme: ColorScheme) -> some View {
+        let tint = SharedQuotaColors.positive(for: colorScheme)
+        return Text(L("Auto"))
+            .font(ZType.microSemibold)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1.5)
+            .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.12), in: Capsule())
+    }
+
+    func menuBarSourceRow(reduceMotion: Bool) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(L("Source"))
+                .font(ZType.rowTitle)
+                .foregroundStyle(.primary)
+            Spacer(minLength: 4)
+            CapsuleSegmentedToggle(
+                leftTitle: L("Pinned"),
+                rightTitle: L("Auto: Limiting"),
+                isRightSelected: Binding(
+                    get: { store.quotaSettings.statusBarSourceMode == .autoLimiting },
+                    set: { isAuto in
+                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                            store.setStatusBarSourceMode(isAuto ? .autoLimiting : .pinned)
+                        }
+                    }
+                )
+            )
+        }
+    }
+
+    @ViewBuilder
+    func autoLimitingContent(
+        allDetectedWindowQuotas: [ProviderQuota],
+        colorScheme: ColorScheme,
+        reduceMotion: Bool
+    ) -> some View {
+        let settings = store.quotaSettings
+        let limitingSelection = store.limitingQuotaSelection
+
+        if let selection = limitingSelection {
+            autoLimitingStatusBanner(
+                selection: selection,
+                orientation: settings.quotaOrientation,
+                colorScheme: colorScheme
+            )
+        } else {
+            Text(
+                allDetectedWindowQuotas.isEmpty
+                    ? L("No 5h/weekly quota detected")
+                    : L("All quota providers hidden")
+            )
+            .font(ZType.micro)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 2)
+        }
+
+        if !allDetectedWindowQuotas.isEmpty {
+            eligibleProvidersList(
+                allDetectedWindowQuotas: allDetectedWindowQuotas,
+                colorScheme: colorScheme,
+                reduceMotion: reduceMotion
+            )
+        }
+    }
+
+    private func eligibleProvidersList(
+        allDetectedWindowQuotas: [ProviderQuota],
+        colorScheme: ColorScheme,
+        reduceMotion: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("ELIGIBLE PROVIDERS"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
+
+            VStack(spacing: 0) {
+                ForEach(Array(allDetectedWindowQuotas.enumerated()), id: \.element.canonicalKey) { index, quota in
+                    if index > 0 {
+                        Divider()
+                            .opacity(0.45)
+                            .padding(.horizontal, 8)
+                    }
+                    autoLimitingProviderRow(
+                        quota: quota,
+                        colorScheme: colorScheme,
+                        reduceMotion: reduceMotion
+                    )
+                }
+            }
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.03),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                        lineWidth: 0.5
+                    )
+            }
+        }
+    }
+
+    private func autoLimitingStatusBanner(
+        selection: LimitingQuotaSelection,
+        orientation: StatusBarQuotaOrientation,
+        colorScheme: ColorScheme
+    ) -> some View {
+        let accent = bannerTint(for: selection, colorScheme: colorScheme)
+        let bannerText = LimitingQuotaFormatter.settingsBannerText(
+            for: selection,
+            orientation: orientation
+        )
+        return HStack(alignment: .center, spacing: 6) {
+            Circle()
+                .fill(accent)
+                .frame(width: 6, height: 6)
+            Text(bannerText)
+                .font(ZType.microMedium.monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            accent.opacity(colorScheme == .dark ? 0.12 : 0.08),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(accent.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func autoLimitingProviderRow(
+        quota: ProviderQuota,
+        colorScheme: ColorScheme,
+        reduceMotion: Bool
+    ) -> some View {
+        let settings = store.quotaSettings
+        let isEligible = !settings.isProviderHidden(quota.canonicalKey)
+        let limitingSelection = store.limitingQuotaSelection
+        let isLimitingProvider = isEligible && limitingSelection?.providerKey == quota.canonicalKey
+        let actionHint = isEligible ? L("Exclude from auto-selection") : L("Include in auto-selection")
+        return Button {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                if isEligible {
+                    store.hideQuotaProvider(quota.canonicalKey)
+                } else {
+                    store.unhideQuotaProvider(quota.canonicalKey)
+                }
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 7) {
+                Image(systemName: isEligible ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(
+                        isEligible
+                            ? SharedQuotaColors.positive(for: colorScheme)
+                            : Color.secondary.opacity(0.65)
+                    )
+                Text(quota.provider)
+                    .font(isLimitingProvider ? ZType.rowTitleBold : ZType.rowTitle)
+                    .foregroundStyle(isEligible ? .primary : .secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                autoLimitingWindowReadout(
+                    quota: quota,
+                    limitingWindow: isLimitingProvider ? limitingSelection?.window : nil,
+                    isEligible: isEligible,
+                    colorScheme: colorScheme
+                )
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(actionHint)
+        .accessibilityLabel(quota.provider)
+        .accessibilityHint(actionHint)
+    }
+
+    private func autoLimitingWindowReadout(
+        quota: ProviderQuota,
+        limitingWindow: QuotaWindowKind?,
+        isEligible: Bool,
+        colorScheme: ColorScheme
+    ) -> some View {
+        let orientation = store.quotaSettings.quotaOrientation
+        let sessionPct = QuotaOrientationFormatter.roundedPercent(
+            fromRemaining: quota.sessionRemainingPercent,
+            orientation: orientation
+        )
+        let weeklyPct = QuotaOrientationFormatter.roundedPercent(
+            fromRemaining: quota.weeklyRemainingPercent,
+            orientation: orientation
+        )
+        return HStack(alignment: .center, spacing: 4) {
+            if let sessionPct {
+                windowMetricChip(
+                    LimitingMetricChipStyle(
+                        label: "5h",
+                        percentText: "\(sessionPct)%",
+                        remainingPercent: quota.sessionRemainingPercent,
+                        isLimiting: limitingWindow == .session,
+                        isEligible: isEligible
+                    ),
+                    colorScheme: colorScheme
+                )
+            }
+            if sessionPct != nil, weeklyPct != nil {
+                Text("·")
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.65))
+            }
+            if let weeklyPct {
+                windowMetricChip(
+                    LimitingMetricChipStyle(
+                        label: L("Weekly"),
+                        percentText: "\(weeklyPct)%",
+                        remainingPercent: quota.weeklyRemainingPercent,
+                        isLimiting: limitingWindow == .weekly,
+                        isEligible: isEligible
+                    ),
+                    colorScheme: colorScheme
+                )
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func windowMetricChip(
+        _ chip: LimitingMetricChipStyle,
+        colorScheme: ColorScheme
+    ) -> some View {
+        let valueColor: Color = if !chip.isEligible {
+            .secondary
+        } else if chip.isLimiting {
+            SharedQuotaColors.critical(for: colorScheme)
+        } else if let remaining = chip.remainingPercent, remaining <= 20 {
+            SharedQuotaColors.critical(for: colorScheme)
+        } else if let remaining = chip.remainingPercent, remaining >= 60 {
+            SharedQuotaColors.positive(for: colorScheme)
+        } else {
+            .primary
+        }
+        return HStack(spacing: 2) {
+            Text(chip.label)
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+            Text(chip.percentText)
+                .font((chip.isLimiting ? ZType.microSemibold : ZType.microMedium).monospacedDigit())
+                .foregroundStyle(valueColor)
+        }
+    }
+
+    private func bannerTint(
+        for selection: LimitingQuotaSelection,
+        colorScheme: ColorScheme
+    ) -> Color {
+        switch selection.tier {
+        case .exhausted, .predictedShortfall:
+            SharedQuotaColors.critical(for: colorScheme)
+        case .remainingPercent:
+            if selection.remainingPercent <= 20 {
+                SharedQuotaColors.warning(for: colorScheme)
+            } else {
+                SharedQuotaColors.positive(for: colorScheme)
+            }
+        }
+    }
+}

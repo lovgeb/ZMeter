@@ -301,6 +301,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let keepAwakeCooldownPresets = [5, 15, 30]
     public static let defaultKeepAwakeCooldownMinutes = 15
 
+    public var statusBarSourceMode: StatusBarQuotaSourceMode = .pinned
     public var statusBarStyle: StatusBarQuotaStyle = .rings
     public var ringStyle: StatusBarRingStyle = .rainbowSegments
     public var readoutMode: StatusBarReadoutMode = .tokens
@@ -329,6 +330,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let `default` = QuotaDisplaySettings()
 
     public init(
+        statusBarSourceMode: StatusBarQuotaSourceMode = .pinned,
         statusBarStyle: StatusBarQuotaStyle = .rings,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         readoutMode: StatusBarReadoutMode = .tokens,
@@ -354,6 +356,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         providerStatusChecksEnabled: Bool = true,
         webhookDestinations: [WebhookDestination] = []
     ) {
+        self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
         self.readoutMode = readoutMode
@@ -391,6 +394,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case statusBarSourceMode
         case statusBarStyle
         case ringStyle
         case readoutMode
@@ -419,6 +423,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        statusBarSourceMode = try container.decodeIfPresent(
+            StatusBarQuotaSourceMode.self,
+            forKey: .statusBarSourceMode
+        ) ?? .pinned
         statusBarStyle = try container.decodeIfPresent(StatusBarQuotaStyle.self, forKey: .statusBarStyle) ?? .rings
         ringStyle = try container.decodeIfPresent(StatusBarRingStyle.self, forKey: .ringStyle) ?? .rainbowSegments
         readoutMode = try container.decodeIfPresent(StatusBarReadoutMode.self, forKey: .readoutMode) ?? .tokens
@@ -502,6 +510,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(statusBarSourceMode, forKey: .statusBarSourceMode)
         try container.encode(statusBarStyle, forKey: .statusBarStyle)
         try container.encode(ringStyle, forKey: .ringStyle)
         try container.encode(readoutMode, forKey: .readoutMode)
@@ -718,6 +727,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hasCustomized = true
     }
 
+    public mutating func setStatusBarSourceMode(_ mode: StatusBarQuotaSourceMode) {
+        statusBarSourceMode = mode
+    }
+
     public mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
         readoutMode = mode
     }
@@ -902,6 +915,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
+            statusBarSourceMode: statusBarSourceMode,
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
             readoutMode: readoutMode,

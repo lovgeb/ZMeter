@@ -644,7 +644,15 @@ private let zhMap: [String: String] = [
     "Fresh": "新输入",
     "from prompt cache": "来自提示词缓存",
     "Partial savings estimate": "部分节省估算",
-    "Saved (cost)": "已省"
+    "Saved (cost)": "已省",
+    "Source": "来源",
+    "Auto: Limiting": "自动：最紧配额",
+    "ELIGIBLE PROVIDERS": "参与自动选择的提供商",
+    "Currently limiting": "当前受限",
+    "Limiting": "当前受限",
+    "Weekly": "本周",
+    "Include in auto-selection": "纳入自动选择",
+    "Exclude from auto-selection": "从自动选择中排除"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
