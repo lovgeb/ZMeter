@@ -125,10 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         notchHUDController = NotchHUDController(
             store: store,
             onOpenPopover: { [weak self] in
-                guard let self else { return }
-                if !popover.isShown {
-                    showPopover()
-                }
+                self?.presentInteractivePopover()
             },
             onOpenSettings: { [weak self] in
                 self?.openSettingsWindow(tab: .menuBar)

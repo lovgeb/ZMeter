@@ -38,7 +38,8 @@ struct NotchHUDView: View {
                 NotchHUDExpandedTrayView(
                     snapshot: snapshot,
                     width: expandedWidth,
-                    onOpenSettings: viewModel.onOpenSettings
+                    onOpenSettings: viewModel.onOpenSettings,
+                    onCollapse: viewModel.onCollapse
                 )
                 .transition(
                     shouldReduce
@@ -57,7 +58,19 @@ struct NotchHUDView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L("Notch Live Activity"))
-        .accessibilityHint(L("Hover to expand agents and quotas"))
+        .accessibilityHint(
+            viewModel.isExpanded
+                ? L("Click to open ZMeter or collapse the tray")
+                : L("Hover or activate Expand tray to inspect agents and quotas")
+        )
+        .accessibilityAction(
+            named: Text(viewModel.isExpanded ? L("Collapse tray") : L("Expand tray"))
+        ) {
+            viewModel.onToggleExpanded?()
+        }
+        .accessibilityAction(named: Text(L("Open ZMeter"))) {
+            viewModel.onOpenPopover?()
+        }
     }
 
     private func compactBar(
@@ -79,8 +92,11 @@ struct NotchHUDView: View {
                     .padding(.horizontal, 8)
             }
 
-            rightWing(snapshot: snapshot)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            HStack(alignment: .center, spacing: 4) {
+                rightWing(snapshot: snapshot)
+                compactDisclosureButton(isExpanded: layout.isExpanded)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 12)
         .frame(width: layout.width, height: layout.height)
@@ -142,9 +158,7 @@ struct NotchHUDView: View {
 
     @ViewBuilder
     private func rightWing(snapshot: NotchHUDSnapshot) -> some View {
-        let remaining = snapshot.primaryQuotaRemainingPercent
-        let displayed = snapshot.primaryQuotaDisplayedPercent
-        if let remaining, let displayed {
+        if let displayed = snapshot.primaryQuotaDisplayedPercent {
             let ringTint = NotchHUDPalette.quotaTint(
                 isLow: snapshot.primaryQuotaIsLow,
                 isCritical: snapshot.primaryQuotaIsCritical,
@@ -152,7 +166,7 @@ struct NotchHUDView: View {
             )
             HStack(spacing: 5) {
                 NotchMiniQuotaRing(
-                    remainingPercent: remaining,
+                    displayedPercent: Double(displayed),
                     tint: snapshot.isQuotaStale ? NotchHUDPalette.amber : ringTint,
                     size: 13,
                     lineWidth: 2
@@ -176,6 +190,20 @@ struct NotchHUDView: View {
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(Color.white.opacity(0.45))
         }
+    }
+
+    private func compactDisclosureButton(isExpanded: Bool) -> some View {
+        Button {
+            viewModel.onToggleExpanded?()
+        } label: {
+            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.58))
+                .frame(width: 15, height: 15)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibleIconButton(isExpanded ? L("Collapse tray") : L("Expand tray"))
     }
 
     private func virtualCameraDot() -> some View {

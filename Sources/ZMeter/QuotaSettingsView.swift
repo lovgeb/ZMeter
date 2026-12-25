@@ -12,6 +12,9 @@ struct QuotaSettingsView: View {
 
     var selectedTab: SettingsTab = .menuBar
     var apiKeyInputBinding: Binding<String>?
+    var screenDescriptorsProvider: @MainActor () -> [NotchScreenDescriptor] = {
+        NSScreen.screens.map(NotchScreenDescriptor.init(screen:))
+    }
 
     @State private var localApiKeyInput = ""
     @State private var showAllMenuBarCandidates = false
@@ -19,6 +22,21 @@ struct QuotaSettingsView: View {
     @State private var showHiddenProviders = false
     @State private var copiedCLIPathSnippet = false
     @State private var copiedCLIQuickStart = false
+    @State private var screenRefreshToken = 0
+
+    struct NotchHUDSettingsAvailability: Equatable {
+        let hasPhysicalNotch: Bool
+        let isHUDEnabled: Bool
+        let displayTarget: NotchHUDDisplayTarget
+
+        var isHiddenOnNonNotchedMac: Bool {
+            isHUDEnabled && !hasPhysicalNotch && displayTarget == .builtInNotch
+        }
+
+        var isPreviewActive: Bool {
+            isHUDEnabled && !isHiddenOnNonNotchedMac
+        }
+    }
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
@@ -64,6 +82,11 @@ struct QuotaSettingsView: View {
             if isEmpty {
                 showHiddenProviders = false
             }
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+        ) { _ in
+            screenRefreshToken += 1
         }
     }
 
@@ -856,6 +879,12 @@ struct QuotaSettingsView: View {
     }
 
     private func notchHUDSection(settings: QuotaDisplaySettings) -> some View {
+        _ = screenRefreshToken
+        let availability = NotchHUDSettingsAvailability(
+            hasPhysicalNotch: NotchGeometry.hasPhysicalNotch(in: screenDescriptorsProvider()),
+            isHUDEnabled: settings.notchHUDEnabled,
+            displayTarget: settings.notchHUDDisplayTarget
+        )
         let previewSnapshot = NotchHUDSnapshot.build(
             liveAgents: store.liveAgents,
             statusBarQuotas: store.statusBarQuotas,
@@ -871,7 +900,7 @@ struct QuotaSettingsView: View {
                 Spacer(minLength: 4)
                 NotchHUDSettingsPreview(
                     snapshot: previewSnapshot,
-                    isEnabled: settings.notchHUDEnabled
+                    isEnabled: availability.isPreviewActive
                 )
             }
 
@@ -883,14 +912,13 @@ struct QuotaSettingsView: View {
                     set: { store.setNotchHUDEnabled($0) }
                 )
             )
-            notchHUDToggleRow(
-                title: L("Show on external displays"),
-                isEnabled: settings.notchHUDEnabled,
-                isOn: Binding(
-                    get: { store.quotaSettings.notchHUDShowOnExternalDisplays },
-                    set: { store.setNotchHUDShowOnExternalDisplays($0) }
-                )
-            )
+
+            notchHUDDisplayTargetRow(settings: settings)
+
+            if availability.isHiddenOnNonNotchedMac {
+                notchHUDNonNotchedNotice()
+            }
+
             notchHUDToggleRow(
                 title: L("Auto-hide when idle"),
                 isEnabled: settings.notchHUDEnabled,
@@ -900,6 +928,55 @@ struct QuotaSettingsView: View {
                 )
             )
         }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: availability.isHiddenOnNonNotchedMac)
+    }
+
+    private func notchHUDDisplayTargetRow(settings: QuotaDisplaySettings) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("Display target"))
+                .font(ZType.rowTitle)
+                .foregroundStyle(settings.notchHUDEnabled ? .primary : .secondary)
+            CapsuleSegmentedPicker(
+                options: NotchHUDDisplayTarget.allCases,
+                title: { $0.shortTitle },
+                selection: Binding(
+                    get: { store.quotaSettings.notchHUDDisplayTarget },
+                    set: { store.setNotchHUDDisplayTarget($0) }
+                ),
+                expandEqually: true
+            )
+            .disabled(!settings.notchHUDEnabled)
+            .opacity(settings.notchHUDEnabled ? 1.0 : 0.45)
+        }
+    }
+
+    private func notchHUDNonNotchedNotice() -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(warningColor)
+                    .padding(.top, 1)
+                Text(L("No physical notch detected. Switch to Primary display to show the virtual HUD."))
+                    .font(ZType.micro)
+                    .foregroundStyle(warningColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(alignment: .center, spacing: 6) {
+                launchAtLoginActionButton(title: L("Show on primary display")) {
+                    performMicroAction {
+                        store.setNotchHUDDisplayTarget(.primaryDisplay)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+        .overlay { shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func notchHUDToggleRow(title: String, isEnabled: Bool, isOn: Binding<Bool>) -> some View {
