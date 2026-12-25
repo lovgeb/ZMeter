@@ -57,3 +57,37 @@ final class NotchHoverContainerView: NSView {
         onHoverChanged?(false)
     }
 }
+
+extension NotchHUDController {
+    struct Dependencies {
+        let notificationCenter: NotificationCenter
+        let workspaceNotificationCenter: NotificationCenter
+        let screenProvider: @MainActor () -> ([NotchScreenDescriptor], NotchScreenDescriptor?)
+        let reduceMotionProvider: @MainActor () -> Bool
+        let collapseDebounceInterval: TimeInterval
+        let shrinkFrameDelay: TimeInterval
+
+        init(
+            notificationCenter: NotificationCenter = .default,
+            workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+            screenProvider: @escaping @MainActor () -> ([NotchScreenDescriptor], NotchScreenDescriptor?) = {
+                (
+                    NSScreen.screens.map(NotchScreenDescriptor.init(screen:)),
+                    NSScreen.main.map(NotchScreenDescriptor.init(screen:))
+                )
+            },
+            reduceMotionProvider: @escaping @MainActor () -> Bool = {
+                NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            },
+            collapseDebounceInterval: TimeInterval = NotchHUDController.defaultCollapseDebounceInterval,
+            shrinkFrameDelay: TimeInterval = NotchHUDController.defaultShrinkFrameDelay
+        ) {
+            self.notificationCenter = notificationCenter
+            self.workspaceNotificationCenter = workspaceNotificationCenter
+            self.screenProvider = screenProvider
+            self.reduceMotionProvider = reduceMotionProvider
+            self.collapseDebounceInterval = collapseDebounceInterval
+            self.shrinkFrameDelay = shrinkFrameDelay
+        }
+    }
+}

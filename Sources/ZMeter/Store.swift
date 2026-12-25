@@ -1504,6 +1504,12 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func setNotchHUDDisplayTarget(_ target: NotchHUDDisplayTarget) {
+        var next = quotaSettings
+        next.setNotchHUDDisplayTarget(target)
+        applyQuotaSettings(next)
+    }
+
     func setNotchHUDAutoHideWhenIdle(_ enabled: Bool) {
         var next = quotaSettings
         next.setNotchHUDAutoHideWhenIdle(enabled)
