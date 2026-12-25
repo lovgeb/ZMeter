@@ -1509,7 +1509,6 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
-
     func setKeepAwakeMode(_ mode: KeepAwakeMode) {
         var next = quotaSettings
         next.setKeepAwakeMode(mode)
