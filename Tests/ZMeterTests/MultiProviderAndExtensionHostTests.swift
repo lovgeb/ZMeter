@@ -297,7 +297,7 @@ final class LocalExtensionHostTests: XCTestCase {
     }
 
     @MainActor
-    func testStoreSaveAndTestAPIKeyTargetsRequestedCanonicalProvider() throws {
+    func testStoreSaveAndTestAPIKeyTargetsRequestedCanonicalProvider() async throws {
         let rootDir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: rootDir) }
 
@@ -329,13 +329,14 @@ final class LocalExtensionHostTests: XCTestCase {
         )
 
         let store = Store(service: service, defaults: defaults)
-        store.saveAndTestAPIKey("kimi-live-key", forProvider: "kimi")
+        let saved = await store.saveAndTestAPIKey("kimi-live-key", forProvider: "kimi")
+        XCTAssertTrue(saved)
 
         let expectation = expectation(description: "Store finishes Kimi key test")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             expectation.fulfill()
         }
-        wait(for: [expectation], timeout: 3)
+        await fulfillment(of: [expectation], timeout: 3)
 
         XCTAssertEqual(store.keySource(forProvider: "kimi"), .keychain)
         XCTAssertEqual(store.statusNotice(forProvider: "kimi")?.kind, .success)

@@ -4,10 +4,16 @@ public struct StatusBarQuotaItem: Equatable, Identifiable, Sendable {
     public var id: String { quota.canonicalKey }
     public let quota: ProviderQuota
     public let style: StatusBarProviderStyle
+    public let limitingWindow: QuotaWindowKind?
 
-    public init(quota: ProviderQuota, style: StatusBarProviderStyle) {
+    public init(
+        quota: ProviderQuota,
+        style: StatusBarProviderStyle,
+        limitingWindow: QuotaWindowKind? = nil
+    ) {
         self.quota = quota
         self.style = style
+        self.limitingWindow = limitingWindow
     }
 }
 
@@ -15,15 +21,18 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
     public let items: [StatusBarQuotaItem]
     public let placeholderStyle: StatusBarProviderStyle
     public let quotaOrientation: StatusBarQuotaOrientation
+    public let limitingSelection: LimitingQuotaSelection?
 
     public init(
         items: [StatusBarQuotaItem],
         placeholderStyle: StatusBarProviderStyle = .rainbowRings,
-        quotaOrientation: StatusBarQuotaOrientation = .remaining
+        quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        limitingSelection: LimitingQuotaSelection? = nil
     ) {
         self.items = Array(items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
         self.placeholderStyle = placeholderStyle
         self.quotaOrientation = quotaOrientation
+        self.limitingSelection = limitingSelection
     }
 
     public var displayedQuotas: [ProviderQuota] {
@@ -73,8 +82,39 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
     public static func resolve(
         from quotas: [ProviderQuota],
         settings: QuotaDisplaySettings = .default,
-        context: QuotaDefaultContext = .empty
+        context: QuotaDefaultContext = .empty,
+        previousLimitingSelection: LimitingQuotaSelection? = nil,
+        now: Date = Date()
     ) -> StatusBarQuotaMode {
+        if settings.statusBarSourceMode == .autoLimiting {
+            let selection = LimitingQuotaSelector.select(
+                from: quotas,
+                hiddenProviderKeys: settings.hiddenProviderKeys,
+                previous: previousLimitingSelection,
+                now: now
+            )
+            let matched = selection.flatMap { sel in
+                quotas.first(where: { $0.canonicalKey == sel.providerKey })
+            }
+            let items: [StatusBarQuotaItem] = if let selection, let matched {
+                [
+                    StatusBarQuotaItem(
+                        quota: matched,
+                        style: settings.resolvedStyle(forProvider: matched.canonicalKey),
+                        limitingWindow: selection.window
+                    )
+                ]
+            } else {
+                []
+            }
+            return StatusBarQuotaMode(
+                items: items,
+                placeholderStyle: settings.defaultProviderStyle,
+                quotaOrientation: settings.quotaOrientation,
+                limitingSelection: items.isEmpty ? nil : selection
+            )
+        }
+
         let selected = Array(
             settings.resolvedStatusBarQuotas(from: quotas, context: context)
                 .prefix(QuotaDisplaySettings.maxStatusBarProviders)

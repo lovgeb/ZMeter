@@ -8,38 +8,6 @@ import ZMeterCore
 /// Space transitions.
 @MainActor
 final class NotchHUDController {
-    struct Dependencies {
-        let notificationCenter: NotificationCenter
-        let workspaceNotificationCenter: NotificationCenter
-        let screenProvider: @MainActor () -> ([NotchScreenDescriptor], NotchScreenDescriptor?)
-        let reduceMotionProvider: @MainActor () -> Bool
-        let collapseDebounceInterval: TimeInterval
-        let shrinkFrameDelay: TimeInterval
-
-        init(
-            notificationCenter: NotificationCenter = .default,
-            workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
-            screenProvider: @escaping @MainActor () -> ([NotchScreenDescriptor], NotchScreenDescriptor?) = {
-                (
-                    NSScreen.screens.map(NotchScreenDescriptor.init(screen:)),
-                    NSScreen.main.map(NotchScreenDescriptor.init(screen:))
-                )
-            },
-            reduceMotionProvider: @escaping @MainActor () -> Bool = {
-                NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            },
-            collapseDebounceInterval: TimeInterval = NotchHUDController.defaultCollapseDebounceInterval,
-            shrinkFrameDelay: TimeInterval = NotchHUDController.defaultShrinkFrameDelay
-        ) {
-            self.notificationCenter = notificationCenter
-            self.workspaceNotificationCenter = workspaceNotificationCenter
-            self.screenProvider = screenProvider
-            self.reduceMotionProvider = reduceMotionProvider
-            self.collapseDebounceInterval = collapseDebounceInterval
-            self.shrinkFrameDelay = shrinkFrameDelay
-        }
-    }
-
     static let defaultCollapseDebounceInterval: TimeInterval = 0.16
     static let defaultShrinkFrameDelay: TimeInterval = 0.22
 
@@ -54,6 +22,7 @@ final class NotchHUDController {
     private var collapseTask: Task<Void, Never>?
     private var shrinkFrameTask: Task<Void, Never>?
     private(set) var isHovered = false
+    private(set) var isManuallyExpanded = false
     private(set) var isCollapsing = false
 
     var isPanelVisible: Bool { panel?.isVisible ?? false }
@@ -82,6 +51,12 @@ final class NotchHUDController {
         self.dependencies = dependencies
         viewModel.onOpenPopover = onOpenPopover
         viewModel.onOpenSettings = onOpenSettings
+        viewModel.onToggleExpanded = { [weak self] in
+            self?.toggleExpanded()
+        }
+        viewModel.onCollapse = { [weak self] in
+            self?.collapseTray()
+        }
         bindStore()
     }
 
@@ -98,10 +73,15 @@ final class NotchHUDController {
 
     func tearDown() {
         isHovered = false
+        isManuallyExpanded = false
         cancelHoverTasks()
         removeScreenObservers()
         closePanel()
         cancellables.removeAll()
+    }
+
+    func triggerOpenPopoverForTesting() {
+        viewModel.onOpenPopover?()
     }
 
     func syncAll() {
@@ -119,6 +99,7 @@ final class NotchHUDController {
         let settings = state.settings
         guard settings.notchHUDEnabled else {
             isHovered = false
+            isManuallyExpanded = false
             cancelHoverTasks()
             viewModel.isExpanded = false
             removeScreenObservers()
@@ -132,8 +113,11 @@ final class NotchHUDController {
             subscriptions: state.subscriptions,
             snapshot: state.snapshot
         )
-        let statusBarQuotas = settings.resolvedStatusBarQuotas(from: state.quotas, context: context)
-        let activeQuotas = settings.activeTrackedQuotas(from: state.quotas, context: context)
+        let resolvedMode = StatusBarQuotaMode.resolve(from: state.quotas, settings: settings, context: context)
+        let statusBarQuotas = resolvedMode.displayedQuotas
+        let activeQuotas = settings.statusBarSourceMode == .autoLimiting
+            ? statusBarQuotas + settings.resolvedTodayCardQuotas(from: state.quotas, context: context)
+            : settings.activeTrackedQuotas(from: state.quotas, context: context)
         let snapshot = NotchHUDSnapshot.build(
             liveAgents: state.liveAgents,
             statusBarQuotas: statusBarQuotas,
@@ -152,9 +136,10 @@ final class NotchHUDController {
         guard let target = NotchGeometry.targetDescriptor(
             from: descriptors,
             mainScreen: mainDescriptor,
-            showOnExternalDisplays: settings.notchHUDShowOnExternalDisplays
+            displayTarget: settings.notchHUDDisplayTarget
         ) else {
             isHovered = false
+            isManuallyExpanded = false
             cancelHoverTasks()
             viewModel.isExpanded = false
             panel?.orderOut(nil)
@@ -184,6 +169,33 @@ final class NotchHUDController {
         )
     }
 
+    func expandTray() {
+        guard store.quotaSettings.notchHUDEnabled else { return }
+        isManuallyExpanded = true
+        cancelHoverTasks()
+        guard !viewModel.isExpanded else { return }
+        if let geometry = viewModel.geometry {
+            showAndPositionPanel(geometry: geometry, expanded: true)
+        }
+        viewModel.isExpanded = true
+    }
+
+    func collapseTray() {
+        isManuallyExpanded = false
+        isHovered = false
+        collapseTask?.cancel()
+        collapseTask = nil
+        collapsePanel(force: true)
+    }
+
+    func toggleExpanded() {
+        if viewModel.isExpanded {
+            collapseTray()
+        } else {
+            expandTray()
+        }
+    }
+
     func handleHoverChanged(_ inside: Bool) {
         guard store.quotaSettings.notchHUDEnabled else { return }
         if inside {
@@ -196,21 +208,25 @@ final class NotchHUDController {
             viewModel.isExpanded = true
         } else {
             isHovered = false
+            guard !isManuallyExpanded else { return }
             collapseTask?.cancel()
             let debounceNanos = Self.nanoseconds(for: dependencies.collapseDebounceInterval)
             collapseTask = Task { @MainActor [weak self] in
                 if debounceNanos > 0 {
                     try? await Task.sleep(nanoseconds: debounceNanos)
                 }
-                guard let self, !Task.isCancelled, !isHovered else { return }
+                guard let self, !Task.isCancelled, !isHovered, !isManuallyExpanded else { return }
                 collapseTask = nil
                 collapsePanel()
             }
         }
     }
 
-    private func collapsePanel() {
-        guard !isHovered, viewModel.isExpanded else { return }
+    private func collapsePanel(force: Bool = false) {
+        guard viewModel.isExpanded else { return }
+        if !force, isHovered || isManuallyExpanded {
+            return
+        }
         viewModel.isExpanded = false
         let delay = dependencies.reduceMotionProvider() ? 0 : dependencies.shrinkFrameDelay
 
@@ -227,7 +243,7 @@ final class NotchHUDController {
         let delayNanos = Self.nanoseconds(for: delay)
         shrinkFrameTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanos)
-            guard let self, !Task.isCancelled, !isHovered, !viewModel.isExpanded else { return }
+            guard let self, !Task.isCancelled, !isHovered, !isManuallyExpanded, !viewModel.isExpanded else { return }
             shrinkFrameTask = nil
             isCollapsing = false
             finishCollapseFrameTransition()

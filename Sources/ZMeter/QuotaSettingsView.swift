@@ -3,7 +3,7 @@ import SwiftUI
 import ZMeterCore
 
 /// Tabbed settings content rendered inside the detached Settings macOS window.
-/// Organizes General, Menu Bar & Top Bar, Providers & Keys, and Alerts & CLI
+/// Organizes General, Menu Bar, Providers, Alerts, and CLI
 /// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {
     @EnvironmentObject var store: Store
@@ -12,6 +12,9 @@ struct QuotaSettingsView: View {
 
     var selectedTab: SettingsTab = .menuBar
     var apiKeyInputBinding: Binding<String>?
+    var screenDescriptorsProvider: @MainActor () -> [NotchScreenDescriptor] = {
+        NSScreen.screens.map(NotchScreenDescriptor.init(screen:))
+    }
 
     @State private var localApiKeyInput = ""
     @State private var showAllMenuBarCandidates = false
@@ -19,6 +22,21 @@ struct QuotaSettingsView: View {
     @State private var showHiddenProviders = false
     @State private var copiedCLIPathSnippet = false
     @State private var copiedCLIQuickStart = false
+    @State private var screenRefreshToken = 0
+
+    struct NotchHUDSettingsAvailability: Equatable {
+        let hasPhysicalNotch: Bool
+        let isHUDEnabled: Bool
+        let displayTarget: NotchHUDDisplayTarget
+
+        var isHiddenOnNonNotchedMac: Bool {
+            isHUDEnabled && !hasPhysicalNotch && displayTarget == .builtInNotch
+        }
+
+        var isPreviewActive: Bool {
+            isHUDEnabled && !isHiddenOnNonNotchedMac
+        }
+    }
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
@@ -52,18 +70,20 @@ struct QuotaSettingsView: View {
                 providersTabContent
             case .alerts:
                 alertsTabContent
+            case .cli:
+                cliTabContent
             }
         }
         .cardSurface(.elevated)
-        .onAppear {
-            store.refreshLaunchAtLoginStatus()
-            store.refreshNotificationAuthorizationStatus()
-            store.refreshCLIInstallPath()
-        }
         .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
             if isEmpty {
                 showHiddenProviders = false
             }
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+        ) { _ in
+            screenRefreshToken += 1
         }
     }
 
@@ -98,7 +118,11 @@ struct QuotaSettingsView: View {
     private var alertsTabContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             alertsSection(settings: store.quotaSettings)
-            CardHairline()
+        }
+    }
+
+    private var cliTabContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
             commandLineSection()
         }
     }
@@ -120,7 +144,17 @@ struct QuotaSettingsView: View {
             : shownStatusBar.map(\.canonicalKey)
 
         let windowDetected = visibleDetected.filter(\.hasWindowQuota)
-        let hasAnyDetectedWindowQuota = detected.contains(where: \.hasWindowQuota)
+        let allDetectedWindowQuotas: [ProviderQuota] = {
+            var seen = Set<String>()
+            var result: [ProviderQuota] = []
+            for quota in detected where quota.hasWindowQuota {
+                if seen.insert(quota.canonicalKey).inserted {
+                    result.append(quota)
+                }
+            }
+            return result
+        }()
+        let hasAnyDetectedWindowQuota = !allDetectedWindowQuotas.isEmpty
         let windowByKey = Dictionary(
             windowDetected.map { ($0.canonicalKey, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -197,17 +231,23 @@ struct QuotaSettingsView: View {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
-                        .font(ZType.microMedium.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
-                            in: Capsule()
-                        )
+                    if settings.statusBarSourceMode == .autoLimiting {
+                        autoLimitingHeaderBadge(colorScheme: colorScheme)
+                    } else {
+                        Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
+                            .font(ZType.microMedium.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                                in: Capsule()
+                            )
+                    }
                 }
                 .frame(height: 18)
+
+                menuBarSourceRow(reduceMotion: reduceMotion)
 
                 HStack(alignment: .center, spacing: 8) {
                     Text(L("Quota"))
@@ -255,38 +295,48 @@ struct QuotaSettingsView: View {
                     )
                 }
 
-                styleLegendStrip(
-                    mode: previewMode,
-                    orientation: settings.quotaOrientation,
-                    isSample: preview.isSample,
-                    shownCount: max(shownStatusBar.count, 1)
-                )
+                defaultStyleRow(settings: settings)
 
-                if candidates.isEmpty {
-                    Text(
-                        hasAnyDetectedWindowQuota
-                            ? L("All quota providers hidden")
-                            : L("No 5h/weekly quota detected")
+                if settings.statusBarSourceMode == .autoLimiting {
+                    autoLimitingContent(
+                        allDetectedWindowQuotas: allDetectedWindowQuotas,
+                        colorScheme: colorScheme,
+                        reduceMotion: reduceMotion
                     )
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 2)
                 } else {
-                    VStack(spacing: 4) {
-                        ForEach(selectedCandidates + visibleUnselectedCandidates) { item in
-                            menuBarRow(
-                                item: item,
-                                settings: settings,
-                                selectedKeys: effectiveSelectedKeys,
-                                selectedCount: selectedCount,
-                                activeSelectedCount: activeSelectedCount
-                            )
-                        }
-                        if overflowUnselectedCount > 0 {
-                            menuBarOverflowButton(
-                                count: overflowUnselectedCount,
-                                atCapacity: atMenuBarCapacity
-                            )
+                    styleLegendStrip(
+                        mode: previewMode,
+                        orientation: settings.quotaOrientation,
+                        isSample: preview.isSample,
+                        shownCount: max(shownStatusBar.count, 1)
+                    )
+
+                    if candidates.isEmpty {
+                        Text(
+                            hasAnyDetectedWindowQuota
+                                ? L("All quota providers hidden")
+                                : L("No 5h/weekly quota detected")
+                        )
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                    } else {
+                        VStack(spacing: 4) {
+                            ForEach(selectedCandidates + visibleUnselectedCandidates) { item in
+                                menuBarRow(
+                                    item: item,
+                                    settings: settings,
+                                    selectedKeys: effectiveSelectedKeys,
+                                    selectedCount: selectedCount,
+                                    activeSelectedCount: activeSelectedCount
+                                )
+                            }
+                            if overflowUnselectedCount > 0 {
+                                menuBarOverflowButton(
+                                    count: overflowUnselectedCount,
+                                    atCapacity: atMenuBarCapacity
+                                )
+                            }
                         }
                     }
                 }
@@ -315,6 +365,28 @@ struct QuotaSettingsView: View {
                 showAvailableTopBarProviders = false
             }
         }
+    }
+
+    private func defaultStyleRow(settings: QuotaDisplaySettings) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Default style"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Text(L("Used for new providers and empty widgets"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 6)
+            DefaultStyleMenuButton(selectedStyle: settings.defaultProviderStyle) { chosen in
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    store.setDefaultProviderStyle(chosen)
+                }
+            }
+        }
+        .hoverRowHighlight()
     }
 
     static func unavailableQuotaNotice(
@@ -388,7 +460,7 @@ struct QuotaSettingsView: View {
     private func diagnosticsFooterSection(visibleUnavailable: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 6) {
-                Text(L("Keys are stored securely in macOS Keychain. Subscriptions are detected automatically."))
+                Text(L("Subscriptions are detected automatically."))
                     .font(ZType.micro)
                     .foregroundStyle(Color.secondary.opacity(0.82))
                     .fixedSize(horizontal: false, vertical: true)
@@ -1007,6 +1079,12 @@ struct QuotaSettingsView: View {
     }
 
     private func notchHUDSection(settings: QuotaDisplaySettings) -> some View {
+        _ = screenRefreshToken
+        let availability = NotchHUDSettingsAvailability(
+            hasPhysicalNotch: NotchGeometry.hasPhysicalNotch(in: screenDescriptorsProvider()),
+            isHUDEnabled: settings.notchHUDEnabled,
+            displayTarget: settings.notchHUDDisplayTarget
+        )
         let previewSnapshot = NotchHUDSnapshot.build(
             liveAgents: store.liveAgents,
             statusBarQuotas: store.statusBarQuotas,
@@ -1022,7 +1100,7 @@ struct QuotaSettingsView: View {
                 Spacer(minLength: 4)
                 NotchHUDSettingsPreview(
                     snapshot: previewSnapshot,
-                    isEnabled: settings.notchHUDEnabled
+                    isEnabled: availability.isPreviewActive
                 )
             }
 
@@ -1034,14 +1112,13 @@ struct QuotaSettingsView: View {
                     set: { store.setNotchHUDEnabled($0) }
                 )
             )
-            notchHUDToggleRow(
-                title: L("Show on external displays"),
-                isEnabled: settings.notchHUDEnabled,
-                isOn: Binding(
-                    get: { store.quotaSettings.notchHUDShowOnExternalDisplays },
-                    set: { store.setNotchHUDShowOnExternalDisplays($0) }
-                )
-            )
+
+            notchHUDDisplayTargetRow(settings: settings)
+
+            if availability.isHiddenOnNonNotchedMac {
+                notchHUDNonNotchedNotice()
+            }
+
             notchHUDToggleRow(
                 title: L("Auto-hide when idle"),
                 isEnabled: settings.notchHUDEnabled,
@@ -1051,6 +1128,55 @@ struct QuotaSettingsView: View {
                 )
             )
         }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: availability.isHiddenOnNonNotchedMac)
+    }
+
+    private func notchHUDDisplayTargetRow(settings: QuotaDisplaySettings) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("Display target"))
+                .font(ZType.rowTitle)
+                .foregroundStyle(settings.notchHUDEnabled ? .primary : .secondary)
+            CapsuleSegmentedPicker(
+                options: NotchHUDDisplayTarget.allCases,
+                title: { $0.shortTitle },
+                selection: Binding(
+                    get: { store.quotaSettings.notchHUDDisplayTarget },
+                    set: { store.setNotchHUDDisplayTarget($0) }
+                ),
+                expandEqually: true
+            )
+            .disabled(!settings.notchHUDEnabled)
+            .opacity(settings.notchHUDEnabled ? 1.0 : 0.45)
+        }
+    }
+
+    private func notchHUDNonNotchedNotice() -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(warningColor)
+                    .padding(.top, 1)
+                Text(L("No physical notch detected. Switch to Primary display to show the virtual HUD."))
+                    .font(ZType.micro)
+                    .foregroundStyle(warningColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(alignment: .center, spacing: 6) {
+                launchAtLoginActionButton(title: L("Show on primary display")) {
+                    performMicroAction {
+                        store.setNotchHUDDisplayTarget(.primaryDisplay)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+        .overlay { shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func notchHUDToggleRow(title: String, isEnabled: Bool, isOn: Binding<Bool>) -> some View {
@@ -1071,15 +1197,23 @@ struct QuotaSettingsView: View {
     }
 
     private func alertsSection(settings: QuotaDisplaySettings) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let alertsControlsActive = settings.alertsEnabled
+            || settings.webhookDestinations.contains(where: \.isEnabled)
+        return VStack(alignment: .leading, spacing: 7) {
             Text(L("ALERTS"))
                 .font(ZType.microSemibold)
                 .foregroundStyle(.secondary)
 
             HStack(alignment: .center, spacing: 8) {
-                Text(L("Quota alerts"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Desktop notifications"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                    Text(L("macOS banners only. Active webhooks still fire."))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 6)
                 Toggle("", isOn: Binding(
                     get: { store.quotaSettings.alertsEnabled },
@@ -1092,19 +1226,23 @@ struct QuotaSettingsView: View {
             .hoverRowHighlight()
             .accessibilityElement(children: .combine)
 
-            alertsThresholdRow(settings: settings)
-            alertsResetRow(settings: settings)
+            alertsThresholdRow(settings: settings, isActive: alertsControlsActive)
+            alertsResetRow(settings: settings, isActive: alertsControlsActive)
+            alertsAuthExpiredRow(settings: settings)
             alertsPermissionRow(status: store.notificationAuthStatus)
+            if let notice = store.testNotificationNotice {
+                CredentialStatusNoticeView(notice: notice)
+            }
             QuotaWebhookSettingsSection(settings: settings)
         }
     }
 
-    private func alertsThresholdRow(settings: QuotaDisplaySettings) -> some View {
+    private func alertsThresholdRow(settings: QuotaDisplaySettings, isActive: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
                 Text(L("Low threshold"))
                     .font(ZType.rowTitle)
-                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+                    .foregroundStyle(isActive ? .primary : .secondary)
                 Spacer(minLength: 6)
                 HStack(spacing: 4) {
                     ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
@@ -1120,8 +1258,8 @@ struct QuotaSettingsView: View {
                         .buttonStyle(FilterPillButtonStyle(isSelected: selected))
                     }
                 }
-                .disabled(!settings.alertsEnabled)
-                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+                .disabled(!isActive)
+                .opacity(isActive ? 1.0 : 0.45)
             }
 
             Text(L("Triggers when remaining quota drops to or below this level"))
@@ -1131,11 +1269,11 @@ struct QuotaSettingsView: View {
         }
     }
 
-    private func alertsResetRow(settings: QuotaDisplaySettings) -> some View {
+    private func alertsResetRow(settings _: QuotaDisplaySettings, isActive: Bool) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Text(L("Notify on reset"))
                 .font(ZType.rowTitle)
-                .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+                .foregroundStyle(isActive ? .primary : .secondary)
             Spacer(minLength: 6)
             Toggle("", isOn: Binding(
                 get: { store.quotaSettings.notifyOnReset },
@@ -1144,8 +1282,35 @@ struct QuotaSettingsView: View {
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
             .fixedSize()
-            .disabled(!settings.alertsEnabled)
-            .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+            .disabled(!isActive)
+            .opacity(isActive ? 1.0 : 0.45)
+        }
+        .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func alertsAuthExpiredRow(settings: QuotaDisplaySettings) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Notify on expired credentials"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(
+                    get: { store.quotaSettings.notifyOnAuthExpired },
+                    set: { store.setQuotaAlertNotifyOnAuthExpired($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(ZSwitchStyle())
+                .fixedSize()
+                .disabled(!settings.alertsEnabled)
+                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+            }
+
+            Text(L("Alert once via macOS notification and webhooks when a login expires"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .hoverRowHighlight()
         .accessibilityElement(children: .combine)
@@ -1368,7 +1533,11 @@ struct QuotaSettingsView: View {
             )
         }
         return (
-            StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings),
+            StatusBarQuotaMode.resolve(
+                from: shownStatusBar,
+                settings: settings,
+                now: now
+            ),
             false
         )
     }
@@ -1607,7 +1776,8 @@ struct QuotaSettingsView: View {
             if item.isSelected {
                 ProviderStyleMenuButton(
                     providerName: item.displayName,
-                    effectiveStyle: settings.resolvedStyle(forProvider: item.key)
+                    customStyle: settings.customStyle(forProvider: item.key),
+                    defaultStyle: settings.defaultProviderStyle
                 ) { chosen in
                     withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                         store.setStatusBarProviderStyle(chosen, forProvider: item.key)
@@ -2106,7 +2276,8 @@ private struct QuotaSettingsPreviewWell: View {
             settings: settings,
             now: previewNow
         )
-        let mode = preview.mode
+        let useLiveMode = settings.statusBarSourceMode == .autoLimiting && !statusBarState.content.mode.items.isEmpty
+        let mode: StatusBarQuotaMode = useLiveMode ? statusBarState.content.mode : preview.mode
         let isSample = preview.isSample
         let readout = StatusBarView.readoutText(
             mode: mode,
@@ -2141,12 +2312,108 @@ private struct QuotaSettingsPreviewWell: View {
     }
 }
 
-private struct ProviderStyleMenuButton: View {
-    let providerName: String
-    let effectiveStyle: StatusBarProviderStyle
+@MainActor
+private func renderStyleGlyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
+    let renderer = ImageRenderer(
+        content: StatusBarStyleGlyph(style: style)
+            .foregroundStyle(.primary)
+            .environment(\.colorScheme, colorScheme)
+    )
+    renderer.scale = 2
+    guard let image = renderer.nsImage else { return nil }
+    image.size = NSSize(width: 12, height: 12)
+    return image
+}
+
+private struct DefaultStyleMenuButton: View {
+    let selectedStyle: StatusBarProviderStyle
     let onSelect: (StatusBarProviderStyle) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let tooltipText = "\(L("Default style")): \(selectedStyle.menuTitle)"
+
+        NativeMenuPill(
+            items: {
+                menuItems()
+            },
+            yOffset: 4,
+            animateHover: true,
+            capsuleHitShape: true,
+            accessibilityLabel: tooltipText,
+            label: { hovering in
+                HStack(alignment: .center, spacing: 5) {
+                    StatusBarStyleGlyph(style: selectedStyle)
+                        .foregroundStyle(.primary)
+                    Text(selectedStyle.menuTitle)
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 6.5, weight: .semibold))
+                        .foregroundStyle(Color.secondary.opacity(0.8))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 22, alignment: .center)
+                .background(pillFillColor(hovering: hovering), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(pillBorderColor(hovering: hovering), lineWidth: 0.5)
+                }
+            }
+        )
+        .fixedSize()
+        .help(tooltipText)
+    }
+
+    private func pillFillColor(hovering: Bool) -> Color {
+        Color.primary.opacity(
+            colorScheme == .dark
+                ? (hovering ? 0.14 : 0.09)
+                : (hovering ? 0.09 : 0.055)
+        )
+    }
+
+    private func pillBorderColor(hovering: Bool) -> Color {
+        Color.primary.opacity(
+            colorScheme == .dark
+                ? (hovering ? 0.18 : 0.11)
+                : (hovering ? 0.13 : 0.08)
+        )
+    }
+
+    @MainActor
+    private func menuItems() -> [NativeMenuItem] {
+        StatusBarProviderStyle.allCases.map { option in
+            NativeMenuItem(
+                title: option.menuTitle,
+                isSelected: selectedStyle == option,
+                image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
+            ) {
+                onSelect(option)
+            }
+        }
+    }
+}
+
+private struct ProviderStyleMenuButton: View {
+    let providerName: String
+    let customStyle: StatusBarProviderStyle?
+    let defaultStyle: StatusBarProviderStyle
+    let onSelect: (StatusBarProviderStyle?) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var effectiveStyle: StatusBarProviderStyle {
+        customStyle ?? defaultStyle
+    }
+
+    private var pillLabel: String {
+        if let customStyle {
+            return customStyle.shortTitle
+        }
+        return String(format: L("Default · %@"), defaultStyle.shortTitle)
+    }
 
     var body: some View {
         let tooltipText = prefersChinese
@@ -2165,7 +2432,7 @@ private struct ProviderStyleMenuButton: View {
                 HStack(alignment: .center, spacing: 4) {
                     StatusBarStyleGlyph(style: effectiveStyle)
                         .foregroundStyle(.primary)
-                    Text(effectiveStyle.shortTitle)
+                    Text(pillLabel)
                         .font(ZType.microMedium)
                         .foregroundStyle(hovering ? Color.primary : Color.secondary)
                         .lineLimit(1)
@@ -2203,27 +2470,25 @@ private struct ProviderStyleMenuButton: View {
 
     @MainActor
     private func menuItems() -> [NativeMenuItem] {
-        StatusBarProviderStyle.allCases.map { option in
+        var items: [NativeMenuItem] = [
+            NativeMenuItem(
+                title: String(format: L("Use Default (%@)"), defaultStyle.shortTitle),
+                isSelected: customStyle == nil,
+                image: renderStyleGlyphImage(for: defaultStyle, colorScheme: colorScheme)
+            ) {
+                onSelect(nil)
+            },
+            .separator
+        ]
+        items.append(contentsOf: StatusBarProviderStyle.allCases.map { option in
             NativeMenuItem(
                 title: option.menuTitle,
-                isSelected: effectiveStyle == option,
-                image: glyphImage(for: option, colorScheme: colorScheme)
+                isSelected: customStyle == option,
+                image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
             ) {
                 onSelect(option)
             }
-        }
-    }
-
-    @MainActor
-    private func glyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
-        let renderer = ImageRenderer(
-            content: StatusBarStyleGlyph(style: style)
-                .foregroundStyle(.primary)
-                .environment(\.colorScheme, colorScheme)
-        )
-        renderer.scale = 2
-        guard let image = renderer.nsImage else { return nil }
-        image.size = NSSize(width: 12, height: 12)
-        return image
+        })
+        return items
     }
 }

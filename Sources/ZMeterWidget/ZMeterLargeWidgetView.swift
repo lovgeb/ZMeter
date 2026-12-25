@@ -18,6 +18,7 @@ struct ZMeterLargeWidgetView: View {
     var body: some View {
         let isStale = snapshot.isStale(now: now)
         let orientation = snapshot.displaySettings.quotaOrientation
+        let resolution = snapshot.resolveProvider(forProviderKey: selectedProviderKey, uncapped: true)
         let slice = snapshot.largeWidgetDisplaySlice(forProviderKey: selectedProviderKey)
         let isCompactLayout = slice.items.count > 5 || slice.overflowCount > 0
         let rowSpacing: CGFloat = isCompactLayout ? 5 : 8
@@ -27,30 +28,32 @@ struct ZMeterLargeWidgetView: View {
             : snapshot.displaySettings.defaultProviderStyle.desktopMonochromeVariant
 
         VStack(alignment: .leading, spacing: 10) {
-            ZMeterWidgetHeaderView(snapshot: snapshot, now: now)
+            ZMeterWidgetHeaderView(
+                snapshot: snapshot,
+                now: now,
+                showsOrientation: !slice.items.isEmpty
+            )
 
-            if slice.items.isEmpty {
-                Spacer(minLength: 0)
-                HStack(spacing: 10) {
-                    StatusBarQuotaGauge(
-                        mode: StatusBarQuotaMode(
-                            items: [],
-                            placeholderStyle: placeholderStyle,
-                            quotaOrientation: orientation
-                        ),
-                        isStale: isFullColor ? isStale : false,
-                        showsStaleBadge: false,
-                        quotaOrientation: orientation,
-                        now: now
-                    )
-                    .zmeterWidgetAccentable()
-                    .scaleEffect(1.25)
-                    .frame(width: 26, height: 26)
-                    Text(L("No active quota providers"))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
+            if let name = resolution.unavailableProviderName, let reason = resolution.unavailableReason {
+                ZMeterPinnedUnavailableView(
+                    providerName: name,
+                    reason: reason,
+                    isCompact: false
+                )
+            } else if slice.items.isEmpty {
+                emptyQuotaState(
+                    placeholderStyle: placeholderStyle,
+                    isStale: isStale,
+                    orientation: orientation
+                )
+            } else if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
+                ZMeterLargeSingleProviderView(
+                    item: singleItem,
+                    tokenTotals: snapshot.tokenTotals,
+                    isStale: isStale,
+                    orientation: orientation,
+                    now: now
+                )
             } else {
                 VStack(alignment: .leading, spacing: rowSpacing) {
                     ForEach(slice.items) { item in
@@ -75,6 +78,36 @@ struct ZMeterLargeWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func emptyQuotaState(
+        placeholderStyle: StatusBarProviderStyle,
+        isStale: Bool,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                StatusBarQuotaGauge(
+                    mode: StatusBarQuotaMode(
+                        items: [],
+                        placeholderStyle: placeholderStyle,
+                        quotaOrientation: orientation
+                    ),
+                    isStale: isFullColor ? isStale : false,
+                    showsStaleBadge: false,
+                    quotaOrientation: orientation,
+                    now: now
+                )
+                .zmeterWidgetAccentable()
+                .scaleEffect(1.25)
+                .frame(width: 26, height: 26)
+                Text(L("No active quota providers"))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     private func largeProviderRow(
@@ -109,7 +142,7 @@ struct ZMeterLargeWidgetView: View {
 
             Spacer(minLength: 6)
 
-            quotaMetricsStack(quota: quota)
+            quotaMetricsStack(quota: quota, orientation: orientation)
 
             if let nextReset {
                 Text(WidgetResetFormatter.shortStamp(for: nextReset, now: now))
@@ -147,16 +180,27 @@ struct ZMeterLargeWidgetView: View {
         .frame(minWidth: 84, alignment: .leading)
     }
 
-    private func quotaMetricsStack(quota: ProviderQuota) -> some View {
+    private func quotaMetricsStack(
+        quota: ProviderQuota,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
         VStack(alignment: .trailing, spacing: 1.5) {
             if let session = quota.sessionRemainingPercent {
-                Text("\(L("5h")) \(SharedPercentFormatter.roundedPercent(session))")
+                let formatted = QuotaOrientationFormatter.percentText(
+                    fromRemaining: session,
+                    orientation: orientation
+                ) ?? "—"
+                Text("\(L("5h")) \(formatted)")
                     .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
             if let weekly = quota.weeklyRemainingPercent {
-                Text("\(L("Wk")) \(SharedPercentFormatter.roundedPercent(weekly))")
+                let formatted = QuotaOrientationFormatter.percentText(
+                    fromRemaining: weekly,
+                    orientation: orientation
+                ) ?? "—"
+                Text("\(L("Wk")) \(formatted)")
                     .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -267,7 +311,7 @@ struct ZMeterWidgetRefreshButton: View {
 
     @ViewBuilder
     private var legacyRefreshLink: some View {
-        if let refreshURL = WidgetDeepLink.refreshURL {
+        if let refreshURL = WidgetDeepLink.silentRefreshURL {
             Link(destination: refreshURL) {
                 refreshIcon
             }

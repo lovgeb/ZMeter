@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ZMeterCore
 
 /// Pure geometry snapshot of an `NSScreen` so notch detection and frame
 /// math stay deterministic and unit-testable without real displays.
@@ -108,21 +109,47 @@ struct NotchGeometry: Equatable, Sendable {
         )
     }
 
-    /// Selects the display that should host the notch HUD:
-    /// - Prefers the main display if it has a physical notch, otherwise any notched display.
-    /// - Falls back to a non-notched display only when `showOnExternalDisplays` is enabled.
+    /// Returns true when any attached display reports a physical camera housing notch.
+    static func hasPhysicalNotch(in screens: [NotchScreenDescriptor]) -> Bool {
+        screens.contains(where: \.hasPhysicalNotch)
+    }
+
+    /// Selects the display that should host the notch HUD according to `displayTarget`:
+    /// - `.builtInNotch`: prefers the primary display if it has a physical notch, otherwise
+    ///   any notched display; returns `nil` on non-notched Macs.
+    /// - `.primaryDisplay`: pins to the primary display (`screens.first`) so background
+    ///   telemetry refreshes never jump monitors.
+    /// - `.activeDisplay`: follows the display hosting the active window (`mainScreen`).
+    static func targetDescriptor(
+        from screens: [NotchScreenDescriptor],
+        mainScreen: NotchScreenDescriptor?,
+        displayTarget: NotchHUDDisplayTarget
+    ) -> NotchScreenDescriptor? {
+        switch displayTarget {
+        case .builtInNotch:
+            if let primary = screens.first, primary.hasPhysicalNotch {
+                return primary
+            }
+            return screens.first(where: \.hasPhysicalNotch)
+        case .primaryDisplay:
+            return screens.first ?? mainScreen
+        case .activeDisplay:
+            return mainScreen ?? screens.first
+        }
+    }
+
+    /// Backwards-compatible overload mapping the legacy boolean external-display toggle
+    /// to `.primaryDisplay` (pinned) or `.builtInNotch`.
     static func targetDescriptor(
         from screens: [NotchScreenDescriptor],
         mainScreen: NotchScreenDescriptor?,
         showOnExternalDisplays: Bool
     ) -> NotchScreenDescriptor? {
-        if showOnExternalDisplays {
-            return mainScreen ?? screens.first
-        }
-        if let mainScreen, mainScreen.hasPhysicalNotch {
-            return mainScreen
-        }
-        return screens.first(where: \.hasPhysicalNotch)
+        targetDescriptor(
+            from: screens,
+            mainScreen: mainScreen,
+            displayTarget: showOnExternalDisplays ? .primaryDisplay : .builtInNotch
+        )
     }
 
     /// Computes the screen-space `NSWindow` frame pinned to the top edge of

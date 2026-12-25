@@ -48,82 +48,6 @@ enum AgentFilterLayout {
     ) -> CGFloat {
         ceil(measureWidth("+\(count)")) + 30
     }
-
-    static func partition(
-        agentTotals: [ModelSegment],
-        activeAgent: String?,
-        allLabel: String = L("All"),
-        availableWidth: CGFloat = defaultAvailableWidth,
-        measureWidth: (String) -> CGFloat = { measureTextWidth($0) }
-    ) -> Partition {
-        let initialCount = fitCount(
-            for: agentTotals,
-            activeAgent: activeAgent,
-            allLabel: allLabel,
-            availableWidth: availableWidth,
-            measureWidth: measureWidth
-        )
-        let ordered: [ModelSegment]
-        let finalCount: Int
-        let activeIndex = activeAgent.flatMap { active in
-            agentTotals.firstIndex { $0.model == active }
-        }
-        if let idx = activeIndex, idx >= initialCount {
-            var reordered = agentTotals
-            let chosen = reordered.remove(at: idx)
-            reordered.insert(chosen, at: 0)
-            ordered = reordered
-            finalCount = fitCount(
-                for: reordered,
-                activeAgent: activeAgent,
-                allLabel: allLabel,
-                availableWidth: availableWidth,
-                measureWidth: measureWidth
-            )
-        } else {
-            ordered = agentTotals
-            finalCount = initialCount
-        }
-        return Partition(
-            visible: Array(ordered.prefix(finalCount)),
-            overflow: Array(ordered.dropFirst(finalCount))
-        )
-    }
-
-    /// Reserves static horizontal space for one expanded active chip within `availableWidth`
-    /// so selecting any visible chip pins its label open without changing visible membership
-    /// or reflowing on pointer hover.
-    private static func fitCount(
-        for ordered: [ModelSegment],
-        activeAgent: String?,
-        allLabel: String,
-        availableWidth: CGFloat,
-        measureWidth: (String) -> CGFloat
-    ) -> Int {
-        guard !ordered.isEmpty else { return 0 }
-        let allWidth = allPillWidth(label: allLabel, measureWidth: measureWidth)
-        let activeExpansionReserve = activeAgent.map {
-            expansionDelta(for: AgentStyle.displayName(for: $0), measureWidth: measureWidth)
-        } ?? 0
-        for count in stride(from: ordered.count, through: 1, by: -1) {
-            let visibleSlice = ordered.prefix(count)
-            let overflowCount = ordered.count - count
-            let overflowSlot = overflowCount > 0
-                ? (itemSpacing + overflowPillWidth(count: overflowCount, measureWidth: measureWidth))
-                : 0
-            let collapsedTotal = allWidth + CGFloat(count) * (itemSpacing + collapsedChipWidth) + overflowSlot
-            let maxVisibleDelta = visibleSlice.map {
-                expansionDelta(for: AgentStyle.displayName(for: $0.model), measureWidth: measureWidth)
-            }.max() ?? 0
-            let staticActiveReserve = visibleSlice.contains { $0.model == activeAgent }
-                ? max(maxVisibleDelta, activeExpansionReserve)
-                : maxVisibleDelta
-            if collapsedTotal + staticActiveReserve <= availableWidth {
-                return count
-            }
-        }
-        return 1
-    }
 }
 
 struct AgentFilterBar: View {
@@ -133,6 +57,8 @@ struct AgentFilterBar: View {
     let agentTotals: [ModelSegment]
     let activeAgent: String?
     let onSelectAgent: (String?) -> Void
+    private let partition: AgentFilterLayout.Partition
+    private let allTokens: Int
 
     @State private var hoveredAgentID: String?
     @State private var previewFocusedAgentID: String?
@@ -154,6 +80,8 @@ struct AgentFilterBar: View {
         self.agentTotals = agentTotals
         self.activeAgent = activeAgent
         self.onSelectAgent = onSelectAgent
+        partition = AgentFilterLayout.partition(agentTotals: agentTotals, activeAgent: activeAgent)
+        allTokens = agentTotals.reduce(0) { $0 + $1.tokens }
         _hoveredAgentID = State(initialValue: initialHoveredAgentID)
         _previewFocusedAgentID = State(initialValue: initialFocusedAgentID)
     }
@@ -166,8 +94,6 @@ struct AgentFilterBar: View {
     }
 
     var body: some View {
-        let partition = AgentFilterLayout.partition(agentTotals: agentTotals, activeAgent: activeAgent)
-        let allTokens = agentTotals.reduce(0) { $0 + $1.tokens }
         let previewAgentID = AgentFilterPreview.resolvedAgentID(
             hoveredAgentID: hoveredAgentID,
             focusedAgentID: previewFocusedAgentID,
