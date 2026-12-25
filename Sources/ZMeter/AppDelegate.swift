@@ -6,6 +6,7 @@ import ZMeterShared
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, ModalPanelSuspending {
     nonisolated static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
+    nonisolated static let statusItemAutosaveName = "com.zmeter.menubar.statusItem"
 
     let store: Store
     let hotkeyManager: GlobalHotkeyManager
@@ -139,6 +140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        openSettingsWindow()
+        return false
+    }
+
     @discardableResult
     func handleDeepLink(_ url: URL) -> Bool {
         guard let route = WidgetDeepLink.parse(url) else { return false }
@@ -225,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = Self.statusItemAutosaveName
         if let button = item.button {
             button.title = ""
             let hosting = NSHostingView(rootView: AnyView(StatusBarView(state: store.statusBarState)))

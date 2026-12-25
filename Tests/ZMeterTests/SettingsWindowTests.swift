@@ -94,6 +94,51 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .general)
     }
 
+    @MainActor
+    func testApplicationShouldHandleReopenOpensSettingsClosesPopoverAndPreservesTab() throws {
+        let app = NSApplication.shared
+        let store = makeIsolatedStore()
+        let delegate = AppDelegate(store: store, activateApp: {})
+        delegate.setupStatusItem()
+        delegate.setupPopover()
+        delegate.popover.animates = false
+        delegate.popover.behavior = .applicationDefined
+        defer {
+            delegate.popover.performClose(nil)
+            delegate.settingsWindowController.close()
+            if let item = delegate.statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+                delegate.statusItem = nil
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+
+        delegate.settingsWindowController.state.selectedTab = .providers
+
+        let button = try XCTUnwrap(delegate.statusItem?.button)
+        delegate.presentPopover(relativeTo: button)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        XCTAssertTrue(delegate.popover.isShown)
+
+        let handledWithoutVisibleWindows = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertFalse(handledWithoutVisibleWindows)
+        XCTAssertFalse(delegate.popover.isShown)
+        let firstWindow = try XCTUnwrap(delegate.settingsWindowController.window)
+        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .providers)
+
+        delegate.presentPopover(relativeTo: button)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        XCTAssertTrue(delegate.popover.isShown)
+
+        let handledWithVisibleWindows = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: true)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertFalse(handledWithVisibleWindows)
+        XCTAssertFalse(delegate.popover.isShown)
+        XCTAssertTrue(delegate.settingsWindowController.window === firstWindow)
+        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .providers)
+    }
+
     private func makeSampleQuotas() -> [ProviderQuota] {
         let now = Date(timeIntervalSince1970: 1_765_000_000)
         return [
