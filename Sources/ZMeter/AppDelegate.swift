@@ -302,8 +302,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         hotkeyManager.onStateChange = { [weak self] state in
             self?.store.globalHotkeyState = state
         }
-        store.onGlobalHotkeyChange = { [weak self] hotkey in
-            self?.hotkeyManager.update(hotkey: hotkey)
+        store.onGlobalHotkeyCommit = { [weak self] hotkey in
+            guard let self else { return false }
+            let accepted = hotkeyManager.update(hotkey: hotkey, resumeIfPaused: true)
+            store.globalHotkeyState = hotkeyManager.state
+            return accepted
         }
         store.onGlobalHotkeyCaptureChange = { [weak self] capturing in
             if capturing {

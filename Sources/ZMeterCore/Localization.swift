@@ -575,6 +575,12 @@ private let zhMap: [String: String] = [
     "Press shortcut…": "请按下快捷键…",
     "Clear shortcut": "清除快捷键",
     "Cancel shortcut recording": "取消录制快捷键",
+    "Reset to Default": "恢复默认",
+    "Include ⌘, ⌥, or ⌃ (⇧ alone is not allowed)": "请包含 ⌘、⌥ 或 ⌃（不能仅使用 ⇧）",
+    "This key isn't supported for global shortcuts": "该按键不支持设为全局快捷键",
+    "Shortcut %@ unavailable — kept %@": "快捷键 %@ 不可用 — 已保留 %@",
+    "Shortcut %@ unavailable — already used by another app": "快捷键 %@ 不可用 — 已被其他应用占用",
+    "Layout: %@": "键盘布局：%@",
     "Include ⌘, ⌥, ⌃, or ⇧": "请至少包含 ⌘、⌥、⌃ 或 ⇧ 修饰键",
     "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用"
 ]

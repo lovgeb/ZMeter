@@ -326,6 +326,7 @@ final class Store: ObservableObject {
     var onUpdate: (() -> Void)?
     var onOpenSubscriptionLedger: ((Int) -> Void)?
     var onOpenSettings: ((SettingsTab?) -> Void)?
+    var onGlobalHotkeyCommit: ((GlobalHotkey?) -> Bool)?
     var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?
     var onGlobalHotkeyCaptureChange: ((Bool) -> Void)?
     var onDismissPopover: (() -> Void)?
@@ -1555,17 +1556,37 @@ final class Store: ObservableObject {
         )
     }
 
-    func setGlobalHotkey(_ hotkey: GlobalHotkey?) {
+    @discardableResult
+    func setGlobalHotkey(_ hotkey: GlobalHotkey?) -> Bool {
+        let sanitized: GlobalHotkey?
+        if let hotkey {
+            guard let valid = hotkey.sanitized else {
+                return false
+            }
+            sanitized = valid
+        } else {
+            sanitized = nil
+        }
+
+        if let onGlobalHotkeyCommit {
+            guard onGlobalHotkeyCommit(sanitized) else {
+                return false
+            }
+        }
+
         var next = quotaSettings
-        next.setGlobalHotkey(hotkey)
+        next.setGlobalHotkey(sanitized)
         applyQuotaSettings(next)
         onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+        return true
     }
 
-    func setGlobalHotkeyCaptureActive(_ capturing: Bool) {
+    func setGlobalHotkeyCaptureActive(_ capturing: Bool, resumeHotkey: Bool = true) {
         guard isRecordingGlobalHotkey != capturing else { return }
         isRecordingGlobalHotkey = capturing
-        onGlobalHotkeyCaptureChange?(capturing)
+        if capturing || resumeHotkey {
+            onGlobalHotkeyCaptureChange?(capturing)
+        }
     }
 
     func dismissPopover() {
@@ -2581,7 +2602,11 @@ final class Store: ObservableObject {
             refreshWebhookKeychainState()
             scheduleNextRefresh()
             updateReadoutCountdownTimer()
-            onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+            if let onGlobalHotkeyCommit {
+                _ = onGlobalHotkeyCommit(quotaSettings.globalHotkey)
+            } else {
+                onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+            }
             persistSnapshotCache()
             syncWidgetSnapshot()
             onUpdate?()
