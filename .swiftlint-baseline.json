@@ -1267,7 +1267,7 @@
         "file": "Sources/ZMeter/Charts.swift",
         "line": 2090
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 730 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 715 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1445,7 +1445,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2751
+        "line": 2734
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -1460,7 +1460,7 @@
       "location": {
         "character": 5,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2761
+        "line": 2744
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 11",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -1475,7 +1475,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2761
+        "line": 2744
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 103 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1490,7 +1490,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2792
+        "line": 2775
       },
       "reason": "Variable name 'a' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1505,7 +1505,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2801
+        "line": 2784
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -1520,7 +1520,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2825
+        "line": 2808
       },
       "reason": "Variable name 'y' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1535,7 +1535,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2847
+        "line": 2830
       },
       "reason": "Variable name 'x' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1550,7 +1550,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2873
+        "line": 2856
       },
       "reason": "Variable name 'r' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1565,7 +1565,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2874
+        "line": 2857
       },
       "reason": "Variable name 'dx' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1580,7 +1580,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2875
+        "line": 2858
       },
       "reason": "Variable name 'dy' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1595,9 +1595,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 3351
+        "line": 3334
       },
-      "reason": "File should contain 1000 lines or less: currently contains 3351",
+      "reason": "File should contain 1000 lines or less: currently contains 3334",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1612,7 +1612,7 @@
         "file": "Sources/ZMeter/DashboardView.swift",
         "line": 5
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1955 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1950 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1685,7 +1685,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 890
+        "line": 884
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 82 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1700,7 +1700,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1312
+        "line": 1306
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -1715,7 +1715,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1760
+        "line": 1754
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -1730,7 +1730,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1788
+        "line": 1782
       },
       "reason": "Types should be nested at most 1 level deep",
       "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
@@ -1745,7 +1745,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1812
+        "line": 1806
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -1760,7 +1760,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1818
+        "line": 1812
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 89 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1775,7 +1775,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1961
+        "line": 1955
       },
       "reason": "Line should be 120 characters or less; currently it has 126 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1790,7 +1790,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1969
+        "line": 1963
       },
       "reason": "Line should be 120 characters or less; currently it has 126 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1805,7 +1805,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1973
+        "line": 1967
       },
       "reason": "Function should have 5 parameters or less: it currently has 7",
       "ruleDescription": "Number of function parameters should be low.",
@@ -1820,7 +1820,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 1993
+        "line": 1987
       },
       "reason": "Line should be 120 characters or less; currently it has 125 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1835,7 +1835,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2001
+        "line": 1995
       },
       "reason": "Line should be 120 characters or less; currently it has 127 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1850,7 +1850,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2017
+        "line": 2011
       },
       "reason": "Function should have 5 parameters or less: it currently has 6",
       "ruleDescription": "Number of function parameters should be low.",
@@ -1865,7 +1865,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2133
+        "line": 2127
       },
       "reason": "Line should be 120 characters or less; currently it has 135 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1880,7 +1880,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2266
+        "line": 2260
       },
       "reason": "Variable name 'fg' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1895,7 +1895,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2271
+        "line": 2265
       },
       "reason": "Variable name 'bg' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1910,7 +1910,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2296
+        "line": 2290
       },
       "reason": "Line should be 120 characters or less; currently it has 185 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1925,7 +1925,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2557
+        "line": 2551
       },
       "reason": "Line should be 120 characters or less; currently it has 168 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1940,7 +1940,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2565
+        "line": 2559
       },
       "reason": "Line should be 120 characters or less; currently it has 140 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -1955,7 +1955,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3010
+        "line": 3004
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 84 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1970,7 +1970,7 @@
       "location": {
         "character": 25,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3054
+        "line": 3048
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -1985,7 +1985,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3309
+        "line": 3303
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -2000,7 +2000,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3310
+        "line": 3304
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -2015,7 +2015,7 @@
       "location": {
         "character": 25,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3324
+        "line": 3318
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -2030,7 +2030,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3325
+        "line": 3319
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -2045,7 +2045,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3347
+        "line": 3341
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -2060,9 +2060,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3804
+        "line": 3798
       },
-      "reason": "File should contain 1000 lines or less: currently contains 3804",
+      "reason": "File should contain 1000 lines or less: currently contains 3798",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -3210,27 +3210,12 @@
     }
   },
   {
-    "text": "                {",
-    "violation": {
-      "location": {
-        "character": 17,
-        "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 141
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "    static func buildYear(",
     "violation": {
       "location": {
         "character": 5,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 149
+        "line": 131
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 14",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -3245,7 +3230,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 149
+        "line": 131
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 205 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3260,7 +3245,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 169
+        "line": 151
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3275,7 +3260,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 756
+        "line": 738
       },
       "reason": "Variable name 'w' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -3290,7 +3275,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 757
+        "line": 739
       },
       "reason": "Variable name 'h' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -3305,7 +3290,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 782
+        "line": 764
       },
       "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 292 lines",
       "ruleDescription": "Type bodies should not span too many lines",
@@ -3320,7 +3305,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1096
+        "line": 1078
       },
       "reason": "Line should be 120 characters or less; currently it has 129 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -3335,7 +3320,7 @@
       "location": {
         "character": 5,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1169
+        "line": 1151
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 12",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -3350,7 +3335,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1169
+        "line": 1151
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 130 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3365,7 +3350,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1174
+        "line": 1156
       },
       "reason": "Variable name 'zh' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -3380,7 +3365,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1243
+        "line": 1225
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3395,9 +3380,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedger.swift",
-        "line": 1350
+        "line": 1332
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1350",
+      "reason": "File should contain 1000 lines or less: currently contains 1332",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -5250,27 +5235,12 @@
     }
   },
   {
-    "text": "public enum SubscriptionAttribution {",
-    "violation": {
-      "location": {
-        "character": 8,
-        "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 9
-      },
-      "reason": "Enum body should span 250 lines or less excluding comments and whitespace: currently spans 253 lines",
-      "ruleDescription": "Type bodies should not span too many lines",
-      "ruleIdentifier": "type_body_length",
-      "ruleName": "Type Body Length",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "    public static func classify(",
     "violation": {
       "location": {
         "character": 12,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 55
+        "line": 42
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 30",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -5285,7 +5255,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 55
+        "line": 42
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 95 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -5300,7 +5270,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 61
+        "line": 48
       },
       "reason": "Variable name 'c' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5315,7 +5285,7 @@
       "location": {
         "character": 51,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 198
+        "line": 185
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5330,7 +5300,7 @@
       "location": {
         "character": 44,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 202
+        "line": 189
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5345,7 +5315,7 @@
       "location": {
         "character": 43,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 218
+        "line": 205
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5360,7 +5330,7 @@
       "location": {
         "character": 44,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 229
+        "line": 216
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5375,7 +5345,7 @@
       "location": {
         "character": 43,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 238
+        "line": 225
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5390,7 +5360,7 @@
       "location": {
         "character": 45,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 249
+        "line": 236
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5405,7 +5375,7 @@
       "location": {
         "character": 42,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 257
+        "line": 244
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5420,7 +5390,7 @@
       "location": {
         "character": 45,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 268
+        "line": 255
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5435,7 +5405,7 @@
       "location": {
         "character": 48,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 274
+        "line": 261
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5450,7 +5420,7 @@
       "location": {
         "character": 44,
         "file": "Sources/ZMeterCore/SubscriptionUsage.swift",
-        "line": 280
+        "line": 267
       },
       "reason": "Variable name 'p' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -5917,7 +5887,7 @@
         "file": "Sources/ZMeterCore/TokscaleService.swift",
         "line": 537
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1093 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1090 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -5945,7 +5915,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 1675
+        "line": 1671
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -5960,7 +5930,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 1743
+        "line": 1739
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -5975,9 +5945,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 1758
+        "line": 1754
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1758",
+      "reason": "File should contain 1000 lines or less: currently contains 1754",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -6217,7 +6187,7 @@
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
         "line": 11
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 14743 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 14748 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -7432,7 +7402,7 @@
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
         "line": 2763
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 65 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 78 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -7445,7 +7415,7 @@
       "location": {
         "character": 37,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 2780
+        "line": 2787
       },
       "reason": "Variable name 'i' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7460,7 +7430,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 2831
+        "line": 2844
       },
       "reason": "Variable name 'i' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7475,7 +7445,7 @@
       "location": {
         "character": 17,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 2832
+        "line": 2845
       },
       "reason": "Variable name 'r' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7490,7 +7460,7 @@
       "location": {
         "character": 17,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 2836
+        "line": 2849
       },
       "reason": "Variable name 'j' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7505,7 +7475,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 2968
+        "line": 2981
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 99 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7520,7 +7490,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3180
+        "line": 3188
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 74 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7535,7 +7505,7 @@
       "location": {
         "character": 17,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3233
+        "line": 3241
       },
       "reason": "Variable name 'ag' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7550,7 +7520,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3261
+        "line": 3269
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7565,7 +7535,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3321
+        "line": 3329
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 226 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7580,7 +7550,7 @@
       "location": {
         "character": 24,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3535
+        "line": 3543
       },
       "reason": "Variable name 'cg' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7595,7 +7565,7 @@
       "location": {
         "character": 24,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3539
+        "line": 3547
       },
       "reason": "Variable name 'cg' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7610,7 +7580,7 @@
       "location": {
         "character": 17,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3541
+        "line": 3549
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -7625,7 +7595,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3557
+        "line": 3565
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 73 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7640,7 +7610,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3628
+        "line": 3636
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -7655,7 +7625,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3637
+        "line": 3645
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 80 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7670,7 +7640,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3730
+        "line": 3738
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 114 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7685,7 +7655,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3855
+        "line": 3863
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 86 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7700,7 +7670,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3918
+        "line": 3926
       },
       "reason": "Line should be 120 characters or less; currently it has 188 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -7715,7 +7685,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 3949
+        "line": 3957
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 144 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7730,7 +7700,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4204
+        "line": 4212
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 12",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -7745,7 +7715,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4204
+        "line": 4212
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 268 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7760,7 +7730,7 @@
       "location": {
         "character": 28,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4332
+        "line": 4340
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -7775,7 +7745,7 @@
       "location": {
         "character": 33,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4382
+        "line": 4390
       },
       "reason": "Variable name 'i' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7790,7 +7760,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4496
+        "line": 4504
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 88 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7805,7 +7775,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4598
+        "line": 4606
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 74 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7820,9 +7790,9 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4709
+        "line": 4717
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 66 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 58 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -7835,7 +7805,7 @@
       "location": {
         "character": 9,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4729
+        "line": 4737
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -7850,7 +7820,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4783
+        "line": 4782
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 91 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7865,7 +7835,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 4881
+        "line": 4880
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 158 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7880,7 +7850,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5048
+        "line": 5047
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 82 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7895,7 +7865,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5055
+        "line": 5054
       },
       "reason": "Variable name 'fm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -7910,7 +7880,7 @@
       "location": {
         "character": 22,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5151
+        "line": 5150
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -7925,7 +7895,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5201
+        "line": 5200
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 93 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7940,7 +7910,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5370
+        "line": 5366
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 245 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7955,7 +7925,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5635
+        "line": 5631
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 69 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -7970,9 +7940,9 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5715
+        "line": 5711
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 186 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 187 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -7985,7 +7955,7 @@
       "location": {
         "character": 18,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5830
+        "line": 5826
       },
       "reason": "Variable name 'l' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8000,7 +7970,7 @@
       "location": {
         "character": 21,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5830
+        "line": 5826
       },
       "reason": "Variable name 'r' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8015,7 +7985,7 @@
       "location": {
         "character": 18,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5843
+        "line": 5839
       },
       "reason": "Variable name 'l' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8030,7 +8000,7 @@
       "location": {
         "character": 21,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5843
+        "line": 5839
       },
       "reason": "Variable name 'r' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8045,7 +8015,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5914
+        "line": 5911
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8060,7 +8030,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 5978
+        "line": 5975
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 84 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8075,7 +8045,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6094
+        "line": 6091
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8090,7 +8060,7 @@
       "location": {
         "character": 19,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6141
+        "line": 6138
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -8105,7 +8075,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6154
+        "line": 6151
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 79 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8120,7 +8090,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6240
+        "line": 6237
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8135,9 +8105,9 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6299
+        "line": 6296
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 60 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -8150,7 +8120,7 @@
       "location": {
         "character": 23,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6391
+        "line": 6381
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -8165,7 +8135,7 @@
       "location": {
         "character": 22,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6396
+        "line": 6386
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -8180,7 +8150,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6497
+        "line": 6487
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 87 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8195,7 +8165,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6665
+        "line": 6655
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 55 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8210,7 +8180,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6739
+        "line": 6729
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 162 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8225,7 +8195,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 6945
+        "line": 6935
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 92 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8240,7 +8210,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7043
+        "line": 7033
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 97 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8255,7 +8225,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7162
+        "line": 7152
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 87 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8270,7 +8240,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7256
+        "line": 7246
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 94 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8285,7 +8255,7 @@
       "location": {
         "character": 17,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7267
+        "line": 7257
       },
       "reason": "Variable name 'i' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8300,7 +8270,7 @@
       "location": {
         "character": 21,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7390
+        "line": 7396
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -8315,7 +8285,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7417
+        "line": 7423
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 200 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8330,7 +8300,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7622
+        "line": 7628
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -8345,7 +8315,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7669
+        "line": 7675
       },
       "reason": "Line should be 120 characters or less; currently it has 153 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -8360,7 +8330,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7678
+        "line": 7684
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 104 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8375,7 +8345,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7794
+        "line": 7800
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 74 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8390,7 +8360,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7877
+        "line": 7883
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 64 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8405,7 +8375,7 @@
       "location": {
         "character": 32,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7886
+        "line": 7892
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -8420,7 +8390,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7990
+        "line": 7996
       },
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8435,7 +8405,7 @@
       "location": {
         "character": 98,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 7998
+        "line": 8004
       },
       "reason": "Variable name 'ro' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8450,7 +8420,7 @@
       "location": {
         "character": 102,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8009
+        "line": 8015
       },
       "reason": "Variable name 'ro' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8465,7 +8435,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8028
+        "line": 8034
       },
       "reason": "Variable name 'fm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8480,7 +8450,7 @@
       "location": {
         "character": 24,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8119
+        "line": 8125
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -8495,7 +8465,7 @@
       "location": {
         "character": 24,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8147
+        "line": 8153
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -8510,7 +8480,7 @@
       "location": {
         "character": 23,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8153
+        "line": 8159
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -8525,7 +8495,7 @@
       "location": {
         "character": 25,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8166
+        "line": 8172
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -8540,7 +8510,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8272
+        "line": 8278
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 55 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8555,7 +8525,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8397
+        "line": 8403
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 75 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8570,7 +8540,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8725
+        "line": 8731
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 205 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8585,7 +8555,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 8951
+        "line": 8957
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 63 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8600,7 +8570,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9025
+        "line": 9031
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 83 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8615,9 +8585,9 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9117
+        "line": 9123
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 112 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 113 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -8630,7 +8600,7 @@
       "location": {
         "character": 28,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9126
+        "line": 9132
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -8645,7 +8615,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9243
+        "line": 9250
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 113 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8660,7 +8630,7 @@
       "location": {
         "character": 74,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9251
+        "line": 9258
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8675,7 +8645,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9311
+        "line": 9318
       },
       "reason": "Variable name 'ac' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8690,7 +8660,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9317
+        "line": 9324
       },
       "reason": "Variable name 'dv' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8705,7 +8675,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9323
+        "line": 9330
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8720,7 +8690,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9329
+        "line": 9336
       },
       "reason": "Variable name 'ag' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8735,7 +8705,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9377
+        "line": 9384
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 88 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8750,7 +8720,7 @@
       "location": {
         "character": 74,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9383
+        "line": 9390
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8765,7 +8735,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9442
+        "line": 9449
       },
       "reason": "Variable name 'ac' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8780,7 +8750,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9447
+        "line": 9454
       },
       "reason": "Variable name 'ag' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8795,7 +8765,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9516
+        "line": 9523
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 123 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8810,7 +8780,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9524
+        "line": 9531
       },
       "reason": "Variable name 'ac' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8825,7 +8795,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9525
+        "line": 9532
       },
       "reason": "Variable name 'ag' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8840,7 +8810,7 @@
       "location": {
         "character": 74,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9587
+        "line": 9594
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8855,7 +8825,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9652
+        "line": 9659
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 102 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8870,7 +8840,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9660
+        "line": 9667
       },
       "reason": "Line should be 120 characters or less; currently it has 124 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -8885,7 +8855,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9661
+        "line": 9668
       },
       "reason": "Line should be 120 characters or less; currently it has 122 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -8900,7 +8870,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9668
+        "line": 9675
       },
       "reason": "Line should be 120 characters or less; currently it has 121 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -8915,7 +8885,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9763
+        "line": 9770
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 92 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8930,7 +8900,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 9874
+        "line": 9881
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 105 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8945,7 +8915,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10022
+        "line": 10029
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -8960,7 +8930,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10043
+        "line": 10050
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -8975,7 +8945,7 @@
       "location": {
         "character": 17,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10213
+        "line": 10220
       },
       "reason": "Variable name 'en' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -8990,7 +8960,7 @@
       "location": {
         "character": 17,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10214
+        "line": 10221
       },
       "reason": "Variable name 'zh' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9005,7 +8975,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10221
+        "line": 10228
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 67 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9020,7 +8990,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10302
+        "line": 10309
       },
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9035,7 +9005,7 @@
       "location": {
         "character": 108,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10308
+        "line": 10315
       },
       "reason": "Variable name 'ro' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9050,7 +9020,7 @@
       "location": {
         "character": 9,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10374
+        "line": 10381
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -9065,7 +9035,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10477
+        "line": 10484
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 79 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9080,7 +9050,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10479
+        "line": 10486
       },
       "reason": "Variable name 't0' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9095,7 +9065,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10480
+        "line": 10487
       },
       "reason": "Variable name 't1' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9110,7 +9080,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10481
+        "line": 10488
       },
       "reason": "Variable name 't2' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9125,7 +9095,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10571
+        "line": 10578
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 84 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9140,7 +9110,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10661
+        "line": 10668
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 59 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9155,7 +9125,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10673
+        "line": 10680
       },
       "reason": "Line should be 120 characters or less; currently it has 123 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9170,7 +9140,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10679
+        "line": 10686
       },
       "reason": "Line should be 120 characters or less; currently it has 123 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9185,7 +9155,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10725
+        "line": 10732
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 84 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9200,7 +9170,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10820
+        "line": 10827
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 60 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9215,7 +9185,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 10940
+        "line": 10947
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 92 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9230,7 +9200,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 11374
+        "line": 11381
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 83 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9245,7 +9215,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 11557
+        "line": 11564
       },
       "reason": "Variable name 'en' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9260,7 +9230,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 11563
+        "line": 11570
       },
       "reason": "Variable name 'zh' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9275,7 +9245,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 11573
+        "line": 11580
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9290,7 +9260,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 11576
+        "line": 11583
       },
       "reason": "Line should be 120 characters or less; currently it has 127 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9305,7 +9275,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 11949
+        "line": 11956
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 83 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9320,7 +9290,7 @@
       "location": {
         "character": 26,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 11988
+        "line": 11995
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -9335,7 +9305,7 @@
       "location": {
         "character": 26,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12007
+        "line": 12014
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -9350,7 +9320,7 @@
       "location": {
         "character": 25,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12014
+        "line": 12021
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -9365,7 +9335,7 @@
       "location": {
         "character": 25,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12029
+        "line": 12036
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -9380,7 +9350,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12042
+        "line": 12049
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 79 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9395,7 +9365,7 @@
       "location": {
         "character": 19,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12114
+        "line": 12121
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -9410,7 +9380,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12208
+        "line": 12215
       },
       "reason": "Line should be 120 characters or less; currently it has 189 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9425,7 +9395,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12254
+        "line": 12261
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 65 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9440,7 +9410,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12264
+        "line": 12271
       },
       "reason": "Line should be 200 characters or less; currently it has 220 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9455,7 +9425,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12335
+        "line": 12342
       },
       "reason": "Line should be 120 characters or less; currently it has 142 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9470,7 +9440,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12364
+        "line": 12371
       },
       "reason": "Variable name 'fh' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9485,7 +9455,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12382
+        "line": 12389
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9500,7 +9470,7 @@
       "location": {
         "character": 103,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12433
+        "line": 12440
       },
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9515,7 +9485,7 @@
       "location": {
         "character": 103,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12443
+        "line": 12450
       },
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9530,7 +9500,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12450
+        "line": 12457
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 69 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9545,7 +9515,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12459
+        "line": 12466
       },
       "reason": "Variable name 't1' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9560,7 +9530,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12467
+        "line": 12474
       },
       "reason": "Line should be 200 characters or less; currently it has 218 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9575,7 +9545,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12476
+        "line": 12483
       },
       "reason": "Line should be 200 characters or less; currently it has 213 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9590,7 +9560,7 @@
       "location": {
         "character": 23,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12528
+        "line": 12535
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -9605,7 +9575,7 @@
       "location": {
         "character": 5,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12540
+        "line": 12547
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 64 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -9620,7 +9590,7 @@
       "location": {
         "character": 13,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12546
+        "line": 12553
       },
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9635,7 +9605,7 @@
       "location": {
         "character": 18,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12578
+        "line": 12585
       },
       "reason": "Variable name 'i' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -9650,7 +9620,7 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 12598
+        "line": 12605
       },
       "reason": "Line should be 120 characters or less; currently it has 145 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -9665,9 +9635,9 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 16608
+        "line": 16615
       },
-      "reason": "File should contain 1000 lines or less: currently contains 16608",
+      "reason": "File should contain 1000 lines or less: currently contains 16615",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

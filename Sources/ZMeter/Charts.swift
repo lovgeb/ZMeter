@@ -2671,24 +2671,6 @@ struct TreemapGrid: View {
         return PartitionedItems(head: head, tailItems: tailItems, total: total)
     }
 
-    /// Sorts positive-token items descending and collapses long-tail slices
-    /// beyond `maxNamed` or below `minShare` into a single `Other` tile.
-    static func prepareItems(
-        _ rawItems: [TreemapItem],
-        maxNamed: Int = 10,
-        minShare: Double = 0.015,
-        otherLabel: String = L("Other"),
-        otherColor: Color = Color.secondary.opacity(0.32)
-    ) -> [TreemapItem] {
-        guard var partitioned = partitionItems(rawItems, maxNamed: maxNamed, minShare: minShare) else {
-            return []
-        }
-        if let tail = makeTailItem(partitioned.tailItems, otherLabel: otherLabel, otherColor: otherColor) {
-            partitioned.head.append(tail)
-        }
-        return partitioned.head
-    }
-
     private static func shouldFoldForReadability(
         tiles: [TreemapTile],
         head: [TreemapItem],
@@ -2713,7 +2695,8 @@ struct TreemapGrid: View {
         return candidateShare <= 0.15 && mergedTailShare <= 0.25
     }
 
-    /// Runs `prepareItems` + `layout` and iteratively folds any non-tail tile
+    /// Partitions items with `partitionItems`, builds the tail tile with
+    /// `makeTailItem`, runs `layout`, and iteratively folds any non-tail tile
     /// whose rendered geometry is too small to display a label (`.none`) into
     /// the `Other` tail tile so no blank unlabeled colored slivers appear.
     static func layoutReadable(

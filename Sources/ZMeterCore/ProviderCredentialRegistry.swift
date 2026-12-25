@@ -36,8 +36,8 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Registry of built-in provider credentials covering all canonical providers in
-/// `SubscriptionAttribution.knownProviderKeys`.
+/// Registry of built-in provider credentials covering all canonical shared first-party
+/// subscription providers.
 public enum ProviderCredentialRegistry {
     public static let builtInProviders: [ProviderCredentialDescriptor] = [
         ProviderCredentialDescriptor(

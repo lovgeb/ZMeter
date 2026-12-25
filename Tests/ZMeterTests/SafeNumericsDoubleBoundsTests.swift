@@ -259,12 +259,5 @@ final class SafeNumericsDoubleBoundsTests: XCTestCase {
         XCTAssertEqual(DashboardView.activityAge(nanDate, now: baseNow, chinese: false), "active just now")
         XCTAssertEqual(DashboardView.activityAge(infDate, now: baseNow, chinese: false), "active just now")
         XCTAssertEqual(DashboardView.activityAge(negInfDate, now: baseNow, chinese: false), "active just now")
-
-        XCTAssertTrue(DashboardView.compactActivityAge(extremePast, now: baseNow, chinese: false).hasSuffix("m ago"))
-        XCTAssertEqual(DashboardView.compactActivityAge(extremeFuture, now: baseNow, chinese: false), "now")
-        XCTAssertEqual(DashboardView.compactActivityAge(extremeFuture, now: baseNow, chinese: true), "刚刚")
-        XCTAssertEqual(DashboardView.compactActivityAge(nanDate, now: baseNow, chinese: false), "now")
-        XCTAssertEqual(DashboardView.compactActivityAge(infDate, now: baseNow, chinese: false), "now")
-        XCTAssertEqual(DashboardView.compactActivityAge(negInfDate, now: baseNow, chinese: false), "now")
     }
 }

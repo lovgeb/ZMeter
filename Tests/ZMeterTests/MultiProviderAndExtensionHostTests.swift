@@ -45,7 +45,10 @@ final class MultiProviderKeychainTests: XCTestCase {
         )
 
         let registeredKeys = ProviderCredentialRegistry.builtInProviders.map(\.canonicalKey)
-        XCTAssertEqual(registeredKeys, SubscriptionAttribution.knownProviderKeys)
+        XCTAssertEqual(
+            registeredKeys,
+            ["z.ai", "google-one", "claude", "codex", "copilot", "kimi", "minimax", "opencode-go", "cursor"]
+        )
         XCTAssertEqual(Set(ProviderCredentialRegistry.builtInProviders.map(\.keychainAccount)).count, 9)
     }
 

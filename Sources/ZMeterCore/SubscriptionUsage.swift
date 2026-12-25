@@ -7,19 +7,6 @@ import Foundation
 /// `codex`, `copilot`, `kimi`, `minimax`, `opencode-go`, `cursor`, and exact-key
 /// fallback for all other popular and custom agents).
 public enum SubscriptionAttribution {
-    /// Known shared first-party subscription provider keys.
-    public static let knownProviderKeys: [String] = [
-        "z.ai",
-        "google-one",
-        "claude",
-        "codex",
-        "copilot",
-        "kimi",
-        "minimax",
-        "opencode-go",
-        "cursor"
-    ]
-
     /// Normalizes a subscription agent/provider key to its canonical provider key,
     /// aligned with `QuotaParser.canonicalKey(for:)`.
     public static func canonicalKey(for raw: String) -> String {

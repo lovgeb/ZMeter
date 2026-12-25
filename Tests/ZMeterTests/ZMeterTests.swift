@@ -2761,7 +2761,8 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testTreemapGridLayoutInvariantsAndSorting() {
-        // 1. prepareItems sorts descending and collapses tail past maxNamed or below minShare
+        // 1. layoutReadable sorts descending and collapses tail past maxNamed or below minShare
+        let wideBounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
         let raw = [
             TreemapItem(id: "m-small", label: "m-small", tokens: 5, color: .gray), // < 1.5%
             TreemapItem(id: "m-mid", label: "m-mid", tokens: 200, color: .blue),
@@ -2769,7 +2770,13 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "m-zero", label: "m-zero", tokens: 0, color: .red),
             TreemapItem(id: "m-tiny", label: "m-tiny", tokens: 5, color: .orange) // < 1.5%
         ]
-        let prepared = TreemapGrid.prepareItems(raw, maxNamed: 10, minShare: 0.015, otherLabel: "Other")
+        let prepared = TreemapGrid.layoutReadable(
+            raw,
+            in: wideBounds,
+            maxNamed: 10,
+            minShare: 0.015,
+            otherLabel: "Other"
+        ).map(\.item)
         XCTAssertEqual(prepared.map(\.id), ["m-big", "m-mid", TreemapGrid.tailID])
         XCTAssertEqual(prepared.map(\.tokens), [790, 200, 10])
         XCTAssertEqual(prepared.reduce(0) { $0 + $1.tokens }, 1000)
@@ -2780,7 +2787,13 @@ final class ZMeterTests: XCTestCase {
         let many = (1 ... 12).map { i in
             TreemapItem(id: "item-\(i)", label: "item-\(i)", tokens: 1000 - i * 10, color: .blue)
         }
-        let capped = TreemapGrid.prepareItems(many, maxNamed: 5, minShare: 0.01, otherLabel: "Other")
+        let capped = TreemapGrid.layoutReadable(
+            many,
+            in: wideBounds,
+            maxNamed: 5,
+            minShare: 0.01,
+            otherLabel: "Other"
+        ).map(\.item)
         XCTAssertEqual(capped.count, 6)
         XCTAssertEqual(capped.last?.id, TreemapGrid.tailID)
         XCTAssertEqual(capped.reduce(0) { $0 + $1.tokens }, many.reduce(0) { $0 + $1.tokens })
@@ -3126,7 +3139,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(protectedTiles.last?.share ?? 0, 0.02, accuracy: 0.001)
     }
 
-    func testTreemapLayoutReadableMatchesPrepareItemsWithoutFolding() {
+    func testTreemapLayoutReadablePartitionsAndSortsWithoutFolding() {
         let wideBounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
         let rawItems: [TreemapItem] = [
             TreemapItem(id: "tie-b", label: "Beta", tokens: 200, color: .green),
@@ -3139,7 +3152,6 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "tiny-two", label: "TinyTwo", tokens: 10, color: .purple)
         ]
 
-        let prepared = TreemapGrid.prepareItems(rawItems, maxNamed: 3, minShare: 0.02, otherLabel: "Other")
         let tiles = TreemapGrid.layoutReadable(
             rawItems,
             in: wideBounds,
@@ -3149,14 +3161,12 @@ final class ZMeterTests: XCTestCase {
             otherLabel: "Other"
         )
 
-        XCTAssertEqual(tiles.map(\.item.id), prepared.map(\.id))
-        XCTAssertEqual(tiles.map(\.item.tokens), prepared.map(\.tokens))
-        XCTAssertEqual(prepared.map(\.id), ["top", "tie-a", "tie-b", TreemapGrid.tailID])
+        XCTAssertEqual(tiles.map(\.item.id), ["top", "tie-a", "tie-b", TreemapGrid.tailID])
+        XCTAssertEqual(tiles.map(\.item.tokens), [500, 200, 200, 100])
         XCTAssertEqual(tiles.reduce(0) { $0 + $1.item.tokens }, 1000)
 
         // Edge cases: non-positive tokens, non-positive bounds, and first item below minShare
         let nonPositive = [TreemapItem(id: "zero", label: "Zero", tokens: 0, color: .gray)]
-        XCTAssertTrue(TreemapGrid.prepareItems(nonPositive).isEmpty)
         XCTAssertTrue(TreemapGrid.layoutReadable(nonPositive, in: wideBounds).isEmpty)
         XCTAssertTrue(TreemapGrid.layoutReadable(rawItems, in: .zero).isEmpty)
 
@@ -3164,7 +3174,6 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "first", label: "First", tokens: 500, color: .blue),
             TreemapItem(id: "second", label: "Second", tokens: 500, color: .green)
         ]
-        let highThresholdPrepared = TreemapGrid.prepareItems(equalPair, maxNamed: 2, minShare: 0.9, otherLabel: "Other")
         let highThresholdTiles = TreemapGrid.layoutReadable(
             equalPair,
             in: wideBounds,
@@ -3172,9 +3181,8 @@ final class ZMeterTests: XCTestCase {
             minShare: 0.9,
             otherLabel: "Other"
         )
-        XCTAssertEqual(highThresholdPrepared.map(\.id), ["first", TreemapGrid.tailID])
-        XCTAssertEqual(highThresholdTiles.map(\.item.id), highThresholdPrepared.map(\.id))
-        XCTAssertEqual(highThresholdTiles.map(\.item.tokens), highThresholdPrepared.map(\.tokens))
+        XCTAssertEqual(highThresholdTiles.map(\.item.id), ["first", TreemapGrid.tailID])
+        XCTAssertEqual(highThresholdTiles.map(\.item.tokens), [500, 500])
     }
 
     func testTreemapTileAppearanceContrastAndSeparation() throws {
@@ -4660,7 +4668,7 @@ final class ZMeterTests: XCTestCase {
         let recent = snapshot.period(.month)
 
         XCTAssertEqual(recent.activeDays, 3)
-        XCTAssertEqual(recent.cacheWriteTokens, 80)
+        XCTAssertEqual(SafeNumerics.sumSaturating(recent.modelTotals.map(\.cacheWrite)), 80)
         XCTAssertEqual(recent.dailyAverageTokens, 1600 / 3)
         XCTAssertEqual(recent.peakDay, MaxDayInfo(date: day2, tokens: 600))
 
@@ -4747,15 +4755,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(zhTip.contains("输入 200 (20%)"))
         XCTAssertFalse(zhTip.contains("缓存写"))
         XCTAssertFalse(zhTip.contains("推理"))
-
-        let now = Date()
-        XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: true), "刚刚")
-        XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: false), "now")
-        XCTAssertEqual(DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: true), "3m前")
-        XCTAssertEqual(
-            DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: false),
-            "3m ago"
-        )
 
         let tailBounds = CGRect(x: 0, y: 0, width: 316, height: 140)
         let tailItems = [
@@ -5346,7 +5345,9 @@ final class ZMeterTests: XCTestCase {
             )
         }
 
-        let prepared = TreemapGrid.prepareItems(items, maxNamed: 10, minShare: 0.01, otherLabel: "Other")
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        let prepared = TreemapGrid.layoutReadable(items, in: bounds, maxNamed: 10, minShare: 0.01, otherLabel: "Other")
+            .map(\.item)
         XCTAssertEqual(prepared.count, 11)
         let tail = prepared.last
         XCTAssertEqual(tail?.id, TreemapGrid.tailID)
@@ -5355,15 +5356,10 @@ final class ZMeterTests: XCTestCase {
         let folded = (10 ... 12).map { idx -> TreemapTokenBreakdown in
             let base = 400 - idx * 20
             return TreemapTokenBreakdown(
-                input: base / 4,
-                output: base / 10,
-                cacheRead: base / 2,
-                cacheWrite: idx * 3,
-                reasoning: idx * 2
+                input: base / 4, output: base / 10, cacheRead: base / 2, cacheWrite: idx * 3, reasoning: idx * 2
             )
         }
-        let expected = TreemapTokenBreakdown.sum(folded)
-        XCTAssertEqual(tail?.breakdown, expected)
+        XCTAssertEqual(tail?.breakdown, TreemapTokenBreakdown.sum(folded))
     }
 
     @MainActor
@@ -5894,7 +5890,8 @@ final class ZMeterTests: XCTestCase {
                     "\(ctx) modelsByAgent[\(agentID)]"
                 )
             }
-            for source in SubscriptionAttribution.knownProviderKeys {
+            XCTAssertEqual(Set(fromBuild.subscriptionUsage.keys), Set(fromPeriodBuilder.subscriptionUsage.keys), ctx)
+            for source in fromBuild.subscriptionUsage.keys.sorted() {
                 let lSub = fromBuild.subscription(for: source)
                 let rSub = fromPeriodBuilder.subscription(for: source)
                 assertBucketsEqual(lSub.bucket, rSub.bucket, "\(ctx) sub[\(source)]")
@@ -6361,13 +6358,6 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(model.netTotal?.contains("$20") == true)
         XCTAssertFalse(model.isNetIncome)
-
-        let years = try SubscriptionLedgerBuilder.availableYears(
-            from: subs,
-            referenceDate: XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 14))),
-            calendar: cal
-        )
-        XCTAssertEqual(years, [2025, 2026])
     }
 
     @MainActor
@@ -7385,6 +7375,22 @@ final class ZMeterTests: XCTestCase {
         }
     }
 
+    private func ringOuterInnerEdge(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        diameter / 2 - metrics.outerInset - metrics.outerLineWidth / 2
+    }
+
+    private func ringInnerOuterEdge(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        diameter / 2 - metrics.innerInset + metrics.innerLineWidth / 2
+    }
+
+    private func ringHollowRadius(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        diameter / 2 - metrics.innerInset - metrics.innerLineWidth / 2
+    }
+
+    private func ringGap(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        ringOuterInnerEdge(for: metrics, diameter: diameter) - ringInnerOuterEdge(for: metrics, diameter: diameter)
+    }
+
     func testQuotaRingsRainbowSegmentThicknessAndHollowGeometry() {
         let slot = 1.0 / Double(QuotaRings.dayCount)
         let cases: [(compact: Bool, diameter: CGFloat, expectedLineWidth: CGFloat, expectedHollowRadius: CGFloat)] = [
@@ -7396,11 +7402,11 @@ final class ZMeterTests: XCTestCase {
             let metrics = QuotaRings.rainbowRingMetrics(compact: entry.compact)
             XCTAssertEqual(metrics.innerLineWidth, entry.expectedLineWidth, accuracy: 1e-6)
 
-            let interRingGap = metrics.interRingGap(diameter: entry.diameter)
-            XCTAssertEqual(interRingGap, 1.0, accuracy: 1e-6)
-            XCTAssertGreaterThanOrEqual(interRingGap, 0.9)
+            let gap = ringGap(for: metrics, diameter: entry.diameter)
+            XCTAssertEqual(gap, 1.0, accuracy: 1e-6)
+            XCTAssertGreaterThanOrEqual(gap, 0.9)
 
-            let hollowRadius = metrics.hollowCenterRadius(diameter: entry.diameter)
+            let hollowRadius = ringHollowRadius(for: metrics, diameter: entry.diameter)
             XCTAssertEqual(hollowRadius, entry.expectedHollowRadius, accuracy: 1e-6)
             XCTAssertGreaterThanOrEqual(hollowRadius, 2.5)
             XCTAssertGreaterThanOrEqual(hollowRadius * 2.0, 5.5)
@@ -9210,7 +9216,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(currentMonth.modelTotals.map(\.tokens), rebuiltMonth.modelTotals.map(\.tokens))
         XCTAssertEqual(currentMonth.agentTotals.map(\.model), rebuiltMonth.agentTotals.map(\.model))
         XCTAssertEqual(currentMonth.agentTotals.map(\.tokens), rebuiltMonth.agentTotals.map(\.tokens))
-        for source in SubscriptionAttribution.knownProviderKeys {
+        XCTAssertEqual(Set(currentMonth.subscriptionUsage.keys), Set(rebuiltMonth.subscriptionUsage.keys))
+        for source in currentMonth.subscriptionUsage.keys.sorted() {
             XCTAssertEqual(
                 currentMonth.subscription(for: source).bucket.tokens,
                 rebuiltMonth.subscription(for: source).bucket.tokens
