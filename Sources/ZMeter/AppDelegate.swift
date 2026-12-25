@@ -20,11 +20,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private var statusMenu: NSMenu?
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
+    private var popoverHosting: NSHostingController<AnyView>?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
     private(set) var notchHUDController: NotchHUDController?
     private(set) lazy var settingsWindowController = SettingsWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
+    private var popoverKeyMonitor: Any?
     private var popoverAnchorWindow: NSWindow?
     private var suppressedToggleEventNumber: Int?
     private var appearanceObservation: NSKeyValueObservation?
@@ -35,6 +37,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private(set) var fitStatusItemCount = 0
     private var lastFittedStatusBarContent: StatusBarContent?
     private var isFitStatusItemScheduled = false
+    private var lastSyncedPopoverAnimates: Bool?
+    var shouldReduceMotion: @MainActor () -> Bool = { ZMotion.shouldReduce(false) }
+    var terminateApp: @MainActor () -> Void = { NSApp.terminate(nil) }
+    var onOpenTUI: (@MainActor () -> Void)?
+    var onOpenLogs: (@MainActor () -> Void)?
+
+    var hasPopoverKeyMonitor: Bool {
+        popoverKeyMonitor != nil
+    }
 
     override convenience init() {
         self.init(store: Store())
@@ -67,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.onOpenSettings = { [weak self] tab in
             self?.openSettingsWindow(tab: tab)
         }
+        setupMainMenu()
         setupGlobalHotkey()
         setupStatusItem()
         setupPopover()
@@ -111,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             ModalPanelCoordinator.suspender = nil
         }
         removeOutsideClickMonitor()
+        removePopoverKeyMonitor()
         popoverAnchorWindow?.orderOut(nil)
         notchHUDController?.tearDown()
         notchHUDController = nil
@@ -342,7 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.globalHotkeyState = hotkeyManager.state
     }
 
-    func togglePopover(activateOnOpen: Bool = false) {
+    func togglePopover(activateOnOpen: Bool = true) {
         if popover.isShown {
             popover.performClose(nil)
         } else {
@@ -377,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     /// while the popover is open never repositions the popover.
     func presentPopover(relativeTo button: NSStatusBarButton) {
         suppressedToggleEventNumber = nil
+        preparePopoverContentSize()
         if let buttonWindow = button.window {
             let rectInWindow = button.convert(button.bounds, to: nil)
             let screenRect = buttonWindow.convertToScreen(rectInWindow)
@@ -386,11 +400,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 anchor.orderFrontRegardless()
                 if let anchorView = anchor.contentView {
                     popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
+                    popover.contentViewController?.view.window?.makeKey()
                     return
                 }
             }
         }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
     }
 
     private func ensurePopoverAnchorWindow() -> NSWindow {
@@ -555,28 +571,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             : L("Install CLI", chinese: chinese)
     }
 
-    private func showContextMenu() {
-        if popover.isShown { popover.performClose(nil) }
-        store.refreshLaunchAtLoginStatus()
-        store.refreshCLIInstallPath()
+    func setupMainMenu() {
+        NSApp.mainMenu = makeMainMenu()
+    }
+
+    func makeMainMenu() -> NSMenu {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "ZMeter")
+        appMenu.autoenablesItems = false
+        for command in AppShortcutCommand.allCases {
+            appMenu.addItem(makeMenuItem(for: command))
+        }
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+        return mainMenu
+    }
+
+    func makeMenuItem(for command: AppShortcutCommand) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: command.title,
+            action: command.action,
+            keyEquivalent: command.keyEquivalent
+        )
+        item.keyEquivalentModifierMask = [.command]
+        if command.targetsDelegate {
+            item.target = self
+        }
+        item.isEnabled = true
+        return item
+    }
+
+    func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let refresh = NSMenuItem(title: L("Refresh Now"), action: #selector(refreshNow), keyEquivalent: "r")
-        refresh.target = self
-        refresh.isEnabled = true
-        menu.addItem(refresh)
-
-        let quotaSettings = NSMenuItem(title: L("Settings…"), action: #selector(openQuotaSettings), keyEquivalent: ",")
-        quotaSettings.target = self
-        quotaSettings.isEnabled = true
-        menu.addItem(quotaSettings)
-
+        menu.addItem(makeMenuItem(for: .refresh))
+        menu.addItem(makeMenuItem(for: .settings))
         menu.addItem(makeKeepAwakeMenuItem())
 
-        let loginTitle = Self.launchAtLoginMenuTitle(for: store.launchAtLoginState)
         let login = NSMenuItem(
-            title: loginTitle,
+            title: Self.launchAtLoginMenuTitle(for: store.launchAtLoginState),
             action: #selector(toggleLogin),
             keyEquivalent: ""
         )
@@ -584,10 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         login.isEnabled = true
         menu.addItem(login)
 
-        let tui = NSMenuItem(title: L("Open TUI in Terminal"), action: #selector(openTUI), keyEquivalent: "t")
-        tui.target = self
-        tui.isEnabled = true
-        menu.addItem(tui)
+        menu.addItem(makeMenuItem(for: .openTUI))
 
         let installCLIItem = NSMenuItem(
             title: Self.cliMenuTitle(installPath: store.cliInstallPath),
@@ -599,11 +631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         menu.addItem(installCLIItem)
 
         menu.addItem(.separator())
-
-        let openLogsItem = NSMenuItem(title: L("Open Logs"), action: #selector(openLogs), keyEquivalent: "l")
-        openLogsItem.target = self
-        openLogsItem.isEnabled = true
-        menu.addItem(openLogsItem)
+        menu.addItem(makeMenuItem(for: .openLogs))
 
         let copyDiagnosticsItem = NSMenuItem(
             title: L("Copy Diagnostics"),
@@ -624,13 +652,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         menu.addItem(troubleshootingItem)
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(
-            title: L("Quit ZMeter"),
-            action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        )
-        menu.addItem(quit)
+        menu.addItem(makeMenuItem(for: .quit))
+        return menu
+    }
 
+    private func showContextMenu() {
+        if popover.isShown { popover.performClose(nil) }
+        store.refreshLaunchAtLoginStatus()
+        store.refreshCLIInstallPath()
+        let menu = makeContextMenu()
         statusMenu = menu
         if let button = statusItem?.button {
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 5), in: button)
@@ -641,16 +671,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func setupPopover() {
         let hosting = NSHostingController(
-            rootView: DashboardView().environmentObject(store)
+            rootView: AnyView(DashboardView().environmentObject(store))
         )
         // Drive NSPopover geometry via preferredContentSize rather than
         // `.standardBounds` constraints so macOS 26/27 SDK popovers compute
         // initial and reopened origins from the real SwiftUI size instead of
         // stretching upward from the 320×320 fallback past the top of the screen.
         hosting.sizingOptions = [.preferredContentSize]
+        popoverHosting = hosting
         popover.contentViewController = hosting
         popover.behavior = .transient
-        popover.animates = true
+        lastSyncedPopoverAnimates = nil
+        syncPopoverAnimationBehavior()
         popover.delegate = self
         ModalPanelCoordinator.suspender = self
         syncPopoverContentAppearance()
@@ -661,6 +693,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 }
             }
         }
+    }
+
+    func syncPopoverAnimationBehavior() {
+        let desired = !shouldReduceMotion()
+        if let lastSynced = lastSyncedPopoverAnimates, popover.animates != lastSynced {
+            return
+        }
+        popover.animates = desired
+        lastSyncedPopoverAnimates = desired
+    }
+
+    @discardableResult
+    func preparePopoverContentSize() -> NSSize {
+        let fallback = NSSize(width: ZMetrics.popoverWidth, height: ZMetrics.defaultPopoverHeight)
+        guard let hosting = popoverHosting else { return fallback }
+        hosting.view.layoutSubtreeIfNeeded()
+        let measured = hosting.sizeThatFits(
+            in: CGSize(width: ZMetrics.popoverWidth, height: CGFloat.greatestFiniteMagnitude)
+        )
+        let resolvedHeight = measured.height.isFinite && measured.height >= ZMetrics.minPopoverHeight
+            ? ceil(measured.height)
+            : ZMetrics.defaultPopoverHeight
+        let targetSize = NSSize(width: ZMetrics.popoverWidth, height: resolvedHeight)
+        hosting.preferredContentSize = targetSize
+        popover.contentSize = targetSize
+        return targetSize
     }
 
     /// Keeps the outer `NSPopoverFrame` / `NSGlassView` on its native vibrant
@@ -712,10 +770,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func popoverWillShow(_: Notification) {
         syncPopoverContentAppearance()
+        syncPopoverAnimationBehavior()
         store.isPopoverOpen = true
         store.refreshLaunchAtLoginStatus()
         store.performPopoverRefreshIfAllowed(.willShow)
         installOutsideClickDismiss()
+        installPopoverKeyMonitor()
     }
 
     func popoverWillClose(_: Notification) {
@@ -730,6 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     func popoverDidClose(_: Notification) {
         store.isPopoverOpen = false
         removeOutsideClickMonitor()
+        removePopoverKeyMonitor()
         popoverAnchorWindow?.orderOut(nil)
         fitStatusItem()
     }
@@ -760,6 +821,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
+        }
+    }
+
+    /// Installs a popover-scoped local key monitor so `.accessory` activation
+    /// never drops the five advertised Command shortcuts while the popover is
+    /// open, without intercepting keys globally while idle.
+    private func installPopoverKeyMonitor() {
+        guard popoverKeyMonitor == nil else { return }
+        popoverKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                return self.handlePopoverKeyEvent(event)
+            }
+        }
+    }
+
+    private func removePopoverKeyMonitor() {
+        if let monitor = popoverKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            popoverKeyMonitor = nil
+        }
+    }
+
+    @discardableResult
+    func handlePopoverKeyEvent(_ event: NSEvent) -> NSEvent? {
+        if !popover.isShown || store.isRecordingGlobalHotkey || isForeignWindow(event.window) {
+            return event
+        }
+        guard let command = AppShortcutCommand.match(event: event) else {
+            return event
+        }
+        guard !event.isARepeat else { return nil }
+        performShortcutCommand(command)
+        return nil
+    }
+
+    private func isForeignWindow(_ eventWindow: NSWindow?) -> Bool {
+        guard let eventWindow, let popoverWindow = popover.contentViewController?.view.window else {
+            return false
+        }
+        return eventWindow !== popoverWindow
+    }
+
+    func performShortcutCommand(_ command: AppShortcutCommand) {
+        switch command {
+        case .refresh:
+            refreshNow()
+        case .settings:
+            openQuotaSettings()
+        case .openTUI:
+            openTUI()
+        case .openLogs:
+            openLogs()
+        case .quit:
+            terminateApp()
         }
     }
 
@@ -1029,11 +1145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     // MARK: - Actions
 
-    @objc private func refreshNow() {
+    @objc func refreshNow() {
         store.refresh(force: true)
     }
 
-    @objc private func openQuotaSettings() {
+    @objc func openQuotaSettings() {
         openSettingsWindow()
     }
 
@@ -1062,8 +1178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    @objc private func openTUI() {
-        store.openTUI()
+    @objc func openTUI() {
+        if let onOpenTUI {
+            onOpenTUI()
+        } else {
+            store.openTUI()
+        }
     }
 
     @objc private func installCLI() {
@@ -1105,8 +1225,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    @objc private func openLogs() {
-        store.openLogs()
+    @objc func openLogs() {
+        if let onOpenLogs {
+            onOpenLogs()
+        } else {
+            store.openLogs()
+        }
     }
 
     @objc private func copyDiagnostics() {

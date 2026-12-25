@@ -10,9 +10,9 @@ struct DashboardView: View {
     @State private var selectedPeriod: TimePeriod
     @State private var periodOffset: Int
     @State private var selectedModelAgent: String?
-    @State private var scrollContentHeight: CGFloat = 0
-    @State private var headerHeight: CGFloat = 0
-    @State private var footerHeight: CGFloat = 0
+    @State private var scrollContentHeight: CGFloat = ZMetrics.defaultScrollContentHeight
+    @State private var headerHeight: CGFloat = ZMetrics.defaultHeaderHeight
+    @State private var footerHeight: CGFloat = ZMetrics.defaultFooterHeight
     @State private var scrollToAgentTrigger: Int = 0
     @State private var scrollToSubscriptionsTrigger: Int = 0
     @State private var expandedQuotaProviders: Set<String> = []
@@ -165,11 +165,11 @@ struct DashboardView: View {
         .frame(
             height: (isSnapshot && unclipped)
                 ? nil
-                : (min(max(scrollContentHeight, 108), ZMetrics.maxScrollHeight) + pinnedHeight)
+                : (min(max(scrollContentHeight, ZMetrics.minScrollHeight), ZMetrics.maxScrollHeight) + pinnedHeight)
         )
-        .onPreferenceChange(ContentHeightKey.self) { scrollContentHeight = $0 }
-        .onPreferenceChange(HeaderHeightKey.self) { headerHeight = $0 }
-        .onPreferenceChange(FooterHeightKey.self) { footerHeight = $0 }
+        .onPreferenceChange(ContentHeightKey.self) { if $0 > 0 { scrollContentHeight = $0 } }
+        .onPreferenceChange(HeaderHeightKey.self) { if $0 > 0 { headerHeight = $0 } }
+        .onPreferenceChange(FooterHeightKey.self) { if $0 > 0 { footerHeight = $0 } }
         .onChange(of: selectedPeriod) { newPeriod in
             resetSelectionsAfterPeriodChange(period: newPeriod, offset: periodOffset)
         }
