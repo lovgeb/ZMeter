@@ -120,7 +120,17 @@ struct QuotaSettingsView: View {
             : shownStatusBar.map(\.canonicalKey)
 
         let windowDetected = visibleDetected.filter(\.hasWindowQuota)
-        let hasAnyDetectedWindowQuota = detected.contains(where: \.hasWindowQuota)
+        let allDetectedWindowQuotas: [ProviderQuota] = {
+            var seen = Set<String>()
+            var result: [ProviderQuota] = []
+            for quota in detected where quota.hasWindowQuota {
+                if seen.insert(quota.canonicalKey).inserted {
+                    result.append(quota)
+                }
+            }
+            return result
+        }()
+        let hasAnyDetectedWindowQuota = !allDetectedWindowQuotas.isEmpty
         let windowByKey = Dictionary(
             windowDetected.map { ($0.canonicalKey, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -197,17 +207,23 @@ struct QuotaSettingsView: View {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
-                        .font(ZType.microMedium.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
-                            in: Capsule()
-                        )
+                    if settings.statusBarSourceMode == .autoLimiting {
+                        autoLimitingHeaderBadge(colorScheme: colorScheme)
+                    } else {
+                        Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
+                            .font(ZType.microMedium.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                                in: Capsule()
+                            )
+                    }
                 }
                 .frame(height: 18)
+
+                menuBarSourceRow(reduceMotion: reduceMotion)
 
                 HStack(alignment: .center, spacing: 8) {
                     Text(L("Quota"))
@@ -255,38 +271,46 @@ struct QuotaSettingsView: View {
                     )
                 }
 
-                styleLegendStrip(
-                    mode: previewMode,
-                    orientation: settings.quotaOrientation,
-                    isSample: preview.isSample,
-                    shownCount: max(shownStatusBar.count, 1)
-                )
-
-                if candidates.isEmpty {
-                    Text(
-                        hasAnyDetectedWindowQuota
-                            ? L("All quota providers hidden")
-                            : L("No 5h/weekly quota detected")
+                if settings.statusBarSourceMode == .autoLimiting {
+                    autoLimitingContent(
+                        allDetectedWindowQuotas: allDetectedWindowQuotas,
+                        colorScheme: colorScheme,
+                        reduceMotion: reduceMotion
                     )
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 2)
                 } else {
-                    VStack(spacing: 4) {
-                        ForEach(selectedCandidates + visibleUnselectedCandidates) { item in
-                            menuBarRow(
-                                item: item,
-                                settings: settings,
-                                selectedKeys: effectiveSelectedKeys,
-                                selectedCount: selectedCount,
-                                activeSelectedCount: activeSelectedCount
-                            )
-                        }
-                        if overflowUnselectedCount > 0 {
-                            menuBarOverflowButton(
-                                count: overflowUnselectedCount,
-                                atCapacity: atMenuBarCapacity
-                            )
+                    styleLegendStrip(
+                        mode: previewMode,
+                        orientation: settings.quotaOrientation,
+                        isSample: preview.isSample,
+                        shownCount: max(shownStatusBar.count, 1)
+                    )
+
+                    if candidates.isEmpty {
+                        Text(
+                            hasAnyDetectedWindowQuota
+                                ? L("All quota providers hidden")
+                                : L("No 5h/weekly quota detected")
+                        )
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                    } else {
+                        VStack(spacing: 4) {
+                            ForEach(selectedCandidates + visibleUnselectedCandidates) { item in
+                                menuBarRow(
+                                    item: item,
+                                    settings: settings,
+                                    selectedKeys: effectiveSelectedKeys,
+                                    selectedCount: selectedCount,
+                                    activeSelectedCount: activeSelectedCount
+                                )
+                            }
+                            if overflowUnselectedCount > 0 {
+                                menuBarOverflowButton(
+                                    count: overflowUnselectedCount,
+                                    atCapacity: atMenuBarCapacity
+                                )
+                            }
                         }
                     }
                 }
@@ -1217,7 +1241,11 @@ struct QuotaSettingsView: View {
             )
         }
         return (
-            StatusBarQuotaMode.resolve(from: shownStatusBar, settings: settings),
+            StatusBarQuotaMode.resolve(
+                from: shownStatusBar,
+                settings: settings,
+                now: now
+            ),
             false
         )
     }
@@ -1955,7 +1983,8 @@ private struct QuotaSettingsPreviewWell: View {
             settings: settings,
             now: previewNow
         )
-        let mode = preview.mode
+        let useLiveMode = settings.statusBarSourceMode == .autoLimiting && !statusBarState.content.mode.items.isEmpty
+        let mode: StatusBarQuotaMode = useLiveMode ? statusBarState.content.mode : preview.mode
         let isSample = preview.isSample
         let readout = StatusBarView.readoutText(
             mode: mode,

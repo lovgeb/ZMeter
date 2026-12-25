@@ -132,8 +132,11 @@ final class NotchHUDController {
             subscriptions: state.subscriptions,
             snapshot: state.snapshot
         )
-        let statusBarQuotas = settings.resolvedStatusBarQuotas(from: state.quotas, context: context)
-        let activeQuotas = settings.activeTrackedQuotas(from: state.quotas, context: context)
+        let resolvedMode = StatusBarQuotaMode.resolve(from: state.quotas, settings: settings, context: context)
+        let statusBarQuotas = resolvedMode.displayedQuotas
+        let activeQuotas = settings.statusBarSourceMode == .autoLimiting
+            ? statusBarQuotas + settings.resolvedTodayCardQuotas(from: state.quotas, context: context)
+            : settings.activeTrackedQuotas(from: state.quotas, context: context)
         let snapshot = NotchHUDSnapshot.build(
             liveAgents: state.liveAgents,
             statusBarQuotas: statusBarQuotas,

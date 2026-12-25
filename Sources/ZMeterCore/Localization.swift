@@ -576,7 +576,15 @@ private let zhMap: [String: String] = [
     "Clear shortcut": "清除快捷键",
     "Cancel shortcut recording": "取消录制快捷键",
     "Include ⌘, ⌥, ⌃, or ⇧": "请至少包含 ⌘、⌥、⌃ 或 ⇧ 修饰键",
-    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用"
+    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用",
+    "Source": "来源",
+    "Auto: Limiting": "自动：最紧配额",
+    "ELIGIBLE PROVIDERS": "参与自动选择的提供商",
+    "Currently limiting": "当前受限",
+    "Limiting": "当前受限",
+    "Weekly": "本周",
+    "Include in auto-selection": "纳入自动选择",
+    "Exclude from auto-selection": "从自动选择中排除"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
