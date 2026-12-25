@@ -281,7 +281,7 @@ private extension SQLiteFileSignatureGatingTests {
     func makeCacheName(_ prefix: String) -> String {
         let name = "test-\(prefix)-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: name))
+            ReaderDiskCache.removePartitioned(name: name)
         }
         return name
     }

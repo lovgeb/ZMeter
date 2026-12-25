@@ -226,6 +226,9 @@ final class Store: ObservableObject {
     @Published var hasKeychainAPIKey = false
     @Published var isTestingAPIKey = false
     @Published var quotaStatusNotice: QuotaStatusNotice?
+    @Published var accountProfiles: [AccountProfile] = []
+    @Published var testingProfileID: String?
+    @Published var profileStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var providerKeySources: [String: APIKeySource] = [:]
     @Published var providerKeychainPresence: [String: Bool] = [:]
     @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
@@ -239,6 +242,9 @@ final class Store: ObservableObject {
     @Published var cliInstallNotice: QuotaStatusNotice?
     @Published var portablePreferencesNotice: PortablePreferencesNotice?
     @Published var stagedPortablePreferencesImport: PortablePreferencesImportPreview?
+    @Published var statuslineConfig: StatuslineConfig
+    @Published var claudeCodeStatus: ClaudeCodeStatus = ClaudeCodeSettingsInstaller.status()
+    @Published var claudeCodeNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
@@ -386,9 +392,9 @@ final class Store: ObservableObject {
         onOpenSettings?(tab)
     }
 
-    private let service: TokscaleService
+    let service: TokscaleService
     let providerStatusService: ProviderStatusService
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let defaultsDomain: String
     private let distributedNotificationCenter: DistributedNotificationCenter
     private let keychain: APIKeyStoring
@@ -411,7 +417,7 @@ final class Store: ObservableObject {
     private let keepAwakeController: KeepAwakeController
     private var lastLiveAgentSeen: Date?
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
-    private var alertEvaluator = QuotaAlertEvaluator()
+    var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
     private var quotaFetchGeneration: UInt64 = 0
     private var quotaNoticeGeneration: UInt64 = 0
@@ -456,8 +462,8 @@ final class Store: ObservableObject {
     var canUndoPortablePreferencesImport: Bool { lastImportUndoSnapshot != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
-    private var preferencesImportObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
+    private var preferencesImportObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window derived from the active refresh interval.
     var hourlyTTL: TimeInterval {
@@ -509,7 +515,9 @@ final class Store: ObservableObject {
         self.keychain = keychain
         self.webhookClient = webhookClient
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+        statuslineConfig = StatuslineConfigPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
+        accountProfiles = AccountProfilePersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
         self.now = now
@@ -576,11 +584,11 @@ final class Store: ObservableObject {
         if let dayObserver {
             NotificationCenter.default.removeObserver(dayObserver)
         }
-        if let preferencesImportObserver {
-            distributedNotificationCenter.removeObserver(preferencesImportObserver)
-        }
         if let activeObserver {
             NotificationCenter.default.removeObserver(activeObserver)
+        }
+        if let preferencesImportObserver {
+            distributedNotificationCenter.removeObserver(preferencesImportObserver)
         }
     }
 
@@ -715,6 +723,17 @@ final class Store: ObservableObject {
                 }
             }
         }
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshNotificationAuthorizationStatus()
+                }
+            }
+        }
         if preferencesImportObserver == nil {
             preferencesImportObserver = distributedNotificationCenter.addObserver(
                 forName: PortablePreferencesStore.didImportNotification,
@@ -724,17 +743,6 @@ final class Store: ObservableObject {
                 let notifiedDomain = notification.object as? String
                 Task { @MainActor [weak self] in
                     self?.handleExternalPortablePreferencesImport(domain: notifiedDomain)
-                }
-            }
-        }
-        if activeObserver == nil {
-            activeObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didBecomeActiveNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.refreshNotificationAuthorizationStatus()
                 }
             }
         }
@@ -1218,7 +1226,7 @@ final class Store: ObservableObject {
         var fetchContext = context
         fetchContext.generation = quotaFetchGeneration
         isQuotaRefreshing = true
-        service.fetchQuota { [weak self] result, fetchedKeyState in
+        service.fetchQuota(profiles: accountProfiles) { [weak self] result, fetchedKeyState in
             DispatchQueue.main.async {
                 self?.handleSaveAndTestQuotaResult(result, keyState: fetchedKeyState, context: fetchContext)
             }
@@ -1243,7 +1251,7 @@ final class Store: ObservableObject {
         switch result {
         case let .success(payload):
             applyQuotaFetchResult(.success(payload))
-            if payload.quotas.contains(where: { $0.canonicalKey == context.targetKey }) {
+            if payload.quotas.contains(where: { $0.accountKey == context.targetKey }) {
                 notice = QuotaStatusNotice(kind: .success, message: L("Connected — live quota updated"))
             } else if context.targetKey == "z.ai" {
                 notice = QuotaStatusNotice(kind: .warning, message: L("Key saved — no Z.ai quota returned yet"))
@@ -1357,7 +1365,7 @@ final class Store: ObservableObject {
         quotaNoticeGeneration &+= 1
         let generation = quotaFetchGeneration
         isQuotaRefreshing = true
-        service.fetchQuota { [weak self] result, fetchedKeyState in
+        service.fetchQuota(profiles: accountProfiles) { [weak self] result, fetchedKeyState in
             DispatchQueue.main.async {
                 guard let self,
                       revision == self.apiKeyStateRevision,
@@ -2696,7 +2704,7 @@ final class Store: ObservableObject {
         let noticeGeneration = quotaNoticeGeneration
         isQuotaRefreshing = true
         let keyRevision = apiKeyStateRevision
-        service.fetchQuota { [weak self] result, keyState in
+        service.fetchQuota(profiles: accountProfiles) { [weak self] result, keyState in
             DispatchQueue.main.async {
                 guard let self, self.quotaFetchGeneration == generation else { return }
                 self.isQuotaRefreshing = false
@@ -2739,7 +2747,7 @@ final class Store: ObservableObject {
             quotaUpdatedAt: lastSuccessfulQuotaFetch,
             isQuotaStale: quotaHealth.isDegraded,
             liveAgents: liveAgents,
-            statusBarProviderKeys: statusBarQuotas.map(\.canonicalKey),
+            statusBarProviderKeys: statusBarQuotas.map(\.accountKey),
             generatedAt: timestamp
         )
         if let last = lastPersistedCachedSnapshot, last.hasSameSemanticContent(as: cached) {
@@ -3001,9 +3009,16 @@ final class Store: ObservableObject {
     func applyQuotaFetchResult(_ result: Result<QuotaFetchResult, Error>, at now: Date = Date()) {
         switch result {
         case let .success(payload):
+            let pausedKeys = Set(accountProfiles.filter(\.isPaused).map(\.accountKey))
+            let filteredPayload = QuotaFetchResult(
+                quotas: payload.quotas.filter { !pausedKeys.contains($0.accountKey) },
+                unavailableProviders: payload.unavailableProviders,
+                sourceHealth: payload.sourceHealth
+            )
+            let activeCached = quotas.filter { !pausedKeys.contains($0.accountKey) }
             let merged = DegradedQuotaMerger.merge(
-                payload: payload,
-                cachedQuotas: quotas,
+                payload: filteredPayload,
+                cachedQuotas: activeCached,
                 cachedUpdatedAt: lastSuccessfulQuotaFetch,
                 now: now
             )

@@ -49,13 +49,22 @@ public final class AutoClawReader {
 
     private let queue = DispatchQueue(label: "zmeter.autoclaw", qos: .utility)
     private let customTraceRoots: [URL]?
-    private var cacheStore: ReaderTranscriptCacheStore<CachedFile>
+    private let cacheName: String?
+    private let cacheDir: URL
+    private var cache: PartitionedDictionaryCache<CachedFile>
 
     private let dates = ReaderDateParsers()
 
-    public init(traceRoots: [URL]? = nil, cacheName: String? = "autoclaw-v1.json") {
+    public init(
+        traceRoots: [URL]? = nil,
+        cacheName: String? = "autoclaw-v1.json",
+        cacheDir: URL = ReaderDiskCache.cacheDir,
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
+    ) {
         customTraceRoots = traceRoots
-        cacheStore = ReaderTranscriptCacheStore(cacheName: cacheName)
+        self.cacheName = cacheName
+        self.cacheDir = cacheDir
+        cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
     }
 
     private var traceRoots: [URL] {
@@ -74,11 +83,13 @@ public final class AutoClawReader {
     }
 
     public func summarySync() -> AutoClawSummary {
-        cacheStore.loadIfNeeded()
-        let cacheWindow = TranscriptCacheWindow.current(using: dates)
+        let now = Date()
+        cache.loadTranscriptIfNeeded(name: cacheName, in: cacheDir, now: now)
+        let cacheWindow = TranscriptCacheWindow.current(using: dates, now: now)
 
         var merged = AutoClawSummary()
         var seenPaths = Set<String>()
+        var updatedPaths = Set<String>()
         let fm = FileManager.default
 
         for root in traceRoots {
@@ -104,13 +115,12 @@ public final class AutoClawReader {
                         seenPaths.insert(key)
 
                         let stat = TranscriptFileStat(mtime: mtime, size: size)
-                        guard let entry = cacheStore.resolve(
+                        guard let entry = cache.resolveTranscript(
                             key: key,
                             stat: stat,
                             window: cacheWindow,
-                            parse: { existing in
-                                tailParse(file, existing: existing, stat: stat, window: cacheWindow)
-                            }
+                            updatedKeys: &updatedPaths,
+                            parse: { tailParse(file, existing: $0, stat: stat, window: cacheWindow) }
                         ) else { continue }
 
                         merged.merge(entry, mtime: mtime, nowHourStamp: cacheWindow.nowHourStamp)
@@ -119,9 +129,9 @@ public final class AutoClawReader {
             }
         }
 
-        cacheStore.prune(keeping: seenPaths)
-        cacheStore.saveIfDirty()
-
+        cache.finishTranscriptSync(
+            keeping: seenPaths, updatedKeys: updatedPaths, name: cacheName, in: cacheDir, now: now
+        )
         return merged
     }
 

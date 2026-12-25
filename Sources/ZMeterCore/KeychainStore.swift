@@ -18,6 +18,16 @@ public final class KeychainStore: APIKeyStoring {
     public static let webhookAccountPrefix = "webhook-url."
     public static let itemAccessibility: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 
+    /// Returns the Keychain account identifier for a Z.ai profile.
+    /// Preserves `glmAccount` for the default profile and uses
+    /// `z.ai-glm-api-key.<profileId>` for added profiles.
+    public static func glmAccount(forProfileID profileID: String?) -> String {
+        guard let profileID else { return glmAccount }
+        let trimmed = profileID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return glmAccount }
+        return "\(glmAccount).\(trimmed)"
+    }
+
     public static func webhookURLAccount(for id: UUID) -> String {
         "\(webhookAccountPrefix)\(id.uuidString.lowercased())"
     }
