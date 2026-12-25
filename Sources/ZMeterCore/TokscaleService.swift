@@ -464,7 +464,7 @@ public struct QuotaFetchResult: Equatable, Sendable {
 }
 
 /// Where the active Z.ai / Zhipu GLM API key was resolved from.
-public enum APIKeySource: String, Equatable, Sendable {
+public enum APIKeySource: String, Codable, Equatable, Sendable {
     case keychain
     case environment
     case localConfig
@@ -568,24 +568,24 @@ public final class TokscaleService {
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
-    private let pathLock = NSLock()
+    let pathLock = NSLock()
     let keychain: APIKeyStoring
     let localConfigURL: URL
-    private let userDefaults: UserDefaults
+    let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
     private let now: () -> Date
     private let tokscaleCandidatePaths: [String]
     private let ompCandidatePaths: [String]
     private let agyCandidatePaths: [String]
     let environmentProvider: () -> [String: String]
-    private let shellWhichProvider: (String) -> String?
-    private let isExecutableFile: (String) -> Bool
+    let shellWhichProvider: (String) -> String?
+    let isExecutableFile: (String) -> Bool
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
     private let maxStdoutBytes: Int
     private let maxStderrBytes: Int
     private let killGracePeriod: TimeInterval
     let extensionHost: LocalExtensionHost
-    private var cachedBinaries: [CLITool: String] = [:]
+    var cachedBinaries: [CLITool: String] = [:]
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
 
     public var extensionsDirectoryURL: URL {
@@ -1655,7 +1655,7 @@ public final class TokscaleService {
         throw TokscaleError.binaryNotFound
     }
 
-    private func candidatePaths(for tool: CLITool) -> [String] {
+    func candidatePaths(for tool: CLITool) -> [String] {
         switch tool {
         case .tokscale: tokscaleCandidatePaths
         case .omp: ompCandidatePaths
@@ -1701,7 +1701,7 @@ public final class TokscaleService {
         return found
     }
 
-    private func isNegativelyCached(_ tool: CLITool) -> Bool {
+    func isNegativelyCached(_ tool: CLITool) -> Bool {
         guard negativeCacheTTL > 0 else { return false }
         let currentTime = now()
         pathLock.lock()
