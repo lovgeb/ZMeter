@@ -151,7 +151,7 @@ public enum StatusBarProviderStyle: String, Codable, CaseIterable, Identifiable,
     public init(quotaStyle: StatusBarQuotaStyle, ringStyle: StatusBarRingStyle) {
         switch quotaStyle {
         case .bars:
-            self = .bars
+            self = ringStyle == .monochrome ? .monochromeBars : .bars
         case .rings:
             switch ringStyle {
             case .rainbowSegments: self = .rainbowRings
@@ -266,6 +266,30 @@ public struct WebhookDestination: Codable, Identifiable, Equatable, Hashable, Se
     }
 }
 
+/// Explicit display targeting for the Notch Live Activity HUD.
+public enum NotchHUDDisplayTarget: String, Codable, CaseIterable, Equatable, Hashable, Identifiable, Sendable {
+    case builtInNotch
+    case primaryDisplay
+    case activeDisplay
+
+    public var id: String { rawValue }
+
+    public var shortTitle: String {
+        shortTitle(chinese: prefersChinese)
+    }
+
+    public func shortTitle(chinese: Bool) -> String {
+        switch self {
+        case .builtInNotch:
+            L("Built-in notch", chinese: chinese)
+        case .primaryDisplay:
+            L("Primary display", chinese: chinese)
+        case .activeDisplay:
+            L("Active display", chinese: chinese)
+        }
+    }
+}
+
 /// User-configured quota display preferences for both the macOS menu bar and
 /// the Today card's supplementary quota section.
 public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
@@ -277,6 +301,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let keepAwakeCooldownPresets = [5, 15, 30]
     public static let defaultKeepAwakeCooldownMinutes = 15
 
+    public var statusBarSourceMode: StatusBarQuotaSourceMode = .pinned
     public var statusBarStyle: StatusBarQuotaStyle = .rings
     public var ringStyle: StatusBarRingStyle = .rainbowSegments
     public var readoutMode: StatusBarReadoutMode = .tokens
@@ -289,9 +314,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var alertsEnabled: Bool = false
     public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
     public var notifyOnReset: Bool = true
+    public var notifyOnAuthExpired: Bool = true
     public var refreshInterval: RefreshInterval = .auto
     public var notchHUDEnabled: Bool = false
     public var notchHUDShowOnExternalDisplays: Bool = false
+    public var notchHUDDisplayTarget: NotchHUDDisplayTarget = .builtInNotch
     public var notchHUDAutoHideWhenIdle: Bool = false
     public var keepAwakeMode: KeepAwakeMode = .off
     public var keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes
@@ -303,6 +330,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let `default` = QuotaDisplaySettings()
 
     public init(
+        statusBarSourceMode: StatusBarQuotaSourceMode = .pinned,
         statusBarStyle: StatusBarQuotaStyle = .rings,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         readoutMode: StatusBarReadoutMode = .tokens,
@@ -315,9 +343,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
         notifyOnReset: Bool = true,
+        notifyOnAuthExpired: Bool = true,
         refreshInterval: RefreshInterval = .auto,
         notchHUDEnabled: Bool = false,
         notchHUDShowOnExternalDisplays: Bool = false,
+        notchHUDDisplayTarget: NotchHUDDisplayTarget? = nil,
         notchHUDAutoHideWhenIdle: Bool = false,
         keepAwakeMode: KeepAwakeMode = .off,
         keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes,
@@ -326,6 +356,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         providerStatusChecksEnabled: Bool = true,
         webhookDestinations: [WebhookDestination] = []
     ) {
+        self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
         self.readoutMode = readoutMode
@@ -346,9 +377,13 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.alertsEnabled = alertsEnabled
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
         self.notifyOnReset = notifyOnReset
+        self.notifyOnAuthExpired = notifyOnAuthExpired
         self.refreshInterval = refreshInterval
         self.notchHUDEnabled = notchHUDEnabled
-        self.notchHUDShowOnExternalDisplays = notchHUDShowOnExternalDisplays
+        let resolvedNotchTarget = notchHUDDisplayTarget
+            ?? (notchHUDShowOnExternalDisplays ? .primaryDisplay : .builtInNotch)
+        self.notchHUDDisplayTarget = resolvedNotchTarget
+        self.notchHUDShowOnExternalDisplays = resolvedNotchTarget != .builtInNotch
         self.notchHUDAutoHideWhenIdle = notchHUDAutoHideWhenIdle
         self.keepAwakeMode = keepAwakeMode
         self.keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes)
@@ -359,6 +394,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case statusBarSourceMode
         case statusBarStyle
         case ringStyle
         case readoutMode
@@ -371,9 +407,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case alertsEnabled
         case lowThresholdPercent
         case notifyOnReset
+        case notifyOnAuthExpired
         case refreshInterval
         case notchHUDEnabled
         case notchHUDShowOnExternalDisplays
+        case notchHUDDisplayTarget
         case notchHUDAutoHideWhenIdle
         case keepAwakeMode
         case keepAwakeCooldownMinutes
@@ -385,6 +423,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        statusBarSourceMode = try container.decodeIfPresent(
+            StatusBarQuotaSourceMode.self,
+            forKey: .statusBarSourceMode
+        ) ?? .pinned
         statusBarStyle = try container.decodeIfPresent(StatusBarQuotaStyle.self, forKey: .statusBarStyle) ?? .rings
         ringStyle = try container.decodeIfPresent(StatusBarRingStyle.self, forKey: .ringStyle) ?? .rainbowSegments
         readoutMode = try container.decodeIfPresent(StatusBarReadoutMode.self, forKey: .readoutMode) ?? .tokens
@@ -417,15 +459,22 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         ) ?? Self.defaultLowThresholdPercent
         lowThresholdPercent = Self.sanitizeThreshold(rawThreshold)
         notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
+        notifyOnAuthExpired = try container.decodeIfPresent(Bool.self, forKey: .notifyOnAuthExpired) ?? true
         refreshInterval = try container.decodeIfPresent(
             RefreshInterval.self,
             forKey: .refreshInterval
         ) ?? .auto
         notchHUDEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchHUDEnabled) ?? false
-        notchHUDShowOnExternalDisplays = try container.decodeIfPresent(
+        let legacyExternal = try container.decodeIfPresent(
             Bool.self,
             forKey: .notchHUDShowOnExternalDisplays
         ) ?? false
+        let decodedTarget = try container.decodeIfPresent(
+            NotchHUDDisplayTarget.self,
+            forKey: .notchHUDDisplayTarget
+        ) ?? (legacyExternal ? .primaryDisplay : .builtInNotch)
+        notchHUDDisplayTarget = decodedTarget
+        notchHUDShowOnExternalDisplays = decodedTarget != .builtInNotch
         notchHUDAutoHideWhenIdle = try container.decodeIfPresent(
             Bool.self,
             forKey: .notchHUDAutoHideWhenIdle
@@ -461,6 +510,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(statusBarSourceMode, forKey: .statusBarSourceMode)
         try container.encode(statusBarStyle, forKey: .statusBarStyle)
         try container.encode(ringStyle, forKey: .ringStyle)
         try container.encode(readoutMode, forKey: .readoutMode)
@@ -487,9 +537,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(alertsEnabled, forKey: .alertsEnabled)
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
         try container.encode(notifyOnReset, forKey: .notifyOnReset)
+        try container.encode(notifyOnAuthExpired, forKey: .notifyOnAuthExpired)
         try container.encode(refreshInterval, forKey: .refreshInterval)
         try container.encode(notchHUDEnabled, forKey: .notchHUDEnabled)
-        try container.encode(notchHUDShowOnExternalDisplays, forKey: .notchHUDShowOnExternalDisplays)
+        try container.encode(notchHUDDisplayTarget != .builtInNotch, forKey: .notchHUDShowOnExternalDisplays)
+        try container.encode(notchHUDDisplayTarget, forKey: .notchHUDDisplayTarget)
         try container.encode(notchHUDAutoHideWhenIdle, forKey: .notchHUDAutoHideWhenIdle)
         try container.encode(keepAwakeMode, forKey: .keepAwakeMode)
         try container.encode(
@@ -695,12 +747,32 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hasCustomized = true
     }
 
+    public mutating func setStatusBarSourceMode(_ mode: StatusBarQuotaSourceMode) {
+        statusBarSourceMode = mode
+    }
+
     public mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
         readoutMode = mode
     }
 
     public mutating func setQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
         quotaOrientation = orientation
+    }
+
+    public mutating func setDefaultProviderStyle(_ style: StatusBarProviderStyle) {
+        statusBarStyle = style.quotaStyle
+        switch style {
+        case .rainbowRings:
+            ringStyle = .rainbowSegments
+        case .progressiveRings:
+            ringStyle = .progressiveRainbow
+        case .monochromeRings, .monochromeBars:
+            ringStyle = .monochrome
+        case .bars:
+            if ringStyle == .monochrome {
+                ringStyle = .rainbowSegments
+            }
+        }
     }
 
     public mutating func setProviderStyle(_ style: StatusBarProviderStyle?, forProvider rawKey: String) {
@@ -791,6 +863,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notifyOnReset = enabled
     }
 
+    public mutating func setNotifyOnAuthExpired(_ enabled: Bool) {
+        notifyOnAuthExpired = enabled
+    }
+
     public mutating func setRefreshInterval(_ interval: RefreshInterval) {
         refreshInterval = interval
     }
@@ -801,6 +877,18 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public mutating func setNotchHUDShowOnExternalDisplays(_ enabled: Bool) {
         notchHUDShowOnExternalDisplays = enabled
+        if enabled {
+            if notchHUDDisplayTarget == .builtInNotch {
+                notchHUDDisplayTarget = .primaryDisplay
+            }
+        } else {
+            notchHUDDisplayTarget = .builtInNotch
+        }
+    }
+
+    public mutating func setNotchHUDDisplayTarget(_ target: NotchHUDDisplayTarget) {
+        notchHUDDisplayTarget = target
+        notchHUDShowOnExternalDisplays = target != .builtInNotch
     }
 
     public mutating func setNotchHUDAutoHideWhenIdle(_ enabled: Bool) {
@@ -847,6 +935,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
+            statusBarSourceMode: statusBarSourceMode,
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
             readoutMode: readoutMode,
@@ -859,9 +948,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,
             notifyOnReset: notifyOnReset,
+            notifyOnAuthExpired: notifyOnAuthExpired,
             refreshInterval: refreshInterval,
             notchHUDEnabled: notchHUDEnabled,
-            notchHUDShowOnExternalDisplays: notchHUDShowOnExternalDisplays,
+            notchHUDShowOnExternalDisplays: notchHUDDisplayTarget != .builtInNotch,
+            notchHUDDisplayTarget: notchHUDDisplayTarget,
             notchHUDAutoHideWhenIdle: notchHUDAutoHideWhenIdle,
             keepAwakeMode: keepAwakeMode,
             keepAwakeCooldownMinutes: keepAwakeCooldownMinutes,

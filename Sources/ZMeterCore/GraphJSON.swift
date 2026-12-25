@@ -919,9 +919,29 @@ public struct Bucket: Codable, Equatable, Sendable {
     public var input = 0
     public var output = 0
     public var cacheRead = 0
+    public var cacheWrite = 0
     public var reasoning = 0
     public var estimatedCostUSD: Double = 0
     public var pricedTokens = 0
+    public var estimatedCacheSavingsUSD: Double = 0
+    public var pricedCacheTokens = 0
+
+    private enum CodingKeys: String, CodingKey {
+        case tokens
+        case messages
+        case input
+        case output
+        case cacheRead
+        case cacheWrite
+        case reasoning
+        case estimatedCostUSD
+        case pricedTokens
+        case estimatedCacheSavingsUSD
+        case pricedCacheTokens
+        case cacheHitRate
+        case hasPartialCacheSavingsCoverage
+        case hasPartialCostCoverage
+    }
 
     public init(
         tokens: Int = 0,
@@ -929,48 +949,121 @@ public struct Bucket: Codable, Equatable, Sendable {
         input: Int = 0,
         output: Int = 0,
         cacheRead: Int = 0,
+        cacheWrite: Int = 0,
         reasoning: Int = 0,
         estimatedCostUSD: Double = 0,
-        pricedTokens: Int = 0
+        pricedTokens: Int = 0,
+        estimatedCacheSavingsUSD: Double = 0,
+        pricedCacheTokens: Int = 0
     ) {
         self.tokens = tokens
         self.messages = messages
         self.input = input
         self.output = output
         self.cacheRead = cacheRead
+        self.cacheWrite = cacheWrite
         self.reasoning = reasoning
         self.estimatedCostUSD = estimatedCostUSD
         self.pricedTokens = pricedTokens
+        self.estimatedCacheSavingsUSD = estimatedCacheSavingsUSD
+        self.pricedCacheTokens = pricedCacheTokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tokens = try container.decodeIfPresent(Int.self, forKey: .tokens) ?? 0
+        messages = try container.decodeIfPresent(Int.self, forKey: .messages) ?? 0
+        input = try container.decodeIfPresent(Int.self, forKey: .input) ?? 0
+        output = try container.decodeIfPresent(Int.self, forKey: .output) ?? 0
+        cacheRead = try container.decodeIfPresent(Int.self, forKey: .cacheRead) ?? 0
+        cacheWrite = try container.decodeIfPresent(Int.self, forKey: .cacheWrite) ?? 0
+        reasoning = try container.decodeIfPresent(Int.self, forKey: .reasoning) ?? 0
+        estimatedCostUSD = try container.decodeIfPresent(Double.self, forKey: .estimatedCostUSD) ?? 0
+        pricedTokens = try container.decodeIfPresent(Int.self, forKey: .pricedTokens) ?? 0
+        estimatedCacheSavingsUSD =
+            try container.decodeIfPresent(Double.self, forKey: .estimatedCacheSavingsUSD) ?? 0
+        pricedCacheTokens = try container.decodeIfPresent(Int.self, forKey: .pricedCacheTokens) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tokens, forKey: .tokens)
+        try container.encode(messages, forKey: .messages)
+        try container.encode(input, forKey: .input)
+        try container.encode(output, forKey: .output)
+        try container.encode(cacheRead, forKey: .cacheRead)
+        try container.encode(cacheWrite, forKey: .cacheWrite)
+        try container.encode(reasoning, forKey: .reasoning)
+        try container.encode(estimatedCostUSD, forKey: .estimatedCostUSD)
+        try container.encode(pricedTokens, forKey: .pricedTokens)
+        try container.encode(estimatedCacheSavingsUSD, forKey: .estimatedCacheSavingsUSD)
+        try container.encode(pricedCacheTokens, forKey: .pricedCacheTokens)
+        try container.encodeIfPresent(cacheHitRate, forKey: .cacheHitRate)
+        try container.encode(hasPartialCacheSavingsCoverage, forKey: .hasPartialCacheSavingsCoverage)
+        try container.encode(hasPartialCostCoverage, forKey: .hasPartialCostCoverage)
     }
 
     public var unpricedTokens: Int { tokens.subtractingClampedToZero(pricedTokens) }
     public var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
     public var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
 
+    public var totalInputTokens: Int {
+        PromptCacheMetrics.totalInputTokens(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
+    }
+
+    public var cacheHitRate: Double? {
+        PromptCacheMetrics.hitRate(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
+    }
+
+    public var hasEstimatedCacheSavings: Bool {
+        estimatedCacheSavingsUSD.isFinite && estimatedCacheSavingsUSD > 0.0001
+    }
+
+    public var hasPartialCacheSavingsCoverage: Bool {
+        cacheRead > 0 && pricedCacheTokens < cacheRead
+    }
+
+    public var cacheSavingsPercent: Double? {
+        PromptCacheMetrics.savingsPercent(
+            estimatedCostUSD: estimatedCostUSD,
+            estimatedCacheSavingsUSD: estimatedCacheSavingsUSD
+        )
+    }
+
     public mutating func add(tokens: Int, input: Int, output: Int,
-                             cacheRead: Int, reasoning: Int = 0,
-                             estimatedCostUSD: Double = 0, pricedTokens: Int = 0)
+                             cacheRead: Int, cacheWrite: Int = 0, reasoning: Int = 0,
+                             estimatedCostUSD: Double = 0, pricedTokens: Int = 0,
+                             estimatedCacheSavingsUSD: Double = 0, pricedCacheTokens: Int = 0)
     {
         self.tokens = self.tokens.addingSaturating(tokens)
         self.input = self.input.addingSaturating(input)
         self.output = self.output.addingSaturating(output)
         self.cacheRead = self.cacheRead.addingSaturating(cacheRead)
+        self.cacheWrite = self.cacheWrite.addingSaturating(cacheWrite)
         self.reasoning = self.reasoning.addingSaturating(reasoning)
         self.estimatedCostUSD += estimatedCostUSD
         self.pricedTokens = self.pricedTokens.addingSaturating(pricedTokens)
+        self.estimatedCacheSavingsUSD += estimatedCacheSavingsUSD
+        self.pricedCacheTokens = self.pricedCacheTokens.addingSaturating(pricedCacheTokens)
     }
 
     /// Kind subtotals without tokens/messages — the day `Totals` add
     /// covers those, so the two together decompose a bucket exactly.
-    public mutating func addBreakdown(input: Int, output: Int, cacheRead: Int, reasoning: Int,
-                                      estimatedCostUSD: Double = 0, pricedTokens: Int = 0)
+    public mutating func addBreakdown(input: Int, output: Int, cacheRead: Int,
+                                      cacheWrite: Int = 0, reasoning: Int,
+                                      estimatedCostUSD: Double = 0, pricedTokens: Int = 0,
+                                      estimatedCacheSavingsUSD: Double = 0,
+                                      pricedCacheTokens: Int = 0)
     {
         self.input = self.input.addingSaturating(input)
         self.output = self.output.addingSaturating(output)
         self.cacheRead = self.cacheRead.addingSaturating(cacheRead)
+        self.cacheWrite = self.cacheWrite.addingSaturating(cacheWrite)
         self.reasoning = self.reasoning.addingSaturating(reasoning)
         self.estimatedCostUSD += estimatedCostUSD
         self.pricedTokens = self.pricedTokens.addingSaturating(pricedTokens)
+        self.estimatedCacheSavingsUSD += estimatedCacheSavingsUSD
+        self.pricedCacheTokens = self.pricedCacheTokens.addingSaturating(pricedCacheTokens)
     }
 }
 
@@ -981,8 +1074,13 @@ public struct AgentModelRow: Codable, Identifiable, Equatable, Sendable {
     public let input: Int
     public let output: Int
     public let cacheRead: Int
+    public let cacheWrite: Int
     public let estimatedCostUSD: Double
     public let pricedTokens: Int
+
+    public var cacheHitRate: Double? {
+        PromptCacheMetrics.hitRate(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
+    }
 
     public init(
         model: String,
@@ -990,6 +1088,7 @@ public struct AgentModelRow: Codable, Identifiable, Equatable, Sendable {
         input: Int,
         output: Int,
         cacheRead: Int,
+        cacheWrite: Int = 0,
         estimatedCostUSD: Double = 0,
         pricedTokens: Int = 0
     ) {
@@ -998,8 +1097,21 @@ public struct AgentModelRow: Codable, Identifiable, Equatable, Sendable {
         self.input = input
         self.output = output
         self.cacheRead = cacheRead
+        self.cacheWrite = cacheWrite
         self.estimatedCostUSD = estimatedCostUSD
         self.pricedTokens = pricedTokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        model = try container.decode(String.self, forKey: .model)
+        tokens = try container.decode(Int.self, forKey: .tokens)
+        input = try container.decode(Int.self, forKey: .input)
+        output = try container.decode(Int.self, forKey: .output)
+        cacheRead = try container.decode(Int.self, forKey: .cacheRead)
+        cacheWrite = try container.decodeIfPresent(Int.self, forKey: .cacheWrite) ?? 0
+        estimatedCostUSD = try container.decodeIfPresent(Double.self, forKey: .estimatedCostUSD) ?? 0
+        pricedTokens = try container.decodeIfPresent(Int.self, forKey: .pricedTokens) ?? 0
     }
 }
 
@@ -1042,9 +1154,30 @@ public struct ModelSegment: Codable, Identifiable, Equatable, Sendable {
     public let reasoning: Int
     public let estimatedCostUSD: Double
     public let pricedTokens: Int
+    public let estimatedCacheSavingsUSD: Double
+    public let pricedCacheTokens: Int
 
     public var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
     public var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
+
+    public var cacheHitRate: Double? {
+        PromptCacheMetrics.hitRate(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
+    }
+
+    public var hasEstimatedCacheSavings: Bool {
+        estimatedCacheSavingsUSD.isFinite && estimatedCacheSavingsUSD > 0.0001
+    }
+
+    public var hasPartialCacheSavingsCoverage: Bool {
+        cacheRead > 0 && pricedCacheTokens < cacheRead
+    }
+
+    public var cacheSavingsPercent: Double? {
+        PromptCacheMetrics.savingsPercent(
+            estimatedCostUSD: estimatedCostUSD,
+            estimatedCacheSavingsUSD: estimatedCacheSavingsUSD
+        )
+    }
 
     public init(
         model: String,
@@ -1055,7 +1188,9 @@ public struct ModelSegment: Codable, Identifiable, Equatable, Sendable {
         cacheWrite: Int,
         reasoning: Int,
         estimatedCostUSD: Double = 0,
-        pricedTokens: Int = 0
+        pricedTokens: Int = 0,
+        estimatedCacheSavingsUSD: Double = 0,
+        pricedCacheTokens: Int = 0
     ) {
         self.model = model
         self.tokens = tokens
@@ -1066,6 +1201,24 @@ public struct ModelSegment: Codable, Identifiable, Equatable, Sendable {
         self.reasoning = reasoning
         self.estimatedCostUSD = estimatedCostUSD
         self.pricedTokens = pricedTokens
+        self.estimatedCacheSavingsUSD = estimatedCacheSavingsUSD
+        self.pricedCacheTokens = pricedCacheTokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        model = try container.decode(String.self, forKey: .model)
+        tokens = try container.decode(Int.self, forKey: .tokens)
+        input = try container.decode(Int.self, forKey: .input)
+        output = try container.decode(Int.self, forKey: .output)
+        cacheRead = try container.decode(Int.self, forKey: .cacheRead)
+        cacheWrite = try container.decode(Int.self, forKey: .cacheWrite)
+        reasoning = try container.decode(Int.self, forKey: .reasoning)
+        estimatedCostUSD = try container.decodeIfPresent(Double.self, forKey: .estimatedCostUSD) ?? 0
+        pricedTokens = try container.decodeIfPresent(Int.self, forKey: .pricedTokens) ?? 0
+        estimatedCacheSavingsUSD =
+            try container.decodeIfPresent(Double.self, forKey: .estimatedCacheSavingsUSD) ?? 0
+        pricedCacheTokens = try container.decodeIfPresent(Int.self, forKey: .pricedCacheTokens) ?? 0
     }
 }
 
@@ -1078,8 +1231,10 @@ private struct ModelAgg {
     var reasoning = 0
     var estimatedCostUSD: Double = 0
     var pricedTokens = 0
+    var estimatedCacheSavingsUSD: Double = 0
+    var pricedCacheTokens = 0
 
-    mutating func add(_ row: GraphJSON.ClientRow) {
+    mutating func add(_ row: GraphJSON.ClientRow, canonicalModel: String? = nil) {
         tokens = tokens.addingSaturating(row.tokens.total)
         input = input.addingSaturating(row.tokens.input)
         output = output.addingSaturating(row.tokens.output)
@@ -1089,6 +1244,14 @@ private struct ModelAgg {
         if let cost = row.validCostUSD {
             estimatedCostUSD += cost
             pricedTokens = pricedTokens.addingSaturating(row.tokens.total)
+            if let estimate = PromptCacheMetrics.estimateSavings(
+                canonicalModel: canonicalModel ?? row.modelId,
+                tokens: row.tokens,
+                costUSD: cost
+            ) {
+                estimatedCacheSavingsUSD += estimate.savingsUSD
+                pricedCacheTokens = pricedCacheTokens.addingSaturating(estimate.pricedCacheTokens)
+            }
         }
     }
 
@@ -1101,6 +1264,8 @@ private struct ModelAgg {
         reasoning = reasoning.addingSaturating(other.reasoning)
         estimatedCostUSD += other.estimatedCostUSD
         pricedTokens = pricedTokens.addingSaturating(other.pricedTokens)
+        estimatedCacheSavingsUSD += other.estimatedCacheSavingsUSD
+        pricedCacheTokens = pricedCacheTokens.addingSaturating(other.pricedCacheTokens)
     }
 
     func segment(name: String) -> ModelSegment {
@@ -1113,7 +1278,9 @@ private struct ModelAgg {
             cacheWrite: cacheWrite,
             reasoning: reasoning,
             estimatedCostUSD: estimatedCostUSD,
-            pricedTokens: pricedTokens
+            pricedTokens: pricedTokens,
+            estimatedCacheSavingsUSD: estimatedCacheSavingsUSD,
+            pricedCacheTokens: pricedCacheTokens
         )
     }
 }
@@ -1277,7 +1444,37 @@ private func findPeakDay(in days: [DayContribution]) -> MaxDayInfo? {
 
 public extension PeriodSnapshot {
     var cacheWriteTokens: Int {
-        SafeNumerics.sumSaturating(modelTotals.map(\.cacheWrite))
+        bucket.cacheWrite > 0
+            ? bucket.cacheWrite
+            : SafeNumerics.sumSaturating(modelTotals.map(\.cacheWrite))
+    }
+
+    var cacheHitRate: Double? {
+        PromptCacheMetrics.hitRate(
+            input: bucket.input,
+            cacheRead: bucket.cacheRead,
+            cacheWrite: cacheWriteTokens
+        )
+    }
+
+    var estimatedCacheSavingsUSD: Double { bucket.estimatedCacheSavingsUSD }
+    var pricedCacheTokens: Int { bucket.pricedCacheTokens }
+    var hasEstimatedCacheSavings: Bool { bucket.hasEstimatedCacheSavings }
+    var hasPartialCacheSavingsCoverage: Bool { bucket.hasPartialCacheSavingsCoverage }
+    var cacheSavingsPercent: Double? { bucket.cacheSavingsPercent }
+
+    var cacheSummary: PromptCacheSummary {
+        PromptCacheSummary(
+            cacheRead: bucket.cacheRead,
+            cacheWrite: cacheWriteTokens,
+            freshInput: bucket.input,
+            hitRate: cacheHitRate,
+            estimatedSavingsUSD: estimatedCacheSavingsUSD,
+            savingsPercent: cacheSavingsPercent,
+            pricedCacheTokens: pricedCacheTokens,
+            hasPartialCoverage: hasPartialCacheSavingsCoverage || hasPartialCostCoverage,
+            unpricedAgentCount: unpricedAgentCount
+        )
     }
 
     var dailyAverageTokens: Int {
@@ -1481,19 +1678,27 @@ public enum SnapshotBuilder {
         var bucket = Bucket()
         var agents: [String: ModelAgg] = [:]
 
-        func add(client: String, row: GraphJSON.ClientRow) {
+        func add(client: String, row: GraphJSON.ClientRow, canonicalModel: String? = nil) {
             let rowCost = row.validCostUSD ?? 0
             let rowPriced = rowCost > 0 ? row.tokens.total : 0
+            let cacheEstimate = PromptCacheMetrics.estimateSavings(
+                canonicalModel: canonicalModel ?? row.modelId,
+                tokens: row.tokens,
+                costUSD: row.validCostUSD
+            )
             bucket.add(
                 tokens: row.tokens.total,
                 input: row.tokens.input,
                 output: row.tokens.output,
                 cacheRead: row.tokens.cacheRead,
+                cacheWrite: row.tokens.cacheWrite,
                 reasoning: row.tokens.reasoning,
                 estimatedCostUSD: rowCost,
-                pricedTokens: rowPriced
+                pricedTokens: rowPriced,
+                estimatedCacheSavingsUSD: cacheEstimate?.savingsUSD ?? 0,
+                pricedCacheTokens: cacheEstimate?.pricedCacheTokens ?? 0
             )
-            agents[client, default: ModelAgg()].add(row)
+            agents[client, default: ModelAgg()].add(row, canonicalModel: canonicalModel)
         }
 
         func finalize(_ providerKey: String) -> SubscriptionSourceUsage {
@@ -1589,32 +1794,44 @@ public enum SnapshotBuilder {
         ) {
             let rowCost = rawRow.validCostUSD ?? 0
             let rowPriced = rowCost > 0 ? rawRow.tokens.total : 0
+            let cacheEstimate = PromptCacheMetrics.estimateSavings(
+                canonicalModel: canonicalModel,
+                tokens: rawRow.tokens,
+                costUSD: rawRow.validCostUSD
+            )
             bucket.addBreakdown(
                 input: rawRow.tokens.input,
                 output: rawRow.tokens.output,
                 cacheRead: rawRow.tokens.cacheRead,
+                cacheWrite: rawRow.tokens.cacheWrite,
                 reasoning: rawRow.tokens.reasoning,
                 estimatedCostUSD: rowCost,
-                pricedTokens: rowPriced
+                pricedTokens: rowPriced,
+                estimatedCacheSavingsUSD: cacheEstimate?.savingsUSD ?? 0,
+                pricedCacheTokens: cacheEstimate?.pricedCacheTokens ?? 0
             )
             guard rawRow.tokens.total > 0 else { return }
 
             let slot = date
             let client = rawRow.client
 
-            slotModels[slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
-            slotAgents[slot, default: [:]][client, default: ModelAgg()].add(rawRow)
-            slotAgentModels[client, default: [:]][slot, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+            slotModels[slot, default: [:]][canonicalModel, default: ModelAgg()]
+                .add(rawRow, canonicalModel: canonicalModel)
+            slotAgents[slot, default: [:]][client, default: ModelAgg()]
+                .add(rawRow, canonicalModel: canonicalModel)
+            slotAgentModels[client, default: [:]][slot, default: [:]][canonicalModel, default: ModelAgg()]
+                .add(rawRow, canonicalModel: canonicalModel)
 
-            modelTotals[canonicalModel, default: ModelAgg()].add(rawRow)
+            modelTotals[canonicalModel, default: ModelAgg()].add(rawRow, canonicalModel: canonicalModel)
             modelClients[canonicalModel, default: []].insert(client)
 
-            agentTotals[client, default: ModelAgg()].add(rawRow)
-            agentModels[client, default: [:]][canonicalModel, default: ModelAgg()].add(rawRow)
+            agentTotals[client, default: ModelAgg()].add(rawRow, canonicalModel: canonicalModel)
+            agentModels[client, default: [:]][canonicalModel, default: ModelAgg()]
+                .add(rawRow, canonicalModel: canonicalModel)
 
             if let source = subscriptionSource {
                 let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
-                subAcc.add(client: client, row: rawRow)
+                subAcc.add(client: client, row: rawRow, canonicalModel: canonicalModel)
                 subscriptions[source] = subAcc
             }
         }
@@ -1874,53 +2091,63 @@ public enum SnapshotBuilder {
                 self.monthKey = monthKey
             }
 
+            private func recordTodayModel(
+                _ row: GraphJSON.ClientRow,
+                tokens: Int,
+                rowCost: Double,
+                rowPriced: Int
+            ) {
+                let existing = models[row.modelId]
+                models[row.modelId] = AgentModelRow(
+                    model: row.modelId,
+                    tokens: (existing?.tokens ?? 0).addingSaturating(tokens),
+                    input: (existing?.input ?? 0).addingSaturating(row.tokens.input),
+                    output: (existing?.output ?? 0).addingSaturating(row.tokens.output),
+                    cacheRead: (existing?.cacheRead ?? 0).addingSaturating(row.tokens.cacheRead),
+                    cacheWrite: (existing?.cacheWrite ?? 0).addingSaturating(row.tokens.cacheWrite),
+                    estimatedCostUSD: (existing?.estimatedCostUSD ?? 0) + rowCost,
+                    pricedTokens: (existing?.pricedTokens ?? 0).addingSaturating(rowPriced)
+                )
+            }
+
             func add(_ row: GraphJSON.ClientRow, on date: String) {
                 let tokens = row.tokens.total
                 let rowCost = row.validCostUSD ?? 0
                 let rowPriced = rowCost > 0 ? tokens : 0
+                let cacheEstimate = PromptCacheMetrics.estimateSavings(
+                    canonicalModel: row.modelId,
+                    tokens: row.tokens,
+                    costUSD: row.validCostUSD
+                )
+                let rowSavings = cacheEstimate?.savingsUSD ?? 0
+                let rowPricedCache = cacheEstimate?.pricedCacheTokens ?? 0
                 if date == todayKey {
                     today.add(tokens: tokens, input: row.tokens.input,
                               output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                              reasoning: row.tokens.reasoning,
-                              estimatedCostUSD: rowCost, pricedTokens: rowPriced)
-                    if let existing = models[row.modelId] {
-                        models[row.modelId] = AgentModelRow(
-                            model: existing.model,
-                            tokens: existing.tokens.addingSaturating(tokens),
-                            input: existing.input.addingSaturating(row.tokens.input),
-                            output: existing.output.addingSaturating(row.tokens.output),
-                            cacheRead: existing.cacheRead.addingSaturating(row.tokens.cacheRead),
-                            estimatedCostUSD: existing.estimatedCostUSD + rowCost,
-                            pricedTokens: existing.pricedTokens.addingSaturating(rowPriced)
-                        )
-                    } else {
-                        models[row.modelId] = AgentModelRow(
-                            model: row.modelId,
-                            tokens: tokens,
-                            input: row.tokens.input,
-                            output: row.tokens.output,
-                            cacheRead: row.tokens.cacheRead,
-                            estimatedCostUSD: rowCost,
-                            pricedTokens: rowPriced
-                        )
-                    }
+                              cacheWrite: row.tokens.cacheWrite, reasoning: row.tokens.reasoning,
+                              estimatedCostUSD: rowCost, pricedTokens: rowPriced,
+                              estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
+                    recordTodayModel(row, tokens: tokens, rowCost: rowCost, rowPriced: rowPriced)
                 }
                 if date >= weekStartKey, date <= todayKey {
                     week.add(tokens: tokens, input: row.tokens.input,
                              output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                             reasoning: row.tokens.reasoning,
-                             estimatedCostUSD: rowCost, pricedTokens: rowPriced)
+                             cacheWrite: row.tokens.cacheWrite, reasoning: row.tokens.reasoning,
+                             estimatedCostUSD: rowCost, pricedTokens: rowPriced,
+                             estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
                 }
                 if date.hasPrefix(monthKey) {
                     month.add(tokens: tokens, input: row.tokens.input,
                               output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                              reasoning: row.tokens.reasoning,
-                              estimatedCostUSD: rowCost, pricedTokens: rowPriced)
+                              cacheWrite: row.tokens.cacheWrite, reasoning: row.tokens.reasoning,
+                              estimatedCostUSD: rowCost, pricedTokens: rowPriced,
+                              estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
                 }
                 all.add(tokens: tokens, input: row.tokens.input,
                         output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                        reasoning: row.tokens.reasoning,
-                        estimatedCostUSD: rowCost, pricedTokens: rowPriced)
+                        cacheWrite: row.tokens.cacheWrite, reasoning: row.tokens.reasoning,
+                        estimatedCostUSD: rowCost, pricedTokens: rowPriced,
+                        estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
             }
         }
 
@@ -2048,12 +2275,22 @@ public enum SnapshotBuilder {
                 // sums to summary.totalTokens exactly (verified against the
                 // live payload), so the three subtotals decompose the
                 // displayed total. AutoClaw folds in via absorb() further down.
+                let cacheEstimate = PromptCacheMetrics.estimateSavings(
+                    canonicalModel: canonicalModel,
+                    tokens: row.tokens,
+                    costUSD: row.validCostUSD
+                )
+                let rowSavings = cacheEstimate?.savingsUSD ?? 0
+                let rowPricedCache = cacheEstimate?.pricedCacheTokens ?? 0
                 all.input = all.input.addingSaturating(row.tokens.input)
                 all.output = all.output.addingSaturating(row.tokens.output)
                 all.cacheRead = all.cacheRead.addingSaturating(row.tokens.cacheRead)
+                all.cacheWrite = all.cacheWrite.addingSaturating(row.tokens.cacheWrite)
                 all.reasoning = all.reasoning.addingSaturating(row.tokens.reasoning)
                 all.estimatedCostUSD += rowCost
                 all.pricedTokens = all.pricedTokens.addingSaturating(rowPriced)
+                all.estimatedCacheSavingsUSD += rowSavings
+                all.pricedCacheTokens = all.pricedCacheTokens.addingSaturating(rowPricedCache)
                 agents[client]?.add(namedRow, on: date)
                 accumulateMonth(namedRow, client: client, date: date)
                 for pAcc in matchingPeriods {
@@ -2067,8 +2304,9 @@ public enum SnapshotBuilder {
                 if date == todayKey {
                     today.add(tokens: row.tokens.total, input: row.tokens.input,
                               output: row.tokens.output, cacheRead: row.tokens.cacheRead,
-                              reasoning: row.tokens.reasoning,
-                              estimatedCostUSD: rowCost, pricedTokens: rowPriced)
+                              cacheWrite: row.tokens.cacheWrite, reasoning: row.tokens.reasoning,
+                              estimatedCostUSD: rowCost, pricedTokens: rowPriced,
+                              estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
                 }
                 // week/month kind subtotals accumulate per row: the day
                 // `Totals` add below carries only tokens/messages, so
@@ -2076,13 +2314,17 @@ public enum SnapshotBuilder {
                 // count AutoClaw alone
                 if date >= weekStartKey, date <= todayKey {
                     week.addBreakdown(input: row.tokens.input, output: row.tokens.output,
-                                      cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning,
-                                      estimatedCostUSD: rowCost, pricedTokens: rowPriced)
+                                      cacheRead: row.tokens.cacheRead, cacheWrite: row.tokens.cacheWrite,
+                                      reasoning: row.tokens.reasoning,
+                                      estimatedCostUSD: rowCost, pricedTokens: rowPriced,
+                                      estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
                 }
                 if date.hasPrefix(monthKey), date <= todayKey {
                     month.addBreakdown(input: row.tokens.input, output: row.tokens.output,
-                                       cacheRead: row.tokens.cacheRead, reasoning: row.tokens.reasoning,
-                                       estimatedCostUSD: rowCost, pricedTokens: rowPriced)
+                                       cacheRead: row.tokens.cacheRead, cacheWrite: row.tokens.cacheWrite,
+                                       reasoning: row.tokens.reasoning,
+                                       estimatedCostUSD: rowCost, pricedTokens: rowPriced,
+                                       estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
                 }
                 if date >= recentStartKey, date <= todayKey {
                     dayModels[date, default: [:]][namedRow.modelId, default: ModelAgg()].add(namedRow)

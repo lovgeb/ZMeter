@@ -21,6 +21,20 @@ enum ZMetrics {
     /// Debug hook: ZMETER_UNCLIPPED=1 drops the cap for full screenshots.
     static let maxScrollHeight: CGFloat =
         ProcessInfo.processInfo.environment["ZMETER_UNCLIPPED"] == "1" ? 10000 : 544
+    static let minScrollHeight: CGFloat = 108
+    /// Fallback heights used before SwiftUI preference keys report live
+    /// measurements so the first popover frame never clamps to 108pt.
+    static let defaultScrollContentHeight: CGFloat = 544
+    static let defaultHeaderHeight: CGFloat = 44
+    static let defaultFooterHeight: CGFloat = 42
+    static let minPopoverHeight: CGFloat =
+        minScrollHeight
+            + ceil(defaultHeaderHeight + 0.5)
+            + ceil(defaultFooterHeight + 0.5)
+    static let defaultPopoverHeight: CGFloat =
+        min(max(defaultScrollContentHeight, minScrollHeight), maxScrollHeight)
+            + ceil(defaultHeaderHeight + 0.5)
+            + ceil(defaultFooterHeight + 0.5)
 }
 
 /// Centralized motion tokens following the Animation Systems pattern:

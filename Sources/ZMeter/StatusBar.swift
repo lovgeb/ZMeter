@@ -269,14 +269,17 @@ final class StatusBarState: ObservableObject {
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
-        statusBarNow: Date = .distantPast
+        statusBarNow: Date = .distantPast,
+        resolvedMode: StatusBarQuotaMode? = nil
     ) -> Bool {
+        let mode = resolvedMode ?? StatusBarQuotaMode.resolve(
+            from: quotas,
+            settings: quotaSettings,
+            context: context,
+            now: statusBarNow == .distantPast ? Date() : statusBarNow
+        )
         let next = StatusBarContent(
-            mode: StatusBarQuotaMode.resolve(
-                from: quotas,
-                settings: quotaSettings,
-                context: context
-            ),
+            mode: mode,
             formattedTodayTokens: snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—",
             readoutMode: quotaSettings.readoutMode,
             quotaOrientation: quotaSettings.quotaOrientation,
@@ -336,11 +339,11 @@ struct StatusBarView: View {
         case .tokens:
             return tokens
         case .percent:
-            return primaryPercentText(for: mode.displayedQuotas.first, quotaOrientation: quotaOrientation) ?? "—"
+            return primaryPercentText(for: mode.items.first, quotaOrientation: quotaOrientation) ?? "—"
         case .resetCountdown:
-            return primaryResetCountdownText(for: mode.displayedQuotas.first, now: now) ?? "—"
+            return primaryResetCountdownText(for: mode.items.first, now: now) ?? "—"
         case .percentAndReset:
-            let primary = mode.displayedQuotas.first
+            let primary = mode.items.first
             let percentPart = primaryPercentText(for: primary, quotaOrientation: quotaOrientation)
             let resetPart = primaryResetCountdownText(for: primary, now: now)
             switch (percentPart, resetPart) {
@@ -357,20 +360,28 @@ struct StatusBarView: View {
     }
 
     private static func primaryPercentText(
-        for primary: ProviderQuota?,
+        for primary: StatusBarQuotaItem?,
         quotaOrientation: StatusBarQuotaOrientation
     ) -> String? {
-        let rawPercent = primary?.sessionRemainingPercent ?? primary?.weeklyRemainingPercent
+        let rawPercent: Double? = if primary?.limitingWindow == .weekly {
+            primary?.quota.weeklyRemainingPercent ?? primary?.quota.sessionRemainingPercent
+        } else {
+            primary?.quota.sessionRemainingPercent ?? primary?.quota.weeklyRemainingPercent
+        }
         return quotaOrientation.displayedPercent(fromRemaining: rawPercent)
             .flatMap(SafeNumerics.clampedRoundedPercent)
             .map { "\($0)%" }
     }
 
     private static func primaryResetCountdownText(
-        for primary: ProviderQuota?,
+        for primary: StatusBarQuotaItem?,
         now: Date
     ) -> String? {
-        let resetDate = primary?.sessionResetsAt ?? primary?.weeklyResetsAt
+        let resetDate: Date? = if primary?.limitingWindow == .weekly {
+            primary?.quota.weeklyResetsAt ?? primary?.quota.sessionResetsAt
+        } else {
+            primary?.quota.sessionResetsAt ?? primary?.quota.weeklyResetsAt
+        }
         return Fmt.resetCountdown(until: resetDate, now: now)
     }
 
@@ -387,6 +398,7 @@ struct StatusBarView: View {
         accessibilityText(
             tokens: tokens,
             quotas: mode.displayedQuotas,
+            limitingSelection: mode.limitingSelection,
             quotaOrientation: quotaOrientation,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
@@ -399,6 +411,7 @@ struct StatusBarView: View {
     static func accessibilityText(
         tokens: String,
         quotas: [ProviderQuota],
+        limitingSelection: LimitingQuotaSelection? = nil,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
@@ -407,6 +420,9 @@ struct StatusBarView: View {
         chinese: Bool = prefersChinese
     ) -> String {
         var parts = [chinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
+        if let limitingSelection {
+            parts.append(LimitingQuotaFormatter.accessibilityFragment(for: limitingSelection, chinese: chinese))
+        }
         for quota in quotas {
             let qParts = [
                 windowAccessibilityText(
@@ -438,7 +454,9 @@ struct StatusBarView: View {
         ) {
             parts.append(healthPart)
         }
-        parts.append(contentsOf: providerIncidentAccessibilityParts(from: providerStatuses, chinese: chinese))
+        parts.append(contentsOf: ProviderServiceStatus.sortedIncidents(from: providerStatuses).map {
+            $0.formattedIncident(style: .accessibility, chinese: chinese)
+        })
         return parts.joined(separator: ", ")
     }
 
@@ -479,27 +497,5 @@ struct StatusBarView: View {
             statusParts.append(quotaHealth.failureSummary(chinese: chinese))
         }
         return statusParts.joined(separator: ", ")
-    }
-
-    private static func providerIncidentAccessibilityParts(
-        from providerStatuses: [String: ProviderServiceStatus],
-        chinese: Bool
-    ) -> [String] {
-        providerStatuses.values
-            .filter(\.isIncident)
-            .sorted { lhs, rhs in
-                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
-                return lhs.providerName < rhs.providerName
-            }
-            .map { incident in
-                let sev = incident.severity.label(chinese: chinese)
-                let summary = incident.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-                if summary.isEmpty {
-                    return "\(incident.providerName) \(sev)"
-                }
-                return chinese
-                    ? "\(incident.providerName) \(sev)：\(summary)"
-                    : "\(incident.providerName) \(sev): \(summary)"
-            }
     }
 }

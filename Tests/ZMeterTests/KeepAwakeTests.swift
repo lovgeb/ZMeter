@@ -295,16 +295,20 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertEqual(store.keepAwakeStatus, .activeAutomatic(.systemSleep))
         XCTAssertEqual(manager.activeIDs.count, 1)
 
-        // Quick action cancels active automatic Keep Awake immediately.
-        store.toggleKeepAwakeQuickAction()
+        // Direct 3-mode transitions: Automatic -> Off -> Manual -> Automatic without losing Automatic.
+        store.setKeepAwakeMode(.off)
         XCTAssertEqual(store.quotaSettings.keepAwakeMode, .off)
         XCTAssertEqual(store.keepAwakeStatus, .inactive)
         XCTAssertTrue(manager.activeIDs.isEmpty)
 
-        // Quick action from Off enables Manual Keep Awake.
-        store.toggleKeepAwakeQuickAction()
+        store.setKeepAwakeMode(.manual)
         XCTAssertEqual(store.quotaSettings.keepAwakeMode, .manual)
         XCTAssertEqual(store.keepAwakeStatus, .activeManual(.systemSleep))
+        XCTAssertEqual(manager.activeIDs.count, 1)
+
+        store.setKeepAwakeMode(.automatic)
+        XCTAssertEqual(store.quotaSettings.keepAwakeMode, .automatic)
+        XCTAssertEqual(store.keepAwakeStatus, .activeAutomatic(.systemSleep))
         XCTAssertEqual(manager.activeIDs.count, 1)
 
         // Synchronous quit teardown releases all held assertions.
@@ -327,32 +331,5 @@ extension KeepAwakeTests {
         store = nil
         XCTAssertTrue(manager.activeIDs.isEmpty)
         XCTAssertEqual(manager.released.count, 1)
-    }
-
-    func testPresentationLabelsAndContextMenuTitle() {
-        XCTAssertEqual(
-            AppDelegate.keepAwakeMenuTitle(status: .inactive, chinese: false),
-            "Enable Keep Awake"
-        )
-        XCTAssertEqual(
-            AppDelegate.keepAwakeMenuTitle(status: .activeManual(.systemSleep), chinese: false),
-            "Disable Keep Awake"
-        )
-        XCTAssertEqual(
-            KeepAwakePresentation.statusBadgeTitle(
-                mode: .automatic,
-                status: .activeAutomatic(.systemSleep),
-                chinese: false
-            ),
-            "Active · Auto"
-        )
-        let tooltip = KeepAwakePresentation.dockTooltip(
-            mode: .manual,
-            status: .activeManual(.displaySleep),
-            chinese: false
-        )
-        XCTAssertTrue(tooltip.contains("Keep Awake: Active (Manual)"))
-        XCTAssertTrue(tooltip.contains("Preventing display sleep"))
-        XCTAssertTrue(tooltip.contains("Click to disable Keep Awake"))
     }
 }

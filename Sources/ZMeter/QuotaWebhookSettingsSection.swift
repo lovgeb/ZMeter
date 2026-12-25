@@ -1,6 +1,11 @@
 import SwiftUI
 import ZMeterCore
 
+enum WebhookValidationErrorKey: Hashable {
+    case destination(UUID)
+    case newDestination
+}
+
 /// Compact Keychain-backed Slack & JSON webhook configuration subsection embedded
 /// inside `QuotaSettingsView.alertsSection`.
 struct QuotaWebhookSettingsSection: View {
@@ -15,13 +20,9 @@ struct QuotaWebhookSettingsSection: View {
     @State private var draftFormat: WebhookDestinationFormat = .slack
     @State private var draftProviderKey: String?
     @State private var draftURL = ""
-    @State private var validationError: WebhookURLValidationError?
-
-    private static let deliveryTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
+    @State private var pendingClearURL = false
+    @State private var pendingDeleteID: UUID?
+    @State private var validationErrors: [WebhookValidationErrorKey: WebhookURLValidationError] = [:]
 
     var body: some View {
         let destinations = settings.webhookDestinations
@@ -97,6 +98,8 @@ struct QuotaWebhookSettingsSection: View {
         let isEditing = editingID == destination.id && !isAdding
         let isTesting = store.testingWebhookIDs.contains(destination.id)
         let hasURL = store.hasWebhookURL(for: destination.id)
+        let isConfirmingDelete = pendingDeleteID == destination.id
+        let cardError = validationErrors[.destination(destination.id)]
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
         return VStack(alignment: .leading, spacing: 5) {
@@ -107,6 +110,16 @@ struct QuotaWebhookSettingsSection: View {
                 isTesting: isTesting,
                 hasURL: hasURL
             )
+            if !isEditing, let cardError {
+                WebhookValidationErrorRow(error: cardError)
+            }
+            if isConfirmingDelete {
+                WebhookDeleteConfirmationStrip(
+                    destinationTitle: destination.displayTitle(),
+                    onCancel: { pendingDeleteID = nil },
+                    onConfirm: { confirmDelete(destination) }
+                )
+            }
             if isEditing {
                 editorView(existingID: destination.id, hasSavedURL: hasURL)
             }
@@ -131,14 +144,17 @@ struct QuotaWebhookSettingsSection: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    formatBadge(destination.format)
+                    WebhookFormatBadge(format: destination.format)
                     Text(providerScopeTitle(for: destination.providerKey))
                         .font(ZType.micro)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                deliveryStatusLine(destination: destination, hasURL: hasURL)
+                WebhookDeliveryStatusLine(
+                    status: store.webhookDeliveryStatuses[destination.id],
+                    hasURL: hasURL
+                )
             }
             Spacer(minLength: 4)
             Toggle("", isOn: Binding(
@@ -148,6 +164,9 @@ struct QuotaWebhookSettingsSection: View {
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
             .fixedSize()
+            .accessibilityLabel(
+                String(format: L("Enable %@ webhook"), destination.displayTitle())
+            )
         }
     }
 
@@ -158,7 +177,8 @@ struct QuotaWebhookSettingsSection: View {
         hasURL: Bool
     ) -> some View {
         let hasDraftURL = isEditing && !draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let canSendTest = !isTesting && (hasURL || hasDraftURL)
+        let effectiveHasSavedURL = hasURL && !(isEditing && pendingClearURL)
+        let canSendTest = !isTesting && (effectiveHasSavedURL || hasDraftURL)
 
         return HStack(alignment: .center, spacing: 6) {
             Button {
@@ -195,8 +215,7 @@ struct QuotaWebhookSettingsSection: View {
             Spacer(minLength: 4)
 
             Button {
-                if editingID == destination.id { cancelEditing() }
-                store.removeWebhookDestination(id: destination.id)
+                pendingDeleteID = pendingDeleteID == destination.id ? nil : destination.id
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 10, weight: .medium))
@@ -210,21 +229,29 @@ struct QuotaWebhookSettingsSection: View {
     }
 
     private func editorView(existingID: UUID?, hasSavedURL: Bool) -> some View {
-        QuotaWebhookEditorView(
+        let errorKey: WebhookValidationErrorKey = existingID.map { .destination($0) } ?? .newDestination
+        return QuotaWebhookEditorView(
             label: $draftLabel,
             format: $draftFormat,
             providerKey: $draftProviderKey,
             urlInput: $draftURL,
-            validationError: validationError,
+            validationError: validationErrors[errorKey],
             hasSavedURL: hasSavedURL,
+            pendingClearURL: existingID != nil && pendingClearURL,
             scopeOptions: availableProviderScopes(),
             scopeTitle: providerScopeTitle(for: draftProviderKey),
             onSave: { saveDraft(existingID: existingID, hasSavedURL: hasSavedURL) },
             onClearURL: existingID.map { id in
                 {
                     draftURL = ""
-                    validationError = nil
-                    store.clearWebhookURL(id: id)
+                    pendingClearURL = true
+                    validationErrors.removeValue(forKey: .destination(id))
+                }
+            },
+            onUndoClearURL: existingID.map { id in
+                {
+                    pendingClearURL = false
+                    validationErrors.removeValue(forKey: .destination(id))
                 }
             },
             onCancel: cancelEditing
@@ -233,60 +260,36 @@ struct QuotaWebhookSettingsSection: View {
 }
 
 private extension QuotaWebhookSettingsSection {
-    func formatBadge(_ format: WebhookDestinationFormat) -> some View {
-        Text(format.displayTitle())
-            .font(ZType.micro)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(Color.primary.opacity(0.07), in: Capsule())
-    }
-
-    @ViewBuilder
-    func deliveryStatusLine(destination: WebhookDestination, hasURL: Bool) -> some View {
-        if let status = store.webhookDeliveryStatuses[destination.id] {
-            switch status {
-            case let .succeeded(date):
-                let positive = ZColor.positive(for: colorScheme)
-                let stamp = Self.deliveryTimeFormatter.string(from: date)
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(positive)
-                    Text("\(L("Delivered")) \(stamp)")
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(positive)
-                        .lineLimit(1)
-                }
-            case let .failed(message, _):
-                let critical = ZColor.critical(for: colorScheme)
-                HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(critical)
-                    Text(message)
-                        .font(ZType.micro)
-                        .foregroundStyle(critical)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-        } else if !hasURL {
-            Text(L("URL not set"))
-                .font(ZType.micro)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-    }
-
     func sendTest(for destination: WebhookDestination, isEditing: Bool) {
-        let trimmed = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pending = isEditing && !trimmed.isEmpty ? trimmed : nil
-        let error = store.sendTestWebhook(id: destination.id, pendingURL: pending)
-        validationError = error
-        if error == nil, pending != nil {
-            draftURL = ""
+        let error: WebhookURLValidationError?
+        if isEditing {
+            let trimmed = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draftDestination = WebhookDestination(
+                id: destination.id,
+                label: draftLabel,
+                format: draftFormat,
+                isEnabled: destination.isEnabled,
+                providerKey: draftProviderKey
+            )
+            error = store.sendTestWebhook(
+                id: destination.id,
+                draftDestination: draftDestination,
+                draftURL: trimmed.isEmpty ? nil : trimmed,
+                allowSavedURLFallback: !pendingClearURL
+            )
+        } else {
+            error = store.sendTestWebhook(id: destination.id)
         }
+        validationErrors[.destination(destination.id)] = error
+    }
+
+    func confirmDelete(_ destination: WebhookDestination) {
+        if editingID == destination.id {
+            cancelEditing()
+        }
+        pendingDeleteID = nil
+        validationErrors.removeValue(forKey: .destination(destination.id))
+        store.removeWebhookDestination(id: destination.id)
     }
 
     func providerScopeTitle(for key: String?) -> String {
@@ -322,7 +325,9 @@ private extension QuotaWebhookSettingsSection {
         draftFormat = .slack
         draftProviderKey = nil
         draftURL = ""
-        validationError = nil
+        pendingClearURL = false
+        pendingDeleteID = nil
+        validationErrors.removeValue(forKey: .newDestination)
     }
 
     func startEditing(_ destination: WebhookDestination) {
@@ -332,20 +337,30 @@ private extension QuotaWebhookSettingsSection {
         draftFormat = destination.format
         draftProviderKey = destination.providerKey
         draftURL = ""
-        validationError = nil
+        pendingClearURL = false
+        pendingDeleteID = nil
+        validationErrors.removeValue(forKey: .destination(destination.id))
     }
 
     func cancelEditing() {
+        if let editingID {
+            validationErrors.removeValue(forKey: .destination(editingID))
+        }
+        if isAdding {
+            validationErrors.removeValue(forKey: .newDestination)
+        }
         isAdding = false
         editingID = nil
         draftURL = ""
-        validationError = nil
+        pendingClearURL = false
     }
 
     func saveDraft(existingID: UUID?, hasSavedURL: Bool) {
+        let errorKey: WebhookValidationErrorKey = existingID.map { .destination($0) } ?? .newDestination
         let trimmedURL = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !hasSavedURL, trimmedURL.isEmpty {
-            validationError = .empty
+        let isClearingSavedURL = existingID != nil && pendingClearURL && trimmedURL.isEmpty
+        if !hasSavedURL, !isClearingSavedURL, trimmedURL.isEmpty {
+            validationErrors[errorKey] = .empty
             return
         }
         let existingEnabled = existingID
@@ -362,8 +377,11 @@ private extension QuotaWebhookSettingsSection {
             destination,
             rawURL: trimmedURL.isEmpty ? nil : trimmedURL
         )
-        validationError = error
+        validationErrors[errorKey] = error
         if error == nil {
+            if let existingID, isClearingSavedURL {
+                store.clearWebhookURL(id: existingID)
+            }
             cancelEditing()
         }
     }

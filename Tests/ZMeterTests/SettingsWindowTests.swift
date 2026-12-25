@@ -73,8 +73,9 @@ final class SettingsWindowTests: XCTestCase {
         store.openSettings(tab: .menuBar)
         store.openSettings(tab: .providers)
         store.openSettings(tab: .alerts)
+        store.openSettings(tab: .cli)
 
-        XCTAssertEqual(receivedTabs, [nil, .general, .menuBar, .providers, .alerts])
+        XCTAssertEqual(receivedTabs, [nil, .general, .menuBar, .providers, .alerts, .cli])
     }
 
     @MainActor
@@ -92,6 +93,51 @@ final class SettingsWindowTests: XCTestCase {
 
         delegate.openSettingsWindow(tab: .general)
         XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .general)
+    }
+
+    @MainActor
+    func testApplicationShouldHandleReopenOpensSettingsClosesPopoverAndPreservesTab() throws {
+        let app = NSApplication.shared
+        let store = makeIsolatedStore()
+        let delegate = AppDelegate(store: store, activateApp: {})
+        delegate.setupStatusItem()
+        delegate.setupPopover()
+        delegate.popover.animates = false
+        delegate.popover.behavior = .applicationDefined
+        defer {
+            delegate.popover.performClose(nil)
+            delegate.settingsWindowController.close()
+            if let item = delegate.statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+                delegate.statusItem = nil
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+
+        delegate.settingsWindowController.state.selectedTab = .providers
+
+        let button = try XCTUnwrap(delegate.statusItem?.button)
+        delegate.presentPopover(relativeTo: button)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        XCTAssertTrue(delegate.popover.isShown)
+
+        let handledWithoutVisibleWindows = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertFalse(handledWithoutVisibleWindows)
+        XCTAssertFalse(delegate.popover.isShown)
+        let firstWindow = try XCTUnwrap(delegate.settingsWindowController.window)
+        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .providers)
+
+        delegate.presentPopover(relativeTo: button)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        XCTAssertTrue(delegate.popover.isShown)
+
+        let handledWithVisibleWindows = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: true)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertFalse(handledWithVisibleWindows)
+        XCTAssertFalse(delegate.popover.isShown)
+        XCTAssertTrue(delegate.settingsWindowController.window === firstWindow)
+        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .providers)
     }
 
     private func makeSampleQuotas() -> [ProviderQuota] {
@@ -182,5 +228,159 @@ final class SettingsWindowTests: XCTestCase {
         for tab in SettingsTab.allCases {
             XCTAssertNotEqual(tab.title(chinese: false), tab.title(chinese: true))
         }
+    }
+}
+
+final class SettingsWindowUXAndTeardownTests: XCTestCase {
+    private var suiteName: String?
+
+    override func tearDown() {
+        if let suiteName {
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+            self.suiteName = nil
+        }
+        super.tearDown()
+    }
+
+    @MainActor
+    private func makeIsolatedStore() -> Store {
+        let name = "com.zmeter.tests.settings.ux.\(UUID().uuidString)"
+        suiteName = name
+        let defaults = UserDefaults(suiteName: name) ?? UserDefaults()
+        return Store(defaults: defaults)
+    }
+
+    @MainActor
+    func testSettingsWindowControllerDetachesRootViewOnCloseAndWindowWillClose() {
+        _ = NSApplication.shared
+        let store = makeIsolatedStore()
+        var renderCount = 0
+        let controller = SettingsWindowController(store: store, onRender: { renderCount += 1 })
+
+        XCTAssertFalse(controller.isRootViewAttached)
+        controller.close()
+        XCTAssertFalse(controller.isRootViewAttached)
+
+        controller.show(tab: .providers)
+        guard let firstWindow = controller.window else {
+            XCTFail("Expected settings window to be created")
+            return
+        }
+        XCTAssertTrue(controller.isRootViewAttached)
+        firstWindow.contentViewController?.view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertGreaterThanOrEqual(renderCount, 1)
+
+        controller.state.apiKeyInput = "sk-keep-me"
+        controller.close()
+        XCTAssertFalse(controller.isRootViewAttached)
+        let rendersAfterClose = renderCount
+
+        store.setRefreshInterval(.fiveMinutes)
+        store.loading = true
+        firstWindow.contentViewController?.view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(renderCount, rendersAfterClose)
+        XCTAssertEqual(controller.state.selectedTab, .providers)
+        XCTAssertEqual(controller.state.apiKeyInput, "sk-keep-me")
+
+        controller.show(tab: .cli)
+        XCTAssertTrue(controller.window === firstWindow)
+        XCTAssertTrue(controller.isRootViewAttached)
+        XCTAssertEqual(controller.state.selectedTab, .cli)
+        firstWindow.contentViewController?.view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertGreaterThan(renderCount, rendersAfterClose)
+
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: firstWindow))
+        XCTAssertFalse(controller.isRootViewAttached)
+        let rendersAfterWillClose = renderCount
+
+        store.setRefreshInterval(.fifteenMinutes)
+        firstWindow.contentViewController?.view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(renderCount, rendersAfterWillClose)
+        controller.close()
+    }
+
+    func testSettingsTabsAndShortcuts() {
+        XCTAssertEqual(SettingsTab.allCases, [.general, .menuBar, .providers, .alerts, .cli])
+        let keys = SettingsTab.allCases.map(\.shortcutKey)
+        XCTAssertEqual(keys, ["1", "2", "3", "4", "5"])
+
+        let newKeys = [
+            "Menu Bar",
+            "Providers",
+            "Alerts",
+            "CLI",
+            "Default style",
+            "Used for new providers and empty widgets",
+            "Use Default (%@)",
+            "Default · %@",
+            "Subscriptions are detected automatically."
+        ]
+        for key in newKeys {
+            XCTAssertNotEqual(L(key, chinese: false), L(key, chinese: true))
+        }
+    }
+
+    @MainActor
+    func testMainMenuProvidesEditWindowAndSettingsShortcuts() {
+        _ = NSApplication.shared
+        let store = makeIsolatedStore()
+        let delegate = AppDelegate(store: store, activateApp: {})
+        let menu = delegate.makeMainMenu()
+        let items = menu.items.compactMap(\.submenu).flatMap(\.items)
+
+        let keys = Set(items.map(\.keyEquivalent))
+        for required in [",", "q", "z", "x", "c", "v", "a", "w", "m"] {
+            XCTAssertTrue(keys.contains(required), "Missing mainMenu shortcut '\(required)'")
+        }
+        let redoItem = items.first { $0.action == Selector(("redo:")) }
+        XCTAssertEqual(redoItem?.keyEquivalent, "z")
+        XCTAssertEqual(redoItem?.keyEquivalentModifierMask, [.command, .shift])
+
+        let closeItem = items.first { $0.keyEquivalent == "w" }
+        XCTAssertEqual(closeItem?.action, #selector(NSWindow.performClose(_:)))
+        XCTAssertNil(closeItem?.target)
+    }
+
+    @MainActor
+    func testEscapeDismissalRespectsTextInputFocus() {
+        _ = NSApplication.shared
+        XCTAssertTrue(SettingsWindow.shouldDismissOnEscape(firstResponder: nil))
+        XCTAssertTrue(SettingsWindow.shouldDismissOnEscape(firstResponder: NSView()))
+        XCTAssertFalse(SettingsWindow.shouldDismissOnEscape(firstResponder: NSTextField()))
+        XCTAssertFalse(SettingsWindow.shouldDismissOnEscape(firstResponder: NSSecureTextField()))
+        XCTAssertFalse(SettingsWindow.shouldDismissOnEscape(firstResponder: NSTextView()))
+
+        let store = makeIsolatedStore()
+        let controller = SettingsWindowController(store: store)
+        controller.show(tab: .general)
+        XCTAssertTrue(controller.isRootViewAttached)
+
+        controller.window?.cancelOperation(nil)
+        XCTAssertFalse(controller.isRootViewAttached)
+    }
+
+    @MainActor
+    func testDefaultProviderStyleMutatorAndOverrideReset() {
+        var settings = QuotaDisplaySettings.default
+        for style in StatusBarProviderStyle.allCases {
+            settings.setDefaultProviderStyle(style)
+            XCTAssertEqual(settings.defaultProviderStyle, style)
+            XCTAssertEqual(settings.resolvedStyle(forProvider: "claude"), style)
+        }
+
+        let store = makeIsolatedStore()
+        store.setStatusBarProviderStyle(.bars, forProvider: "codex")
+        store.setDefaultProviderStyle(.monochromeBars)
+        XCTAssertEqual(store.quotaSettings.defaultProviderStyle, .monochromeBars)
+        XCTAssertEqual(store.quotaSettings.resolvedStyle(forProvider: "claude"), .monochromeBars)
+        XCTAssertEqual(store.quotaSettings.resolvedStyle(forProvider: "codex"), .bars)
+
+        store.setStatusBarProviderStyle(nil, forProvider: "codex")
+        XCTAssertNil(store.quotaSettings.customStyle(forProvider: "codex"))
+        XCTAssertEqual(store.quotaSettings.resolvedStyle(forProvider: "codex"), .monochromeBars)
     }
 }

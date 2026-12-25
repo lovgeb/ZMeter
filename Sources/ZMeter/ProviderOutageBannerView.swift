@@ -53,19 +53,7 @@ struct ProviderOutageBannerCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 0,
-                    verticalPadding: 0,
-                    cornerRadius: 4,
-                    baseOpacity: 0
-                ))
-                .accessibleIconButton(L("Dismiss"))
+                BannerDismissButton(action: onDismiss)
             }
 
             HStack(spacing: 6) {

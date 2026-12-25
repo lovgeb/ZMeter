@@ -100,26 +100,31 @@ final class WidgetConfigurationTests: XCTestCase {
         XCTAssertEqual(pinnedCodex?.quota.sessionRemainingPercent, 45)
     }
 
-    func testResolvedQuotaItemsFallsBackCleanlyWhenPinnedProviderDisappears() {
+    func testMissingPinnedProviderReturnsUnavailableStateInsteadOfSilentFallback() {
         let now = Date(timeIntervalSince1970: 1_760_000_000)
         let snapshot = makeFourProviderSnapshot(now: now)
 
-        // Missing pinned provider falls back to menu bar selection (capped at 3) or uncapped list.
-        let fallbackCapped = snapshot.resolvedQuotaItems(forProviderKey: "nonexistent-provider", uncapped: false)
-        XCTAssertEqual(fallbackCapped.map(\.id), ["z.ai", "google-one", "claude"])
-
-        let fallbackUncapped = snapshot.resolvedQuotaItems(forProviderKey: "nonexistent-provider", uncapped: true)
-        XCTAssertEqual(fallbackUncapped.map(\.id), ["z.ai", "google-one", "claude", "codex"])
-
-        // Empty snapshot returns empty list for informative empty state.
-        let emptySnapshot = WidgetSnapshot(
-            generatedAt: now,
-            tokenTotals: nil,
-            quotas: [],
-            displaySettings: .default
+        let resolution = snapshot.resolveProvider(forProviderKey: "nonexistent-provider", uncapped: false)
+        XCTAssertEqual(
+            resolution,
+            .pinnedAbsent(canonicalKey: "nonexistent-provider", displayName: "Nonexistent Provider")
         )
-        XCTAssertTrue(emptySnapshot.resolvedQuotaItems(forProviderKey: "claude").isEmpty)
-        XCTAssertNil(emptySnapshot.primaryQuotaItem(forProviderKey: "claude"))
+        XCTAssertTrue(snapshot.resolvedQuotaItems(forProviderKey: "nonexistent-provider", uncapped: false).isEmpty)
+        XCTAssertTrue(snapshot.resolvedQuotaItems(forProviderKey: "nonexistent-provider", uncapped: true).isEmpty)
+        XCTAssertNil(snapshot.primaryQuotaItem(forProviderKey: "nonexistent-provider"))
+        XCTAssertEqual(
+            WidgetRefreshSchedule.nextRefreshDate(
+                for: snapshot, providerKey: "nonexistent-provider", scope: .large, now: now
+            ),
+            now.addingTimeInterval(WidgetRefreshSchedule.defaultRefreshInterval)
+        )
+
+        let emptySnapshot = WidgetSnapshot(generatedAt: now, tokenTotals: nil, quotas: [], displaySettings: .default)
+        XCTAssertEqual(
+            emptySnapshot.resolveProvider(forProviderKey: "claude"),
+            .pinnedAbsent(canonicalKey: "claude", displayName: "Claude")
+        )
+        XCTAssertEqual(emptySnapshot.resolveProvider(forProviderKey: nil), .followMenuBar([]))
     }
 
     func testUncappedLargeWidgetItemsReturnAllFourProvidersWithoutTruncation() {
@@ -225,11 +230,19 @@ final class WidgetConfigurationTests: XCTestCase {
         )
 
         XCTAssertEqual(snapshot.allQuotaItems.map(\.id), ["z.ai"])
-        // Hidden pinned provider falls back to visible menu bar selection instead of leaking.
-        XCTAssertEqual(snapshot.resolvedQuotaItems(forProviderKey: "claude").map(\.id), ["z.ai"])
-        XCTAssertEqual(snapshot.primaryQuotaItem(forProviderKey: "claude")?.id, "z.ai")
-        // Balance/credit-only provider is excluded from large widget and pinned resolution.
-        XCTAssertEqual(snapshot.resolvedQuotaItems(forProviderKey: "openrouter", uncapped: true).map(\.id), ["z.ai"])
+        // Hidden pinned provider resolves to explicit hidden unavailable state instead of showing unrelated providers.
+        XCTAssertEqual(
+            snapshot.resolveProvider(forProviderKey: "claude"),
+            .pinnedHidden(canonicalKey: "claude", displayName: "Claude")
+        )
+        XCTAssertTrue(snapshot.resolvedQuotaItems(forProviderKey: "claude").isEmpty)
+        XCTAssertNil(snapshot.primaryQuotaItem(forProviderKey: "claude"))
+        // Balance/credit-only provider resolves to explicit absent unavailable state with its snapshot name.
+        XCTAssertEqual(
+            snapshot.resolveProvider(forProviderKey: "openrouter", uncapped: true),
+            .pinnedAbsent(canonicalKey: "openrouter", displayName: "OpenRouter")
+        )
+        XCTAssertTrue(snapshot.resolvedQuotaItems(forProviderKey: "openrouter", uncapped: true).isEmpty)
         XCTAssertEqual(snapshot.largeWidgetDisplaySlice(forProviderKey: nil).items.map(\.id), ["z.ai"])
     }
 
@@ -356,7 +369,7 @@ extension WidgetConfigurationTests {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
 
-        let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
+        let refreshURL = try XCTUnwrap(WidgetDeepLink.silentRefreshURL)
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
         XCTAssertEqual(activationCount, 0)
         XCTAssertFalse(delegate.popover.isShown)

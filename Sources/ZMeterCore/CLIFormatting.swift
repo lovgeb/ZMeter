@@ -439,12 +439,7 @@ public enum CLIFormatter {
         var lines: [String] = []
         let freshness = stale ? "stale (\(formatCompactAge(ageSeconds)))" : "fresh (\(formatCompactAge(ageSeconds)))"
         lines.append("ZMeter Usage [\(freshness)]")
-        lines.append(
-            "Today: \(Fmt.tokens(snapshot.today.tokens)) tok"
-                + " (in \(Fmt.tokens(snapshot.today.input))"
-                + " · out \(Fmt.tokens(snapshot.today.output))"
-                + " · cache \(Fmt.tokens(snapshot.today.cacheRead)))"
-        )
+        lines.append(contentsOf: formatUsageTodayLines(snapshot.today))
         lines.append("Week:  \(Fmt.tokens(snapshot.week.tokens)) tok")
         lines.append("Month: \(Fmt.tokens(snapshot.month.tokens)) tok")
         lines.append("All:   \(Fmt.tokens(snapshot.all.tokens)) tok (\(snapshot.activeDays) active days)")

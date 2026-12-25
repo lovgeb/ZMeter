@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ZMeterCore
+import ZMeterShared
 
 /// Top-level sections in the detached macOS Settings window.
 enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
@@ -8,6 +9,7 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
     case menuBar
     case providers
     case alerts
+    case cli
 
     var id: String { rawValue }
 
@@ -21,6 +23,23 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             "key.fill"
         case .alerts:
             "bell.badge"
+        case .cli:
+            "terminal"
+        }
+    }
+
+    var shortcutKey: KeyEquivalent {
+        switch self {
+        case .general:
+            "1"
+        case .menuBar:
+            "2"
+        case .providers:
+            "3"
+        case .alerts:
+            "4"
+        case .cli:
+            "5"
         }
     }
 
@@ -29,11 +48,28 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
         case .general:
             L("General", chinese: chinese)
         case .menuBar:
-            L("Menu Bar & Top Bar", chinese: chinese)
+            L("Menu Bar", chinese: chinese)
         case .providers:
-            L("Providers & Keys", chinese: chinese)
+            L("Providers", chinese: chinese)
         case .alerts:
-            L("Alerts & CLI", chinese: chinese)
+            L("Alerts", chinese: chinese)
+        case .cli:
+            L("CLI", chinese: chinese)
+        }
+    }
+
+    init(_ deepLinkTab: WidgetDeepLink.SettingsTab) {
+        switch deepLinkTab {
+        case .general:
+            self = .general
+        case .menuBar:
+            self = .menuBar
+        case .providers:
+            self = .providers
+        case .alerts:
+            self = .alerts
+        case .cli:
+            self = .cli
         }
     }
 }
@@ -52,19 +88,57 @@ final class SettingsWindowState: ObservableObject {
     }
 }
 
+/// `NSWindow` subclass for Settings that dismisses on Escape only when
+/// no text input (`NSText` / `NSTextField`) holds focus.
+@MainActor
+final class SettingsWindow: NSWindow {
+    private static let escapeKeyCode: UInt16 = 0x35
+
+    static func isTextInputResponder(_ responder: NSResponder?) -> Bool {
+        guard let responder else { return false }
+        return responder is NSText || responder is NSTextField
+    }
+
+    static func shouldDismissOnEscape(firstResponder: NSResponder?) -> Bool {
+        !isTextInputResponder(firstResponder)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard Self.shouldDismissOnEscape(firstResponder: firstResponder) else { return }
+        performClose(sender)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if isEscapeKeyEvent(event), Self.shouldDismissOnEscape(firstResponder: firstResponder) {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func isEscapeKeyEvent(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == Self.escapeKeyCode else { return false }
+        let blockedModifiers: NSEvent.ModifierFlags = [.command, .option, .control]
+        return event.modifierFlags.isDisjoint(with: blockedModifiers)
+    }
+}
+
 /// Reusable `NSWindow` + `NSHostingController` manager for the detached
 /// tabbed Settings window. Keeps the window alive across close/reopen
-/// (`isReleasedWhenClosed = false`) so live `Store` updates never touch a
-/// deallocated window and switching apps never dismisses in-progress input.
+/// (`isReleasedWhenClosed = false`) while detaching the root SwiftUI view
+/// on close so background `Store` updates stop when closed.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let store: Store
+    private let onRender: (() -> Void)?
     let state: SettingsWindowState
     private(set) var window: NSWindow?
     private var hostingController: NSHostingController<AnyView>?
+    private(set) var isRootViewAttached = false
 
-    init(store: Store, initialTab: SettingsTab = .general) {
+    init(store: Store, initialTab: SettingsTab = .general, onRender: (() -> Void)? = nil) {
         self.store = store
+        self.onRender = onRender
         state = SettingsWindowState(selectedTab: initialTab)
         super.init()
     }
@@ -74,17 +148,47 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             state.selectedTab = tab
         }
         let settingsWindow = ensureWindow()
+        attachRootViewIfNeeded()
         settingsWindow.title = L("ZMeter · Settings")
         settingsWindow.animationBehavior = ZMotion.shouldReduce(false) ? .none : .documentWindow
         if settingsWindow.isMiniaturized {
             settingsWindow.deminiaturize(nil)
         }
+        store.refreshNotificationAuthorizationStatus()
         settingsWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func windowDidBecomeKey(_: Notification) {
+        store.refreshNotificationAuthorizationStatus()
+    }
+
     func close() {
+        detachRootView()
         window?.orderOut(nil)
+    }
+
+    func windowWillClose(_: Notification) {
+        detachRootView()
+    }
+
+    private func makeRootView() -> AnyView {
+        AnyView(
+            SettingsWindowView(state: state, onRender: onRender)
+                .environmentObject(store)
+        )
+    }
+
+    private func attachRootViewIfNeeded() {
+        guard !isRootViewAttached else { return }
+        hostingController?.rootView = makeRootView()
+        isRootViewAttached = true
+    }
+
+    private func detachRootView() {
+        guard isRootViewAttached else { return }
+        hostingController?.rootView = AnyView(EmptyView())
+        isRootViewAttached = false
     }
 
     private func ensureWindow() -> NSWindow {
@@ -96,7 +200,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             width: max(ZMetrics.settingsWindowMinWidth, 580),
             height: max(ZMetrics.settingsWindowMinHeight, 540)
         )
-        let newWindow = NSWindow(
+        let newWindow = SettingsWindow(
             contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -110,13 +214,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         newWindow.isReleasedWhenClosed = false
         newWindow.delegate = self
 
-        let root = SettingsWindowView(state: state)
-            .environmentObject(store)
-        let hosting = NSHostingController(rootView: AnyView(root))
+        let hosting = NSHostingController(rootView: makeRootView())
         newWindow.contentViewController = hosting
         newWindow.center()
 
         hostingController = hosting
+        isRootViewAttached = true
         window = newWindow
         return newWindow
     }
@@ -126,11 +229,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 struct SettingsWindowView: View {
     @EnvironmentObject var store: Store
     @ObservedObject var state: SettingsWindowState
+    var onRender: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
+        onRender?()
+        return VStack(spacing: 0) {
             tabBar
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
@@ -213,6 +318,7 @@ struct SettingsWindowView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(tab.shortcutKey, modifiers: .command)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
     }

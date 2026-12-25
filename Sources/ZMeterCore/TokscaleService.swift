@@ -202,6 +202,15 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
         }
     }
 
+    public var reauthCommand: String? {
+        switch self {
+        case .omp: "omp login"
+        case .agy: "agy login"
+        case .tokscale: "tokscale login"
+        case .localExtension: nil
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let raw = try container.decode(String.self)
@@ -383,6 +392,14 @@ public struct QuotaHealthState: Equatable, Sendable {
         sources.filter { $0.status == .failed }
     }
 
+    public var authExpiredSources: [SourceHealth] {
+        failedSources.filter { $0.errorCategory == .authExpired }
+    }
+
+    public var hasAuthExpired: Bool {
+        !authExpiredSources.isEmpty
+    }
+
     public var hasFailure: Bool {
         !failedSources.isEmpty
     }
@@ -447,7 +464,7 @@ public struct QuotaFetchResult: Equatable, Sendable {
 }
 
 /// Where the active Z.ai / Zhipu GLM API key was resolved from.
-public enum APIKeySource: String, Equatable {
+public enum APIKeySource: String, Equatable, Sendable {
     case keychain
     case environment
     case localConfig
@@ -468,7 +485,7 @@ public enum APIKeySource: String, Equatable {
 }
 
 /// Resolved Z.ai / Zhipu GLM API key state derived from a single lookup.
-public struct APIKeyState: Equatable {
+public struct APIKeyState: Equatable, Sendable {
     public let source: APIKeySource
     public let hasKeychainKey: Bool
 
