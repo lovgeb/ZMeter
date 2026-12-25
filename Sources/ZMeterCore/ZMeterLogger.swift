@@ -83,11 +83,12 @@ public final class ZMeterLogger: @unchecked Sendable {
         metadata: [String: String]? = nil,
         at date: Date = Date()
     ) {
-        let safeMessage = Self.redact(message, homePath: homePath)
+        let snapshot = Self.makeRedactionSnapshot(homePath: homePath)
+        let safeMessage = Self.redact(message, using: snapshot)
         let safeMeta: [String: String]? = metadata.map { dict in
             var cleaned: [String: String] = [:]
-            for (k, v) in dict {
-                cleaned[k] = Self.redact(v, homePath: homePath)
+            for (key, value) in dict {
+                cleaned[key] = Self.redact(value, using: snapshot)
             }
             return cleaned
         }
@@ -148,21 +149,21 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     /// Reads up to `maxLines` recent redacted lines from the active log file.
     public func recentLines(maxLines: Int = 80) -> [String] {
+        recentLines(maxLines: maxLines, snapshot: nil)
+    }
+
+    private func recentLines(maxLines: Int, snapshot: RedactionSnapshot?) -> [String] {
         guard maxLines > 0 else { return [] }
         lock.lock()
-        defer { lock.unlock() }
-        guard let data = ZMeterLogFileSecurity.readSecureRegularFile(at: logURL),
-              let content = String(data: data, encoding: .utf8) else
-        {
-            return []
-        }
-        let lines = content
-            .split(whereSeparator: \.isNewline)
-            .map { Self.redact(String($0), homePath: homePath) }
-        if lines.count <= maxLines {
-            return lines
-        }
-        return Array(lines.suffix(maxLines))
+        let data = ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: logURL, maxLines: maxLines)
+        lock.unlock()
+
+        guard let data, let content = String(bytes: data, encoding: .utf8) else { return [] }
+        let keptLines = content.split(whereSeparator: \.isNewline).suffix(maxLines)
+        guard !keptLines.isEmpty else { return [] }
+
+        let activeSnapshot = snapshot ?? Self.makeRedactionSnapshot(homePath: homePath)
+        return keptLines.map { Self.redact(String($0), using: activeSnapshot) }
     }
 
     /// Builds a redacted JSONL diagnostic bundle suitable for clipboard sharing or bug reports.
@@ -175,6 +176,7 @@ public final class ZMeterLogger: @unchecked Sendable {
     ) -> String {
         let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "dev"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        let snapshot = Self.makeRedactionSnapshot(homePath: homePath)
         let redactedSources = quotaHealth.sources.map { item in
             SourceHealth(
                 source: item.source,
@@ -182,27 +184,25 @@ public final class ZMeterLogger: @unchecked Sendable {
                 timestamp: item.timestamp,
                 errorCategory: item.errorCategory,
                 exitCode: item.exitCode,
-                message: item.message.map { Self.redact($0, homePath: homePath) }
+                message: item.message.map { Self.redact($0, using: snapshot) }
             )
         }
         let header = DiagnosticHeader(
             type: "diagnostics_header",
             timestamp: Self.isoTimestamp(date),
             appVersion: appVersion,
-            osVersion: Self.redact(osVersion, homePath: homePath),
+            osVersion: Self.redact(osVersion, using: snapshot),
             isQuotaStale: quotaHealth.isDegraded,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch.map { Self.isoTimestamp($0) },
-            errorMessage: errorMessage.map { Self.redact($0, homePath: homePath) },
+            errorMessage: errorMessage.map { Self.redact($0, using: snapshot) },
             sourceHealth: redactedSources
         )
 
         var lines: [String] = []
-        if let data = try? encoder.encode(header),
-           let headerLine = String(data: data, encoding: .utf8)
-        {
-            lines.append(Self.redact(headerLine, homePath: homePath))
+        if let data = try? encoder.encode(header), let headerLine = String(bytes: data, encoding: .utf8) {
+            lines.append(Self.redact(headerLine, using: snapshot))
         }
-        lines.append(contentsOf: recentLines(maxLines: maxLogLines))
+        lines.append(contentsOf: recentLines(maxLines: maxLogLines, snapshot: snapshot))
         return lines.joined(separator: "\n")
     }
 
@@ -285,15 +285,25 @@ public final class ZMeterLogger: @unchecked Sendable {
         pattern: #"/home/[^/\s"']+"#
     )
 
+    private struct RedactionSnapshot: Sendable {
+        let sortedSecrets: [String]
+        let normalizedHomePath: String?
+    }
+
     public static func redact(
         _ input: String,
         homePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
         extraSecrets: [String] = []
     ) -> String {
         guard !input.isEmpty else { return input }
-        var result = input
+        let snapshot = makeRedactionSnapshot(homePath: homePath, extraSecrets: extraSecrets)
+        return redact(input, using: snapshot)
+    }
 
-        // 1. Strip registered active secrets, live environment API keys, and caller-supplied secrets.
+    private static func makeRedactionSnapshot(
+        homePath: String,
+        extraSecrets: [String] = []
+    ) -> RedactionSnapshot {
         let env = ProcessInfo.processInfo.environment
         var secretSet = Set(extraSecrets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
         secretSet.formUnion(activeSensitiveValues())
@@ -308,7 +318,20 @@ public final class ZMeterLogger: @unchecked Sendable {
                 secretSet.insert(value)
             }
         }
-        for secret in secretSet.sorted(by: { $0.count > $1.count }) where secret.count >= 4 {
+        let sortedSecrets = secretSet
+            .filter { $0.count >= 4 }
+            .sorted { $0.count > $1.count }
+        let normalized = normalizeHomePath(homePath)
+        let effectiveHomePath = (!homePath.isEmpty && normalized != "/") ? normalized : nil
+        return RedactionSnapshot(sortedSecrets: sortedSecrets, normalizedHomePath: effectiveHomePath)
+    }
+
+    private static func redact(_ input: String, using snapshot: RedactionSnapshot) -> String {
+        guard !input.isEmpty else { return input }
+        var result = input
+
+        // 1. Strip registered active secrets, live environment API keys, and caller-supplied secrets.
+        for secret in snapshot.sortedSecrets {
             result = result.replacingOccurrences(of: secret, with: "[REDACTED]")
         }
 
@@ -326,8 +349,8 @@ public final class ZMeterLogger: @unchecked Sendable {
         result = replaceMatches(in: result, regex: tokenPrefixRegex, template: "[REDACTED]")
 
         // 6. Strip home directory path and macOS/Linux usernames.
-        if !homePath.isEmpty, Self.normalizeHomePath(homePath) != "/" {
-            result = result.replacingOccurrences(of: Self.normalizeHomePath(homePath), with: "~")
+        if let normalizedHomePath = snapshot.normalizedHomePath {
+            result = result.replacingOccurrences(of: normalizedHomePath, with: "~")
         }
         result = replaceMatches(in: result, regex: macUserPathRegex, template: "/Users/<redacted>")
         result = replaceMatches(in: result, regex: linuxUserPathRegex, template: "/home/<redacted>")
