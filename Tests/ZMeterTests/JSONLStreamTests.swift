@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import ZMeterCore
@@ -11,6 +16,11 @@ final class JSONLStreamTests: XCTestCase {
             try? FileManager.default.removeItem(at: dir)
         }
         return dir
+    }
+
+    private func createFIFO(at url: URL) {
+        let path = url.path(percentEncoded: false)
+        XCTAssertEqual(mkfifo(path, 0o600), 0)
     }
 
     private func collectForwardLines(
@@ -213,5 +223,61 @@ final class JSONLStreamTests: XCTestCase {
             return false
         }
         XCTAssertEqual(reverseSeen, ["{\"pos\":\"end\"}", "{\"pos\":\"start\"}"])
+    }
+
+    func testRejectsFIFOWithoutBlocking() throws {
+        let dir = try makeTempDir()
+        let fifoURL = dir.appending(component: "transcript.fifo", directoryHint: .notDirectory)
+        createFIFO(at: fifoURL)
+
+        let forwardStart = Date()
+        XCTAssertThrowsError(try JSONLStream.forEachLine(in: fifoURL) { _ in true }) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .nonRegularFile)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(forwardStart), 1.0)
+
+        let reverseStart = Date()
+        XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: fifoURL) { _ in false }) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .nonRegularFile)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(reverseStart), 1.0)
+    }
+
+    func testRejectsSymlinkToDevZeroAndNonRegularFilesImmediately() throws {
+        let dir = try makeTempDir()
+        let devZeroLink = dir.appending(component: "zero-link.jsonl", directoryHint: .notDirectory)
+        try FileManager.default.createSymbolicLink(
+            at: devZeroLink,
+            withDestinationURL: URL(filePath: "/dev/zero")
+        )
+
+        let start = Date()
+        XCTAssertThrowsError(try JSONLStream.forEachLine(in: devZeroLink) { _ in true }) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .nonRegularFile)
+        }
+        XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: devZeroLink) { _ in false }) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .nonRegularFile)
+        }
+        XCTAssertThrowsError(
+            try JSONLStream.forEachLine(in: devZeroLink, followSymlinks: false) { _ in true }
+        ) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .symlinkDisallowed)
+        }
+        XCTAssertThrowsError(
+            try JSONLStream.forEachLineReversed(in: devZeroLink, followSymlinks: false) { _ in false }
+        ) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .symlinkDisallowed)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
+
+        XCTAssertThrowsError(try JSONLStream.forEachLine(in: dir) { _ in true }) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .nonRegularFile)
+        }
+        XCTAssertThrowsError(try JSONLStream.forEachLineReversed(in: dir) { _ in false }) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .nonRegularFile)
+        }
+        XCTAssertThrowsError(try JSONLStream.forEachLine(in: URL(filePath: "/dev/null")) { _ in true }) { error in
+            XCTAssertEqual(error as? JSONLStream.StreamError, .nonRegularFile)
+        }
     }
 }
