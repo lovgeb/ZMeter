@@ -408,25 +408,122 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    static func keepAwakeMenuTitle(
+    struct KeepAwakeMenuActions {
+        var target: AnyObject?
+        var selectMode: Selector?
+        var toggleDisplaySleep: Selector?
+        var retry: Selector?
+        var openSettings: Selector?
+    }
+
+    static func makeKeepAwakeMenuItem(
+        mode: KeepAwakeMode,
         status: KeepAwakeStatus,
+        preventDisplaySleep: Bool,
+        actions: KeepAwakeMenuActions = KeepAwakeMenuActions(),
         chinese: Bool = prefersChinese
-    ) -> String {
-        status.isHoldingAssertion
-            ? L("Disable Keep Awake", chinese: chinese)
-            : L("Enable Keep Awake", chinese: chinese)
+    ) -> NSMenuItem {
+        let title = L("Keep Awake", chinese: chinese)
+        let rootItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        rootItem.isEnabled = true
+
+        let submenu = NSMenu(title: title)
+        submenu.autoenablesItems = false
+        appendKeepAwakeStatusItems(to: submenu, mode: mode, status: status, actions: actions, chinese: chinese)
+        submenu.addItem(.separator())
+        appendKeepAwakeModeItems(to: submenu, mode: mode, actions: actions, chinese: chinese)
+        submenu.addItem(.separator())
+        appendKeepAwakeFooterItems(
+            to: submenu,
+            mode: mode,
+            preventDisplaySleep: preventDisplaySleep,
+            actions: actions,
+            chinese: chinese
+        )
+
+        rootItem.submenu = submenu
+        return rootItem
+    }
+
+    private static func appendKeepAwakeStatusItems(
+        to submenu: NSMenu,
+        mode: KeepAwakeMode,
+        status: KeepAwakeStatus,
+        actions: KeepAwakeMenuActions,
+        chinese: Bool
+    ) {
+        let summary = KeepAwakePresentation.statusMenuSummary(mode: mode, status: status, chinese: chinese)
+        let statusItem = NSMenuItem(title: summary, action: nil, keyEquivalent: "")
+        statusItem.isEnabled = false
+        submenu.addItem(statusItem)
+
+        guard status.isAssertionFailed else { return }
+        let retryItem = NSMenuItem(title: L("Retry", chinese: chinese), action: actions.retry, keyEquivalent: "")
+        retryItem.target = actions.target
+        retryItem.isEnabled = true
+        submenu.addItem(retryItem)
+    }
+
+    private static func appendKeepAwakeModeItems(
+        to submenu: NSMenu,
+        mode: KeepAwakeMode,
+        actions: KeepAwakeMenuActions,
+        chinese: Bool
+    ) {
+        for option in KeepAwakeMode.allCases {
+            let modeItem = NSMenuItem(
+                title: option.displayTitle(chinese: chinese),
+                action: actions.selectMode,
+                keyEquivalent: ""
+            )
+            modeItem.target = actions.target
+            modeItem.representedObject = option.rawValue
+            modeItem.isEnabled = true
+            modeItem.state = option == mode ? .on : .off
+            submenu.addItem(modeItem)
+        }
+    }
+
+    private static func appendKeepAwakeFooterItems(
+        to submenu: NSMenu,
+        mode: KeepAwakeMode,
+        preventDisplaySleep: Bool,
+        actions: KeepAwakeMenuActions,
+        chinese: Bool
+    ) {
+        let displaySleepItem = NSMenuItem(
+            title: L("Prevent display sleep", chinese: chinese),
+            action: actions.toggleDisplaySleep,
+            keyEquivalent: ""
+        )
+        displaySleepItem.target = actions.target
+        displaySleepItem.isEnabled = mode != .off
+        displaySleepItem.state = preventDisplaySleep ? .on : .off
+        submenu.addItem(displaySleepItem)
+
+        let settingsItem = NSMenuItem(
+            title: L("Keep Awake Settings…", chinese: chinese),
+            action: actions.openSettings,
+            keyEquivalent: ""
+        )
+        settingsItem.target = actions.target
+        settingsItem.isEnabled = true
+        submenu.addItem(settingsItem)
     }
 
     private func makeKeepAwakeMenuItem() -> NSMenuItem {
-        let item = NSMenuItem(
-            title: Self.keepAwakeMenuTitle(status: store.keepAwakeStatus),
-            action: #selector(toggleKeepAwake),
-            keyEquivalent: ""
+        Self.makeKeepAwakeMenuItem(
+            mode: store.quotaSettings.keepAwakeMode,
+            status: store.keepAwakeStatus,
+            preventDisplaySleep: store.quotaSettings.keepAwakePreventDisplaySleep,
+            actions: KeepAwakeMenuActions(
+                target: self,
+                selectMode: #selector(selectKeepAwakeMode(_:)),
+                toggleDisplaySleep: #selector(toggleKeepAwakePreventDisplaySleep),
+                retry: #selector(retryKeepAwake),
+                openSettings: #selector(openKeepAwakeSettings)
+            )
         )
-        item.target = self
-        item.isEnabled = true
-        item.state = store.keepAwakeStatus.isHoldingAssertion ? .on : .off
-        return item
     }
 
     static func cliMenuTitle(
@@ -920,8 +1017,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         openSettingsWindow()
     }
 
-    @objc private func toggleKeepAwake() {
-        store.toggleKeepAwakeQuickAction()
+    @objc private func selectKeepAwakeMode(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let mode = KeepAwakeMode(rawValue: rawValue) else { return }
+        store.setKeepAwakeMode(mode)
+    }
+
+    @objc private func toggleKeepAwakePreventDisplaySleep() {
+        store.setKeepAwakePreventDisplaySleep(!store.quotaSettings.keepAwakePreventDisplaySleep)
+    }
+
+    @objc private func retryKeepAwake() {
+        store.retryKeepAwake()
+    }
+
+    @objc private func openKeepAwakeSettings() {
+        openSettingsWindow(tab: .general)
     }
 
     @objc private func toggleLogin() {
