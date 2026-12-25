@@ -119,6 +119,18 @@ struct SubscriptionSectionView: View {
         return L("Partial API pricing", chinese: chinese)
     }
 
+    static func cacheSavingsSubline(
+        for period: PeriodSnapshot,
+        compact: Bool = false,
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        CacheEfficiencyFormatter.subscriptionSavingsLine(
+            for: period,
+            compact: compact,
+            chinese: chinese
+        )
+    }
+
     // MARK: - Display Mode + Bottom Quick-Add
 
     @ViewBuilder
@@ -129,6 +141,8 @@ struct SubscriptionSectionView: View {
         let periodTotal = summary.periodTotal
         let dailyAvg = summary.dailyAvg
         let partialNote = Self.partialCoverageText(for: period, chinese: prefersChinese)
+        let cacheSavingsLine = Self.cacheSavingsSubline(for: period, chinese: prefersChinese)
+        let compactCacheSavingsLine = Self.cacheSavingsSubline(for: period, compact: true, chinese: prefersChinese)
 
         if store.subscriptions.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -153,6 +167,7 @@ struct SubscriptionSectionView: View {
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
+                            CacheSavingsSublineView(text: cacheSavingsLine)
                             if let partialNote {
                                 Text(partialNote)
                                     .font(ZType.micro)
@@ -210,6 +225,7 @@ struct SubscriptionSectionView: View {
                                 }
                             }
                         }
+                        CacheSavingsSublineView(text: cacheSavingsLine)
                         if let partialNote {
                             Text(partialNote)
                                 .font(ZType.micro)
@@ -305,6 +321,7 @@ struct SubscriptionSectionView: View {
                                             .foregroundStyle(Color.secondary.opacity(0.85))
                                             .lineLimit(1)
                                     }
+                                    CacheSavingsSublineView(text: compactCacheSavingsLine, minimumScaleFactor: 0.8)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }

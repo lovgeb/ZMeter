@@ -2042,6 +2042,9 @@ struct ModelUsageCardView: View {
                     subtitle: periodRangeLabel(period)
                 )
             } else {
+                if period.cacheSummary.shouldDisplay {
+                    CacheEfficiencyStripView(summary: period.cacheSummary)
+                }
                 ModelTreemapSectionView(
                     snapshot: snapshot,
                     period: period,

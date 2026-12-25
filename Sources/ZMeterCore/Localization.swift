@@ -72,7 +72,8 @@ private let enMap: [String: String] = [
     "Unpin model details": "Select to unpin model details",
     "Filter by agent": "Select to filter by agent",
     "Color bars short": "Color Bars",
-    "Monochrome bars short": "Mono Bars"
+    "Monochrome bars short": "Mono Bars",
+    "Saved (cost)": "Saved"
 ]
 
 private let zhMap: [String: String] = [
@@ -629,7 +630,17 @@ private let zhMap: [String: String] = [
     "Paste": "粘贴",
     "Select All": "全选",
     "Close": "关闭",
-    "Minimize": "最小化"
+    "Minimize": "最小化",
+    "cache hit": "缓存命中",
+    "read": "读取",
+    "written": "写入",
+    "fresh": "新输入",
+    "Read": "读取",
+    "Written": "写入",
+    "Fresh": "新输入",
+    "from prompt cache": "来自提示词缓存",
+    "Partial savings estimate": "部分节省估算",
+    "Saved (cost)": "已省"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
