@@ -24,13 +24,10 @@ extension Store {
     /// Active non-operational upstream incidents for currently tracked providers.
     var activeProviderIncidents: [ProviderServiceStatus] {
         guard quotaSettings.providerStatusChecksEnabled else { return [] }
-        let tracked = Set(trackedProviderStatusKeys)
-        return providerStatuses.values
-            .filter { $0.isIncident && tracked.contains($0.providerKey) }
-            .sorted { lhs, rhs in
-                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
-                return lhs.providerName < rhs.providerName
-            }
+        return ProviderServiceStatus.sortedIncidents(
+            from: providerStatuses,
+            allowedProviderKeys: Set(trackedProviderStatusKeys)
+        )
     }
 
     /// Active upstream incidents that have not been dismissed by the user.

@@ -438,7 +438,9 @@ struct StatusBarView: View {
         ) {
             parts.append(healthPart)
         }
-        parts.append(contentsOf: providerIncidentAccessibilityParts(from: providerStatuses, chinese: chinese))
+        parts.append(contentsOf: ProviderServiceStatus.sortedIncidents(from: providerStatuses).map {
+            $0.formattedIncident(style: .accessibility, chinese: chinese)
+        })
         return parts.joined(separator: ", ")
     }
 
@@ -479,27 +481,5 @@ struct StatusBarView: View {
             statusParts.append(quotaHealth.failureSummary(chinese: chinese))
         }
         return statusParts.joined(separator: ", ")
-    }
-
-    private static func providerIncidentAccessibilityParts(
-        from providerStatuses: [String: ProviderServiceStatus],
-        chinese: Bool
-    ) -> [String] {
-        providerStatuses.values
-            .filter(\.isIncident)
-            .sorted { lhs, rhs in
-                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
-                return lhs.providerName < rhs.providerName
-            }
-            .map { incident in
-                let sev = incident.severity.label(chinese: chinese)
-                let summary = incident.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-                if summary.isEmpty {
-                    return "\(incident.providerName) \(sev)"
-                }
-                return chinese
-                    ? "\(incident.providerName) \(sev)：\(summary)"
-                    : "\(incident.providerName) \(sev): \(summary)"
-            }
     }
 }
