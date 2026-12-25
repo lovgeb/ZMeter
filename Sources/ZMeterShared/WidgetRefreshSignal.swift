@@ -33,11 +33,15 @@ public enum WidgetRefreshSchedule {
     ) -> Date {
         let defaultNext = now.addingTimeInterval(defaultRefreshInterval)
         guard let snapshot else { return defaultNext }
+        let resolution = snapshot.resolveProvider(forProviderKey: providerKey, uncapped: scope == .large)
+        if resolution.isPinnedUnavailable {
+            return defaultNext
+        }
         let displayed: [ProviderQuota] = switch scope {
         case .small:
-            snapshot.primaryQuotaItem(forProviderKey: providerKey).map { [$0.quota] } ?? []
+            resolution.items.first.map { [$0.quota] } ?? []
         case .medium:
-            snapshot.resolvedQuotas(forProviderKey: providerKey, uncapped: false)
+            resolution.items.map(\.quota)
         case .large:
             snapshot.largeWidgetDisplaySlice(forProviderKey: providerKey).items.map(\.quota)
         }

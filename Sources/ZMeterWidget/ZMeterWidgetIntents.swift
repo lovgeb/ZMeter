@@ -34,39 +34,19 @@ import ZMeterShared
     @available(macOS 14.0, *)
     struct WidgetProviderEntityQuery: EntityQuery {
         func entities(for identifiers: [WidgetProviderEntity.ID]) async throws -> [WidgetProviderEntity] {
-            let available = allEntities()
-            let byID = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0) })
-            return identifiers.compactMap { identifier in
-                if let match = byID[identifier] {
-                    return match
-                }
-                if identifier == WidgetProviderEntity.followMenuBarID {
-                    return WidgetProviderEntity.followMenuBar
-                }
-                return nil
-            }
+            WidgetProviderPickerResolver
+                .resolveOptions(for: identifiers, snapshot: WidgetSnapshotStore.shared.load())
+                .map { WidgetProviderEntity(id: $0.id, displayName: $0.displayName) }
         }
 
         func suggestedEntities() async throws -> [WidgetProviderEntity] {
-            allEntities()
+            WidgetProviderPickerResolver
+                .suggestedOptions(from: WidgetSnapshotStore.shared.load())
+                .map { WidgetProviderEntity(id: $0.id, displayName: $0.displayName) }
         }
 
         func defaultResult() async -> WidgetProviderEntity? {
             WidgetProviderEntity.followMenuBar
-        }
-
-        private func allEntities() -> [WidgetProviderEntity] {
-            var entities: [WidgetProviderEntity] = [.followMenuBar]
-            guard let snapshot = WidgetSnapshotStore.shared.load() else {
-                return entities
-            }
-            var seen: Set<String> = [WidgetProviderEntity.followMenuBarID]
-            for item in snapshot.allQuotaItems {
-                let key = item.quota.canonicalKey
-                guard !key.isEmpty, seen.insert(key).inserted else { continue }
-                entities.append(WidgetProviderEntity(id: key, displayName: item.quota.provider))
-            }
-            return entities
         }
     }
 
