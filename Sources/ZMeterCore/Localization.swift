@@ -3,18 +3,22 @@ import Foundation
 /// Resolves active UI language dynamically from `ZMETER_LANG` override or
 /// current `Locale.preferredLanguages`.
 public enum AppLanguage {
+    public static func prefersChinese() -> Bool {
+        AppLanguageCache.shared.prefersChinese()
+    }
+
     public static func prefersChinese(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> Bool {
-        let rawOverride = environment["ZMETER_LANG"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        if let override = rawOverride, !override.isEmpty {
-            if override.hasPrefix("en") { return false }
-            if override.hasPrefix("zh") { return true }
+        if let override = AppLanguageCache.parseOverride(environment["ZMETER_LANG"]) {
+            return override
         }
         return preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    }
+
+    public static func invalidateCache() {
+        AppLanguageCache.shared.invalidate()
     }
 }
 
