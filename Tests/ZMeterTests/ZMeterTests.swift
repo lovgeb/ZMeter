@@ -1559,9 +1559,22 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(Fmt.tokens(999), "999")
         XCTAssertEqual(Fmt.tokens(1000), "1.0K")
         XCTAssertEqual(Fmt.tokens(999_949), "999.9K")
+        XCTAssertEqual(Fmt.tokens(999_950), "1.0M")
         XCTAssertEqual(Fmt.tokens(1_000_000), "1.0M")
+        XCTAssertEqual(Fmt.tokens(99_949_999), "99.9M")
+        XCTAssertEqual(Fmt.tokens(99_950_000), "100M")
         XCTAssertEqual(Fmt.tokens(100_000_000), "100M")
+        XCTAssertEqual(Fmt.tokens(999_499_999), "999M")
+        XCTAssertEqual(Fmt.tokens(999_500_000), "1.00B")
         XCTAssertEqual(Fmt.tokens(1_000_000_000), "1.00B")
+
+        XCTAssertEqual(Fmt.tokens(-999), "-999")
+        XCTAssertEqual(Fmt.tokens(-1000), "-1.0K")
+        XCTAssertEqual(Fmt.tokens(-999_949), "-999.9K")
+        XCTAssertEqual(Fmt.tokens(-999_950), "-1.0M")
+        XCTAssertEqual(Fmt.tokens(-99_950_000), "-100M")
+        XCTAssertEqual(Fmt.tokens(-999_500_000), "-1.00B")
+        XCTAssertEqual(Fmt.tokens(Int.min), "-9223372036.85B")
     }
 
     func testStackedBarsHeightBudgetNeverOverflows() {
@@ -10855,6 +10868,53 @@ final class ZMeterTests: XCTestCase {
         let incomeROI = SubscriptionROI.evaluate(items: incomeItems, estimatedAPIUSD: 50.00)
         XCTAssertFalse(incomeROI.isPureUSDComparison)
         XCTAssertNil(incomeROI.netSavingsUSD)
+    }
+
+    func testFmtCurrencyAndROIBoundaryPromotion() {
+        XCTAssertEqual(Fmt.usd(999.994), "$999.99")
+        XCTAssertEqual(Fmt.usd(999.995), "$1000")
+        XCTAssertEqual(Fmt.usd(-999.994), "-$999.99")
+        XCTAssertEqual(Fmt.usd(-999.995), "-$1000")
+        XCTAssertEqual(Fmt.usd(0.0049), "$0.00")
+        XCTAssertEqual(Fmt.usd(-0.0049), "$0.00")
+        XCTAssertEqual(Fmt.usd(0.005), "$0.01")
+        XCTAssertEqual(Fmt.usd(.nan), "$0.00")
+        XCTAssertEqual(Fmt.usd(.infinity), "$0.00")
+        XCTAssertEqual(Fmt.usd(-.infinity), "$0.00")
+
+        XCTAssertEqual(Fmt.usdSigned(999.994), "+$999.99")
+        XCTAssertEqual(Fmt.usdSigned(999.995), "+$1000")
+        XCTAssertEqual(Fmt.usdSigned(-999.994), "-$999.99")
+        XCTAssertEqual(Fmt.usdSigned(-999.995), "-$1000")
+        XCTAssertEqual(Fmt.usdSigned(0.0049), "$0.00")
+        XCTAssertEqual(Fmt.usdSigned(.nan), "$0.00")
+        XCTAssertEqual(Fmt.usdSigned(.infinity), "$0.00")
+
+        XCTAssertEqual(Fmt.usdCompact(0.0049), "$0")
+        XCTAssertEqual(Fmt.usdCompact(-0.0049), "$0")
+        XCTAssertEqual(Fmt.usdCompact(0.005), "$0.01")
+        XCTAssertEqual(Fmt.usdCompact(9.994), "$9.99")
+        XCTAssertEqual(Fmt.usdCompact(9.996), "$10")
+        XCTAssertEqual(Fmt.usdCompact(-9.996), "-$10")
+        XCTAssertEqual(Fmt.usdCompact(999.4), "$999")
+        XCTAssertEqual(Fmt.usdCompact(999.5), "$1.0K")
+        XCTAssertEqual(Fmt.usdCompact(-999.5), "-$1.0K")
+        XCTAssertEqual(Fmt.usdCompact(999_949), "$999.9K")
+        XCTAssertEqual(Fmt.usdCompact(999_950), "$1.0M")
+        XCTAssertEqual(Fmt.usdCompact(-999_950), "-$1.0M")
+        XCTAssertEqual(Fmt.usdCompact(1_250_000), "$1.3M")
+        XCTAssertEqual(Fmt.usdCompact(.nan), "$0")
+        XCTAssertEqual(Fmt.usdCompact(.infinity), "$0")
+        XCTAssertEqual(Fmt.usdCompact(-.infinity), "$0")
+
+        XCTAssertEqual(Fmt.roiMultiple(0), "0x")
+        XCTAssertEqual(Fmt.roiMultiple(-1), "0x")
+        XCTAssertEqual(Fmt.roiMultiple(9.94), "9.9x")
+        XCTAssertEqual(Fmt.roiMultiple(9.95), "10x")
+        XCTAssertEqual(Fmt.roiMultiple(9.96), "10x")
+        XCTAssertEqual(Fmt.roiMultiple(.nan), "0x")
+        XCTAssertEqual(Fmt.roiMultiple(.infinity), "0x")
+        XCTAssertEqual(Fmt.roiMultiple(-.infinity), "0x")
     }
 
     func testDockPeriodCostSummaryAPIFallbackAndTooltip() throws {
