@@ -102,4 +102,91 @@ final class BannerComponentsTests: XCTestCase {
             XCTAssertGreaterThan(fit.height, 100)
         }
     }
+
+    @MainActor
+    func testQuotaWebhookEditorViewRendersInDarkAndLightModes() {
+        for hasSavedURL in [false, true] {
+            for (scheme, appearanceName) in [
+                (ColorScheme.dark, NSAppearance.Name.darkAqua),
+                (ColorScheme.light, NSAppearance.Name.aqua)
+            ] {
+                let root = QuotaWebhookEditorView(
+                    label: .constant("Ops Alerts"),
+                    format: .constant(.slack),
+                    providerKey: .constant(nil),
+                    urlInput: .constant(""),
+                    validationError: nil,
+                    hasSavedURL: hasSavedURL,
+                    scopeOptions: [(key: "openai", name: "OpenAI")],
+                    scopeTitle: "All providers",
+                    onSave: {},
+                    onClearURL: hasSavedURL ? {} : nil,
+                    onCancel: {}
+                )
+                .environment(\.colorScheme, scheme)
+                .padding(8)
+                .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
+                let hosting = NSHostingView(rootView: root)
+                hosting.appearance = NSAppearance(named: appearanceName)
+                hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 180)
+                hosting.layoutSubtreeIfNeeded()
+                let fit = hosting.fittingSize
+                let size = NSSize(width: ZMetrics.popoverWidth, height: max(fit.height, 80))
+                hosting.frame = NSRect(origin: .zero, size: size)
+                hosting.layoutSubtreeIfNeeded()
+
+                guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                    XCTFail("Failed to allocate bitmap rep for QuotaWebhookEditorView (\(scheme))")
+                    continue
+                }
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                XCTAssertGreaterThan(rep.pixelsWide, 200)
+                XCTAssertGreaterThan(rep.pixelsHigh, 60)
+            }
+        }
+    }
+
+    @MainActor
+    func testProviderOutageBannerCardRendersInDarkAndLightModes() throws {
+        let anchor = Date(timeIntervalSince1970: 1_760_000_000)
+        let statusURL = try XCTUnwrap(URL(string: "https://status.openai.com"))
+        let status = ProviderServiceStatus(
+            providerKey: "openai",
+            severity: .degraded,
+            incidentID: "inc-1",
+            summary: "Elevated error rates on API requests.",
+            checkedAt: anchor.addingTimeInterval(-180),
+            statusPageURL: statusURL
+        )
+        for (scheme, appearanceName) in [
+            (ColorScheme.dark, NSAppearance.Name.darkAqua),
+            (ColorScheme.light, NSAppearance.Name.aqua)
+        ] {
+            let root = ProviderOutageBannerCard(
+                status: status,
+                now: anchor,
+                onOpenStatusPage: {},
+                onDismiss: {}
+            )
+            .environment(\.colorScheme, scheme)
+            .padding(8)
+            .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
+            let hosting = NSHostingView(rootView: root)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 120)
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            let size = NSSize(width: ZMetrics.popoverWidth, height: max(fit.height, 60))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                XCTFail("Failed to allocate bitmap rep for ProviderOutageBannerCard (\(scheme))")
+                continue
+            }
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            XCTAssertGreaterThan(rep.pixelsWide, 200)
+            XCTAssertGreaterThan(rep.pixelsHigh, 40)
+        }
+    }
 }
