@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     name: Build macOS release
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     permissions:
       contents: read
@@ -285,24 +285,37 @@ jobs:
           IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          gh_args=(
-            "$RELEASE_TAG"
-            dist/ZMeter.app.zip
-            dist/SHA256SUMS.txt
-            --repo "$GH_REPO"
-            --title "$RELEASE_TAG"
-            --verify-tag
-            --generate-notes
-          )
           case "$IS_PRERELEASE" in
-            true)
-              gh_args+=(--prerelease)
-              ;;
-            false)
+            true|false)
               ;;
             *)
               echo "::error::Invalid is_prerelease value '$IS_PRERELEASE' (expected 'true' or 'false')."
               exit 1
               ;;
           esac
-          gh release create "${gh_args[@]}"
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              dist/ZMeter.app.zip \
+              dist/SHA256SUMS.txt \
+              --repo "$GH_REPO" \
+              --clobber
+            gh release edit "$RELEASE_TAG" \
+              --repo "$GH_REPO" \
+              --title "$RELEASE_TAG" \
+              --verify-tag \
+              --prerelease="$IS_PRERELEASE"
+          else
+            gh_args=(
+              "$RELEASE_TAG"
+              dist/ZMeter.app.zip
+              dist/SHA256SUMS.txt
+              --repo "$GH_REPO"
+              --title "$RELEASE_TAG"
+              --verify-tag
+              --generate-notes
+            )
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              gh_args+=(--prerelease)
+            fi
+            gh release create "${gh_args[@]}"
+          fi
