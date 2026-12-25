@@ -2,15 +2,65 @@ import AppKit
 import SwiftUI
 import ZMeterCore
 
-/// Inline settings row for recording, displaying, and clearing the global Carbon hotkey.
+/// Pure window-scoping policy determining whether a window close/resign-key notification
+/// should cancel active global shortcut capture.
+enum GlobalHotkeyCaptureWindowPolicy {
+    static func shouldCancelCapture(
+        isCapturing: Bool,
+        hostingWindow: NSWindow?,
+        notifyingWindow: NSWindow?
+    ) -> Bool {
+        guard isCapturing, let hostingWindow, let notifyingWindow else {
+            return false
+        }
+        return hostingWindow === notifyingWindow
+    }
+}
+
+private final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
+private struct HostingWindowAccessor: NSViewRepresentable {
+    let onResolve: (NSWindow?) -> Void
+
+    func makeNSView(context _: Context) -> WindowObservingView {
+        let view = WindowObservingView()
+        view.onWindowChange = onResolve
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowObservingView, context _: Context) {
+        nsView.onWindowChange = onResolve
+        DispatchQueue.main.async {
+            onResolve(nsView.window)
+        }
+    }
+
+    final class WindowObservingView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let currentWindow = window
+            DispatchQueue.main.async { [weak self] in
+                self?.onWindowChange?(currentWindow)
+            }
+        }
+    }
+}
+
+/// Inline settings row for recording, displaying, resetting, and clearing the global Carbon hotkey.
 struct GlobalHotkeyRecorderRow: View {
     @EnvironmentObject var store: Store
+    @ObservedObject private var layoutResolver = KeyboardLayoutResolver.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isCapturing = false
-    @State private var showModifierHint = false
+    @State private var validationError: GlobalHotkey.ValidationError?
     @State private var keyMonitor: Any?
+    @State private var hostingWindowBox = WeakWindowBox()
 
     private static let escapeKeyCode: UInt16 = 0x35
     private static let deleteKeyCode: UInt16 = 0x33
@@ -38,38 +88,77 @@ struct GlobalHotkeyRecorderRow: View {
                     if isCapturing || hotkey != nil {
                         clearOrCancelButton()
                     }
+                    if !isCapturing, hotkey != GlobalHotkey.defaultToggle {
+                        resetToDefaultButton()
+                    }
                 }
                 .fixedSize()
             }
             .hoverRowHighlight()
 
-            if isCapturing, showModifierHint {
-                feedbackStrip(
-                    message: L("Include ⌘, ⌥, ⌃, or ⇧"),
-                    tint: ZColor.warning(for: colorScheme)
-                )
-                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
-            } else if conflictHotkey != nil {
-                feedbackStrip(
-                    message: L("Shortcut unavailable — already used by another app"),
-                    tint: ZColor.warning(for: colorScheme)
-                )
-                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            inlineFeedbackView()
+        }
+        .background {
+            HostingWindowAccessor { window in
+                hostingWindowBox.window = window
             }
         }
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: isCapturing)
-        .animation(ZMotion.state(reduceMotion: reduceMotion), value: showModifierHint)
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: validationError)
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.globalHotkeyState)
         .onDisappear {
             stopCapture()
         }
-        .onChange(of: store.isPopoverOpen) { isOpen in
-            if !isOpen {
-                stopCapture()
-            }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            handleWindowTeardownNotification(notification)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
-            stopCapture()
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
+            handleWindowTeardownNotification(notification)
+        }
+    }
+
+    @ViewBuilder
+    private func inlineFeedbackView() -> some View {
+        if isCapturing, let validationError, let message = validationMessage(for: validationError) {
+            feedbackStrip(
+                message: message,
+                tint: ZColor.warning(for: colorScheme)
+            )
+            .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+        } else if case let .conflict(rejected, retained, _) = store.globalHotkeyState {
+            let rejectedLabel = layoutResolver.displayString(for: rejected)
+            let message = if let retained {
+                String(
+                    format: L("Shortcut %@ unavailable — kept %@"),
+                    rejectedLabel,
+                    layoutResolver.displayString(for: retained)
+                )
+            } else {
+                String(
+                    format: L("Shortcut %@ unavailable — already used by another app"),
+                    rejectedLabel
+                )
+            }
+            let layoutCaption = layoutResolver.currentLayoutName.map {
+                String(format: L("Layout: %@"), $0)
+            }
+            feedbackStrip(
+                message: message,
+                trailingCaption: layoutCaption,
+                tint: ZColor.warning(for: colorScheme)
+            )
+            .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+        }
+    }
+
+    private func validationMessage(for error: GlobalHotkey.ValidationError) -> String? {
+        switch error {
+        case .missingPrimaryModifier:
+            L("Include ⌘, ⌥, or ⌃ (⇧ alone is not allowed)")
+        case .unsupportedKeyCode:
+            L("This key isn't supported for global shortcuts")
+        case .modifierOnlyKey:
+            nil
         }
     }
 
@@ -90,7 +179,7 @@ struct GlobalHotkeyRecorderRow: View {
         let labelText: String = if isCapturing {
             L("Press shortcut…")
         } else if let hotkey {
-            hotkey.displayString
+            layoutResolver.displayString(for: hotkey)
         } else {
             L("Record shortcut")
         }
@@ -157,9 +246,39 @@ struct GlobalHotkeyRecorderRow: View {
         .accessibilityLabel(actionLabel)
     }
 
-    private func feedbackStrip(message: String, tint: Color) -> some View {
+    private func resetToDefaultButton() -> some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return HStack(alignment: .top, spacing: 5) {
+        return Button {
+            store.setGlobalHotkey(.defaultToggle)
+        } label: {
+            Text(L("Reset to Default"))
+                .font(ZType.microMedium)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04),
+                    in: shape
+                )
+                .overlay {
+                    shape.strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14),
+                        lineWidth: 0.85
+                    )
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L("Reset to Default"))
+    }
+
+    private func feedbackStrip(
+        message: String,
+        trailingCaption: String? = nil,
+        tint: Color
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(tint)
@@ -168,7 +287,13 @@ struct GlobalHotkeyRecorderRow: View {
                 .font(ZType.micro)
                 .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if let trailingCaption {
+                Text(trailingCaption)
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -177,11 +302,24 @@ struct GlobalHotkeyRecorderRow: View {
             shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
         }
     }
+}
 
-    private func startCapture() {
+private extension GlobalHotkeyRecorderRow {
+    func handleWindowTeardownNotification(_ notification: Notification) {
+        let shouldCancel = GlobalHotkeyCaptureWindowPolicy.shouldCancelCapture(
+            isCapturing: isCapturing,
+            hostingWindow: hostingWindowBox.window,
+            notifyingWindow: notification.object as? NSWindow
+        )
+        if shouldCancel {
+            stopCapture()
+        }
+    }
+
+    func startCapture() {
         guard !isCapturing else { return }
         isCapturing = true
-        showModifierHint = false
+        validationError = nil
         store.setGlobalHotkeyCaptureActive(true)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
             MainActor.assumeIsolated {
@@ -190,7 +328,7 @@ struct GlobalHotkeyRecorderRow: View {
         }
     }
 
-    private func stopCapture() {
+    func stopCapture(resumeHotkey: Bool = true) {
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
@@ -198,11 +336,11 @@ struct GlobalHotkeyRecorderRow: View {
         if isCapturing {
             isCapturing = false
         }
-        showModifierHint = false
-        store.setGlobalHotkeyCaptureActive(false)
+        validationError = nil
+        store.setGlobalHotkeyCaptureActive(false, resumeHotkey: resumeHotkey)
     }
 
-    private func handleCapturedKeyEvent(_ event: NSEvent) -> NSEvent? {
+    func handleCapturedKeyEvent(_ event: NSEvent) -> NSEvent? {
         let modifiers = GlobalHotkeyManager.carbonModifiers(from: event.modifierFlags)
         if modifiers == 0 {
             if event.keyCode == Self.escapeKeyCode {
@@ -210,25 +348,22 @@ struct GlobalHotkeyRecorderRow: View {
                 return nil
             }
             if event.keyCode == Self.deleteKeyCode || event.keyCode == Self.forwardDeleteKeyCode {
+                stopCapture(resumeHotkey: false)
                 store.setGlobalHotkey(nil)
-                stopCapture()
                 return nil
             }
         }
 
-        let keyCode = UInt32(event.keyCode)
-        if GlobalHotkey.modifierKeyCodes.contains(keyCode) {
+        let candidate = GlobalHotkey(keyCode: UInt32(event.keyCode), carbonModifiers: modifiers)
+        if let error = candidate.validationError {
+            if error != .modifierOnlyKey {
+                validationError = error
+            }
             return nil
         }
 
-        let candidate = GlobalHotkey(keyCode: keyCode, carbonModifiers: modifiers)
-        guard candidate.isValid else {
-            showModifierHint = true
-            return nil
-        }
-
+        stopCapture(resumeHotkey: false)
         store.setGlobalHotkey(candidate)
-        stopCapture()
         return nil
     }
 }
