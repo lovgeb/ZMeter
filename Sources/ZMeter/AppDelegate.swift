@@ -742,7 +742,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         calendar: Calendar = .current,
         now: Date = Date()
     ) -> String {
-        var warningLines = providerIncidentWarningLines(from: providerStatuses, chinese: chinese)
+        var warningLines = ProviderServiceStatus.sortedIncidents(from: providerStatuses)
+            .map { $0.formattedIncident(style: .tooltip, chinese: chinese) }
         if let errorMessage, !errorMessage.isEmpty {
             warningLines
                 .append("⚠ \(L("Usage refresh failed", chinese: chinese)): \(ZMeterLogger.redact(errorMessage))")
@@ -904,25 +905,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             chinese: chinese
         )
         return chinese ? " · \(stamp) \(L("resets", chinese: chinese))" : " · \(L("resets", chinese: chinese)) \(stamp)"
-    }
-
-    private static func providerIncidentWarningLines(
-        from providerStatuses: [String: ProviderServiceStatus],
-        chinese: Bool
-    ) -> [String] {
-        providerStatuses.values
-            .filter(\.isIncident)
-            .sorted { lhs, rhs in
-                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
-                return lhs.providerName < rhs.providerName
-            }
-            .map { incident in
-                let sev = incident.severity.label(chinese: chinese)
-                let summary = incident.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-                return summary.isEmpty
-                    ? "◆ \(incident.providerName) · \(sev)"
-                    : "◆ \(incident.providerName) · \(sev) — \(summary)"
-            }
     }
 
     // MARK: - Actions

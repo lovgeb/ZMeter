@@ -75,6 +75,45 @@ public struct ProviderServiceStatus: Codable, Equatable, Identifiable, Sendable 
     public var providerName: String {
         QuotaParser.displayName(forProvider: providerKey)
     }
+
+    public var trimmedSummary: String {
+        summary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public enum IncidentFormatStyle: Sendable {
+        case tooltip, accessibility
+    }
+
+    public static func sortedIncidents(
+        from statuses: [String: ProviderServiceStatus],
+        allowedProviderKeys: Set<String>? = nil
+    ) -> [ProviderServiceStatus] {
+        statuses.values
+            .filter { $0.isIncident && (allowedProviderKeys?.contains($0.providerKey) ?? true) }
+            .sorted { lhs, rhs in
+                if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
+                return lhs.providerName < rhs.providerName
+            }
+    }
+
+    public func formattedIncident(
+        style: IncidentFormatStyle,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let sev = severity.label(chinese: chinese)
+        let trimmed = trimmedSummary
+        switch style {
+        case .tooltip:
+            return trimmed.isEmpty
+                ? "◆ \(providerName) · \(sev)"
+                : "◆ \(providerName) · \(sev) — \(trimmed)"
+        case .accessibility:
+            guard !trimmed.isEmpty else { return "\(providerName) \(sev)" }
+            return chinese
+                ? "\(providerName) \(sev)：\(trimmed)"
+                : "\(providerName) \(sev): \(trimmed)"
+        }
+    }
 }
 
 /// Tracks a user-dismissed incident banner so it automatically re-appears on escalation or a new incident ID.
