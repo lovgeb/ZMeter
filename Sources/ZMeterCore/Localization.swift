@@ -72,7 +72,8 @@ private let enMap: [String: String] = [
     "Unpin model details": "Select to unpin model details",
     "Filter by agent": "Select to filter by agent",
     "Color bars short": "Color Bars",
-    "Monochrome bars short": "Mono Bars"
+    "Monochrome bars short": "Mono Bars",
+    "Saved (cost)": "Saved"
 ]
 
 private let zhMap: [String: String] = [
@@ -576,7 +577,17 @@ private let zhMap: [String: String] = [
     "Clear shortcut": "清除快捷键",
     "Cancel shortcut recording": "取消录制快捷键",
     "Include ⌘, ⌥, ⌃, or ⇧": "请至少包含 ⌘、⌥、⌃ 或 ⇧ 修饰键",
-    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用"
+    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用",
+    "cache hit": "缓存命中",
+    "read": "读取",
+    "written": "写入",
+    "fresh": "新输入",
+    "Read": "读取",
+    "Written": "写入",
+    "Fresh": "新输入",
+    "from prompt cache": "来自提示词缓存",
+    "Partial savings estimate": "部分节省估算",
+    "Saved (cost)": "已省"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
