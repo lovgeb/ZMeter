@@ -24,6 +24,13 @@ public enum ZMeterDefaults {
         return UserDefaults(suiteName: appSuiteName) ?? .standard
     }
 
+    public static func canonicalDomainName(for domain: String?) -> String {
+        guard let raw = domain?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return appSuiteName
+        }
+        return raw
+    }
+
     public static func userDefaults(forDomain domain: String?) -> UserDefaults {
         guard let raw = domain?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return shared

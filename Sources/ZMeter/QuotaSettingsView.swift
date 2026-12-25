@@ -680,12 +680,138 @@ struct QuotaSettingsView: View {
             }
             .hoverRowHighlight()
 
+            if let preview = store.stagedPortablePreferencesImport {
+                portablePreferencesPreviewCard(preview)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+
             if let notice = store.portablePreferencesNotice {
                 portablePreferencesNoticeStrip(notice)
                     .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
         }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.stagedPortablePreferencesImport)
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.portablePreferencesNotice)
+    }
+
+    private func portablePreferencesPreviewCard(
+        _ preview: PortablePreferencesImportPreview
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            portablePreferencesPreviewHeader(fileName: preview.fileName)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(preview.settingsChangeSummary())
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(preview.subscriptionsSummary())
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let warning = preview.emptySubscriptionsWarning() {
+                portablePreferencesEmptySubsWarning(warning)
+            }
+
+            portablePreferencesPreviewActions()
+        }
+        .padding(10)
+        .background(
+            colorScheme == .dark
+                ? Color.black.opacity(0.28)
+                : Color.primary.opacity(0.04),
+            in: shape
+        )
+        .overlay {
+            shape.strokeBorder(
+                Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09),
+                lineWidth: 0.5
+            )
+        }
+    }
+
+    private func portablePreferencesPreviewHeader(fileName: String) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+            Text(String(format: L("Ready to import %@"), fileName))
+                .font(ZType.rowTitleBold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button {
+                store.cancelStagedPortablePreferencesImport()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .buttonStyle(ChromeIconButtonStyle())
+            .accessibleIconButton(L("Dismiss"))
+        }
+    }
+
+    private func portablePreferencesPreviewActions() -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Spacer(minLength: 0)
+            Button {
+                store.cancelStagedPortablePreferencesImport()
+            } label: {
+                Text(L("Cancel"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.primary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 10,
+                    verticalPadding: 4,
+                    cornerRadius: 999,
+                    baseOpacity: 0.10
+                )
+            )
+
+            Button {
+                _ = store.applyStagedPortablePreferencesImport()
+            } label: {
+                Text(L("Apply Import"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.accentColor, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func portablePreferencesEmptySubsWarning(_ message: String) -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(warningColor)
+                .padding(.top, 1)
+            Text(message)
+                .font(ZType.micro)
+                .foregroundStyle(warningColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10), in: shape)
+        .overlay {
+            shape.strokeBorder(
+                warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24),
+                lineWidth: 0.5
+            )
+        }
     }
 
     private func portablePreferencesButtons() -> some View {
@@ -725,7 +851,7 @@ struct QuotaSettingsView: View {
         .fixedSize()
     }
 
-    private func portablePreferencesNoticeStrip(_ notice: Store.QuotaStatusNotice) -> some View {
+    private func portablePreferencesNoticeStrip(_ notice: Store.PortablePreferencesNotice) -> some View {
         let tint: Color = switch notice.kind {
         case .success:
             ZColor.positive(for: colorScheme)
@@ -752,26 +878,51 @@ struct QuotaSettingsView: View {
                 .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button {
-                store.dismissPortablePreferencesNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(tint.opacity(0.85))
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 0,
-                verticalPadding: 0,
-                cornerRadius: 4,
-                baseOpacity: 0.08
-            ))
-            .accessibleIconButton(L("Dismiss"))
+            portablePreferencesNoticeActions(notice: notice, tint: tint)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
         .overlay { shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
+    }
+
+    @ViewBuilder
+    private func portablePreferencesNoticeActions(
+        notice: Store.PortablePreferencesNotice,
+        tint: Color
+    ) -> some View {
+        if notice.canUndo, store.canUndoPortablePreferencesImport {
+            Button {
+                store.undoLastPortablePreferencesImport()
+            } label: {
+                Text(L("Undo"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(tint)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 7,
+                    verticalPadding: 2,
+                    cornerRadius: 999,
+                    baseOpacity: 0.12
+                )
+            )
+        }
+        Button {
+            store.dismissPortablePreferencesNotice()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(tint.opacity(0.85))
+                .frame(width: 16, height: 16)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 0,
+            verticalPadding: 0,
+            cornerRadius: 4,
+            baseOpacity: 0.08
+        ))
+        .accessibleIconButton(L("Dismiss"))
     }
 
     private func launchAtLoginSection() -> some View {

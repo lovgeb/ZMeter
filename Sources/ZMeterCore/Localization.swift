@@ -484,6 +484,41 @@ private let zhMap: [String: String] = [
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
     "Import Portable Preferences": "导入便携偏好设置",
+    "Ready to import %@": "准备导入 %@",
+    "Menu bar & alerts: no changes": "状态栏与提醒：无变化",
+    "Menu bar & alerts: 1 setting changed": "状态栏与提醒：1 项设置将更改",
+    "Menu bar & alerts: %d settings changed": "状态栏与提醒：%d 项设置将更改",
+    "Subscriptions: %d in file (replaces %d current)": "订阅：文件中 %d 项（将替换当前 %d 项）",
+    "Subscriptions: %d in file": "订阅：文件中 %d 项",
+    "This file has no subscriptions and will clear your 1 saved plan. You can undo right after importing.":
+        "此文件不含订阅记录，将清空你已保存的 1 项订阅。导入后可立即撤销。",
+    "This file has no subscriptions and will clear your %d saved plans. You can undo right after importing.":
+        "此文件不含订阅记录，将清空你已保存的 %d 项订阅。导入后可立即撤销。",
+    "Apply Import": "应用导入",
+    "Undo": "撤销",
+    "Previous preferences restored": "已恢复之前的偏好设置",
+    "This file is empty. Choose a ZMeter preferences backup file.":
+        "所选文件为空，请选择 ZMeter 偏好设置备份文件。",
+    "This file isn’t valid JSON. Choose a ZMeter preferences backup file.":
+        "文件不是有效的 JSON 格式，请选择 ZMeter 偏好设置备份文件。",
+    "This file isn’t a valid ZMeter preferences backup.":
+        "此文件不是有效的 ZMeter 偏好设置备份。",
+    "This file contains unrecognized settings and couldn’t be imported.":
+        "此文件包含无法识别的设置项，无法导入。",
+    "This backup was created by a newer version of ZMeter and isn’t supported yet.":
+        "此备份由更新版本的 ZMeter 创建，当前版本暂不支持。",
+    "This backup version isn’t supported by this version of ZMeter.":
+        "当前版本的 ZMeter 不支持此备份版本。",
+    "This backup is incomplete and missing required preference data.":
+        "此备份文件不完整，缺少必需的偏好设置数据。",
+    "Some settings in this backup have an invalid format and couldn’t be imported.":
+        "此备份中的部分设置格式无效，无法导入。",
+    "The selected file couldn’t be found.": "找不到所选文件。",
+    "This file is too large to import (maximum %@).": "文件过大，无法导入（最大 %@）。",
+    "Couldn’t read the selected file. Check file permissions and try again.":
+        "无法读取所选文件，请检查文件权限后重试。",
+    "Couldn’t save the preferences file. Check folder permissions and try again.":
+        "无法保存偏好设置文件，请检查文件夹权限后重试。",
     "Monitor AI coding agent quotas and today's token usage at a glance.": "一目了然地查看 AI 编程 Agent 配额与今日 Token 用量。",
     "Wk": "周",
     "No quota": "暂无配额",
