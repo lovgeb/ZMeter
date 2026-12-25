@@ -368,6 +368,8 @@ private let zhMap: [String: String] = [
     "Notifications require app bundle": "需以 .app 运行以启用通知",
     "Open System Settings": "打开系统设置",
     "Send test": "发送测试",
+    "Test notification failed: %@": "测试通知发送失败：%@",
+    "Notification permission was not granted": "未获得通知权限",
     "5h": "5h",
     "weekly": "周",
     "Click to open ZMeter": "点击打开 ZMeter",

@@ -15937,7 +15937,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testStoreSaveAPIKeyRunsOffMainThreadAndResetsTestingOnFailure() throws {
+    func testStoreSaveAPIKeyRunsOffMainThreadAndResetsTestingOnFailure() async throws {
         let dir = try makeTempDir()
         let suiteName = "ZMeterTests.BgKeychain.Save.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -15953,16 +15953,16 @@ final class ZMeterTests: XCTestCase {
         let store = Store(service: service, defaults: defaults)
         let initialLoaded = expectation(description: "initial env state loaded")
         let initSub = store.$apiKeySource.filter { $0 == .environment }.first().sink { _ in initialLoaded.fulfill() }
-        wait(for: [initialLoaded], timeout: 5)
+        await fulfillment(of: [initialLoaded], timeout: 5)
         initSub.cancel()
 
         keychain.shouldFailSave = true
         keychain.resetCounts()
         let failDone = expectation(description: "failed save resets testing flag")
         let failSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in failDone.fulfill() }
-        store.saveAndTestAPIKey("new-secret")
-        XCTAssertTrue(store.isTestingAPIKey)
-        wait(for: [failDone], timeout: 5)
+        let failedSave = await store.saveAndTestAPIKey("new-secret")
+        XCTAssertFalse(failedSave)
+        await fulfillment(of: [failDone], timeout: 5)
         failSub.cancel()
         XCTAssertFalse(store.isTestingAPIKey)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .error)
@@ -15972,9 +15972,9 @@ final class ZMeterTests: XCTestCase {
         keychain.resetCounts()
         let saveDone = expectation(description: "save and test completes")
         let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
-        store.saveAndTestAPIKey("new-secret")
-        XCTAssertTrue(store.isTestingAPIKey)
-        wait(for: [saveDone], timeout: 5)
+        let succeededSave = await store.saveAndTestAPIKey("new-secret")
+        XCTAssertTrue(succeededSave)
+        await fulfillment(of: [saveDone], timeout: 5)
         saveSub.cancel()
         XCTAssertEqual(store.apiKeySource, .keychain)
         XCTAssertTrue(store.hasKeychainAPIKey)
@@ -16018,7 +16018,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testStoreRevisionGuardPreventsStalePrerequisitesFromOverwritingSave() throws {
+    func testStoreRevisionGuardPreventsStalePrerequisitesFromOverwritingSave() async throws {
         let dir = try makeTempDir()
         let suiteName = "ZMeterTests.BgKeychain.Revision.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -16036,7 +16036,7 @@ final class ZMeterTests: XCTestCase {
             configURL: dir.appending(component: "missing.json")
         )
         let store = Store(service: service, defaults: defaults)
-        wait(for: [startupRead], timeout: 5)
+        await fulfillment(of: [startupRead], timeout: 5)
 
         let enteredPrereqRead = expectation(description: "prereq entered keychain read")
         let releasePrereq = DispatchSemaphore(value: 0)
@@ -16048,16 +16048,17 @@ final class ZMeterTests: XCTestCase {
 
         let prereqDone = expectation(description: "stale prereq completes")
         store.checkPrerequisites(forceRefresh: false) { _ in prereqDone.fulfill() }
-        wait(for: [enteredPrereqRead], timeout: 5)
+        await fulfillment(of: [enteredPrereqRead], timeout: 5)
 
         let saveDone = expectation(description: "save completes while prereq is paused")
         let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
-        store.saveAndTestAPIKey("fresh-key")
-        wait(for: [saveDone], timeout: 5)
+        let saved = await store.saveAndTestAPIKey("fresh-key")
+        XCTAssertTrue(saved)
+        await fulfillment(of: [saveDone], timeout: 5)
         saveSub.cancel()
 
         releasePrereq.signal()
-        wait(for: [prereqDone], timeout: 5)
+        await fulfillment(of: [prereqDone], timeout: 5)
 
         XCTAssertEqual(store.apiKeySource, .keychain)
         XCTAssertTrue(store.hasKeychainAPIKey)

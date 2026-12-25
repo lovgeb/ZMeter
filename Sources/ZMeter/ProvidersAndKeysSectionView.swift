@@ -175,7 +175,8 @@ struct ProvidersAndKeysSectionView: View {
         let binding = inputBinding(for: key)
         let value = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        store.saveAndTestAPIKey(value, forProvider: key) { saved in
+        Task { @MainActor in
+            let saved = await store.saveAndTestAPIKey(value, forProvider: key)
             if saved, binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) == value {
                 binding.wrappedValue = ""
             }

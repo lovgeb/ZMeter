@@ -168,7 +168,11 @@ struct LocalExtensionsSectionView: View {
     private func submitExtensionSecret(extensionID: String, secretID: String, slotKey: String) {
         let value = (extensionInputs[slotKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        extensionInputs[slotKey] = ""
-        store.saveAndTestExtensionSecret(value, extensionID: extensionID, secretID: secretID)
+        Task { @MainActor in
+            let saved = await store.saveAndTestExtensionSecret(value, extensionID: extensionID, secretID: secretID)
+            if saved, (extensionInputs[slotKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == value {
+                extensionInputs[slotKey] = ""
+            }
+        }
     }
 }
