@@ -16605,4 +16605,195 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(store.sendTestWebhook(id: allJSON.id))
         await fulfillment(of: [testExp], timeout: 2.0)
     }
+
+    private func makeMockWebhookSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [WebhookDeliveryMockURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    func testWebhookDeliveryClientBlocksHTTPRedirectsWithoutFollowingTarget() async throws {
+        let webhookURL = try XCTUnwrap(URL(string: "https://hooks.example.com/services/T1/B2/SECRETTOKEN"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let destination = WebhookDestination(label: "Team", format: .slack, isEnabled: true)
+
+        for rawTarget in ["http://127.0.0.1/internal", "http://192.168.1.50/hook"] {
+            let targetURL = try XCTUnwrap(URL(string: rawTarget))
+            WebhookDeliveryMockURLProtocol.configure { proto, request in
+                guard let requestURL = request.url else {
+                    proto.client?.urlProtocol(proto, didFailWithError: URLError(.badURL))
+                    return
+                }
+                if requestURL == webhookURL {
+                    let redirectResponse = HTTPURLResponse(
+                        url: requestURL,
+                        statusCode: 307,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Location": targetURL.absoluteString]
+                    )
+                    if let redirectResponse {
+                        proto.client?.urlProtocol(
+                            proto,
+                            wasRedirectedTo: URLRequest(url: targetURL),
+                            redirectResponse: redirectResponse
+                        )
+                        return
+                    }
+                }
+                if let okResponse = HTTPURLResponse(
+                    url: requestURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil
+                ) {
+                    proto.client?.urlProtocol(proto, didReceive: okResponse, cacheStoragePolicy: .notAllowed)
+                }
+                proto.client?.urlProtocolDidFinishLoading(proto)
+            }
+            defer { WebhookDeliveryMockURLProtocol.reset() }
+
+            let session = makeMockWebhookSession()
+            defer { session.invalidateAndCancel() }
+            let client = QuotaWebhookDeliveryClient(timeout: 5, session: session, clock: { fixedNow })
+            let result = await client.sendTest(
+                to: destination, url: webhookURL, thresholdPercent: 15, now: fixedNow, chinese: false
+            )
+
+            XCTAssertEqual(result, .failure(message: "HTTP 307", date: fixedNow))
+            XCTAssertEqual(WebhookDeliveryMockURLProtocol.requestedURLs(), [webhookURL.absoluteString])
+            if case let .failure(message, _) = result {
+                XCTAssertFalse(message.contains("SECRETTOKEN"))
+                XCTAssertFalse(message.contains("hooks.example.com"))
+                XCTAssertFalse(message.contains(rawTarget))
+            }
+        }
+    }
+
+    func testWebhookDeliveryClientSucceedsWithoutBufferingLargeStreamedResponse() async throws {
+        let webhookURL = try XCTUnwrap(URL(string: "https://hooks.example.com/services/T1/B2/STREAMED"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let destination = WebhookDestination(label: "Team", format: .json, isEnabled: true)
+        let stopExpectation = expectation(description: "Streamed response task cancelled after headers")
+        let fulfilledStop = LockedBox(false)
+
+        WebhookDeliveryMockURLProtocol.configure(
+            startHandler: { proto, request in
+                let response = request.url.flatMap { requestURL in
+                    HTTPURLResponse(
+                        url: requestURL,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Length": "1073741824"]
+                    )
+                }
+                guard let response else {
+                    proto.client?.urlProtocol(proto, didFailWithError: URLError(.badServerResponse))
+                    return
+                }
+                // Deliver only 200 OK headers and leave the 1 GiB body open; buffering via
+                // data(for:) would time out instead of succeeding immediately.
+                proto.client?.urlProtocol(proto, didReceive: response, cacheStoragePolicy: .notAllowed)
+            },
+            stopHandler: {
+                let shouldFulfill = fulfilledStop.withLock { alreadyFulfilled in
+                    if alreadyFulfilled { return false }
+                    alreadyFulfilled = true
+                    return true
+                }
+                if shouldFulfill { stopExpectation.fulfill() }
+            }
+        )
+        defer { WebhookDeliveryMockURLProtocol.reset() }
+
+        let session = makeMockWebhookSession()
+        defer { session.invalidateAndCancel() }
+        let client = QuotaWebhookDeliveryClient(timeout: 2, session: session, clock: { fixedNow })
+        let result = await client.sendTest(
+            to: destination, url: webhookURL, thresholdPercent: 15, now: fixedNow, chinese: false
+        )
+
+        XCTAssertEqual(result, .success(statusCode: 200, date: fixedNow))
+        await fulfillment(of: [stopExpectation], timeout: 2.0)
+    }
+}
+
+private final class WebhookDeliveryMockURLProtocol: URLProtocol {
+    typealias StartHandler = @Sendable (URLProtocol, URLRequest) -> Void
+
+    private final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var startHandler: StartHandler?
+        private var stopHandler: (@Sendable () -> Void)?
+        private var requestedURLs: [String] = []
+
+        func configure(startHandler: @escaping StartHandler, stopHandler: (@Sendable () -> Void)? = nil) {
+            lock.lock()
+            self.startHandler = startHandler
+            self.stopHandler = stopHandler
+            requestedURLs = []
+            lock.unlock()
+        }
+
+        func reset() {
+            lock.lock()
+            startHandler = nil
+            stopHandler = nil
+            requestedURLs = []
+            lock.unlock()
+        }
+
+        func recordAndGetStartHandler(for urlString: String) -> StartHandler? {
+            lock.lock()
+            requestedURLs.append(urlString)
+            let handler = startHandler
+            lock.unlock()
+            return handler
+        }
+
+        func currentStopHandler() -> (@Sendable () -> Void)? {
+            lock.lock()
+            let handler = stopHandler
+            lock.unlock()
+            return handler
+        }
+
+        func snapshotRequestedURLs() -> [String] {
+            lock.lock()
+            let snapshot = requestedURLs
+            lock.unlock()
+            return snapshot
+        }
+    }
+
+    private static let state = State()
+
+    static func configure(startHandler: @escaping StartHandler, stopHandler: (@Sendable () -> Void)? = nil) {
+        state.configure(startHandler: startHandler, stopHandler: stopHandler)
+    }
+
+    static func reset() {
+        state.reset()
+    }
+
+    static func requestedURLs() -> [String] {
+        state.snapshotRequestedURLs()
+    }
+
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        let urlString = request.url?.absoluteString ?? ""
+        guard let handler = Self.state.recordAndGetStartHandler(for: urlString) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        handler(self, request)
+    }
+
+    override func stopLoading() {
+        Self.state.currentStopHandler()?()
+    }
 }

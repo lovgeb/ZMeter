@@ -20,6 +20,18 @@ enum QuotaWebhookDeliveryResult: Equatable, Sendable {
     }
 }
 
+private final class RedirectBlockingTaskDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _: URLSession,
+        task _: URLSessionTask,
+        willPerformHTTPRedirection _: HTTPURLResponse,
+        newRequest _: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 /// Asynchronous HTTP POST client for delivering quota alerts to Slack and JSON webhooks.
 /// Runs with bounded request timeouts and never logs or surfaces webhook URLs in errors.
 final class QuotaWebhookDeliveryClient: Sendable {
@@ -39,8 +51,11 @@ final class QuotaWebhookDeliveryClient: Sendable {
         self.timeout = timeout
         self.clock = clock
         let resolvedSession = session ?? Self.makeDefaultSession(timeout: timeout)
+        let redirectDelegate = RedirectBlockingTaskDelegate()
         requestHandler = { request in
-            try await resolvedSession.data(for: request)
+            let (bytes, response) = try await resolvedSession.bytes(for: request, delegate: redirectDelegate)
+            bytes.task.cancel()
+            return (Data(), response)
         }
     }
 
