@@ -118,6 +118,8 @@ struct QuotaSettingsView: View {
     private var alertsTabContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             alertsSection(settings: store.quotaSettings)
+            CardHairline()
+            AgentSessionHooksSection(settings: store.quotaSettings)
         }
     }
 

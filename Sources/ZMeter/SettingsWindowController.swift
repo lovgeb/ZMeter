@@ -155,12 +155,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             settingsWindow.deminiaturize(nil)
         }
         store.refreshNotificationAuthorizationStatus()
+        store.refreshClaudeHooksStatus()
         settingsWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func windowDidBecomeKey(_: Notification) {
         store.refreshNotificationAuthorizationStatus()
+        store.refreshClaudeHooksStatus()
     }
 
     func close() {

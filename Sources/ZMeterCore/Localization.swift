@@ -727,7 +727,30 @@ private let zhMap: [String: String] = [
     "Limiting": "当前受限",
     "Weekly": "本周",
     "Include in auto-selection": "纳入自动选择",
-    "Exclude from auto-selection": "从自动选择中排除"
+    "Exclude from auto-selection": "从自动选择中排除",
+    "AGENT SESSION HOOKS": "智能体会话钩子",
+    "Claude Code hooks": "Claude Code 钩子",
+    "Preserves existing ~/.claude/settings.json hooks": "保留 ~/.claude/settings.json 中已有钩子",
+    "Install Hooks": "安装钩子",
+    "Remove Hooks": "移除钩子",
+    "Listening": "监听中",
+    "Stopped": "已停止",
+    "Port": "端口",
+    "Needs input": "等待输入",
+    "Finished": "已完成",
+    "Failed": "失败",
+    "Clicking a session alert focuses the active terminal tab or tmux pane.": "点击会话提醒将聚焦对应终端标签页或 tmux 窗格。",
+    "Installed Claude Code hooks to ~/.claude/settings.json (backup saved).":
+        "已安装 Claude Code 钩子到 ~/.claude/settings.json（已保存备份）。",
+    "Installed Claude Code hooks to ~/.claude/settings.json.":
+        "已安装 Claude Code 钩子到 ~/.claude/settings.json。",
+    "Removed ZMeter hooks from ~/.claude/settings.json (backup saved).":
+        "已从 ~/.claude/settings.json 移除 ZMeter 钩子（已保存备份）。",
+    "No ZMeter hooks found in ~/.claude/settings.json.": "~/.claude/settings.json 中未找到 ZMeter 钩子。",
+    "Turn completed": "本轮已完成",
+    "Session stopped with an error": "会话异常停止",
+    "Waiting for your response": "等待你的回复",
+    "Terminal": "终端"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.

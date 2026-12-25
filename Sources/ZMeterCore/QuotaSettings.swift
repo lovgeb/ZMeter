@@ -300,6 +300,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let defaultLowThresholdPercent = 15
     public static let keepAwakeCooldownPresets = [5, 15, 30]
     public static let defaultKeepAwakeCooldownMinutes = 15
+    public static let defaultClaudeHooksPort = 19848
+    public static let minClaudeHooksPort = 1024
+    public static let maxClaudeHooksPort = 65535
 
     public var statusBarSourceMode: StatusBarQuotaSourceMode = .pinned
     public var statusBarStyle: StatusBarQuotaStyle = .rings
@@ -326,6 +329,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var globalHotkey: GlobalHotkey? = .defaultToggle
     public var providerStatusChecksEnabled: Bool = true
     public var webhookDestinations: [WebhookDestination] = []
+    public var claudeHooksEnabled: Bool = false
+    public var claudeHooksPort: Int = QuotaDisplaySettings.defaultClaudeHooksPort
+    public var notifyOnSessionNeedsInput: Bool = true
+    public var notifyOnSessionFinished: Bool = true
+    public var notifyOnSessionFailed: Bool = true
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -354,7 +362,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         keepAwakePreventDisplaySleep: Bool = false,
         globalHotkey: GlobalHotkey? = .defaultToggle,
         providerStatusChecksEnabled: Bool = true,
-        webhookDestinations: [WebhookDestination] = []
+        webhookDestinations: [WebhookDestination] = [],
+        claudeHooksEnabled: Bool = false,
+        claudeHooksPort: Int = QuotaDisplaySettings.defaultClaudeHooksPort,
+        notifyOnSessionNeedsInput: Bool = true,
+        notifyOnSessionFinished: Bool = true,
+        notifyOnSessionFailed: Bool = true
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
@@ -391,6 +404,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.globalHotkey = globalHotkey?.sanitized
         self.providerStatusChecksEnabled = providerStatusChecksEnabled
         self.webhookDestinations = Self.sanitizeWebhookDestinations(webhookDestinations)
+        self.claudeHooksEnabled = claudeHooksEnabled
+        self.claudeHooksPort = Self.sanitizeClaudeHooksPort(claudeHooksPort)
+        self.notifyOnSessionNeedsInput = notifyOnSessionNeedsInput
+        self.notifyOnSessionFinished = notifyOnSessionFinished
+        self.notifyOnSessionFailed = notifyOnSessionFailed
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -419,6 +437,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case globalHotkey
         case providerStatusChecksEnabled
         case webhookDestinations
+        case claudeHooksEnabled
+        case claudeHooksPort
+        case notifyOnSessionNeedsInput
+        case notifyOnSessionFinished
+        case notifyOnSessionFailed
     }
 
     public init(from decoder: Decoder) throws {
@@ -506,6 +529,13 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .webhookDestinations
         ) ?? []
         webhookDestinations = Self.sanitizeWebhookDestinations(rawWebhooks)
+        claudeHooksEnabled = try container.decodeIfPresent(Bool.self, forKey: .claudeHooksEnabled) ?? false
+        claudeHooksPort = try Self.sanitizeClaudeHooksPort(
+            container.decodeIfPresent(Int.self, forKey: .claudeHooksPort) ?? Self.defaultClaudeHooksPort
+        )
+        notifyOnSessionNeedsInput = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionNeedsInput) ?? true
+        notifyOnSessionFinished = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFinished) ?? true
+        notifyOnSessionFailed = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFailed) ?? true
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -551,10 +581,16 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
         try container.encode(globalHotkey?.sanitized, forKey: .globalHotkey)
         try container.encode(providerStatusChecksEnabled, forKey: .providerStatusChecksEnabled)
-        try container.encode(
-            Self.sanitizeWebhookDestinations(webhookDestinations),
-            forKey: .webhookDestinations
-        )
+        try container.encode(Self.sanitizeWebhookDestinations(webhookDestinations), forKey: .webhookDestinations)
+        try encodeClaudeHooks(to: &container)
+    }
+
+    private func encodeClaudeHooks(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
+        try container.encode(claudeHooksEnabled, forKey: .claudeHooksEnabled)
+        try container.encode(Self.sanitizeClaudeHooksPort(claudeHooksPort), forKey: .claudeHooksPort)
+        try container.encode(notifyOnSessionNeedsInput, forKey: .notifyOnSessionNeedsInput)
+        try container.encode(notifyOnSessionFinished, forKey: .notifyOnSessionFinished)
+        try container.encode(notifyOnSessionFailed, forKey: .notifyOnSessionFailed)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -933,6 +969,26 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         webhookDestinations[index].isEnabled = enabled
     }
 
+    public mutating func setClaudeHooksEnabled(_ enabled: Bool) {
+        claudeHooksEnabled = enabled
+    }
+
+    public mutating func setClaudeHooksPort(_ port: Int) {
+        claudeHooksPort = Self.sanitizeClaudeHooksPort(port)
+    }
+
+    public mutating func setNotifyOnSessionNeedsInput(_ enabled: Bool) {
+        notifyOnSessionNeedsInput = enabled
+    }
+
+    public mutating func setNotifyOnSessionFinished(_ enabled: Bool) {
+        notifyOnSessionFinished = enabled
+    }
+
+    public mutating func setNotifyOnSessionFailed(_ enabled: Bool) {
+        notifyOnSessionFailed = enabled
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarSourceMode: statusBarSourceMode,
@@ -959,7 +1015,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep,
             globalHotkey: globalHotkey?.sanitized,
             providerStatusChecksEnabled: providerStatusChecksEnabled,
-            webhookDestinations: webhookDestinations
+            webhookDestinations: webhookDestinations,
+            claudeHooksEnabled: claudeHooksEnabled,
+            claudeHooksPort: claudeHooksPort,
+            notifyOnSessionNeedsInput: notifyOnSessionNeedsInput,
+            notifyOnSessionFinished: notifyOnSessionFinished,
+            notifyOnSessionFailed: notifyOnSessionFailed
         )
     }
 
@@ -989,6 +1050,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public static func sanitizeKeepAwakeCooldown(_ value: Int) -> Int {
         keepAwakeCooldownPresets.contains(value) ? value : defaultKeepAwakeCooldownMinutes
+    }
+
+    public static func sanitizeClaudeHooksPort(_ value: Int) -> Int {
+        (minClaudeHooksPort ... maxClaudeHooksPort).contains(value) ? value : defaultClaudeHooksPort
     }
 
     private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {
