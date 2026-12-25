@@ -14,7 +14,10 @@ public final class LocalExtensionHost {
 
     public let extensionsDirectoryURL: URL
     private let userDefaults: UserDefaults
-    private let isExecutableFile: (String) -> Bool
+    let isExecutableFile: (String) -> Bool
+    private let readManifestData: (URL, Int) -> Data?
+    let cacheLock = NSLock()
+    var cachedDiscovery: CachedDiscovery?
 
     public init(
         extensionsDirectoryURL: URL? = nil,
@@ -24,6 +27,19 @@ public final class LocalExtensionHost {
         self.extensionsDirectoryURL = extensionsDirectoryURL ?? Self.defaultExtensionsDirectoryURL
         self.userDefaults = userDefaults
         self.isExecutableFile = isExecutableFile
+        readManifestData = { BoundedFileReader.readData(at: $0, maxBytes: $1) }
+    }
+
+    init(
+        extensionsDirectoryURL: URL? = nil,
+        userDefaults: UserDefaults = .standard,
+        isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+        readManifestData: @escaping (URL, Int) -> Data?
+    ) {
+        self.extensionsDirectoryURL = extensionsDirectoryURL ?? Self.defaultExtensionsDirectoryURL
+        self.userDefaults = userDefaults
+        self.isExecutableFile = isExecutableFile
+        self.readManifestData = readManifestData
     }
 
     public func isExtensionEnabled(_ extensionID: String) -> Bool {
@@ -38,37 +54,32 @@ public final class LocalExtensionHost {
             disabled.insert(extensionID)
         }
         userDefaults.set(disabled.sorted(), forKey: Self.disabledExtensionsDefaultsKey)
+        updateCachedDisabledIDs(disabled)
     }
 
-    public func discoverExtensions() -> [DiscoveredExtension] {
-        let fileManager = FileManager.default
-        let basePath = extensionsDirectoryURL.path(percentEncoded: false)
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: basePath, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return []
-        }
-        let children = (try? fileManager.contentsOfDirectory(
-            at: extensionsDirectoryURL,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
+    public func invalidateCache() {
+        cacheLock.lock()
+        cachedDiscovery = nil
+        cacheLock.unlock()
+    }
 
+    public func discoverExtensions(forceRefresh: Bool = false) -> [DiscoveredExtension] {
         let disabled = disabledExtensionIDs()
-        var discovered: [DiscoveredExtension] = []
-        for childURL in children {
-            var childIsDir: ObjCBool = false
-            let childPath = childURL.path(percentEncoded: false)
-            guard fileManager.fileExists(atPath: childPath, isDirectory: &childIsDir), childIsDir.boolValue else {
-                continue
-            }
-            let manifestURL = childURL.appending(component: "manifest.json", directoryHint: .notDirectory)
-            guard fileManager.fileExists(atPath: manifestURL.path(percentEncoded: false)) else {
-                continue
-            }
-            discovered.append(loadExtension(in: childURL, manifestURL: manifestURL, disabled: disabled))
+        let cached = snapshotCachedDiscovery()
+        let currentFingerprint = computeDiscoveryFingerprint(
+            disabled: disabled,
+            cachedExtensions: cached?.extensions
+        )
+        if !forceRefresh, let cached, cached.fingerprint == currentFingerprint {
+            return cached.extensions
         }
-
-        return discovered.sorted { $0.id < $1.id }
+        let discovered = scanExtensions(disabled: disabled)
+        let updatedFingerprint = computeDiscoveryFingerprint(
+            disabled: disabled,
+            cachedExtensions: discovered
+        )
+        storeCachedDiscovery(CachedDiscovery(fingerprint: updatedFingerprint, extensions: discovered))
+        return discovered
     }
 
     public func validateManifest(
@@ -157,13 +168,13 @@ public final class LocalExtensionHost {
         Set(userDefaults.stringArray(forKey: Self.disabledExtensionsDefaultsKey) ?? [])
     }
 
-    private func loadExtension(
+    func loadExtension(
         in directoryURL: URL,
         manifestURL: URL,
         disabled: Set<String>
     ) -> DiscoveredExtension {
         let folderID = directoryURL.lastPathComponent
-        guard let data = BoundedFileReader.readData(at: manifestURL, maxBytes: Self.maxManifestBytes) else {
+        guard let data = readManifestData(manifestURL, Self.maxManifestBytes) else {
             let errText = ZMeterLogger.redact(ExtensionValidationError.manifestTooLarge.localizedDescription)
             return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText, disabled: disabled)
         }

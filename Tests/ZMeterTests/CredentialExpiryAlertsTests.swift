@@ -339,7 +339,8 @@ final class CredentialExpiryDeliveryAndBannerTests: XCTestCase {
         store.setQuotaAlertsEnabled(true)
         store.setQuotaAlertNotifyOnAuthExpired(true)
         let dest = WebhookDestination(label: "Alerts", format: .json, isEnabled: true, providerKey: nil)
-        XCTAssertNil(store.saveWebhookDestination(dest, rawURL: "https://example.com/hooks/zmeter"))
+        let saveError = await store.saveWebhookDestination(dest, rawURL: "https://example.com/hooks/zmeter")
+        XCTAssertNil(saveError)
 
         let healthy = QuotaFetchResult(
             quotas: [],

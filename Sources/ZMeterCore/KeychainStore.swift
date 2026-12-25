@@ -17,6 +17,7 @@ public final class KeychainStore: APIKeyStoring {
     public static let glmAccount = "z.ai-glm-api-key"
     public static let webhookAccountPrefix = "webhook-url."
     public static let itemAccessibility: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    public static let defaultCacheTTL: TimeInterval = 900
 
     /// Returns the Keychain account identifier for a Z.ai profile.
     /// Preserves `glmAccount` for the default profile and uses
@@ -97,17 +98,49 @@ public final class KeychainStore: APIKeyStoring {
         )
     }
 
-    public let service: String
-    private let operations: Operations
-
-    public init(service: String = KeychainStore.defaultService) {
-        self.service = service
-        operations = .live
+    private struct CacheEntry {
+        let value: String?
+        let expiresAt: Date
     }
 
-    init(service: String = KeychainStore.defaultService, operations: Operations) {
+    public let service: String
+    private let operations: Operations
+    private let cacheTTL: TimeInterval
+    private let now: () -> Date
+    private let cacheLock = NSLock()
+    private var cache: [String: CacheEntry] = [:]
+
+    public init(
+        service: String = KeychainStore.defaultService,
+        cacheTTL: TimeInterval = KeychainStore.defaultCacheTTL,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.service = service
+        operations = .live
+        self.cacheTTL = cacheTTL
+        self.now = now
+    }
+
+    init(
+        service: String = KeychainStore.defaultService,
+        operations: Operations,
+        cacheTTL: TimeInterval = KeychainStore.defaultCacheTTL,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.service = service
         self.operations = operations
+        self.cacheTTL = cacheTTL
+        self.now = now
+    }
+
+    public func invalidateCache(account: String? = nil) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let account {
+            cache.removeValue(forKey: account)
+        } else {
+            cache.removeAll()
+        }
     }
 
     func matchQuery(account: String) -> [String: Any] {
@@ -140,11 +173,20 @@ public final class KeychainStore: APIKeyStoring {
     }
 
     public func readKey(account: String) -> String? {
-        guard let data = readKeyData(account: account), let raw = String(data: data, encoding: .utf8) else {
+        if let cached = cachedValue(for: account) {
+            return cached
+        }
+        let (status, item) = operations.copyMatching(readQuery(account: account))
+        if status == errSecSuccess {
+            let resolved = Self.decodeKeyString(from: item)
+            storeCachedValue(resolved, for: account)
+            return resolved
+        }
+        if status == errSecItemNotFound {
+            storeCachedValue(nil, for: account)
             return nil
         }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return nil
     }
 
     @discardableResult
@@ -158,22 +200,67 @@ public final class KeychainStore: APIKeyStoring {
         let attributesToUpdate = updateAttributes(data: data)
 
         let updateStatus = operations.update(match, attributesToUpdate)
-        if updateStatus == errSecSuccess {
-            return true
+        let saved: Bool = if updateStatus == errSecSuccess {
+            true
+        } else if updateStatus == errSecItemNotFound {
+            operations.add(addQuery(account: account, data: data)) == errSecSuccess
+        } else if Self.attributeUpdateFallbackStatuses.contains(updateStatus) {
+            replaceItemWithNewAccessibility(account: account, matchQuery: match, data: data)
+        } else {
+            false
         }
-        if updateStatus == errSecItemNotFound {
-            return operations.add(addQuery(account: account, data: data)) == errSecSuccess
+
+        if saved {
+            storeCachedValue(trimmed, for: account)
+        } else {
+            invalidateCache(account: account)
         }
-        if Self.attributeUpdateFallbackStatuses.contains(updateStatus) {
-            return replaceItemWithNewAccessibility(account: account, matchQuery: match, data: data)
-        }
-        return false
+        return saved
     }
 
     @discardableResult
     public func deleteKey(account: String) -> Bool {
         let status = operations.delete(matchQuery(account: account))
-        return status == errSecSuccess || status == errSecItemNotFound
+        let deleted = status == errSecSuccess || status == errSecItemNotFound
+        if deleted {
+            storeCachedValue(nil, for: account)
+        } else {
+            invalidateCache(account: account)
+        }
+        return deleted
+    }
+
+    private func isCacheable(account: String) -> Bool {
+        cacheTTL > 0 && !account.hasPrefix(Self.webhookAccountPrefix)
+    }
+
+    private func cachedValue(for account: String) -> String?? {
+        guard isCacheable(account: account) else { return nil }
+        let currentNow = now()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard let entry = cache[account] else { return nil }
+        guard currentNow < entry.expiresAt else {
+            cache.removeValue(forKey: account)
+            return nil
+        }
+        return .some(entry.value)
+    }
+
+    private func storeCachedValue(_ value: String?, for account: String) {
+        guard isCacheable(account: account) else { return }
+        let expiresAt = now().addingTimeInterval(cacheTTL)
+        cacheLock.lock()
+        cache[account] = CacheEntry(value: value, expiresAt: expiresAt)
+        cacheLock.unlock()
+    }
+
+    private static func decodeKeyString(from item: Any?) -> String? {
+        guard let data = item as? Data, let raw = String(bytes: data, encoding: .utf8) else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private func readKeyData(account: String) -> Data? {
