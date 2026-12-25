@@ -702,30 +702,201 @@ struct DashboardView: View {
         return base
     }
 
+    static func quotaAuthExpiredTitle(
+        lastSuccessfulQuotaFetch: Date?,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let base = L("Credentials expired", chinese: chinese)
+        if let age = QuotaHealthState.staleAgeLabel(since: lastSuccessfulQuotaFetch, now: now, chinese: chinese) {
+            return "\(base) · \(age)"
+        }
+        return base
+    }
+
+    static func quotaAuthExpiredDetail(
+        sources: [SourceHealth],
+        chinese: Bool = prefersChinese
+    ) -> String {
+        var seen: Set<String> = []
+        let names = sources
+            .map { $0.source.displayName(chinese: chinese) }
+            .filter { seen.insert($0).inserted }
+        let label = names.joined(separator: chinese ? "、" : ", ")
+        if label.isEmpty {
+            return chinese
+                ? "登录会话已过期。请重新登录以恢复实时配额跟踪。"
+                : "Session expired. Sign in again to resume live quota tracking."
+        }
+        return chinese
+            ? "\(label) 登录会话已过期。请重新登录以恢复实时配额跟踪。"
+            : "\(label) session expired. Sign in again to resume live quota tracking."
+    }
+
+    static func quotaAuthExpiredCommands(sources: [SourceHealth]) -> [String] {
+        var seen: Set<String> = []
+        return sources.compactMap(\.source.reauthCommand).filter { seen.insert($0).inserted }
+    }
+
     @ViewBuilder
     private func quotaHealthBanner() -> some View {
+        let expiredSources = store.quotaHealth.authExpiredSources
         if store.isPopoverOpen {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                healthBanner(
-                    title: Self.quotaStaleTitle(
-                        lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
-                        now: context.date
-                    ),
-                    detail: store.quotaHealth.failureSummary(),
-                    isRetrying: store.isQuotaRefreshing,
-                    onRetry: { store.refresh(force: true) },
-                    onDismiss: { store.dismissQuotaWarning() }
-                )
+                quotaHealthBannerContent(expiredSources: expiredSources, now: context.date)
             }
         } else {
+            quotaHealthBannerContent(expiredSources: expiredSources, now: Date())
+        }
+    }
+
+    @ViewBuilder
+    private func quotaHealthBannerContent(expiredSources: [SourceHealth], now: Date) -> some View {
+        if !expiredSources.isEmpty {
+            authExpiredBanner(
+                sources: expiredSources,
+                title: Self.quotaAuthExpiredTitle(
+                    lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+                    now: now
+                )
+            )
+        } else {
             healthBanner(
-                title: Self.quotaStaleTitle(lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch),
+                title: Self.quotaStaleTitle(
+                    lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+                    now: now
+                ),
                 detail: store.quotaHealth.failureSummary(),
                 isRetrying: store.isQuotaRefreshing,
                 onRetry: { store.refresh(force: true) },
                 onDismiss: { store.dismissQuotaWarning() }
             )
         }
+    }
+
+    private func authExpiredBanner(sources: [SourceHealth], title: String) -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let commands = Self.quotaAuthExpiredCommands(sources: sources)
+        return VStack(alignment: .leading, spacing: 7) {
+            authExpiredBannerHeader(
+                title: title,
+                detail: Self.quotaAuthExpiredDetail(sources: sources),
+                warningColor: warningColor
+            )
+
+            if !commands.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(commands, id: \.self) { command in
+                        authExpiredCommandChip(command: command)
+                    }
+                }
+                .padding(.leading, 19)
+            }
+
+            HStack(spacing: 6) {
+                healthBannerRetryButton(
+                    warningColor: warningColor,
+                    isRetrying: store.isQuotaRefreshing,
+                    onRetry: { store.refresh(force: true) }
+                )
+                healthBannerSecondaryPill(title: L("Providers & Keys")) {
+                    store.openSettings(tab: .providers)
+                }
+                healthBannerSecondaryPill(title: L("Open Log")) {
+                    store.openLogs()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 19)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            warningColor.opacity(colorScheme == .dark ? 0.11 : 0.09),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
+        }
+    }
+
+    private func authExpiredBannerHeader(
+        title: String,
+        detail: String,
+        warningColor: Color
+    ) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(warningColor)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(ZType.captionSemibold.monospacedDigit())
+                    .foregroundStyle(warningColor)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            BannerDismissButton { store.dismissQuotaWarning() }
+        }
+    }
+
+    private func authExpiredCommandChip(command: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(alignment: .center, spacing: 6) {
+            HStack(spacing: 5) {
+                Text("$")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Text(command)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.92 : 0.88))
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            TimedCopyPillButton(text: command, resetKey: command)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.045),
+            in: shape
+        )
+        .overlay {
+            shape.strokeBorder(
+                Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09),
+                lineWidth: 0.5
+            )
+        }
+    }
+
+    private func healthBannerSecondaryPill(title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(ZType.microMedium)
+                .foregroundStyle(Color.primary.opacity(0.86))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
+                    in: Capsule()
+                )
+                .overlay {
+                    Capsule().strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                        lineWidth: 0.5
+                    )
+                }
+        }
+        .buttonStyle(.plain)
     }
 
     private func healthBanner(

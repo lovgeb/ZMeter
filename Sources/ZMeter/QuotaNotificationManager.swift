@@ -85,11 +85,14 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     func deliver(_ event: QuotaAlertEvent) {
         guard Self.isRunningInAppBundle else { return }
         let copy = QuotaNotificationContentBuilder.content(for: event)
-        let kindTag = switch event.kind {
-        case .low: "low"
-        case .reset: "reset"
+        let identifier = switch event.kind {
+        case .low:
+            "zmeter.quota.\(event.providerKey).\(event.window.rawValue).low"
+        case .reset:
+            "zmeter.quota.\(event.providerKey).\(event.window.rawValue).reset"
+        case let .authExpired(source, _):
+            "zmeter.quota.auth.\(source.rawValue)"
         }
-        let identifier = "zmeter.quota.\(event.providerKey).\(event.window.rawValue).\(kindTag)"
         postNotification(identifier: identifier, title: copy.title, body: copy.body)
     }
 

@@ -202,6 +202,15 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
         }
     }
 
+    public var reauthCommand: String? {
+        switch self {
+        case .omp: "omp login"
+        case .agy: "agy login"
+        case .tokscale: "tokscale login"
+        case .localExtension: nil
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let raw = try container.decode(String.self)
@@ -381,6 +390,14 @@ public struct QuotaHealthState: Equatable, Sendable {
 
     public var failedSources: [SourceHealth] {
         sources.filter { $0.status == .failed }
+    }
+
+    public var authExpiredSources: [SourceHealth] {
+        failedSources.filter { $0.errorCategory == .authExpired }
+    }
+
+    public var hasAuthExpired: Bool {
+        !authExpiredSources.isEmpty
     }
 
     public var hasFailure: Bool {

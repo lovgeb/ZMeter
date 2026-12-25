@@ -1484,6 +1484,12 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func setQuotaAlertNotifyOnAuthExpired(_ enabled: Bool) {
+        var next = quotaSettings
+        next.setNotifyOnAuthExpired(enabled)
+        applyQuotaSettings(next)
+    }
+
     func setRefreshInterval(_ interval: RefreshInterval) {
         var next = quotaSettings
         next.setRefreshInterval(interval)
@@ -1508,7 +1514,6 @@ final class Store: ObservableObject {
         next.setNotchHUDAutoHideWhenIdle(enabled)
         applyQuotaSettings(next)
     }
-
 
     func setKeepAwakeMode(_ mode: KeepAwakeMode) {
         var next = quotaSettings
@@ -2618,7 +2623,7 @@ final class Store: ObservableObject {
                 isDismissed: false
             )
             recordQuotaHistory(for: payload.quotas, at: now)
-            evaluateAndDeliverAlerts(now: now)
+            evaluateAndDeliverAlerts(sourceHealth: payload.sourceHealth, now: now)
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                 if payload.quotas.isEmpty {
                     print("[ZMeter] quota: none")
@@ -2667,6 +2672,7 @@ final class Store: ObservableObject {
                 isStale: true,
                 isDismissed: false
             )
+            evaluateAndDeliverAuthAlerts(sourceHealth: health, now: now)
             if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                 print("[ZMeter] quota fetch failed: \(ZMeterLogger.redact(String(describing: error)))")
             }
@@ -2683,11 +2689,25 @@ final class Store: ObservableObject {
         }
     }
 
-    private func evaluateAndDeliverAlerts(now: Date) {
-        let events = alertEvaluator.evaluate(
+    private func evaluateAndDeliverAlerts(sourceHealth: [SourceHealth] = [], now: Date) {
+        var events = alertEvaluator.evaluate(
             quotas: activeQuotas,
             settings: quotaSettings,
             now: now
+        )
+        events.append(
+            contentsOf: alertEvaluator.evaluateSourceHealth(
+                sourceHealth,
+                settings: quotaSettings
+            )
+        )
+        deliverAlertEvents(events, now: now)
+    }
+
+    private func evaluateAndDeliverAuthAlerts(sourceHealth: [SourceHealth], now: Date) {
+        let events = alertEvaluator.evaluateSourceHealth(
+            sourceHealth,
+            settings: quotaSettings
         )
         deliverAlertEvents(events, now: now)
     }

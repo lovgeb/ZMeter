@@ -289,6 +289,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var alertsEnabled: Bool = false
     public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
     public var notifyOnReset: Bool = true
+    public var notifyOnAuthExpired: Bool = true
     public var refreshInterval: RefreshInterval = .auto
     public var notchHUDEnabled: Bool = false
     public var notchHUDShowOnExternalDisplays: Bool = false
@@ -315,6 +316,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
         notifyOnReset: Bool = true,
+        notifyOnAuthExpired: Bool = true,
         refreshInterval: RefreshInterval = .auto,
         notchHUDEnabled: Bool = false,
         notchHUDShowOnExternalDisplays: Bool = false,
@@ -346,6 +348,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.alertsEnabled = alertsEnabled
         self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
         self.notifyOnReset = notifyOnReset
+        self.notifyOnAuthExpired = notifyOnAuthExpired
         self.refreshInterval = refreshInterval
         self.notchHUDEnabled = notchHUDEnabled
         self.notchHUDShowOnExternalDisplays = notchHUDShowOnExternalDisplays
@@ -371,6 +374,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case alertsEnabled
         case lowThresholdPercent
         case notifyOnReset
+        case notifyOnAuthExpired
         case refreshInterval
         case notchHUDEnabled
         case notchHUDShowOnExternalDisplays
@@ -417,6 +421,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         ) ?? Self.defaultLowThresholdPercent
         lowThresholdPercent = Self.sanitizeThreshold(rawThreshold)
         notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
+        notifyOnAuthExpired = try container.decodeIfPresent(Bool.self, forKey: .notifyOnAuthExpired) ?? true
         refreshInterval = try container.decodeIfPresent(
             RefreshInterval.self,
             forKey: .refreshInterval
@@ -487,6 +492,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(alertsEnabled, forKey: .alertsEnabled)
         try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
         try container.encode(notifyOnReset, forKey: .notifyOnReset)
+        try container.encode(notifyOnAuthExpired, forKey: .notifyOnAuthExpired)
         try container.encode(refreshInterval, forKey: .refreshInterval)
         try container.encode(notchHUDEnabled, forKey: .notchHUDEnabled)
         try container.encode(notchHUDShowOnExternalDisplays, forKey: .notchHUDShowOnExternalDisplays)
@@ -771,6 +777,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notifyOnReset = enabled
     }
 
+    public mutating func setNotifyOnAuthExpired(_ enabled: Bool) {
+        notifyOnAuthExpired = enabled
+    }
+
     public mutating func setRefreshInterval(_ interval: RefreshInterval) {
         refreshInterval = interval
     }
@@ -839,6 +849,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             alertsEnabled: alertsEnabled,
             lowThresholdPercent: lowThresholdPercent,
             notifyOnReset: notifyOnReset,
+            notifyOnAuthExpired: notifyOnAuthExpired,
             refreshInterval: refreshInterval,
             notchHUDEnabled: notchHUDEnabled,
             notchHUDShowOnExternalDisplays: notchHUDShowOnExternalDisplays,
