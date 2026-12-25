@@ -636,7 +636,7 @@ final class ZMeterTests: XCTestCase {
         let dbURL = dir.appending(component: "deveco.db")
         let cacheName = "test-deveco-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
+            ReaderDiskCache.removePartitioned(name: cacheName)
         }
 
         var db: OpaquePointer?
@@ -802,7 +802,7 @@ final class ZMeterTests: XCTestCase {
         let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
+            ReaderDiskCache.removePartitioned(name: cacheName)
         }
 
         var db: OpaquePointer?
@@ -992,7 +992,7 @@ final class ZMeterTests: XCTestCase {
         let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-inc-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
+            ReaderDiskCache.removePartitioned(name: cacheName)
         }
 
         var db: OpaquePointer?
@@ -1092,9 +1092,10 @@ final class ZMeterTests: XCTestCase {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-excl-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
+        let coldCacheURL = ReaderDiskCache.coldURL(for: cacheName)
+        let hotCacheURL = ReaderDiskCache.hotURL(for: cacheName)
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: cacheURL)
+            ReaderDiskCache.removePartitioned(name: cacheName)
         }
 
         var db: OpaquePointer?
@@ -1149,6 +1150,13 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(reader.summarySync().daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
         XCTAssertEqual(reader.dailyRecomputeCount, 1)
 
+        // Backdate cold cache mtime to verify excluded turns do not rewrite the cold partition
+        let coldSentinel = Date(timeIntervalSinceNow: -120)
+        try FileManager.default.setAttributes(
+            [.modificationDate: coldSentinel],
+            ofItemAtPath: coldCacheURL.path(percentEncoded: false)
+        )
+
         // Insert excluded provider turns (claudeAgent, opencode, codebuddy-code)
         for (idx, provider) in ["claudeAgent", "opencode", "codebuddy-code", "ClaudeAgent_work"].enumerated() {
             exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
@@ -1169,16 +1177,28 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(after.daily[dayKey]?["gemini-4-neon"]?.tokens, 500)
         XCTAssertEqual(reader.dailyRecomputeCount, 1)
 
-        // Backdate the cache file mtime to verify subsequent idle refresh skips rewriting it
+        let coldAttrsAfterExcl = try FileManager.default.attributesOfItem(
+            atPath: coldCacheURL.path(percentEncoded: false)
+        )
+        let coldMtimeAfterExcl = try XCTUnwrap(coldAttrsAfterExcl[.modificationDate] as? Date)
+        XCTAssertEqual(coldMtimeAfterExcl.timeIntervalSince1970, coldSentinel.timeIntervalSince1970, accuracy: 2.0)
+
+        // Backdate both cache file mtimes to verify subsequent idle refresh skips rewriting them
         let sentinelDate = Date(timeIntervalSinceNow: -120)
-        let cachePath = cacheURL.path(percentEncoded: false)
-        try FileManager.default.setAttributes([.modificationDate: sentinelDate], ofItemAtPath: cachePath)
+        for url in [coldCacheURL, hotCacheURL] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: sentinelDate],
+                ofItemAtPath: url.path(percentEncoded: false)
+            )
+        }
         _ = reader.summarySync()
         XCTAssertEqual(reader.databaseOpenCount, 2)
 
-        let attrs = try FileManager.default.attributesOfItem(atPath: cachePath)
-        let mtime = try XCTUnwrap(attrs[.modificationDate] as? Date)
-        XCTAssertEqual(mtime.timeIntervalSince1970, sentinelDate.timeIntervalSince1970, accuracy: 2.0)
+        for url in [coldCacheURL, hotCacheURL] {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+            let mtime = try XCTUnwrap(attrs[.modificationDate] as? Date)
+            XCTAssertEqual(mtime.timeIntervalSince1970, sentinelDate.timeIntervalSince1970, accuracy: 2.0)
+        }
         XCTAssertEqual(reader.dailyRecomputeCount, 1)
     }
 
@@ -1277,7 +1297,7 @@ final class ZMeterTests: XCTestCase {
         let dbURL = dir.appending(component: "perf.sqlite")
         let cacheName = "test-t3-perf-\(UUID().uuidString).json"
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: ReaderDiskCache.cacheDir.appending(component: cacheName))
+            ReaderDiskCache.removePartitioned(name: cacheName)
         }
 
         var db: OpaquePointer?
@@ -12205,7 +12225,7 @@ final class ZMeterTests: XCTestCase {
         // Previously poisoned disk cache with matching mtime/size but offset < size must self-heal
         let cacheName = "test-autoclaw-heal-\(UUID().uuidString).json"
         let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
-        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+        addTeardownBlock { ReaderDiskCache.removePartitioned(name: cacheName) }
 
         let values = try transcript.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let mtimeSec = (values.contentModificationDate ?? .distantPast).timeIntervalSince1970
@@ -12276,7 +12296,7 @@ final class ZMeterTests: XCTestCase {
         // Previously poisoned disk cache with matching mtime/size but offset < size must self-heal
         let cacheName = "test-antigravity-heal-\(UUID().uuidString).json"
         let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
-        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+        addTeardownBlock { ReaderDiskCache.removePartitioned(name: cacheName) }
 
         let values = try transcript.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let mtimeSec = (values.contentModificationDate ?? .distantPast).timeIntervalSince1970
@@ -12432,8 +12452,8 @@ final class ZMeterTests: XCTestCase {
         let brain = root.appending(component: "brain", directoryHint: .isDirectory)
         let manifestURL = root.appending(component: "manifest.json")
         let cacheName = "test-antigravity-transient-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
-        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+        let hotCacheURL = ReaderDiskCache.hotURL(for: cacheName)
+        addTeardownBlock { ReaderDiskCache.removePartitioned(name: cacheName) }
 
         let now = Date()
         let t1 = now.addingTimeInterval(-120)
@@ -12504,7 +12524,7 @@ final class ZMeterTests: XCTestCase {
         let duringDirError = reader.summarySync()
         XCTAssertEqual(duringDirError.daily[dayKey]?["gemini-4-hydrogen-xhigh"]?.tokens, 200)
 
-        let savedDiskData = try Data(contentsOf: cacheURL)
+        let savedDiskData = try Data(contentsOf: hotCacheURL)
         XCTAssertTrue(String(decoding: savedDiskData, as: UTF8.self).contains("sess-a"))
 
         // Removing brainRoot completely must clear memory and disk cache
@@ -12521,8 +12541,7 @@ final class ZMeterTests: XCTestCase {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-fallback-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
-        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+        addTeardownBlock { ReaderDiskCache.removePartitioned(name: cacheName) }
 
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(dbURL.path(percentEncoded: false), &db), SQLITE_OK)

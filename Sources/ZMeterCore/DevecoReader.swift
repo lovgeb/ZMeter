@@ -17,29 +17,6 @@ public struct DevecoSummary: Equatable, Sendable {
     public var lastActivity: Date?
 }
 
-private struct DevecoCachedMessage: Codable, Equatable {
-    var day: String
-    var model: String
-    var usage: DayModelUsage
-}
-
-private struct DevecoCachedSession: Codable {
-    var watermark: Int64
-    var daily: DailyUsageTable
-    var last: Double?
-    var messages: [Int64: DevecoCachedMessage]
-}
-
-private struct DevecoCacheState: Codable {
-    static let currentVersion = 2
-
-    var version: Int = currentVersion
-    var fileSignature: SQLiteFileSignature?
-    var globalWatermark: Int64 = 0
-    var totalRows: Int64 = 0
-    var sessions: [String: DevecoCachedSession] = [:]
-}
-
 public final class DevecoReader {
     public static let shared = DevecoReader()
     public static let clientID = "deveco"
@@ -49,8 +26,9 @@ public final class DevecoReader {
     private let queue = DispatchQueue(label: "zmeter.deveco", qos: .utility)
     private let customDBURL: URL?
     private let cacheName: String?
-    /// Versioned incremental cache persisted to `deveco-v2.json`.
-    private var state = DevecoCacheState()
+    private let cacheDir: URL
+    /// Partitioned incremental cache persisted to `<base>-cold.json` and `<base>-hot.json`.
+    private var store: DevecoCacheStore
     private var cacheLoaded = false
     private let dates = ReaderDateParsers()
 
@@ -59,9 +37,16 @@ public final class DevecoReader {
     private(set) var fullRescanCount = 0
     private(set) var scannedRowCount = 0
 
-    public init(dbURL: URL? = nil, cacheName: String? = "deveco-v2.json") {
+    public init(
+        dbURL: URL? = nil,
+        cacheName: String? = "deveco-v2.json",
+        cacheDir: URL = ReaderDiskCache.cacheDir,
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
+    ) {
         customDBURL = dbURL
         self.cacheName = cacheName
+        self.cacheDir = cacheDir
+        store = DevecoCacheStore(coldThrottleInterval: coldThrottleInterval)
     }
 
     private var dbURL: URL {
@@ -76,20 +61,24 @@ public final class DevecoReader {
     }
 
     public func summarySync() -> DevecoSummary {
-        loadCacheIfNeeded()
+        let now = Date()
+        loadCacheIfNeeded(now: now)
 
         let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
-            clearStateIfNeeded()
+            clearStateIfNeeded(now: now)
             return merged()
         }
 
         let currentSignature = ReadOnlySQLite.fileSignature(at: path)
-        if let currentSignature, state.fileSignature == currentSignature {
+        if let currentSignature, store.fileSignature == currentSignature {
+            if store.hasPendingLegacyMigration, let cacheName {
+                store.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
+            }
             return merged()
         }
 
-        let dbShrank = if let currentSignature, let previousSignature = state.fileSignature {
+        let dbShrank = if let currentSignature, let previousSignature = store.fileSignature {
             currentSignature.dbSize < previousSignature.dbSize
         } else {
             false
@@ -98,26 +87,24 @@ public final class DevecoReader {
         dates.syncTimeZone(Calendar.current.timeZone)
         databaseOpenCount += 1
         _ = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "deveco") { database in
-            try syncWatermarks(using: database, fileSignature: currentSignature, dbShrank: dbShrank)
+            try syncWatermarks(using: database, fileSignature: currentSignature, dbShrank: dbShrank, now: now)
         }
         return merged()
     }
 
-    private func loadCacheIfNeeded() {
+    private func loadCacheIfNeeded(now: Date) {
         guard !cacheLoaded else { return }
         cacheLoaded = true
-        guard let cacheName,
-              let loaded = ReaderDiskCache.load(DevecoCacheState.self, name: cacheName),
-              loaded.version == DevecoCacheState.currentVersion else { return }
-        state = loaded
+        guard let cacheName else { return }
+        store.load(name: cacheName, in: cacheDir, now: now)
     }
 
-    private func clearStateIfNeeded() {
-        let hasState = !state.sessions.isEmpty || state.fileSignature != nil
-            || state.totalRows != 0 || state.globalWatermark != 0
-        guard hasState else { return }
-        state = DevecoCacheState()
-        if let cacheName { ReaderDiskCache.save(state, name: cacheName) }
+    private func clearStateIfNeeded(now: Date) {
+        guard store.hasState else { return }
+        store.clearAll()
+        if let cacheName {
+            store.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
+        }
     }
 
     // MARK: - Queries
@@ -147,7 +134,8 @@ public final class DevecoReader {
     private func syncWatermarks(
         using database: ReadOnlySQLite,
         fileSignature: SQLiteFileSignature?,
-        dbShrank: Bool
+        dbShrank: Bool,
+        now: Date
     ) throws {
         var totalRows: Int64 = 0
         var maxUpdated: Int64 = 0
@@ -156,53 +144,76 @@ public final class DevecoReader {
             maxUpdated = ReadOnlySQLite.int64(stmt, 1)
         }
 
-        let hasBaseline = state.fileSignature != nil || !state.sessions.isEmpty || state.totalRows > 0
-        if hasBaseline, !dbShrank, totalRows == state.totalRows, maxUpdated == state.globalWatermark {
-            if state.fileSignature != fileSignature {
-                state.fileSignature = fileSignature
-                if let cacheName { ReaderDiskCache.save(state, name: cacheName) }
+        let hasBaseline = store.hasBaseline
+        if hasBaseline, !dbShrank, totalRows == store.totalRows, maxUpdated == store.globalWatermark {
+            if store.fileSignature != fileSignature || store.hasPendingLegacyMigration {
+                store.updateFileSignature(fileSignature)
+                if let cacheName {
+                    store.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
+                }
             }
             return
         }
 
-        var nextState = state
+        var nextStore = store
         if totalRows == 0 {
-            nextState.sessions.removeAll()
-            commitState(&nextState, globalWatermark: 0, totalRows: 0, fileSignature: fileSignature)
+            nextStore.clearAll()
+            commitStore(&nextStore, globalWatermark: 0, totalRows: 0, fileSignature: fileSignature, now: now)
             return
         }
 
-        let needsFullRebuild = dbShrank || totalRows < nextState.totalRows || maxUpdated < nextState.globalWatermark
+        let needsFullRebuild = dbShrank || totalRows < nextStore.totalRows || maxUpdated < nextStore.globalWatermark
         let rowsScannedThisPass: Int
         if needsFullRebuild {
-            rowsScannedThisPass = try rebuildAllSessions(into: &nextState, maxUpdated: maxUpdated, using: database)
+            rowsScannedThisPass = try rebuildAllSessions(
+                into: &nextStore,
+                maxUpdated: maxUpdated,
+                using: database,
+                now: now
+            )
             fullRescanCount += 1
         } else {
-            let lowerBound = hasBaseline ? nextState.globalWatermark : Int64.min
-            rowsScannedThisPass = try syncChangedSessions(into: &nextState, since: lowerBound, using: database)
+            let lowerBound = hasBaseline ? nextStore.globalWatermark : Int64.min
+            rowsScannedThisPass = try syncChangedSessions(
+                into: &nextStore,
+                since: lowerBound,
+                using: database,
+                now: now
+            )
         }
 
         scannedRowCount += rowsScannedThisPass
-        commitState(&nextState, globalWatermark: maxUpdated, totalRows: totalRows, fileSignature: fileSignature)
+        commitStore(
+            &nextStore,
+            globalWatermark: maxUpdated,
+            totalRows: totalRows,
+            fileSignature: fileSignature,
+            now: now
+        )
     }
 
-    private func commitState(
-        _ nextState: inout DevecoCacheState,
+    private func commitStore(
+        _ nextStore: inout DevecoCacheStore,
         globalWatermark: Int64,
         totalRows: Int64,
-        fileSignature: SQLiteFileSignature?
+        fileSignature: SQLiteFileSignature?,
+        now: Date
     ) {
-        nextState.globalWatermark = globalWatermark
-        nextState.totalRows = totalRows
-        nextState.fileSignature = fileSignature
-        state = nextState
-        if let cacheName { ReaderDiskCache.save(state, name: cacheName) }
+        nextStore.commitMetadata(
+            globalWatermark: globalWatermark,
+            totalRows: totalRows,
+            fileSignature: fileSignature
+        )
+        if let cacheName {
+            nextStore.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
+        }
+        store = nextStore
     }
 
     private func merged() -> DevecoSummary {
         var daily: DailyUsageTable = [:]
         var last: Date?
-        for entry in state.sessions.values {
+        store.forEachSession { _, entry in
             DayModelUsage.merge(entry.daily, into: &daily)
             if let entryLastSec = entry.last {
                 let entryLast = Date(timeIntervalSince1970: entryLastSec)
@@ -220,33 +231,34 @@ public final class DevecoReader {
 
 private extension DevecoReader {
     func rebuildAllSessions(
-        into nextState: inout DevecoCacheState,
+        into nextStore: inout DevecoCacheStore,
         maxUpdated: Int64,
-        using database: ReadOnlySQLite
+        using database: ReadOnlySQLite,
+        now: Date
     ) throws -> Int {
         var activeSessions = Set<String>()
         try database.query("SELECT DISTINCT session_id FROM message") { stmt in
             if let sessionID = ReadOnlySQLite.text(stmt, 0) { activeSessions.insert(sessionID) }
         }
-        for sessionID in nextState.sessions.keys where !activeSessions.contains(sessionID) {
-            nextState.sessions.removeValue(forKey: sessionID)
-        }
 
+        var rebuiltSessions: [String: DevecoCachedSession] = [:]
         var scannedTotal = 0
         for sessionID in activeSessions {
             var rebuilt = DevecoCachedSession(watermark: maxUpdated, daily: [:], last: nil, messages: [:])
             scannedTotal += try autoreleasepool {
                 try applyDelta(to: &rebuilt, sessionID: sessionID, since: Int64.min, using: database)
             }
-            nextState.sessions[sessionID] = rebuilt
+            rebuiltSessions[sessionID] = rebuilt
         }
+        nextStore.replaceAllSessions(rebuiltSessions, now: now)
         return scannedTotal
     }
 
     func syncChangedSessions(
-        into nextState: inout DevecoCacheState,
+        into nextStore: inout DevecoCacheStore,
         since lowerBound: Int64,
-        using database: ReadOnlySQLite
+        using database: ReadOnlySQLite,
+        now: Date
     ) throws -> Int {
         var changedSessions: [(id: String, watermark: Int64)] = []
         try database.query(
@@ -260,16 +272,26 @@ private extension DevecoReader {
         )
 
         var scannedTotal = 0
+        var updatedIDs = Set<String>()
         for (sessionID, sessionWatermark) in changedSessions {
-            var session = nextState.sessions[sessionID]
+            let existing = nextStore[sessionID]
+            let needsSessionRebuild = existing.map { $0.messages.isEmpty && !$0.daily.isEmpty } ?? false
+            var session = (!needsSessionRebuild ? existing : nil)
                 ?? DevecoCachedSession(watermark: sessionWatermark, daily: [:], last: nil, messages: [:])
-            let since = nextState.sessions[sessionID] != nil ? session.watermark : Int64.min
+            let since = (existing != nil && !needsSessionRebuild) ? session.watermark : Int64.min
             scannedTotal += try autoreleasepool {
                 try applyDelta(to: &session, sessionID: sessionID, since: since, using: database)
             }
             session.watermark = max(session.watermark, sessionWatermark)
-            nextState.sessions[sessionID] = session
+            nextStore.setSession(
+                session,
+                forKey: sessionID,
+                wasCached: existing != nil && !needsSessionRebuild,
+                now: now
+            )
+            updatedIDs.insert(sessionID)
         }
+        nextStore.compactStaleHot(now: now, recentlyUpdated: updatedIDs)
         return scannedTotal
     }
 
