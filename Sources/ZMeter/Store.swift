@@ -131,7 +131,9 @@ final class Store: ObservableObject {
     }
 
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
-    @Published private(set) var quotaHistory: QuotaHistorySnapshot
+    @Published private(set) var quotaHistory: QuotaHistorySnapshot {
+        didSet { syncLocalAPIState() }
+    }
 
     @Published var quotaSettings: QuotaDisplaySettings {
         didSet {
@@ -256,9 +258,12 @@ final class Store: ObservableObject {
     @Published var webhookConfiguredIDs: Set<UUID> = []
     @Published var webhookDeliveryStatuses: [UUID: WebhookDeliveryStatus] = [:]
     @Published var testingWebhookIDs: Set<UUID> = []
+    @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 
     let statusBarState = StatusBarState()
     let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
+    let localAPIStateBox = LocalAPIStateBox()
+    var localAPIServer: LoopbackHTTPServer?
 
     func periodSubscriptionSummary(
         for period: PeriodSnapshot,
@@ -308,7 +313,7 @@ final class Store: ObservableObject {
         if limitingQuotaSelection != nextLimiting {
             limitingQuotaSelection = nextLimiting
         }
-        return statusBarState.update(
+        let updated = statusBarState.update(
             snapshot: snapshot,
             quotas: quotas,
             quotaSettings: quotaSettings,
@@ -319,6 +324,8 @@ final class Store: ObservableObject {
             statusBarNow: _statusBarNow,
             resolvedMode: resolvedMode
         )
+        syncLocalAPIState()
+        return updated
     }
 
     /// Dynamic default ranking context derived from configured subscriptions
@@ -572,6 +579,7 @@ final class Store: ObservableObject {
     }
 
     deinit {
+        localAPIServer?.stop()
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
         providerStatusTask?.cancel()
