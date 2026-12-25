@@ -1311,6 +1311,8 @@ struct DashboardView: View {
                         rowContent
                     }
                     .buttonStyle(.plain)
+                    .hoverRowHighlight()
+                    .accessibilityHint(isExpanded ? L("Hide burndown chart") : L("Show burndown chart"))
 
                     if isExpanded {
                         QuotaBurndownSparkline(
@@ -1318,6 +1320,7 @@ struct DashboardView: View {
                             resetsAt: item.resetsAt,
                             windowDuration: item.windowDuration ?? window.defaultDuration,
                             accentColor: healthColor,
+                            orientation: orientation,
                             now: now
                         )
                         .padding(.leading, 54)
