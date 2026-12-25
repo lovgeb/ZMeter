@@ -1509,7 +1509,6 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
-
     func setKeepAwakeMode(_ mode: KeepAwakeMode) {
         var next = quotaSettings
         next.setKeepAwakeMode(mode)
@@ -1528,16 +1527,8 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
-    func toggleKeepAwakeQuickAction() {
-        let nextMode: KeepAwakeMode = switch quotaSettings.keepAwakeMode {
-        case .off:
-            .manual
-        case .manual:
-            .off
-        case .automatic:
-            keepAwakeStatus.isHoldingAssertion ? .off : .manual
-        }
-        setKeepAwakeMode(nextMode)
+    func retryKeepAwake() {
+        keepAwakeController.reconcile()
     }
 
     func releaseKeepAwake() {
