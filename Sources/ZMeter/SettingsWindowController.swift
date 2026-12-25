@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ZMeterCore
+import ZMeterShared
 
 /// Top-level sections in the detached macOS Settings window.
 enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
@@ -34,6 +35,19 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             L("Providers & Keys", chinese: chinese)
         case .alerts:
             L("Alerts & CLI", chinese: chinese)
+        }
+    }
+
+    init(_ deepLinkTab: WidgetDeepLink.SettingsTab) {
+        switch deepLinkTab {
+        case .general:
+            self = .general
+        case .menuBar:
+            self = .menuBar
+        case .providers:
+            self = .providers
+        case .alerts:
+            self = .alerts
         }
     }
 }

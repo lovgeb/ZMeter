@@ -303,7 +303,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         )
     }
 }
-
 /// Reason why a widget's pinned provider is currently unavailable for display.
 public enum WidgetPinnedUnavailableReason: Equatable, Sendable {
     case hidden

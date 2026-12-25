@@ -311,7 +311,7 @@ struct ZMeterWidgetRefreshButton: View {
 
     @ViewBuilder
     private var legacyRefreshLink: some View {
-        if let refreshURL = WidgetDeepLink.refreshURL {
+        if let refreshURL = WidgetDeepLink.silentRefreshURL {
             Link(destination: refreshURL) {
                 refreshIcon
             }

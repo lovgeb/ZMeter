@@ -369,7 +369,7 @@ extension WidgetConfigurationTests {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
 
-        let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
+        let refreshURL = try XCTUnwrap(WidgetDeepLink.silentRefreshURL)
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))
         XCTAssertEqual(activationCount, 0)
         XCTAssertFalse(delegate.popover.isShown)
