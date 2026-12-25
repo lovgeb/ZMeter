@@ -495,6 +495,7 @@ private let zhMap: [String: String] = [
     "This file has no subscriptions and will clear your %d saved plans. You can undo right after importing.":
         "此文件不含订阅记录，将清空你已保存的 %d 项订阅。导入后可立即撤销。",
     "Apply Import": "应用导入",
+    "Undo": "撤销",
     "Previous preferences restored": "已恢复之前的偏好设置",
     "This file is empty. Choose a ZMeter preferences backup file.":
         "所选文件为空，请选择 ZMeter 偏好设置备份文件。",
