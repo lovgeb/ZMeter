@@ -239,6 +239,9 @@ final class Store: ObservableObject {
     @Published var cliInstallNotice: QuotaStatusNotice?
     @Published var portablePreferencesNotice: PortablePreferencesNotice?
     @Published var stagedPortablePreferencesImport: PortablePreferencesImportPreview?
+    @Published var statuslineConfig: StatuslineConfig
+    @Published var claudeCodeStatus: ClaudeCodeStatus = ClaudeCodeSettingsInstaller.status()
+    @Published var claudeCodeNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
@@ -388,7 +391,7 @@ final class Store: ObservableObject {
 
     private let service: TokscaleService
     let providerStatusService: ProviderStatusService
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let defaultsDomain: String
     private let distributedNotificationCenter: DistributedNotificationCenter
     private let keychain: APIKeyStoring
@@ -509,6 +512,7 @@ final class Store: ObservableObject {
         self.keychain = keychain
         self.webhookClient = webhookClient
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+        statuslineConfig = StatuslineConfigPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
