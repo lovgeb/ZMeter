@@ -23,9 +23,35 @@ struct QuotaAlertEvent: Equatable, Sendable {
     }
 
     let providerKey: String
+    let accountKey: String
     let providerName: String
+    let accountLabel: String?
     let window: QuotaAlertWindow
     let kind: Kind
+
+    init(
+        providerKey: String,
+        accountKey: String? = nil,
+        providerName: String,
+        accountLabel: String? = nil,
+        window: QuotaAlertWindow,
+        kind: Kind
+    ) {
+        self.providerKey = providerKey
+        self.accountKey = accountKey ?? providerKey
+        self.providerName = providerName
+        let trimmed = accountLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.accountLabel = (trimmed?.isEmpty == false) ? trimmed : nil
+        self.window = window
+        self.kind = kind
+    }
+
+    var displayName: String {
+        if let accountLabel, !accountLabel.isEmpty {
+            return "\(providerName) (\(accountLabel))"
+        }
+        return providerName
+    }
 }
 
 enum QuotaNotificationAuthStatus: Equatable {
@@ -39,7 +65,7 @@ enum QuotaNotificationAuthStatus: Equatable {
 /// with hysteresis and per-cycle deduplication.
 struct QuotaAlertEvaluator {
     struct WindowKey: Hashable {
-        let providerKey: String
+        let accountKey: String
         let window: QuotaAlertWindow
     }
 
@@ -180,13 +206,20 @@ struct QuotaAlertEvaluator {
         return events
     }
 
+    /// Removes any tracked hysteresis state for a paused or deleted account.
+    mutating func clearAccount(_ accountKey: String) {
+        let normalized = QuotaParser.accountKey(for: accountKey)
+        guard !normalized.isEmpty else { return }
+        states = states.filter { $0.key.accountKey != normalized }
+    }
+
     private mutating func evaluateSample(
         _ sample: WindowSample,
         quota: ProviderQuota,
         settings: QuotaDisplaySettings,
         ctx: EvalThresholds
     ) -> QuotaAlertEvent? {
-        let key = WindowKey(providerKey: quota.canonicalKey, window: sample.window)
+        let key = WindowKey(accountKey: quota.accountKey, window: sample.window)
         guard let previous = states[key], ctx.isActive else {
             states[key] = WindowState(
                 lastRemainingPercent: sample.remaining,
@@ -203,9 +236,8 @@ struct QuotaAlertEvaluator {
                 isLowAlerted: sample.remaining <= ctx.threshold
             )
             guard previous.isLowAlerted, settings.notifyOnReset else { return nil }
-            return QuotaAlertEvent(
-                providerKey: quota.canonicalKey,
-                providerName: quota.provider,
+            return Self.makeEvent(
+                quota: quota,
                 window: sample.window,
                 kind: .reset(remainingPercent: sample.remaining, resetsAt: sample.resetsAt)
             )
@@ -218,9 +250,8 @@ struct QuotaAlertEvaluator {
                 nextLowAlerted = false
             }
         } else if sample.remaining <= ctx.threshold {
-            event = QuotaAlertEvent(
-                providerKey: quota.canonicalKey,
-                providerName: quota.provider,
+            event = Self.makeEvent(
+                quota: quota,
                 window: sample.window,
                 kind: .low(
                     remainingPercent: sample.remaining,
@@ -237,6 +268,21 @@ struct QuotaAlertEvaluator {
             isLowAlerted: nextLowAlerted
         )
         return event
+    }
+
+    private static func makeEvent(
+        quota: ProviderQuota,
+        window: QuotaAlertWindow,
+        kind: QuotaAlertEvent.Kind
+    ) -> QuotaAlertEvent {
+        QuotaAlertEvent(
+            providerKey: quota.canonicalKey,
+            accountKey: quota.accountKey,
+            providerName: quota.provider,
+            accountLabel: quota.accountLabel,
+            window: window,
+            kind: kind
+        )
     }
 
     private static func isResetTransition(
@@ -302,8 +348,8 @@ enum QuotaNotificationContentBuilder {
         case let .low(remainingPercent, _, resetsAt):
             let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
             let title = chinese
-                ? "\(event.providerName) \(windowLabel)配额偏低（剩 \(pct)%）"
-                : "\(event.providerName) \(windowLabel) quota low (\(pct)% left)"
+                ? "\(event.displayName) \(windowLabel)配额偏低（剩 \(pct)%）"
+                : "\(event.displayName) \(windowLabel) quota low (\(pct)% left)"
             if let resetsAt {
                 let stamp = formatResetStamp(
                     resetsAt,
@@ -322,8 +368,8 @@ enum QuotaNotificationContentBuilder {
         case let .reset(remainingPercent, resetsAt):
             let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
             let title = chinese
-                ? "\(event.providerName) \(windowLabel)配额已重置（剩 \(pct)%）"
-                : "\(event.providerName) \(windowLabel) quota reset (\(pct)% left)"
+                ? "\(event.displayName) \(windowLabel)配额已重置（剩 \(pct)%）"
+                : "\(event.displayName) \(windowLabel) quota reset (\(pct)% left)"
             if let resetsAt {
                 let stamp = formatResetStamp(
                     resetsAt,

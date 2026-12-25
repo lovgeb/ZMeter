@@ -52,10 +52,6 @@ struct SubscriptionSectionView: View {
         snapshot.calendar.component(.year, from: period.calendarStartDate)
     }
 
-    private func shortDay(_ key: String) -> String {
-        DashboardView.formatDayKey(key)
-    }
-
     var body: some View {
         let summary = periodSummary ?? store.periodSubscriptionSummary(
             for: period,
@@ -867,8 +863,8 @@ struct SubscriptionSectionView: View {
                 detail += " (\(periodHeaderLabel): \(allocText))"
             }
             if let cov = sub.coverageRange(calendar: snapshot.calendar) {
-                let startLabel = shortDay(SubscriptionFmt.dateKey(from: cov.start, calendar: snapshot.calendar))
-                let endLabel = shortDay(SubscriptionFmt.dateKey(from: cov.end, calendar: snapshot.calendar))
+                let startLabel = Fmt.shortDay(SubscriptionFmt.dateKey(from: cov.start, calendar: snapshot.calendar))
+                let endLabel = Fmt.shortDay(SubscriptionFmt.dateKey(from: cov.end, calendar: snapshot.calendar))
                 detail += cov.start == cov.end ? " [\(startLabel)]" : " [\(startLabel) – \(endLabel)]"
             }
             if sub.isIncome {

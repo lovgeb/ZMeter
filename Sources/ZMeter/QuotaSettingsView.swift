@@ -20,8 +20,6 @@ struct QuotaSettingsView: View {
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
-    @State private var copiedCLIPathSnippet = false
-    @State private var copiedCLIQuickStart = false
     @State private var screenRefreshToken = 0
 
     struct NotchHUDSettingsAvailability: Equatable {
@@ -108,6 +106,8 @@ struct QuotaSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             providersAndKeysSection()
             CardHairline()
+            AccountProfilesSectionView()
+            CardHairline()
             Text(L("Keys are stored securely in macOS Keychain."))
                 .font(ZType.micro)
                 .foregroundStyle(Color.secondary.opacity(0.82))
@@ -131,17 +131,17 @@ struct QuotaSettingsView: View {
         let detected = store.quotas
         let settings = store.quotaSettings
         let shownStatusBar = store.statusBarQuotas
-        let shownStatusBarKeys = Set(shownStatusBar.map(\.canonicalKey))
+        let shownStatusBarKeys = Set(shownStatusBar.map(\.accountKey))
 
         let detectedByKey = Dictionary(
-            detected.map { ($0.canonicalKey, $0) },
+            detected.map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let visibleDetected = detected.filter { !settings.isProviderHidden($0.canonicalKey) }
+        let visibleDetected = detected.filter { !settings.isProviderHidden($0.accountKey) }
         let customizedSelectedKeys = settings.statusBarProviderKeys.filter { !settings.isProviderHidden($0) }
         let effectiveSelectedKeys: [String] = (settings.hasCustomized && !customizedSelectedKeys.isEmpty)
             ? customizedSelectedKeys
-            : shownStatusBar.map(\.canonicalKey)
+            : shownStatusBar.map(\.accountKey)
 
         let windowDetected = visibleDetected.filter(\.hasWindowQuota)
         let allDetectedWindowQuotas: [ProviderQuota] = {
@@ -156,7 +156,7 @@ struct QuotaSettingsView: View {
         }()
         let hasAnyDetectedWindowQuota = !allDetectedWindowQuotas.isEmpty
         let windowByKey = Dictionary(
-            windowDetected.map { ($0.canonicalKey, $0) },
+            windowDetected.map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
 
@@ -167,15 +167,16 @@ struct QuotaSettingsView: View {
                 let quota = windowByKey[key]
                 rows.append(MenuBarCandidate(
                     key: key,
-                    displayName: quota?.provider ?? QuotaParser.displayName(forProvider: key),
+                    displayName: quota?.displayTitle
+                        ?? QuotaParser.displayName(forAccountKey: key, profiles: store.accountProfiles),
                     quota: quota,
                     isSelected: true
                 ))
             }
-            for quota in windowDetected where seen.insert(quota.canonicalKey).inserted {
+            for quota in windowDetected where seen.insert(quota.accountKey).inserted {
                 rows.append(MenuBarCandidate(
-                    key: quota.canonicalKey,
-                    displayName: quota.provider,
+                    key: quota.accountKey,
+                    displayName: quota.displayTitle,
                     quota: quota,
                     isSelected: false
                 ))
@@ -195,21 +196,22 @@ struct QuotaSettingsView: View {
             : Array(unselectedCandidates.prefix(inlineUnselectedLimit))
 
         let supplementaryCandidates = visibleDetected.filter {
-            !$0.metrics.isEmpty && !shownStatusBarKeys.contains($0.canonicalKey)
+            !$0.metrics.isEmpty && !shownStatusBarKeys.contains($0.accountKey)
         }
         let supplementaryByKey = Dictionary(
-            supplementaryCandidates.map { ($0.canonicalKey, $0) },
+            supplementaryCandidates.map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         let enabledSupplementary: [ProviderQuota] = settings.hasCustomized
             ? settings.todayCardProviderKeys.compactMap { supplementaryByKey[$0] }
             : []
-        let enabledKeySet = Set(enabledSupplementary.map(\.canonicalKey))
-        let availableSupplementary = supplementaryCandidates.filter { !enabledKeySet.contains($0.canonicalKey) }
+        let enabledKeySet = Set(enabledSupplementary.map(\.accountKey))
+        let availableSupplementary = supplementaryCandidates.filter { !enabledKeySet.contains($0.accountKey) }
         let hiddenProviderItems = settings.hiddenProviderKeys.map { key in
             HiddenProviderItem(
                 key: key,
-                name: detectedByKey[key]?.provider ?? QuotaParser.displayName(forProvider: key)
+                name: detectedByKey[key]?.displayTitle
+                    ?? QuotaParser.displayName(forAccountKey: key, profiles: store.accountProfiles)
             )
         }
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
@@ -503,153 +505,7 @@ struct QuotaSettingsView: View {
     }
 
     private func commandLineSection() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(L("COMMAND LINE"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                cliStatusBadge()
-            }
-
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("zmeter CLI"))
-                        .font(ZType.rowTitle)
-                        .foregroundStyle(.primary)
-                    Text(store.cliInstallPath ?? L("Symlink zmeter onto PATH for terminal statuslines and scripts."))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 6)
-                Button {
-                    _ = store.installCLI()
-                } label: {
-                    Text(store.cliInstallPath != nil ? L("Reinstall CLI") : L("Install CLI"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 8,
-                        verticalPadding: 3,
-                        cornerRadius: 6,
-                        baseOpacity: 0.08
-                    )
-                )
-                .fixedSize()
-            }
-            .hoverRowHighlight()
-
-            if let notice = store.cliInstallNotice {
-                Text(notice.message)
-                    .font(ZType.micro)
-                    .foregroundStyle(cliNoticeColor(for: notice.kind))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            cliSnippetRows()
-        }
-    }
-
-    @ViewBuilder
-    private func cliSnippetRows() -> some View {
-        if store.cliNeedsPathSetup {
-            let snippet = CLIInstaller.pathExportSnippet()
-            cliCommandRow(
-                label: L("Add to PATH"),
-                command: snippet,
-                copied: copiedCLIPathSnippet
-            ) {
-                store.copyToPasteboard(snippet)
-                copiedCLIPathSnippet = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    copiedCLIPathSnippet = false
-                }
-            }
-        }
-
-        if store.cliInstallPath != nil {
-            cliCommandRow(
-                label: L("Quick start"),
-                command: CLIInstaller.quickStartCommand,
-                copied: copiedCLIQuickStart
-            ) {
-                store.copyToPasteboard(CLIInstaller.quickStartCommand)
-                copiedCLIQuickStart = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    copiedCLIQuickStart = false
-                }
-            }
-        }
-    }
-
-    private func cliStatusBadge() -> some View {
-        let title: String
-        let color: Color
-        if store.cliInstallPath == nil {
-            title = L("Not installed")
-            color = Color.secondary
-        } else if store.cliNeedsPathSetup {
-            title = L("Not on PATH")
-            color = ZColor.warning(for: colorScheme)
-        } else {
-            title = L("Installed")
-            color = ZColor.positive(for: colorScheme)
-        }
-        return Text(title)
-            .font(ZType.microMedium)
-            .foregroundStyle(color)
-    }
-
-    private func cliNoticeColor(for kind: Store.QuotaStatusNotice.Kind) -> Color {
-        switch kind {
-        case .success:
-            ZColor.positive(for: colorScheme)
-        case .warning:
-            ZColor.warning(for: colorScheme)
-        case .error:
-            ZColor.critical(for: colorScheme)
-        }
-    }
-
-    private func cliCommandRow(
-        label: String,
-        command: String,
-        copied: Bool,
-        onCopy: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(ZType.microMedium)
-                .foregroundStyle(.secondary)
-            MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(command)
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                        .foregroundStyle(Color.primary.opacity(0.88))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 4)
-                    Button(action: onCopy) {
-                        Text(copied ? L("Copied") : L("Copy"))
-                            .font(ZType.microSemibold)
-                            .foregroundStyle(copied ? ZColor.positive(for: colorScheme) : Color.primary)
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(
-                        horizontalPadding: 7,
-                        verticalPadding: 2.5,
-                        cornerRadius: 5,
-                        baseOpacity: 0.11
-                    ))
-                    .fixedSize()
-                }
-            }
-        }
+        StatuslineBuilderSection()
     }
 
     private func portablePreferencesSection() -> some View {
@@ -680,12 +536,138 @@ struct QuotaSettingsView: View {
             }
             .hoverRowHighlight()
 
+            if let preview = store.stagedPortablePreferencesImport {
+                portablePreferencesPreviewCard(preview)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+
             if let notice = store.portablePreferencesNotice {
                 portablePreferencesNoticeStrip(notice)
                     .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
         }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.stagedPortablePreferencesImport)
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.portablePreferencesNotice)
+    }
+
+    private func portablePreferencesPreviewCard(
+        _ preview: PortablePreferencesImportPreview
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            portablePreferencesPreviewHeader(fileName: preview.fileName)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(preview.settingsChangeSummary())
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(preview.subscriptionsSummary())
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let warning = preview.emptySubscriptionsWarning() {
+                portablePreferencesEmptySubsWarning(warning)
+            }
+
+            portablePreferencesPreviewActions()
+        }
+        .padding(10)
+        .background(
+            colorScheme == .dark
+                ? Color.black.opacity(0.28)
+                : Color.primary.opacity(0.04),
+            in: shape
+        )
+        .overlay {
+            shape.strokeBorder(
+                Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09),
+                lineWidth: 0.5
+            )
+        }
+    }
+
+    private func portablePreferencesPreviewHeader(fileName: String) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+            Text(String(format: L("Ready to import %@"), fileName))
+                .font(ZType.rowTitleBold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button {
+                store.cancelStagedPortablePreferencesImport()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .buttonStyle(ChromeIconButtonStyle())
+            .accessibleIconButton(L("Dismiss"))
+        }
+    }
+
+    private func portablePreferencesPreviewActions() -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Spacer(minLength: 0)
+            Button {
+                store.cancelStagedPortablePreferencesImport()
+            } label: {
+                Text(L("Cancel"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.primary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 10,
+                    verticalPadding: 4,
+                    cornerRadius: 999,
+                    baseOpacity: 0.10
+                )
+            )
+
+            Button {
+                _ = store.applyStagedPortablePreferencesImport()
+            } label: {
+                Text(L("Apply Import"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.accentColor, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func portablePreferencesEmptySubsWarning(_ message: String) -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(warningColor)
+                .padding(.top, 1)
+            Text(message)
+                .font(ZType.micro)
+                .foregroundStyle(warningColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10), in: shape)
+        .overlay {
+            shape.strokeBorder(
+                warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24),
+                lineWidth: 0.5
+            )
+        }
     }
 
     private func portablePreferencesButtons() -> some View {
@@ -725,7 +707,7 @@ struct QuotaSettingsView: View {
         .fixedSize()
     }
 
-    private func portablePreferencesNoticeStrip(_ notice: Store.QuotaStatusNotice) -> some View {
+    private func portablePreferencesNoticeStrip(_ notice: Store.PortablePreferencesNotice) -> some View {
         let tint: Color = switch notice.kind {
         case .success:
             ZColor.positive(for: colorScheme)
@@ -752,26 +734,51 @@ struct QuotaSettingsView: View {
                 .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button {
-                store.dismissPortablePreferencesNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(tint.opacity(0.85))
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 0,
-                verticalPadding: 0,
-                cornerRadius: 4,
-                baseOpacity: 0.08
-            ))
-            .accessibleIconButton(L("Dismiss"))
+            portablePreferencesNoticeActions(notice: notice, tint: tint)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
         .overlay { shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
+    }
+
+    @ViewBuilder
+    private func portablePreferencesNoticeActions(
+        notice: Store.PortablePreferencesNotice,
+        tint: Color
+    ) -> some View {
+        if notice.canUndo, store.canUndoPortablePreferencesImport {
+            Button {
+                store.undoLastPortablePreferencesImport()
+            } label: {
+                Text(L("Undo"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(tint)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 7,
+                    verticalPadding: 2,
+                    cornerRadius: 999,
+                    baseOpacity: 0.12
+                )
+            )
+        }
+        Button {
+            store.dismissPortablePreferencesNotice()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(tint.opacity(0.85))
+                .frame(width: 16, height: 16)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 0,
+            verticalPadding: 0,
+            cornerRadius: 4,
+            baseOpacity: 0.08
+        ))
+        .accessibleIconButton(L("Dismiss"))
     }
 
     private func launchAtLoginSection() -> some View {
@@ -1315,22 +1322,24 @@ struct QuotaSettingsView: View {
         if let uniform = mode.uniformStyle {
             let legend = uniform.legend(orientation: orientation)
             guard mode.items.count > 1 else { return legend }
-            let names = mode.items.map(\.quota.provider).joined(separator: " → ")
+            let names = mode.items.map(\.quota.displayTitle).joined(separator: " → ")
             let orderLabel = prefersChinese ? "从左到右：\(names)" : "Left to right: \(names)"
             return "\(legend)\n\(orderLabel)"
         }
         let labeledNames = mode.items.map { item in
             let styleName = item.style.shortTitle
-            return prefersChinese ? "\(item.quota.provider)（\(styleName)）" : "\(item.quota.provider) (\(styleName))"
+            return prefersChinese
+                ? "\(item.quota.displayTitle)（\(styleName)）"
+                : "\(item.quota.displayTitle) (\(styleName))"
         }.joined(separator: " → ")
         let orderLine = prefersChinese ? "从左到右：\(labeledNames)" : "Left to right: \(labeledNames)"
 
         var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
         for item in mode.items {
             if let idx = groups.firstIndex(where: { $0.style == item.style }) {
-                groups[idx].providers.append(item.quota.provider)
+                groups[idx].providers.append(item.quota.displayTitle)
             } else {
-                groups.append((style: item.style, providers: [item.quota.provider]))
+                groups.append((style: item.style, providers: [item.quota.displayTitle]))
             }
         }
         let sep = prefersChinese ? "：" : ": "
@@ -1977,7 +1986,7 @@ struct QuotaSettingsView: View {
         let expansion = Self.restoreSectionExpansion(
             restoredKeys: restoredKeys,
             detectedByKey: detectedByKey,
-            shownStatusBarKeys: Set(store.statusBarQuotas.map(\.canonicalKey))
+            shownStatusBarKeys: Set(store.statusBarQuotas.map(\.accountKey))
         )
         if expansion.expandMenuBarCandidates {
             showAllMenuBarCandidates = true
@@ -2022,7 +2031,7 @@ struct QuotaSettingsView: View {
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(quota.provider)
+                Text(quota.displayTitle)
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -2033,19 +2042,19 @@ struct QuotaSettingsView: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
-            hideProviderButton(key: quota.canonicalKey, displayName: quota.provider)
-            Toggle(quota.provider, isOn: Binding(
+            hideProviderButton(key: quota.accountKey, displayName: quota.displayTitle)
+            Toggle(quota.displayTitle, isOn: Binding(
                 get: { isOptedIn },
-                set: { _ in store.toggleTodayCardProvider(quota.canonicalKey) }
+                set: { _ in store.toggleTodayCardProvider(quota.accountKey) }
             ))
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
             .fixedSize()
-            .accessibilityLabel(quota.provider)
+            .accessibilityLabel(quota.displayTitle)
         }
         .hoverRowHighlight()
         .contextMenu {
-            hideProviderContextMenuItem(key: quota.canonicalKey)
+            hideProviderContextMenuItem(key: quota.accountKey)
         }
     }
 

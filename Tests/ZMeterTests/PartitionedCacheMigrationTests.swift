@@ -21,8 +21,15 @@ final class PartitionedCacheMigrationTests: XCTestCase {
         let acMtime = try fileMtime(of: acFile)
         let acSize = try fileSize(of: acFile)
         let legacyName = "autoclaw-v1.json"
+        let enumeratedFile = try XCTUnwrap(
+            FileManager.default.contentsOfDirectory(
+                at: acRun,
+                includingPropertiesForKeys: nil,
+                options: .skipsHiddenFiles
+            ).first
+        )
         let legacy: [String: Any] = [
-            acFile.resolvingSymlinksInPath().path(percentEncoded: false): [
+            enumeratedFile.path(percentEncoded: false): [
                 "mtime": acMtime.timeIntervalSince1970,
                 "size": acSize,
                 "offset": acSize,
