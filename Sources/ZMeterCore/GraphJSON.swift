@@ -226,7 +226,9 @@ public enum QuotaParser {
         {
             return "google-one"
         }
-        if key == "anthropic" || key == "claude" {
+        if key == "anthropic" || key == "claude" || key == "claude code"
+            || key == "claude-code" || key == "claude_code"
+        {
             return "claude"
         }
         if key == "openai-codex" || key == "codex" {

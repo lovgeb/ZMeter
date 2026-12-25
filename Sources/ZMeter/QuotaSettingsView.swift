@@ -73,12 +73,6 @@ struct QuotaSettingsView: View {
             }
         }
         .cardSurface(.elevated)
-        .onAppear {
-            store.refreshLaunchAtLoginStatus()
-            store.refreshNotificationAuthorizationStatus()
-            store.refreshCLIInstallPath()
-            store.refreshClaudeCodeStatus()
-        }
         .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
             if isEmpty {
                 showHiddenProviders = false
