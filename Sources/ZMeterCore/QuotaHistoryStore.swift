@@ -336,16 +336,11 @@ public final class QuotaHistoryStore: @unchecked Sendable {
     }
 
     public static func makeEncoder() -> JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
+        JSONFilePersistence.makeISO8601Encoder()
     }
 
     public static func makeDecoder() -> JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
+        JSONFilePersistence.makeISO8601Decoder()
     }
 
     /// Loads persisted quota history from disk. Missing files return an empty
@@ -376,23 +371,21 @@ public final class QuotaHistoryStore: @unchecked Sendable {
     }
 
     public func write(_ snapshot: QuotaHistorySnapshot) throws {
-        let directory = historyURL.deletingLastPathComponent()
-        if !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        try Self.makeEncoder().encode(snapshot).write(to: historyURL, options: .atomic)
+        try JSONFilePersistence.writeAtomically(
+            snapshot,
+            to: historyURL,
+            encoder: Self.makeEncoder()
+        )
     }
 
     public func writeAsync(_ snapshot: QuotaHistorySnapshot) {
-        writeQueue.async { [self] in
-            do { try write(snapshot) } catch {
-                ZMeterLogger.shared.warning(
-                    "Failed to persist quota history: \(error.localizedDescription)",
-                    category: "quota-history",
-                    stage: "write"
-                )
-            }
-        }
+        JSONFilePersistence.writeAsync(
+            snapshot,
+            to: historyURL,
+            on: writeQueue,
+            failureMessagePrefix: "Failed to persist quota history",
+            logCategory: "quota-history"
+        )
     }
 
     /// Waits for any queued background writes to finish (used by unit tests).

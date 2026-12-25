@@ -9,29 +9,31 @@ import Foundation
 /// permissions (`0o700` scratch directories, `0o600` copied files) and `O_NOFOLLOW`
 /// symlink rejection on both sources and destinations.
 enum ReadOnlySQLiteFileSecurity {
-    static let directoryMode: mode_t = 0o700
-    static let fileMode: mode_t = 0o600
-    private static let copyBufferSize = 65536
+    static let directoryMode: mode_t = POSIXFileSecurity.directoryMode
+    static let fileMode: mode_t = POSIXFileSecurity.fileMode
 
     /// Opens `dirURL` with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`, verifies
     /// `S_IFDIR` via `fstat`, and tightens permissions to `0o700` with `fchmod`.
     static func verifyAndTightenDirectory(at dirURL: URL) throws {
-        let dirPath = trimmedTrailingSlash(dirURL.path(percentEncoded: false))
-        let dirDescriptor = open(dirPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard dirDescriptor >= 0 else {
-            throw posixError(errno)
-        }
-        defer { close(dirDescriptor) }
-
-        var dirStat = stat()
-        guard fstat(dirDescriptor, &dirStat) == 0 else {
-            throw posixError(errno)
-        }
-        guard (dirStat.st_mode & S_IFMT) == S_IFDIR else {
-            throw posixError(ENOTDIR)
-        }
-        guard fchmod(dirDescriptor, directoryMode) == 0 else {
-            throw posixError(errno)
+        switch POSIXFileSecurity.openVerified(
+            path: dirURL.path(percentEncoded: false),
+            flags: O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+            expectedType: .directory
+        ) {
+        case let .opened(opened):
+            defer { close(opened.fileDescriptor) }
+            if let chmodError = POSIXFileSecurity.tightenPermissions(
+                fileDescriptor: opened.fileDescriptor,
+                fileStat: opened.fileStat,
+                mode: directoryMode,
+                requireEffectiveUserOwnership: false
+            ) {
+                throw POSIXFileSecurity.posixError(chmodError)
+            }
+        case let .openFailed(errorCode), let .statFailed(errorCode):
+            throw POSIXFileSecurity.posixError(errorCode)
+        case .unexpectedFileType:
+            throw POSIXFileSecurity.posixError(ENOTDIR)
         }
     }
 
@@ -58,121 +60,58 @@ enum ReadOnlySQLiteFileSecurity {
         let destinationDescriptor = try createDestinationRegularFile(at: destinationURL)
         defer { close(destinationDescriptor) }
 
-        try streamContents(from: sourceDescriptor, to: destinationDescriptor)
+        try POSIXFileSecurity.streamContents(
+            from: sourceDescriptor,
+            to: destinationDescriptor
+        )
     }
 
     private static func openSourceRegularFile(
         at sourceURL: URL,
         ignoreMissingSource: Bool
     ) throws -> Int32? {
-        let sourcePath = trimmedTrailingSlash(sourceURL.path(percentEncoded: false))
-        let sourceDescriptor = open(sourcePath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        if sourceDescriptor < 0 {
-            let openError = errno
-            if ignoreMissingSource, openError == ENOENT {
+        switch POSIXFileSecurity.openVerified(
+            path: sourceURL.path(percentEncoded: false),
+            flags: O_RDONLY | O_NOFOLLOW | O_CLOEXEC,
+            expectedType: .regularFile
+        ) {
+        case let .opened(opened):
+            return opened.fileDescriptor
+        case let .openFailed(errorCode):
+            if ignoreMissingSource, errorCode == ENOENT {
                 return nil
             }
-            throw posixError(openError)
+            throw POSIXFileSecurity.posixError(errorCode)
+        case let .statFailed(errorCode):
+            throw POSIXFileSecurity.posixError(errorCode)
+        case .unexpectedFileType:
+            throw POSIXFileSecurity.posixError(EINVAL)
         }
-
-        var sourceStat = stat()
-        guard fstat(sourceDescriptor, &sourceStat) == 0 else {
-            let statError = errno
-            close(sourceDescriptor)
-            throw posixError(statError)
-        }
-        guard (sourceStat.st_mode & S_IFMT) == S_IFREG else {
-            close(sourceDescriptor)
-            throw posixError(EINVAL)
-        }
-        return sourceDescriptor
     }
 
     private static func createDestinationRegularFile(at destinationURL: URL) throws -> Int32 {
-        let destinationPath = trimmedTrailingSlash(destinationURL.path(percentEncoded: false))
         let destinationFlags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
-        let destinationDescriptor = open(destinationPath, destinationFlags, fileMode)
-        guard destinationDescriptor >= 0 else {
-            throw posixError(errno)
-        }
-
-        var destinationStat = stat()
-        guard fstat(destinationDescriptor, &destinationStat) == 0 else {
-            let statError = errno
-            close(destinationDescriptor)
-            throw posixError(statError)
-        }
-        guard (destinationStat.st_mode & S_IFMT) == S_IFREG else {
-            close(destinationDescriptor)
-            throw posixError(EINVAL)
-        }
-        guard fchmod(destinationDescriptor, fileMode) == 0 else {
-            let chmodError = errno
-            close(destinationDescriptor)
-            throw posixError(chmodError)
-        }
-        return destinationDescriptor
-    }
-
-    private static func streamContents(
-        from sourceDescriptor: Int32,
-        to destinationDescriptor: Int32
-    ) throws {
-        var buffer = [UInt8](repeating: 0, count: copyBufferSize)
-        try buffer.withUnsafeMutableBytes { rawBuffer in
-            guard let baseAddress = rawBuffer.baseAddress else { return }
-            while true {
-                let bytesRead = read(sourceDescriptor, baseAddress, rawBuffer.count)
-                if bytesRead == 0 {
-                    break
-                }
-                if bytesRead < 0 {
-                    if errno == EINTR {
-                        continue
-                    }
-                    throw posixError(errno)
-                }
-                try writeAll(
-                    baseAddress: baseAddress,
-                    count: bytesRead,
-                    to: destinationDescriptor
-                )
+        switch POSIXFileSecurity.openVerified(
+            path: destinationURL.path(percentEncoded: false),
+            flags: destinationFlags,
+            mode: fileMode,
+            expectedType: .regularFile
+        ) {
+        case let .opened(opened):
+            if let chmodError = POSIXFileSecurity.tightenPermissions(
+                fileDescriptor: opened.fileDescriptor,
+                fileStat: opened.fileStat,
+                mode: fileMode,
+                requireEffectiveUserOwnership: false
+            ) {
+                close(opened.fileDescriptor)
+                throw POSIXFileSecurity.posixError(chmodError)
             }
+            return opened.fileDescriptor
+        case let .openFailed(errorCode), let .statFailed(errorCode):
+            throw POSIXFileSecurity.posixError(errorCode)
+        case .unexpectedFileType:
+            throw POSIXFileSecurity.posixError(EINVAL)
         }
-    }
-
-    private static func writeAll(
-        baseAddress: UnsafeMutableRawPointer,
-        count: Int,
-        to destinationDescriptor: Int32
-    ) throws {
-        var offset = 0
-        while offset < count {
-            let bytesWritten = write(
-                destinationDescriptor,
-                baseAddress.advanced(by: offset),
-                count - offset
-            )
-            if bytesWritten > 0 {
-                offset += bytesWritten
-            } else if bytesWritten < 0, errno == EINTR {
-                continue
-            } else {
-                let errorCode = bytesWritten < 0 ? errno : EIO
-                throw posixError(errorCode)
-            }
-        }
-    }
-
-    private static func trimmedTrailingSlash(_ path: String) -> String {
-        var result = path
-        while result.count > 1, result.hasSuffix("/") {
-            result.removeLast()
-        }
-        return result
-    }
-
-    private static func posixError(_ code: Int32) -> NSError {
-        NSError(domain: NSPOSIXErrorDomain, code: Int(code))
     }
 }
