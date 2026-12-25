@@ -23,7 +23,13 @@ struct QuotaWebhookEditorView: View {
         VStack(alignment: .leading, spacing: 6) {
             labelField
             formatAndScopeRow
-            keychainURLField
+            KeychainSecretFieldView(
+                placeholder: hasSavedURL
+                    ? L("Saved in Keychain — enter to replace")
+                    : L("Enter webhook URL"),
+                text: $urlInput,
+                onSubmit: onSave
+            )
             if let validationError {
                 errorRow(validationError)
             }
@@ -95,40 +101,6 @@ struct QuotaWebhookEditorView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .accessibilityLabel(L("Provider scope"))
-        }
-    }
-
-    private var keychainURLField: some View {
-        let inputShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return HStack(alignment: .center, spacing: 6) {
-            SecureField(
-                hasSavedURL
-                    ? L("Saved in Keychain — enter to replace")
-                    : L("Enter webhook URL"),
-                text: $urlInput
-            )
-            .textFieldStyle(.plain)
-            .font(ZType.caption)
-            .foregroundStyle(.primary)
-            .onSubmit(onSave)
-
-            HStack(spacing: 3) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 9, weight: .medium))
-                Text(L("Keychain"))
-                    .font(ZType.micro)
-            }
-            .foregroundStyle(Color.secondary.opacity(0.85))
-            .fixedSize()
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: inputShape)
-        .overlay {
-            inputShape.strokeBorder(
-                Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
-                lineWidth: 0.5
-            )
         }
     }
 
