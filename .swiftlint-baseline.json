@@ -3427,7 +3427,7 @@
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
         "line": 131
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 688 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 693 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3442,11 +3442,11 @@
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
         "line": 255
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 109 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 71 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
-      "severity": "error"
+      "severity": "warning"
     }
   },
   {
@@ -3455,7 +3455,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 450
+        "line": 457
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 122 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3470,7 +3470,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 621
+        "line": 628
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 102 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3485,9 +3485,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 882
+        "line": 889
       },
-      "reason": "File should contain 400 lines or less: currently contains 882",
+      "reason": "File should contain 400 lines or less: currently contains 889",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -3502,7 +3502,7 @@
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
         "line": 8
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 817 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 829 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3570,33 +3570,18 @@
     }
   },
   {
-    "text": "    private func subscriptionSingleRow(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 606
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "    private func subscriptionMultiGroup(",
     "violation": {
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 668
+        "line": 707
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 121 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 95 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
-      "severity": "error"
+      "severity": "warning"
     }
   },
   {
@@ -3605,7 +3590,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 827
+        "line": 838
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 11",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -3620,7 +3605,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 827
+        "line": 838
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3635,7 +3620,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 857
+        "line": 868
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3650,9 +3635,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 1022
+        "line": 1046
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 413 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 409 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3665,7 +3650,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 1385
+        "line": 1402
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3680,9 +3665,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionSectionView.swift",
-        "line": 1483
+        "line": 1504
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1483",
+      "reason": "File should contain 1000 lines or less: currently contains 1504",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
