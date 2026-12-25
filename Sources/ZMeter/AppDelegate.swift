@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     let hotkeyManager: GlobalHotkeyManager
     var statusItem: NSStatusItem?
     let popover = NSPopover()
+    var logger: ZMeterLogger = .shared
     private let now: () -> Date
     private let deepLinkRefreshCooldown: TimeInterval
     private let activateApp: @MainActor () -> Void
@@ -144,14 +145,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     @discardableResult
     func handleDeepLink(_ url: URL) -> Bool {
-        guard let route = WidgetDeepLink.parse(url) else { return false }
+        let route: WidgetDeepLink
+        switch WidgetDeepLink.parseResult(url) {
+        case let .success(parsed):
+            route = parsed
+        case let .failure(error):
+            let sanitizedURL = WidgetDeepLink.sanitizedURLForLogging(url)
+            let redactedURL = ZMeterLogger.redact(sanitizedURL)
+            let redactedReason = ZMeterLogger.redact(error.reason)
+            logger.warning(
+                "Rejected deep link (\(redactedReason)): \(redactedURL)",
+                category: "deeplink",
+                stage: error.stage,
+                metadata: ["url": redactedURL, "reason": redactedReason]
+            )
+            return false
+        }
         switch route {
         case .dashboard:
             presentInteractivePopover()
         case let .refresh(silent):
             handleRefreshDeepLink(silent: silent)
-        case .settings:
-            openSettingsWindow()
+        case let .settings(tab):
+            openSettingsWindow(tab: tab.map(SettingsTab.init))
         case let .subscriptions(year):
             activateApp()
             store.openSubscriptionLedger(year: year)
@@ -177,11 +193,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             lastDeepLinkRefreshAt = currentTime
             store.refreshFromDeepLink()
         }
-        guard !silent, !popover.isShown, let button = statusItem?.button else { return }
-        if !isThrottled {
-            activateApp()
+        guard !silent else { return }
+        activateApp()
+        if !popover.isShown, let button = statusItem?.button {
+            presentPopover(relativeTo: button)
         }
-        presentPopover(relativeTo: button)
     }
 
     private func isDeepLinkRefreshThrottled(at currentTime: Date) -> Bool {
