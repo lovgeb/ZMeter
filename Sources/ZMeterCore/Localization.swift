@@ -628,7 +628,6 @@ private let zhMap: [String: String] = [
     "Default · %@": "默认 · %@",
     "Subscriptions are detected automatically.": "订阅信息会自动检测。",
     "Window": "窗口",
-    "Undo": "撤销",
     "Redo": "重做",
     "Cut": "剪切",
     "Paste": "粘贴",

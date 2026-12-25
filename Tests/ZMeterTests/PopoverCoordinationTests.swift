@@ -17,7 +17,7 @@ final class PopoverCoordinationTests: XCTestCase {
 
         let expectedKeys = ["r", ",", "t", "l", "q"]
         XCTAssertEqual(AppShortcutCommand.allCases.map(\.keyEquivalent), expectedKeys)
-        XCTAssertEqual(appSubmenu.items.map(\.keyEquivalent), expectedKeys)
+        XCTAssertEqual(appSubmenu.items.filter { !$0.isSeparatorItem }.map(\.keyEquivalent), expectedKeys)
 
         for command in AppShortcutCommand.allCases {
             let mainItem = try XCTUnwrap(

@@ -8,7 +8,7 @@ extension Store {
     /// active tracked quotas and configured subscriptions.
     var trackedProviderStatusKeys: [String] {
         var keys = Set<String>()
-        for quota in activeQuotas {
+        for quota in quotas {
             let key = QuotaParser.canonicalKey(for: quota.canonicalKey)
             if !key.isEmpty { keys.insert(key) }
         }

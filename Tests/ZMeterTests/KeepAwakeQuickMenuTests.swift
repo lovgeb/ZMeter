@@ -168,7 +168,7 @@ final class KeepAwakeQuickMenuTests: XCTestCase {
 
         let controller = KeepAwakeController(manager: manager)
         manager.shouldFailCreate = true
-        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let now = Date()
         controller.update(makeInputs(preventDisplaySleep: true, hasLiveAgents: true, lastActiveSeen: now))
         XCTAssertEqual(controller.status, .assertionFailed(.displaySleep))
 

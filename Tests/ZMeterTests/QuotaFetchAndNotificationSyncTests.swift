@@ -124,10 +124,10 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
     }
 
     @MainActor
-    private func waitUntil(timeout: TimeInterval = 2.0, condition: () -> Bool) {
+    private func waitUntil(timeout: TimeInterval = 2.0, condition: () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }
 
@@ -151,7 +151,7 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         let succeededSaveResult = await store.saveAndTestAPIKey("sk-good-key")
         XCTAssertTrue(succeededSaveResult)
 
-        waitUntil { !store.isTestingAPIKey }
+        await waitUntil { !store.isTestingAPIKey }
         XCTAssertFalse(store.isTestingAPIKey)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .success)
         XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 88.0)
@@ -206,12 +206,12 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
 
         var drainedMain = false
         DispatchQueue.main.async { drainedMain = true }
-        waitUntil { drainedMain }
+        await waitUntil { drainedMain }
         XCTAssertTrue(store.quotas.isEmpty)
         XCTAssertTrue(store.isTestingAPIKey)
 
         releaseSecond.signal()
-        waitUntil { !store.isTestingAPIKey }
+        await waitUntil { !store.isTestingAPIKey }
         XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 91.0)
     }
 
@@ -252,13 +252,13 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
 
         var drainedMain = false
         DispatchQueue.main.async { drainedMain = true }
-        waitUntil { drainedMain }
+        await waitUntil { drainedMain }
         XCTAssertTrue(store.quotas.isEmpty)
         XCTAssertTrue(store.isTestingAPIKey)
         XCTAssertNil(store.quotaStatusNotice)
 
         releaseSecond.signal()
-        waitUntil { !store.isTestingAPIKey }
+        await waitUntil { !store.isTestingAPIKey }
         XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 94.0)
         XCTAssertEqual(store.quotaStatusNotice?.kind, .success)
     }
@@ -277,7 +277,7 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         }
 
         let savedResult = await store.saveAndTestAPIKey("sk-active-test")
-        waitUntil { callCounter.current() == 1 }
+        await waitUntil { callCounter.current() == 1 }
         XCTAssertEqual(callCounter.current(), 1)
         XCTAssertTrue(savedResult)
 
@@ -285,7 +285,7 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         XCTAssertEqual(callCounter.current(), 1)
 
         releaseTest.signal()
-        waitUntil { !store.isTestingAPIKey }
+        await waitUntil { !store.isTestingAPIKey }
         XCTAssertEqual(store.quotas.first?.sessionRemainingPercent, 77.0)
     }
 
@@ -313,7 +313,7 @@ final class QuotaFetchAndNotificationSyncTests: XCTestCase {
         XCTAssertEqual(store.quotaStatusNotice?.message, L("Failed to save API key to Keychain"))
 
         releasePoll.signal()
-        waitUntil { store.quotas.first?.sessionRemainingPercent == 65.0 }
+        await waitUntil { store.quotas.first?.sessionRemainingPercent == 65.0 }
 
         XCTAssertEqual(store.quotaStatusNotice?.kind, .error)
         XCTAssertEqual(store.quotaStatusNotice?.message, L("Failed to save API key to Keychain"))

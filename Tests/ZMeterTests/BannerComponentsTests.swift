@@ -117,10 +117,12 @@ final class BannerComponentsTests: XCTestCase {
                     urlInput: .constant(""),
                     validationError: nil,
                     hasSavedURL: hasSavedURL,
+                    pendingClearURL: false,
                     scopeOptions: [(key: "openai", name: "OpenAI")],
                     scopeTitle: "All providers",
                     onSave: {},
                     onClearURL: hasSavedURL ? {} : nil,
+                    onUndoClearURL: nil,
                     onCancel: {}
                 )
                 .environment(\.colorScheme, scheme)

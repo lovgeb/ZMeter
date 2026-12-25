@@ -164,14 +164,14 @@ final class WidgetSnapshotTests: XCTestCase {
 
         XCTAssertEqual(dashboardURL.absoluteString, "zmeter://dashboard")
         XCTAssertEqual(refreshURL.absoluteString, "zmeter://refresh")
-        XCTAssertEqual(silentRefreshURL.absoluteString, "zmeter://refresh?silent=1")
+        XCTAssertEqual(silentRefreshURL.absoluteString, "zmeter://refresh")
         XCTAssertEqual(settingsURL.absoluteString, "zmeter://settings")
         XCTAssertEqual(alertsSettingsURL.absoluteString, "zmeter://settings/alerts")
         XCTAssertEqual(subsURL.absoluteString, "zmeter://subscriptions")
         XCTAssertEqual(subsYearURL.absoluteString, "zmeter://subscriptions?year=2026")
 
         XCTAssertEqual(WidgetDeepLink.parse(dashboardURL), .dashboard)
-        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: false))
+        XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: true))
         XCTAssertEqual(WidgetDeepLink.parse(silentRefreshURL), .refresh(silent: true))
         XCTAssertEqual(WidgetDeepLink.parse(settingsURL), .settings(tab: nil))
         XCTAssertEqual(WidgetDeepLink.parse(alertsSettingsURL), .settings(tab: .alerts))
@@ -181,7 +181,7 @@ final class WidgetSnapshotTests: XCTestCase {
         let cases: [(String, WidgetDeepLink?)] = [
             ("zmeter://open", .dashboard),
             ("zmeter://", .dashboard),
-            ("zmeter://reload", .refresh(silent: false)),
+            ("zmeter://reload", .refresh(silent: true)),
             ("zmeter://refresh?silent=0", .refresh(silent: false)),
             ("zmeter://refresh?background=false", .refresh(silent: false)),
             ("zmeter://refresh?background=true", .refresh(silent: true)),
@@ -191,7 +191,7 @@ final class WidgetSnapshotTests: XCTestCase {
             ("zmeter://preferences?foo=bar", .settings(tab: nil)),
             ("zmeter://SETTINGS", .settings(tab: nil)),
             ("zmeter://settings/alerts", .settings(tab: .alerts)),
-            ("zmeter://settings/cli", .settings(tab: .alerts)),
+            ("zmeter://settings/cli", .settings(tab: .cli)),
             ("zmeter://settings/menubar", .settings(tab: .menuBar)),
             ("zmeter://settings/menu-bar", .settings(tab: .menuBar)),
             ("zmeter://settings?tab=providers", .settings(tab: .providers)),

@@ -260,7 +260,7 @@ final class DeepLinkThrottleTests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
 
-        let refreshURL = try XCTUnwrap(URL(string: "zmeter://refresh"))
+        let refreshURL = try XCTUnwrap(URL(string: "zmeter://refresh?silent=0"))
 
         // Initial interactive refresh fetches data, activates app, and opens popover.
         XCTAssertTrue(delegate.handleDeepLink(refreshURL))

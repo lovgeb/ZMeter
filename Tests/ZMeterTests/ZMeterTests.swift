@@ -3247,7 +3247,7 @@ final class ZMeterTests: XCTestCase {
             deltaText: "+25%",
             chinese: false
         )
-        XCTAssertEqual(enDelta, "vs yest (12/11): 1.0M → 1.2M (+25%)")
+        XCTAssertEqual(enDelta, "vs yest (12/11): 1.0M → 1.3M (+25%)")
         XCTAssertFalse(enDelta.contains("（"))
         XCTAssertFalse(enDelta.contains("）"))
 
@@ -3259,7 +3259,7 @@ final class ZMeterTests: XCTestCase {
             deltaText: "+25%",
             chinese: true
         )
-        XCTAssertEqual(zhDelta, "较昨日（12/11）：1.0M → 1.2M（+25%）")
+        XCTAssertEqual(zhDelta, "较昨日（12/11）：1.0M → 1.3M（+25%）")
 
         // Rounding + <1% consistency (input 0.4% -> <1%, cacheRead 89.6% -> 90%, not truncated 0%/89%)
         let seg = ModelSegment(

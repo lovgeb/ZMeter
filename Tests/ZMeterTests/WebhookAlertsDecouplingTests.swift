@@ -18,6 +18,31 @@ private actor CapturedWebhookRequestStore {
     func snapshot() -> [Entry] { entries }
 }
 
+final class InMemoryAPIKeyStore: APIKeyStoring {
+    private var storage: [String: String] = [:]
+
+    func readKey(account: String) -> String? {
+        guard let raw = storage[account]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    @discardableResult
+    func saveKey(_ value: String, account: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        storage[account] = trimmed
+        return true
+    }
+
+    @discardableResult
+    func deleteKey(account: String) -> Bool {
+        storage.removeValue(forKey: account)
+        return true
+    }
+}
+
 final class WebhookAlertsDecouplingTests: XCTestCase {
     private func makeQuota(
         provider: String = "Claude",
@@ -28,7 +53,7 @@ final class WebhookAlertsDecouplingTests: XCTestCase {
     ) -> ProviderQuota {
         ProviderQuota(
             provider: provider,
-            plan: nil,
+            plan: "",
             sessionRemainingPercent: session,
             sessionResetsAt: sessionReset,
             weeklyRemainingPercent: weekly,

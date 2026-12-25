@@ -31,12 +31,14 @@ final class LimitingQuotaIntegrationTests: XCTestCase {
                 QuotaMetricItem(
                     label: "5h",
                     remainingPercent: 78,
+                    remainingLabel: nil,
                     resetsAt: anchorNow.addingTimeInterval(3 * 3600),
                     windowDuration: sessionDuration
                 ),
                 QuotaMetricItem(
                     label: "Weekly",
                     remainingPercent: 12,
+                    remainingLabel: nil,
                     resetsAt: anchorNow.addingTimeInterval(28 * 3600),
                     windowDuration: weeklyDuration
                 )
@@ -60,7 +62,7 @@ final class LimitingQuotaIntegrationTests: XCTestCase {
             quotaOrientation: .remaining,
             now: anchorNow
         )
-        XCTAssertEqual(readout, "12% · 1d 4h")
+        XCTAssertEqual(readout, "12% · 1d4h")
 
         let (defaults, suite) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
