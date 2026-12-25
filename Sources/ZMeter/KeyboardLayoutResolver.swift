@@ -77,10 +77,10 @@ final class KeyboardLayoutResolver: ObservableObject {
     /// Returns the layout-aware keycap label for a virtual key code, falling back to
     /// `GlobalHotkey.keyLabel(for:)` for non-printable, numpad, function, or untranslatable keys.
     func keyLabel(for keyCode: UInt32) -> String? {
-        if GlobalHotkey.layoutDependentKeyCodes.contains(keyCode),
-           let translated = keyTranslator(keyCode, cachedSnapshot),
-           !translated.isEmpty
-        {
+        guard GlobalHotkey.layoutDependentKeyCodes.contains(keyCode) else {
+            return GlobalHotkey.keyLabel(for: keyCode)
+        }
+        if let translated = keyTranslator(keyCode, cachedSnapshot), !translated.isEmpty {
             return translated
         }
         return GlobalHotkey.keyLabel(for: keyCode)
@@ -129,11 +129,8 @@ final class KeyboardLayoutResolver: ObservableObject {
     ) -> String? {
         guard keyCode <= UInt32(UInt16.max) else { return nil }
         return layoutData.withUnsafeBytes { rawBuffer -> String? in
-            guard let baseAddress = rawBuffer.baseAddress,
-                  rawBuffer.count >= MemoryLayout<UCKeyboardLayout>.size else
-            {
-                return nil
-            }
+            let minimumSize = MemoryLayout<UCKeyboardLayout>.size
+            guard rawBuffer.count >= minimumSize, let baseAddress = rawBuffer.baseAddress else { return nil }
             let layoutPtr = baseAddress.assumingMemoryBound(to: UCKeyboardLayout.self)
             var deadKeyState: UInt32 = 0
             var chars = [UniChar](repeating: 0, count: 4)
@@ -153,11 +150,11 @@ final class KeyboardLayoutResolver: ObservableObject {
             guard status == noErr, actualLength > 0 else { return nil }
             let translated = String(utf16CodeUnits: chars, count: actualLength)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !translated.isEmpty,
-                  translated.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else
-            {
-                return nil
+            guard !translated.isEmpty else { return nil }
+            let hasControlCharacter = translated.unicodeScalars.contains {
+                CharacterSet.controlCharacters.contains($0)
             }
+            guard !hasControlCharacter else { return nil }
             return translated.localizedUppercase
         }
     }
