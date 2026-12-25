@@ -102,50 +102,65 @@ extension Store {
         }
     }
 
+    private func clearProviderStatusState() -> Bool {
+        let didChange = !providerStatuses.isEmpty || !dismissedProviderIncidents.isEmpty
+        if !providerStatuses.isEmpty {
+            providerStatuses = [:]
+        }
+        if !dismissedProviderIncidents.isEmpty {
+            dismissedProviderIncidents = [:]
+        }
+        return didChange
+    }
+
     private func finishProviderStatusPoll(_ fetched: [String: ProviderServiceStatus]) {
         providerStatusInflight = false
         providerStatusTask = nil
         lastProviderStatusFetch = now()
         guard quotaSettings.providerStatusChecksEnabled else {
-            providerStatuses = [:]
-            dismissedProviderIncidents = [:]
+            _ = clearProviderStatusState()
             return
         }
-        applyProviderStatuses(fetched)
-        onUpdate?()
+        if applyProviderStatuses(fetched) {
+            onUpdate?()
+        }
     }
 
     /// Applies upstream status results independently of `applyQuotaFetchResult`.
     /// Never modifies `quotas`, `quotaHealth`, or `lastSuccessfulQuotaFetch`.
-    func applyProviderStatuses(_ statuses: [String: ProviderServiceStatus]) {
+    /// Returns `true` when `providerStatuses` or `dismissedProviderIncidents` changed.
+    @discardableResult
+    func applyProviderStatuses(_ statuses: [String: ProviderServiceStatus]) -> Bool {
         guard quotaSettings.providerStatusChecksEnabled else {
-            providerStatuses = [:]
-            dismissedProviderIncidents = [:]
-            return
+            return clearProviderStatusState()
         }
         let tracked = Set(trackedProviderStatusKeys)
         var filtered: [String: ProviderServiceStatus] = [:]
         for (rawKey, status) in statuses {
             let key = QuotaParser.canonicalKey(for: rawKey)
             guard tracked.contains(key) else { continue }
-            filtered[key] = status
+            if let existing = providerStatuses[key], existing.isSemanticallyEqual(to: status) {
+                filtered[key] = existing
+            } else {
+                filtered[key] = status
+            }
         }
 
         var updatedDismissed = dismissedProviderIncidents
         for (key, dismissed) in dismissedProviderIncidents {
-            guard let current = filtered[key] else {
+            guard let current = filtered[key], !dismissed.shouldAutoClear(for: current) else {
                 updatedDismissed.removeValue(forKey: key)
                 continue
             }
-            if dismissed.shouldAutoClear(for: current) {
-                updatedDismissed.removeValue(forKey: key)
-            }
         }
-        if updatedDismissed != dismissedProviderIncidents {
+        let dismissedChanged = updatedDismissed != dismissedProviderIncidents
+        if dismissedChanged {
             dismissedProviderIncidents = updatedDismissed
         }
-        if filtered != providerStatuses {
+        let statusesChanged = filtered != providerStatuses
+        if statusesChanged {
             providerStatuses = filtered
         }
+        return statusesChanged || dismissedChanged
     }
 }

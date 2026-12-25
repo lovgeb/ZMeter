@@ -404,6 +404,9 @@ final class Store: ObservableObject {
     let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let quotaHistoryStore: QuotaHistoryStore
+    /// In-memory latest capture timestamps per series key for duplicate polls that do
+    /// not trigger `@Published quotaHistory` invalidation or disk writes.
+    private var latestQuotaCaptureTimestamps: [String: Date] = [:]
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
     private let widgetSnapshotStore: WidgetSnapshotStore
@@ -3088,13 +3091,30 @@ final class Store: ObservableObject {
     }
 
     func quotaHistorySeries(providerKey: String, window: QuotaHistoryWindow) -> QuotaWindowSeries? {
-        quotaHistory.series(for: providerKey, window: window)
+        guard var series = quotaHistory.series(for: providerKey, window: window) else { return nil }
+        let key = QuotaHistorySnapshot.seriesKey(providerKey: providerKey, window: window)
+        guard let latestCapturedAt = latestQuotaCaptureTimestamps[key], var active = series.activeCycle else {
+            return series
+        }
+        if latestCapturedAt > active.lastCapturedAt {
+            active.lastCapturedAt = latestCapturedAt
+            series.activeCycle = active
+        }
+        return series
     }
 
-    private func recordQuotaHistory(for fetchedQuotas: [ProviderQuota], at now: Date) {
-        if quotaHistory.record(quotas: fetchedQuotas, at: now) {
-            quotaHistoryStore.writeAsync(quotaHistory)
+    func recordQuotaHistory(for fetchedQuotas: [ProviderQuota], at now: Date) {
+        var nextHistory = quotaHistory
+        let outcome = nextHistory.recordDetailed(quotas: fetchedQuotas, at: now)
+        for (seriesKey, capturedAt) in outcome.capturedAtBySeriesKey {
+            if let existing = latestQuotaCaptureTimestamps[seriesKey], existing >= capturedAt {
+                continue
+            }
+            latestQuotaCaptureTimestamps[seriesKey] = capturedAt
         }
+        guard outcome.hasStructuralChange else { return }
+        quotaHistory = nextHistory
+        quotaHistoryStore.writeAsync(nextHistory)
     }
 
     func evaluateAndDeliverAlerts(sourceHealth: [SourceHealth] = [], now: Date = Date()) {

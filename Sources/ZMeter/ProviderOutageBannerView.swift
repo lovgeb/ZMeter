@@ -13,6 +13,7 @@ struct ProviderOutageBannerListView: View {
                 ForEach(incidents) { status in
                     ProviderOutageBannerCard(
                         status: status,
+                        lastCheckedAt: store.lastProviderStatusFetch,
                         now: store.statusBarNow,
                         onOpenStatusPage: { store.openProviderStatusPage(for: status) },
                         onDismiss: { store.dismissProviderIncident(for: status.providerKey) }
@@ -25,6 +26,7 @@ struct ProviderOutageBannerListView: View {
 
 struct ProviderOutageBannerCard: View {
     let status: ProviderServiceStatus
+    var lastCheckedAt: Date?
     var now: Date = .init()
     let onOpenStatusPage: () -> Void
     let onDismiss: () -> Void
@@ -97,10 +99,17 @@ struct ProviderOutageBannerCard: View {
         }
     }
 
-    private var bannerTitle: String {
+    var effectiveCheckedAt: Date {
+        if let lastCheckedAt, lastCheckedAt > status.checkedAt {
+            return lastCheckedAt
+        }
+        return status.checkedAt
+    }
+
+    var bannerTitle: String {
         let base = "\(status.providerName) · \(status.severity.label())"
         let reference = now == .distantPast ? Date() : now
-        if let age = QuotaHealthState.staleAgeLabel(since: status.checkedAt, now: reference) {
+        if let age = QuotaHealthState.staleAgeLabel(since: effectiveCheckedAt, now: reference) {
             return "\(base) · \(age)"
         }
         return base
