@@ -27,7 +27,10 @@
 
 ## 提交前代码格式与静态检查
 
-- 首次配置本地开发环境时，运行 `make install-hooks` 安装 `.pre-commit-config.yaml` 中的 Git pre-commit 钩子，确保每次提交前自动检查暂存的 `.swift` 文件，以及 `.swiftformat`、`.swiftlint.yml`、`.swiftlint-baseline.json` 变更（分别触发 `scripts/check-swiftlint-baseline-format.sh`、`make format-check` 和 `make lint`）。
+- 首次配置本地开发环境时，运行 `make install-hooks` 安装 `.pre-commit-config.yaml` 中的 Git pre-commit 钩子，确保每次提交前自动检查：
+  - 暂存的 `.swift` 文件（`swiftformat` 与 `swiftlint`）；
+  - `.swiftformat`、`.swiftlint.yml`、`.swiftlint-baseline.json` 变更（分别触发 `scripts/check-swiftlint-baseline-format.sh`、`make format-check`、`make lint` 与 `swiftlint-baseline-ratchet` / `make lint-baseline-ratchet`）；
+  - `Resources/Info.plist`、`Resources/ZMeterWidget-Info.plist`、`project.yml` 变更（触发 `check-version` / `make check-version`）。
 - 本地安装的 `swiftformat` 推荐固定为 `0.64.8`（最低需满足 `.swiftformat` 中的 `--minversion 0.64.8` 校验），以与 CI（`.github/workflows/lint.yml`）规则完全一致。
 - 提交或发起 Pull Request 前，**必须运行以下与 CI 完全一致的检查命令并全部通过**：
   1. 运行 `make format`（`swiftformat Sources Tests`）按 `.swiftformat` 规则自动格式化 Swift 代码。
@@ -37,7 +40,20 @@
 - 如因清理既有违规或调整代码行号需要刷新 `.swiftlint-baseline.json`，**必须运行 `make lint-baseline`**（依赖 `jq`）：该命令会重新生成基线并按 `.violation.location.file`、`.violation.location.line`、`.violation.location.character`、`.violation.ruleIdentifier` 以规范化多行 JSON 格式排序输出，避免单行压缩导致的合并冲突与不可审阅 diff。
 - **CI 基线棘轮（ratchet）策略**（见 `.github/workflows/lint.yml`，与本地共享 `scripts/check-swiftlint-baseline-format.sh` 和 `scripts/check-swiftlint-baseline-ratchet.py`）：
   - `push` 与 `pull_request` 均会通过 `scripts/check-swiftlint-baseline-format.sh` 校验 `.swiftlint-baseline.json` 是否保持规范化多行排序格式。
-  - `pull_request` 会通过 `scripts/check-swiftlint-baseline-ratchet.py` 将 PR 的 `.swiftlint-baseline.json` 与目标基线分支对比：禁止总基线违规数增加、禁止 `error` 级别基线违规数增加，且禁止受保护规则（`force_unwrapping`、`deprecated_foreground_color`、`deprecated_url_path_api`、`inline_semicolon`）的基线违规数增加；仅允许持平（如行号偏移）或减少。
+  - `pull_request`（对比目标基线分支 `origin/${GITHUB_BASE_REF}`）与 `main` 分支 `push`（当 `HEAD~1` 包含 `.swiftlint-baseline.json` 时对比 `HEAD~1`）均会通过 `scripts/check-swiftlint-baseline-ratchet.py` 执行基线棘轮检查，并校验 `PROTECTED_RULES` 与 `.swiftlint.yml` 中的 `opt_in_rules` / `custom_rules` 保持一致：禁止总基线违规数增加、禁止 `error` 级别基线违规数增加，且禁止受保护规则（`force_unwrapping`、`deprecated_foreground_color`、`deprecated_url_path_api`、`inline_semicolon`、`deprecated_overlay_background`）的基线违规数增加；仅允许持平（如行号偏移）或减少。
+
+## `main` 分支保护规则集（Ruleset as Code）
+
+- `main` 分支保护规则以代码形式维护在 `.github/rulesets/main.json`（作用于 `~DEFAULT_BRANCH`），默认启用以下护栏：
+  - 禁止删除分支（`deletion`）与强制推送（`non_fast_forward`）。
+  - 要求通过 Pull Request 合并（`required_approving_review_count: 0`，便于单人维护者在检查通过后合并），并保留仓库管理员（`RepositoryRole` / `actor_id: 5`）的紧急绕过权限。
+  - 要求必需状态检查 `SwiftFormat` 与 `SwiftLint`（与 `.github/workflows/lint.yml` 中的 job 名称一致）全部通过后方可合并。
+- 仓库管理员可通过幂等脚本同步该规则集到 GitHub（需提前完成 `gh auth login`，且仓库为公开仓库或已启用支持 Repository Rulesets 的付费计划）：
+  ```bash
+  ./scripts/apply-main-ruleset.sh
+  ```
+  如需指定其他仓库，可传参：`./scripts/apply-main-ruleset.sh owner/repo`。
+- **后续演进**：待 `.github/workflows/ci.yml` 中的 macOS 工作流 `Build and test (macOS)` 长期稳定通过后，可在 `.github/rulesets/main.json` 的 `required_status_checks` 中追加 `{"context": "Build and test (macOS)"}` 并重新运行 `./scripts/apply-main-ruleset.sh` 同步生效。
 
 ## 提交前构建与测试校验
 
