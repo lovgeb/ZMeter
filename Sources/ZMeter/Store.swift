@@ -1706,6 +1706,12 @@ final class Store: ObservableObject {
         scheduleNextRefresh()
     }
 
+    func setPaceSchedule(_ schedule: QuotaPaceSchedule) {
+        var next = quotaSettings
+        next.setPaceSchedule(schedule)
+        applyQuotaSettings(next)
+    }
+
     func setNotchHUDEnabled(_ enabled: Bool) {
         var next = quotaSettings
         next.setNotchHUDEnabled(enabled)
@@ -1992,6 +1998,7 @@ final class Store: ObservableObject {
             || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
             || previous.providerStyles != sanitized.providerStyles
             || previous.defaultProviderStyle != sanitized.defaultProviderStyle
+            || previous.paceSchedule != sanitized.paceSchedule
         if widgetDisplayChanged {
             syncWidgetSnapshot(immediateReload: true)
         }

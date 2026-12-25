@@ -41,11 +41,8 @@ import Foundation
             public let segmentGap: Double
 
             public init(
-                outerInset: CGFloat,
-                outerLineWidth: CGFloat,
-                innerInset: CGFloat,
-                innerLineWidth: CGFloat,
-                segmentGap: Double
+                outerInset: CGFloat, outerLineWidth: CGFloat,
+                innerInset: CGFloat, innerLineWidth: CGFloat, segmentGap: Double
             ) {
                 self.outerInset = outerInset
                 self.outerLineWidth = outerLineWidth
@@ -84,6 +81,7 @@ import Foundation
         public var weeklyWindowDuration: TimeInterval?
         public var now: Date
         public var monogram: String?
+        public var paceSchedule: QuotaPaceSchedule?
 
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,7 +97,8 @@ import Foundation
             weeklyResetsAt: Date? = nil,
             weeklyWindowDuration: TimeInterval? = nil,
             now: Date = Date(),
-            monogram: String? = nil
+            monogram: String? = nil,
+            paceSchedule: QuotaPaceSchedule? = nil
         ) {
             self.session = session
             self.weekly = weekly
@@ -112,6 +111,7 @@ import Foundation
             self.weeklyWindowDuration = weeklyWindowDuration
             self.now = now
             self.monogram = monogram
+            self.paceSchedule = paceSchedule
         }
 
         public var body: some View {
@@ -120,7 +120,8 @@ import Foundation
                 remainingPercent: session,
                 resetsAt: sessionResetsAt,
                 windowDuration: sessionWindowDuration,
-                now: now
+                now: now,
+                schedule: paceSchedule
             )
             ZStack {
                 ring(
@@ -149,7 +150,8 @@ import Foundation
                     remainingPercent: weekly,
                     resetsAt: weeklyResetsAt,
                     windowDuration: weeklyWindowDuration,
-                    now: now
+                    now: now,
+                    schedule: paceSchedule
                 )
                 ring(
                     inset: compact ? 3.1 : 3.2,
@@ -233,7 +235,9 @@ import Foundation
             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: quotaOrientation)
             .padding(metrics.innerInset)
         }
+    }
 
+    extension QuotaRings {
         @ViewBuilder
         private func ring(
             inset: CGFloat,
@@ -384,12 +388,9 @@ import Foundation
                 guard segUsed > epsilon else { continue }
                 let slotEnd = (dayIndex == 0) ? 1.0 : Double(dayCount - dayIndex) * slot
                 let start = (dayIndex == dayCount - 1 && segUsed >= 1.0) ? 0.0 : max(0.0, slotEnd - segUsed * slot)
+                let colorIndex = (dayCount - 1) - dayIndex
                 specs.append(QuotaRingSegmentSpec(
-                    index: dayIndex,
-                    colorIndex: (dayCount - 1) - dayIndex,
-                    start: start,
-                    end: slotEnd,
-                    activeFraction: segUsed
+                    index: dayIndex, colorIndex: colorIndex, start: start, end: slotEnd, activeFraction: segUsed
                 ))
             }
             return ProgressiveRingSpec(unusedEnd: 1.0 - used, segments: specs)

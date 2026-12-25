@@ -991,6 +991,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             ringStyle: store.quotaSettings.ringStyle,
             providerStyles: store.quotaSettings.providerStyles,
             quotaOrientation: store.quotaSettings.quotaOrientation,
+            paceSchedule: store.quotaSettings.paceSchedule,
             lastError: store.lastError,
             errorMessage: store.errorMessage,
             quotaHealth: store.quotaHealth,
@@ -1015,6 +1016,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         providerStyles: [String: StatusBarProviderStyle] = [:],
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule = .default,
         lastError: ScanError? = nil,
         errorMessage: String? = nil,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
@@ -1069,6 +1071,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         )
         let sectionContext = TooltipSectionContext(
             quotaOrientation: quotaOrientation,
+            paceSchedule: paceSchedule,
             chinese: chinese,
             calendar: calendar,
             now: now
@@ -1125,6 +1128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     private struct TooltipSectionContext {
         let quotaOrientation: StatusBarQuotaOrientation
+        let paceSchedule: QuotaPaceSchedule
         let chinese: Bool
         let calendar: Calendar
         let now: Date
@@ -1174,7 +1178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                     } ?? (metric.remainingLabel ?? "")
                 guard !value.isEmpty else { continue }
                 var line = "\(metric.label) \(value)"
-                if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: context.now),
+                if let pace = QuotaPaceCalculator.evaluate(
+                       metric: metric,
+                       now: context.now,
+                       schedule: context.paceSchedule,
+                       calendar: context.calendar
+                   ),
                    let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
                 {
                     line += " · \(summary)"

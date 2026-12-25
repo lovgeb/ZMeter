@@ -52,6 +52,7 @@ struct ZMeterLargeWidgetView: View {
                     tokenTotals: snapshot.tokenTotals,
                     isStale: isStale,
                     orientation: orientation,
+                    paceSchedule: snapshot.displaySettings.paceSchedule,
                     now: now
                 )
             } else {
@@ -119,7 +120,8 @@ struct ZMeterLargeWidgetView: View {
         let singleMode = StatusBarQuotaMode(
             items: [item],
             placeholderStyle: item.style,
-            quotaOrientation: orientation
+            quotaOrientation: orientation,
+            paceSchedule: snapshot.displaySettings.paceSchedule
         ).adaptedForWidgetRendering(isFullColor: isFullColor)
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
@@ -132,6 +134,7 @@ struct ZMeterLargeWidgetView: View {
                 isStale: isFullColor ? isStale : false,
                 showsStaleBadge: false,
                 quotaOrientation: orientation,
+                paceSchedule: snapshot.displaySettings.paceSchedule,
                 now: now
             )
             .zmeterWidgetAccentable()

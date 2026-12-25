@@ -326,6 +326,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var globalHotkey: GlobalHotkey? = .defaultToggle
     public var providerStatusChecksEnabled: Bool = true
     public var webhookDestinations: [WebhookDestination] = []
+    public var paceSchedule: QuotaPaceSchedule = .default
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -354,7 +355,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         keepAwakePreventDisplaySleep: Bool = false,
         globalHotkey: GlobalHotkey? = .defaultToggle,
         providerStatusChecksEnabled: Bool = true,
-        webhookDestinations: [WebhookDestination] = []
+        webhookDestinations: [WebhookDestination] = [],
+        paceSchedule: QuotaPaceSchedule = .default
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
@@ -391,6 +393,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.globalHotkey = globalHotkey?.sanitized
         self.providerStatusChecksEnabled = providerStatusChecksEnabled
         self.webhookDestinations = Self.sanitizeWebhookDestinations(webhookDestinations)
+        self.paceSchedule = paceSchedule.sanitized
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -419,6 +422,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case globalHotkey
         case providerStatusChecksEnabled
         case webhookDestinations
+        case paceSchedule
     }
 
     public init(from decoder: Decoder) throws {
@@ -506,6 +510,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .webhookDestinations
         ) ?? []
         webhookDestinations = Self.sanitizeWebhookDestinations(rawWebhooks)
+        paceSchedule = try container.decodeIfPresent(
+            QuotaPaceSchedule.self,
+            forKey: .paceSchedule
+        )?.sanitized ?? .default
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -555,6 +563,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             Self.sanitizeWebhookDestinations(webhookDestinations),
             forKey: .webhookDestinations
         )
+        try container.encode(paceSchedule.sanitized, forKey: .paceSchedule)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -933,6 +942,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         webhookDestinations[index].isEnabled = enabled
     }
 
+    public mutating func setPaceSchedule(_ schedule: QuotaPaceSchedule) {
+        paceSchedule = schedule.sanitized
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarSourceMode: statusBarSourceMode,
@@ -959,7 +972,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep,
             globalHotkey: globalHotkey?.sanitized,
             providerStatusChecksEnabled: providerStatusChecksEnabled,
-            webhookDestinations: webhookDestinations
+            webhookDestinations: webhookDestinations,
+            paceSchedule: paceSchedule.sanitized
         )
     }
 

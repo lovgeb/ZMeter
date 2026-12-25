@@ -8,6 +8,7 @@ struct ZMeterLargeSingleProviderView: View {
     let tokenTotals: WidgetTokenTotals?
     let isStale: Bool
     let orientation: StatusBarQuotaOrientation
+    var paceSchedule: QuotaPaceSchedule = .default
     let now: Date
 
     @Environment(\.colorScheme) private var colorScheme
@@ -19,9 +20,9 @@ struct ZMeterLargeSingleProviderView: View {
 
     var body: some View {
         let quota = item.quota
-        let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now)
-        let sessionPace = QuotaPaceCalculator.evaluateSession(for: quota, now: now)
-        let weeklyPace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now)
+        let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
+        let sessionPace = QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
+        let weeklyPace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
 
         VStack(alignment: .leading, spacing: 12) {
             heroSection(quota: quota, dominantTier: dominantTier)
@@ -60,7 +61,8 @@ struct ZMeterLargeSingleProviderView: View {
         let singleMode = StatusBarQuotaMode(
             items: [item],
             placeholderStyle: item.style,
-            quotaOrientation: orientation
+            quotaOrientation: orientation,
+            paceSchedule: paceSchedule
         ).adaptedForWidgetRendering(isFullColor: isFullColor)
 
         return HStack(alignment: .center, spacing: 12) {
@@ -69,6 +71,7 @@ struct ZMeterLargeSingleProviderView: View {
                 isStale: isFullColor ? isStale : false,
                 showsStaleBadge: false,
                 quotaOrientation: orientation,
+                paceSchedule: paceSchedule,
                 now: now
             )
             .zmeterWidgetAccentable()

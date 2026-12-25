@@ -114,10 +114,12 @@ struct ZMeterSmallWidgetView: View {
         orientation: StatusBarQuotaOrientation
     ) -> some View {
         let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
+        let paceSchedule = snapshot.displaySettings.paceSchedule
         let baseMode = StatusBarQuotaMode(
             items: primaryItem.map { [$0] } ?? [],
             placeholderStyle: placeholderStyle,
-            quotaOrientation: orientation
+            quotaOrientation: orientation,
+            paceSchedule: paceSchedule
         )
         let singleMode = baseMode.adaptedForWidgetRendering(isFullColor: isFullColor)
 
@@ -127,6 +129,7 @@ struct ZMeterSmallWidgetView: View {
                 isStale: isFullColor ? isStale : false,
                 showsStaleBadge: false,
                 quotaOrientation: orientation,
+                paceSchedule: paceSchedule,
                 now: now
             )
             .zmeterWidgetAccentable()
@@ -277,7 +280,8 @@ struct ZMeterMediumWidgetView: View {
         let singleMode = StatusBarQuotaMode(
             items: [item],
             placeholderStyle: item.style,
-            quotaOrientation: orientation
+            quotaOrientation: orientation,
+            paceSchedule: snapshot.displaySettings.paceSchedule
         )
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
@@ -290,6 +294,7 @@ struct ZMeterMediumWidgetView: View {
                 isStale: isFullColor ? isStale : false,
                 showsStaleBadge: false,
                 quotaOrientation: orientation,
+                paceSchedule: snapshot.displaySettings.paceSchedule,
                 now: now
             )
             .zmeterWidgetAccentable()

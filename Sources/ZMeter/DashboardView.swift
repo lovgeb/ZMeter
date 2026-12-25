@@ -1300,9 +1300,10 @@ struct DashboardView: View {
     @ViewBuilder
     private func otherQuotaRow(_ quota: ProviderQuota) -> some View {
         let orientation = store.quotaSettings.quotaOrientation
+        let paceSchedule = store.quotaSettings.paceSchedule
         let now = Date()
         let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
-            let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now)
+            let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now, schedule: paceSchedule)
             let window = QuotaHistoryWindow.from(metricLabel: metric.label)
             if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent),
                let displayedText = QuotaOrientationFormatter.percentText(
@@ -1334,13 +1335,12 @@ struct DashboardView: View {
             return nil
         }
         if !items.isEmpty {
+            let tooltip = Self.otherQuotaTooltip(quota, orientation: orientation, paceSchedule: paceSchedule, now: now)
             let hasWindowBar = items.contains { $0.percent != nil && ($0.pace != nil || $0.resetsAt != nil) }
             if hasWindowBar {
-                windowQuotaPaceStrip(quota: quota, items: items, orientation: orientation, now: now)
-                    .help(Self.otherQuotaTooltip(quota, orientation: orientation, now: now))
+                windowQuotaPaceStrip(quota: quota, items: items, orientation: orientation, now: now).help(tooltip)
             } else {
-                compactQuotaRow(quota: quota, items: items, orientation: orientation)
-                    .help(Self.otherQuotaTooltip(quota, orientation: orientation, now: now))
+                compactQuotaRow(quota: quota, items: items, orientation: orientation).help(tooltip)
             }
         }
     }
@@ -1361,7 +1361,11 @@ struct DashboardView: View {
         orientation: StatusBarQuotaOrientation,
         now: Date
     ) -> some View {
-        let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now)
+        let dominantTier = QuotaPaceCalculator.dominantTier(
+            for: quota,
+            now: now,
+            schedule: store.quotaSettings.paceSchedule
+        )
         let isExpanded = expandedQuotaProviders.contains(quota.canonicalKey)
         let hasBurndownWindow = items.contains { $0.window != nil && $0.percent != nil }
         return VStack(alignment: .leading, spacing: 6) {
@@ -1450,10 +1454,7 @@ struct DashboardView: View {
         now: Date
     ) -> some View {
         let healthColor = quotaHealthColor(percent: item.percent, pace: item.pace)
-        let statusText = QuotaOrientationFormatter.labeledPercent(
-            fromRemaining: item.percent,
-            orientation: orientation
-        )
+        let statusText = QuotaOrientationFormatter.labeledPercent(fromRemaining: item.percent, orientation: orientation)
         if let pct = item.percent, let statusText {
             let rowContent = windowQuotaBarContent(
                 item,
@@ -1480,6 +1481,7 @@ struct DashboardView: View {
                             windowDuration: item.windowDuration ?? window.defaultDuration,
                             accentColor: healthColor,
                             orientation: orientation,
+                            paceSchedule: store.quotaSettings.paceSchedule,
                             now: now
                         )
                         .padding(.leading, 54)
@@ -1738,11 +1740,13 @@ struct DashboardView: View {
     static func otherQuotaTooltip(
         _ quota: ProviderQuota,
         orientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule = .default,
         now: Date = Date(),
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current
     ) -> String {
         var lines = [quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)"]
+        var usedSchedule = false
         for metric in quota.metrics {
             var pieces: [String] = [metric.label]
             if let pctText = QuotaOrientationFormatter.labeledPercent(
@@ -1755,9 +1759,17 @@ struct DashboardView: View {
             if let label = metric.remainingLabel, !label.isEmpty {
                 pieces.append("(\(label))")
             }
-            if let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now),
+            if let pace = QuotaPaceCalculator.evaluate(
+                   metric: metric,
+                   now: now,
+                   schedule: paceSchedule,
+                   calendar: calendar
+               ),
                let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
             {
+                if pace.usesWorkSchedule {
+                    usedSchedule = true
+                }
                 pieces.append("· \(summary)")
             }
             if let resetsAt = metric.resetsAt {
@@ -1765,6 +1777,11 @@ struct DashboardView: View {
                 pieces.append("· \(L("resets", chinese: chinese)) \(stamp)")
             }
             lines.append(pieces.joined(separator: " "))
+        }
+        if usedSchedule {
+            let label = L("Pace schedule", chinese: chinese)
+            let sep = chinese ? "：" : ": "
+            lines.append("\(label)\(sep)\(paceSchedule.compactSummary(chinese: chinese))")
         }
         return lines.joined(separator: "\n")
     }
