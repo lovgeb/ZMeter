@@ -53,100 +53,124 @@ struct ZMeterSmallWidgetView: View {
     }
 
     var body: some View {
+        let resolution = snapshot.resolveProvider(forProviderKey: selectedProviderKey, uncapped: false)
+        if let name = resolution.unavailableProviderName, let reason = resolution.unavailableReason {
+            ZMeterPinnedUnavailableView(
+                providerName: name,
+                reason: reason,
+                isCompact: true
+            )
+        } else {
+            smallQuotaContent(primaryItem: resolution.items.first)
+        }
+    }
+
+    private func smallQuotaContent(primaryItem: StatusBarQuotaItem?) -> some View {
         let isStale = snapshot.isStale(now: now)
         let orientation = snapshot.displaySettings.quotaOrientation
-        let primaryItem = snapshot.primaryQuotaItem(forProviderKey: selectedProviderKey)
-        let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
-        let baseMode = primaryItem.map {
-            StatusBarQuotaMode(
-                items: [$0],
-                placeholderStyle: placeholderStyle,
-                quotaOrientation: orientation
-            )
-        } ?? StatusBarQuotaMode(
-            items: [],
-            placeholderStyle: placeholderStyle,
-            quotaOrientation: orientation
-        )
-        let singleMode = baseMode.adaptedForWidgetRendering(isFullColor: isFullColor)
         let nextReset = primaryItem.flatMap {
             WidgetResetFormatter.nextResetDate(for: $0.quota, after: now)
         }
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(primaryItem?.quota.provider ?? "ZMeter")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if isStale {
-                    ZMeterWidgetStaleBadge(
-                        snapshot: snapshot,
-                        now: now,
-                        isFullColor: isFullColor,
-                        colorScheme: colorScheme
-                    )
-                } else if let nextReset {
-                    Text(WidgetResetFormatter.shortStamp(for: nextReset))
-                        .font(.system(size: 10, weight: .regular).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            HStack(alignment: .center, spacing: 10) {
-                StatusBarQuotaGauge(
-                    mode: singleMode,
-                    isStale: isFullColor ? isStale : false,
-                    showsStaleBadge: false,
-                    quotaOrientation: orientation,
-                    now: now
-                )
-                .zmeterWidgetAccentable()
-                .scaleEffect(1.45)
-                .frame(width: 28, height: 28)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if let quota = primaryItem?.quota {
-                        if let session = quota.sessionRemainingPercent {
-                            metricLine(label: L("5h"), remainingPercent: session, orientation: orientation)
-                        }
-                        if let weekly = quota.weeklyRemainingPercent {
-                            metricLine(label: L("Wk"), remainingPercent: weekly, orientation: orientation)
-                        }
-                    } else {
-                        Text(L("No quota"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
+        return VStack(alignment: .leading, spacing: 8) {
+            smallHeaderRow(primaryItem: primaryItem, isStale: isStale, nextReset: nextReset)
+            smallGaugeRow(primaryItem: primaryItem, isStale: isStale, orientation: orientation)
             Spacer(minLength: 0)
+            smallFooter(nextReset: nextReset)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func smallHeaderRow(
+        primaryItem: StatusBarQuotaItem?,
+        isStale: Bool,
+        nextReset: Date?
+    ) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(primaryItem?.quota.provider ?? "ZMeter")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if isStale {
+                ZMeterWidgetStaleBadge(
+                    snapshot: snapshot,
+                    now: now,
+                    isFullColor: isFullColor,
+                    colorScheme: colorScheme
+                )
+            } else if let nextReset {
+                Text(WidgetResetFormatter.shortStamp(for: nextReset))
+                    .font(.system(size: 10, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func smallGaugeRow(
+        primaryItem: StatusBarQuotaItem?,
+        isStale: Bool,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
+        let baseMode = StatusBarQuotaMode(
+            items: primaryItem.map { [$0] } ?? [],
+            placeholderStyle: placeholderStyle,
+            quotaOrientation: orientation
+        )
+        let singleMode = baseMode.adaptedForWidgetRendering(isFullColor: isFullColor)
+
+        return HStack(alignment: .center, spacing: 10) {
+            StatusBarQuotaGauge(
+                mode: singleMode,
+                isStale: isFullColor ? isStale : false,
+                showsStaleBadge: false,
+                quotaOrientation: orientation,
+                now: now
+            )
+            .zmeterWidgetAccentable()
+            .scaleEffect(1.45)
+            .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(formattedTodayTokens)
-                        .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.primary)
-                        .zmeterWidgetAccentable()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(L("today"))
-                        .font(.system(size: 10, weight: .medium))
+                if let quota = primaryItem?.quota {
+                    if let session = quota.sessionRemainingPercent {
+                        metricLine(label: L("5h"), remainingPercent: session, orientation: orientation)
+                    }
+                    if let weekly = quota.weeklyRemainingPercent {
+                        metricLine(label: L("Wk"), remainingPercent: weekly, orientation: orientation)
+                    }
+                } else {
+                    Text(L("No quota"))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
-                }
-
-                if let nextReset {
-                    Text(WidgetResetFormatter.resetsLabel(for: nextReset, now: now))
-                        .font(.system(size: 10, weight: .regular).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func smallFooter(nextReset: Date?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(formattedTodayTokens)
+                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .zmeterWidgetAccentable()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(L("today"))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let nextReset {
+                Text(WidgetResetFormatter.resetsLabel(for: nextReset, now: now))
+                    .font(.system(size: 10, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
     }
 
     private var formattedTodayTokens: String {
@@ -190,9 +214,9 @@ struct ZMeterMediumWidgetView: View {
     var body: some View {
         let isStale = snapshot.isStale(now: now)
         let orientation = snapshot.displaySettings.quotaOrientation
-        let resolvedItems = snapshot.resolvedQuotaItems(forProviderKey: selectedProviderKey, uncapped: false)
+        let resolution = snapshot.resolveProvider(forProviderKey: selectedProviderKey, uncapped: false)
         let baseMode = StatusBarQuotaMode(
-            items: Array(resolvedItems.prefix(QuotaDisplaySettings.maxStatusBarProviders)),
+            items: Array(resolution.items.prefix(QuotaDisplaySettings.maxStatusBarProviders)),
             placeholderStyle: snapshot.displaySettings.defaultProviderStyle,
             quotaOrientation: orientation
         ).adaptedForWidgetRendering(isFullColor: isFullColor)
@@ -205,7 +229,13 @@ struct ZMeterMediumWidgetView: View {
                 showsOrientation: !items.isEmpty
             )
 
-            if items.isEmpty {
+            if let name = resolution.unavailableProviderName, let reason = resolution.unavailableReason {
+                ZMeterPinnedUnavailableView(
+                    providerName: name,
+                    reason: reason,
+                    isCompact: false
+                )
+            } else if items.isEmpty {
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
                     StatusBarQuotaGauge(

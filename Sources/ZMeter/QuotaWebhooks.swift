@@ -73,6 +73,7 @@ struct JSONWebhookPayload: Codable, Equatable, Sendable {
     let remainingPercent: Int?
     let thresholdPercent: Int?
     let resetsAt: String?
+    let reauthCommand: String?
     let timestamp: String
     let message: String
 }
@@ -137,6 +138,7 @@ enum QuotaWebhookPayloadBuilder {
                 remainingPercent: pct,
                 thresholdPercent: QuotaDisplaySettings.sanitizeThreshold(thresholdPercent),
                 resetsAt: resetsAt.map(iso8601Timestamp),
+                reauthCommand: nil,
                 timestamp: timestamp,
                 message: summary
             )
@@ -152,6 +154,22 @@ enum QuotaWebhookPayloadBuilder {
                 remainingPercent: pct,
                 thresholdPercent: nil,
                 resetsAt: resetsAt.map(iso8601Timestamp),
+                reauthCommand: nil,
+                timestamp: timestamp,
+                message: summary
+            )
+
+        case let .authExpired(source, reauthCommand):
+            return JSONWebhookPayload(
+                source: "zmeter",
+                type: "auth_expired",
+                providerKey: source.rawValue,
+                providerName: source.displayName(chinese: chinese),
+                window: nil,
+                remainingPercent: nil,
+                thresholdPercent: nil,
+                resetsAt: nil,
+                reauthCommand: reauthCommand,
                 timestamp: timestamp,
                 message: summary
             )
@@ -180,6 +198,7 @@ enum QuotaWebhookPayloadBuilder {
             remainingPercent: nil,
             thresholdPercent: threshold,
             resetsAt: nil,
+            reauthCommand: nil,
             timestamp: iso8601Timestamp(now),
             message: message
         )
@@ -273,6 +292,18 @@ enum QuotaWebhookPayloadBuilder {
                 return "\(base) · \(L("Next reset", chinese: chinese)) \(stamp)"
             }
             return "\(base) · \(L("Quota is available again", chinese: chinese))"
+
+        case let .authExpired(source, reauthCommand):
+            let sourceName = source.displayName(chinese: chinese)
+            let base = chinese
+                ? "[ZMeter] \(sourceName) 凭据已过期"
+                : "[ZMeter] \(sourceName) credentials expired"
+            if let command = reauthCommand, !command.isEmpty {
+                return chinese
+                    ? "\(base) · 请在终端运行 `\(command)` 重新登录"
+                    : "\(base) · Run `\(command)` in Terminal"
+            }
+            return "\(base) · \(L("Sign in again in Providers & Keys", chinese: chinese))"
         }
     }
 }

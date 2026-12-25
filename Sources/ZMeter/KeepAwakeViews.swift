@@ -1,8 +1,53 @@
 import SwiftUI
 import ZMeterCore
 
-/// Formatting helpers for Keep Awake status badges, dock tooltips, and accessibility labels.
+/// Unified semantic visual state shared between the dock button, quick menu, and Settings badge.
+enum KeepAwakeVisualState: Equatable, Sendable {
+    case off
+    case standbyAutomatic
+    case activeAutomatic
+    case cooldownAutomatic
+    case activeManual
+    case assertionFailed
+}
+
+/// Formatting and visual token helpers for Keep Awake badges, dock icon, quick menu, and tooltips.
 enum KeepAwakePresentation {
+    static func visualState(
+        mode: KeepAwakeMode,
+        status: KeepAwakeStatus
+    ) -> KeepAwakeVisualState {
+        switch status {
+        case .activeAutomatic:
+            .activeAutomatic
+        case .activeManual:
+            .activeManual
+        case .cooldownAutomatic:
+            .cooldownAutomatic
+        case .assertionFailed:
+            .assertionFailed
+        case .inactive:
+            mode == .automatic ? .standbyAutomatic : .off
+        }
+    }
+
+    static func accentColor(
+        mode: KeepAwakeMode,
+        status: KeepAwakeStatus,
+        colorScheme: ColorScheme
+    ) -> Color {
+        switch visualState(mode: mode, status: status) {
+        case .activeAutomatic, .standbyAutomatic:
+            ZColor.positive(for: colorScheme)
+        case .activeManual, .cooldownAutomatic:
+            ZColor.warning(for: colorScheme)
+        case .assertionFailed:
+            ZColor.critical(for: colorScheme)
+        case .off:
+            .secondary
+        }
+    }
+
     static func statusBadgeTitle(
         mode: KeepAwakeMode,
         status: KeepAwakeStatus,
@@ -16,9 +61,56 @@ enum KeepAwakePresentation {
         case let .cooldownAutomatic(_, remainingSeconds):
             let minutes = max(1, Int(ceil(remainingSeconds / 60)))
             return chinese ? "冷却 · \(minutes)分钟" : "Cooldown · \(minutes)m"
+        case .assertionFailed:
+            return L("Assertion Failed", chinese: chinese)
         case .inactive:
             return mode == .automatic ? L("Standby · Auto", chinese: chinese) : nil
         }
+    }
+
+    static func statusSummaryTitle(
+        mode: KeepAwakeMode,
+        status: KeepAwakeStatus,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        statusBadgeTitle(mode: mode, status: status, chinese: chinese)
+            ?? L("Inactive · Off", chinese: chinese)
+    }
+
+    static func statusSubtitle(
+        mode: KeepAwakeMode,
+        status: KeepAwakeStatus,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if let kind = status.assertionKind {
+            return kind == .displaySleep
+                ? L("Preventing display sleep", chinese: chinese)
+                : L("Preventing system sleep", chinese: chinese)
+        }
+        if status.isAssertionFailed {
+            return L("macOS declined sleep prevention", chinese: chinese)
+        }
+        return mode == .automatic
+            ? L("Waiting for active agents", chinese: chinese)
+            : L("System sleep allowed", chinese: chinese)
+    }
+
+    static func statusMenuSummary(
+        mode: KeepAwakeMode,
+        status: KeepAwakeStatus,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let title = statusSummaryTitle(mode: mode, status: status, chinese: chinese)
+        if status.isAssertionFailed {
+            return L("Assertion Failed — macOS declined sleep prevention", chinese: chinese)
+        }
+        if let kind = status.assertionKind {
+            let scope = kind == .displaySleep
+                ? L("Preventing display sleep", chinese: chinese)
+                : L("Preventing system sleep", chinese: chinese)
+            return "\(title) · \(scope)"
+        }
+        return title
     }
 
     static func dockAccessibilityLabel(
@@ -33,6 +125,8 @@ enum KeepAwakePresentation {
             return L("Keep Awake: Active (Manual)", chinese: chinese)
         case .cooldownAutomatic:
             return L("Keep Awake: Cooldown", chinese: chinese)
+        case .assertionFailed:
+            return L("Keep Awake: Assertion Failed", chinese: chinese)
         case .inactive:
             if mode == .automatic {
                 return L("Keep Awake: Standby (Auto)", chinese: chinese)
@@ -58,10 +152,10 @@ enum KeepAwakePresentation {
             let detail = chinese ? "冷却剩余约 \(minutes) 分钟" : "Cooldown: ~\(minutes) min left"
             lines.append(detail)
         }
-        let actionHint = status.isHoldingAssertion
-            ? L("Click to disable Keep Awake", chinese: chinese)
-            : L("Click to enable manual Keep Awake", chinese: chinese)
-        lines.append(actionHint)
+        if status.isAssertionFailed {
+            lines.append(L("macOS declined sleep prevention. Open menu to retry.", chinese: chinese))
+        }
+        lines.append(L("Click to choose Keep Awake mode", chinese: chinese))
         return lines.joined(separator: "\n")
     }
 
@@ -70,9 +164,9 @@ enum KeepAwakePresentation {
     }
 }
 
-/// Settings section matching the approved Keep Awake popover layout:
-/// section header + status badge, 3-way mode selector, cooldown preset picker,
-/// and prevent-display-sleep toggle.
+/// Settings section matching the approved Keep Awake layout:
+/// section header + unified status badge, 3-way mode selector, cooldown preset picker,
+/// prevent-display-sleep toggle, and assertion-failure alert strip with Retry.
 struct KeepAwakeSettingsSection: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
@@ -103,6 +197,12 @@ struct KeepAwakeSettingsSection: View {
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if status.isAssertionFailed {
+                KeepAwakeAssertionFailureStrip {
+                    store.retryKeepAwake()
+                }
+            }
         }
     }
 
@@ -113,18 +213,20 @@ struct KeepAwakeSettingsSection: View {
                 .foregroundStyle(.secondary)
             Spacer()
             if let badgeTitle = KeepAwakePresentation.statusBadgeTitle(mode: mode, status: status) {
-                statusBadge(title: badgeTitle, status: status)
+                statusBadge(mode: mode, title: badgeTitle, status: status)
             }
         }
         .frame(height: 18)
     }
 
-    private func statusBadge(title: String, status: KeepAwakeStatus) -> some View {
-        let accent = badgeColor(for: status)
-        let fillOpacity: Double = status.isHoldingAssertion
+    private func statusBadge(mode: KeepAwakeMode, title: String, status: KeepAwakeStatus) -> some View {
+        let visual = KeepAwakePresentation.visualState(mode: mode, status: status)
+        let accent = KeepAwakePresentation.accentColor(mode: mode, status: status, colorScheme: colorScheme)
+        let isProminent = visual != .standbyAutomatic && visual != .off
+        let fillOpacity: Double = isProminent
             ? (colorScheme == .dark ? 0.16 : 0.12)
-            : (colorScheme == .dark ? 0.08 : 0.055)
-        let strokeOpacity: Double = status.isHoldingAssertion ? 0.28 : 0.10
+            : (colorScheme == .dark ? 0.09 : 0.065)
+        let strokeOpacity: Double = isProminent ? 0.30 : 0.22
 
         return HStack(alignment: .center, spacing: 4) {
             Circle()
@@ -139,17 +241,6 @@ struct KeepAwakeSettingsSection: View {
         .background(accent.opacity(fillOpacity), in: Capsule())
         .overlay {
             Capsule().strokeBorder(accent.opacity(strokeOpacity), lineWidth: 0.5)
-        }
-    }
-
-    private func badgeColor(for status: KeepAwakeStatus) -> Color {
-        switch status {
-        case .activeAutomatic:
-            ZColor.positive(for: colorScheme)
-        case .activeManual, .cooldownAutomatic:
-            ZColor.warning(for: colorScheme)
-        case .inactive:
-            .secondary
         }
     }
 
@@ -199,55 +290,5 @@ struct KeepAwakeSettingsSection: View {
         }
         .hoverRowHighlight()
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Compact cup toggle button embedded in `BottomDockBarView`.
-struct KeepAwakeDockButton: View {
-    @EnvironmentObject var store: Store
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
-
-    var body: some View {
-        let mode = store.quotaSettings.keepAwakeMode
-        let status = store.keepAwakeStatus
-        let isActive = status.isHoldingAssertion
-        let label = KeepAwakePresentation.dockAccessibilityLabel(mode: mode, status: status)
-        let tooltip = KeepAwakePresentation.dockTooltip(mode: mode, status: status)
-        let activeColor = ZColor.warning(for: colorScheme)
-
-        Button {
-            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                store.toggleKeepAwakeQuickAction()
-            }
-        } label: {
-            Image(systemName: isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(
-                    isActive
-                        ? activeColor
-                        : (hovering ? Color.primary : Color.secondary)
-                )
-                .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
-                .background {
-                    if isActive {
-                        Circle()
-                            .fill(activeColor.opacity(hovering ? 0.24 : 0.16))
-                            .overlay {
-                                Circle().strokeBorder(activeColor.opacity(0.35), lineWidth: 0.5)
-                            }
-                    }
-                }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                hovering = inside
-            }
-        }
-        .help(tooltip)
-        .accessibilityLabel(label)
     }
 }

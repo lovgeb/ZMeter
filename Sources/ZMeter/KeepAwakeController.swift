@@ -23,10 +23,11 @@ enum KeepAwakeStatus: Equatable, Sendable {
     case activeManual(KeepAwakeAssertionKind)
     case activeAutomatic(KeepAwakeAssertionKind)
     case cooldownAutomatic(KeepAwakeAssertionKind, remainingSeconds: TimeInterval)
+    case assertionFailed(KeepAwakeAssertionKind)
 
     var isHoldingAssertion: Bool {
         switch self {
-        case .inactive:
+        case .inactive, .assertionFailed:
             false
         case .activeManual, .activeAutomatic, .cooldownAutomatic:
             true
@@ -37,7 +38,7 @@ enum KeepAwakeStatus: Equatable, Sendable {
         switch self {
         case .activeAutomatic, .cooldownAutomatic:
             true
-        case .inactive, .activeManual:
+        case .inactive, .activeManual, .assertionFailed:
             false
         }
     }
@@ -49,9 +50,16 @@ enum KeepAwakeStatus: Equatable, Sendable {
         return false
     }
 
+    var isAssertionFailed: Bool {
+        if case .assertionFailed = self {
+            return true
+        }
+        return false
+    }
+
     var assertionKind: KeepAwakeAssertionKind? {
         switch self {
-        case .inactive:
+        case .inactive, .assertionFailed:
             nil
         case let .activeManual(kind), let .activeAutomatic(kind), let .cooldownAutomatic(kind, _):
             kind
@@ -174,7 +182,7 @@ final class KeepAwakeController {
             if ensureAssertion(kind: desiredKind, reason: "ZMeter Keep Awake (Manual)") {
                 publishStatus(.activeManual(desiredKind))
             } else {
-                publishStatus(.inactive)
+                publishStatus(.assertionFailed(desiredKind))
             }
         case .automatic:
             reconcileAutomatic(desiredKind: desiredKind)
@@ -187,12 +195,19 @@ final class KeepAwakeController {
         publishStatus(.inactive)
     }
 
+    static func nextCooldownTickDelay(for remaining: TimeInterval) -> TimeInterval {
+        guard remaining > 0 else { return 0 }
+        let currentMinutes = max(1, Int(ceil(remaining / 60)))
+        let nextBoundary = TimeInterval((currentMinutes - 1) * 60)
+        return max(0, remaining - nextBoundary)
+    }
+
     private func reconcileAutomatic(desiredKind: KeepAwakeAssertionKind) {
         if inputs.hasLiveAgents {
             if ensureAssertion(kind: desiredKind, reason: "ZMeter Keep Awake (Active Agent)") {
                 publishStatus(.activeAutomatic(desiredKind))
             } else {
-                publishStatus(.inactive)
+                publishStatus(.assertionFailed(desiredKind))
             }
             return
         }
@@ -216,11 +231,12 @@ final class KeepAwakeController {
 
         if ensureAssertion(kind: desiredKind, reason: "ZMeter Keep Awake (Cooldown)") {
             publishStatus(.cooldownAutomatic(desiredKind, remainingSeconds: remaining))
-            cancelCooldownTimer = scheduleCooldownTimer(remaining) { [weak self] in
+            let nextDelay = Self.nextCooldownTickDelay(for: remaining)
+            cancelCooldownTimer = scheduleCooldownTimer(nextDelay) { [weak self] in
                 self?.reconcile()
             }
         } else {
-            publishStatus(.inactive)
+            publishStatus(.assertionFailed(desiredKind))
         }
     }
 

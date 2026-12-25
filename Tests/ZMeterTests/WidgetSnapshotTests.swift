@@ -158,20 +158,23 @@ final class WidgetSnapshotTests: XCTestCase {
         let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
         let silentRefreshURL = try XCTUnwrap(WidgetDeepLink.silentRefreshURL)
         let settingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL)
+        let alertsSettingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL(tab: .alerts))
         let subsURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL())
         let subsYearURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL(year: 2026))
 
         XCTAssertEqual(dashboardURL.absoluteString, "zmeter://dashboard")
         XCTAssertEqual(refreshURL.absoluteString, "zmeter://refresh")
-        XCTAssertEqual(silentRefreshURL.absoluteString, "zmeter://refresh?silent=1")
+        XCTAssertEqual(silentRefreshURL.absoluteString, "zmeter://refresh")
         XCTAssertEqual(settingsURL.absoluteString, "zmeter://settings")
+        XCTAssertEqual(alertsSettingsURL.absoluteString, "zmeter://settings/alerts")
         XCTAssertEqual(subsURL.absoluteString, "zmeter://subscriptions")
         XCTAssertEqual(subsYearURL.absoluteString, "zmeter://subscriptions?year=2026")
 
         XCTAssertEqual(WidgetDeepLink.parse(dashboardURL), .dashboard)
         XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: true))
         XCTAssertEqual(WidgetDeepLink.parse(silentRefreshURL), .refresh(silent: true))
-        XCTAssertEqual(WidgetDeepLink.parse(settingsURL), .settings)
+        XCTAssertEqual(WidgetDeepLink.parse(settingsURL), .settings(tab: nil))
+        XCTAssertEqual(WidgetDeepLink.parse(alertsSettingsURL), .settings(tab: .alerts))
         XCTAssertEqual(WidgetDeepLink.parse(subsURL), .subscriptions(year: nil))
         XCTAssertEqual(WidgetDeepLink.parse(subsYearURL), .subscriptions(year: 2026))
 
@@ -185,15 +188,20 @@ final class WidgetSnapshotTests: XCTestCase {
             ("zmeter://REFRESH?SILENT=TRUE&extra=1", .refresh(silent: true)),
             ("zmeter://reload?silent=yes", .refresh(silent: true)),
             ("zmeter://refresh?silent", .refresh(silent: true)),
-            ("zmeter://preferences?foo=bar", .settings),
-            ("zmeter://SETTINGS", .settings),
+            ("zmeter://preferences?foo=bar", .settings(tab: nil)),
+            ("zmeter://SETTINGS", .settings(tab: nil)),
+            ("zmeter://settings/alerts", .settings(tab: .alerts)),
+            ("zmeter://settings/cli", .settings(tab: .cli)),
+            ("zmeter://settings/menubar", .settings(tab: .menuBar)),
+            ("zmeter://settings/menu-bar", .settings(tab: .menuBar)),
+            ("zmeter://settings?tab=providers", .settings(tab: .providers)),
+            ("zmeter://settings?tab=general", .settings(tab: .general)),
             ("zmeter://ledger", .subscriptions(year: nil)),
+            ("zmeter://subscriptions/2026", .subscriptions(year: 2026)),
             ("zmeter://LEDGER?YEAR=2025&foo=bar", .subscriptions(year: 2025)),
             ("zmeter://subscriptions?year=abc", .subscriptions(year: nil)),
             ("zmeter://subscriptions?year=1999", .subscriptions(year: nil)),
-            ("zmeter://subscriptions?year=2101", .subscriptions(year: nil)),
-            ("zmeter://unknown", nil),
-            ("https://example.com/dashboard", nil)
+            ("zmeter://subscriptions?year=2101", .subscriptions(year: nil))
         ]
         for (raw, expected) in cases {
             let url = try XCTUnwrap(URL(string: raw))
@@ -275,6 +283,26 @@ final class WidgetSnapshotTests: XCTestCase {
             WidgetSnapshotStore.resolveAppGroupIdentifier(entitledGroups: []),
             WidgetSnapshotStore.appGroupIdentifier
         )
+    }
+}
+
+extension WidgetSnapshotTests {
+    func testWidgetDeepLinkParseResultReportsStructuredErrors() throws {
+        let errorCases: [(String, WidgetDeepLink.ParseError)] = [
+            ("https://example.com/dashboard", .unsupportedScheme("https")),
+            ("zmeter://unknown", .unknownRoute("unknown")),
+            ("zmeter://settings/unknown", .invalidSettingsTab("unknown")),
+            ("zmeter://settings?tab=unknown", .invalidSettingsTab("unknown")),
+            ("zmeter://dashboard/extra", .unexpectedPath("extra")),
+            ("zmeter://refresh/extra", .unexpectedPath("extra")),
+            ("zmeter://settings/alerts/extra", .unexpectedPath("alerts/extra")),
+            ("zmeter://subscriptions/abc", .unexpectedPath("abc"))
+        ]
+        for (raw, expectedError) in errorCases {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertEqual(WidgetDeepLink.parseResult(url), .failure(expectedError), "Error mismatch for \(raw)")
+            XCTAssertNil(WidgetDeepLink.parse(url))
+        }
     }
 }
 
@@ -448,10 +476,14 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         XCTAssertEqual(runner.currentGraphCount(), 1)
         XCTAssertFalse(delegate.popover.isShown)
 
-        // Settings route opens the dedicated settings window.
-        let settingsURL = try XCTUnwrap(URL(string: "zmeter://settings"))
-        XCTAssertTrue(delegate.handleDeepLink(settingsURL))
+        // Settings route opens the dedicated settings window and forwards parsed tab.
+        let settingsAlertsURL = try XCTUnwrap(URL(string: "zmeter://settings/alerts"))
+        XCTAssertTrue(delegate.handleDeepLink(settingsAlertsURL))
         XCTAssertTrue(delegate.settingsWindowController.window?.isVisible == true)
+        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .alerts)
+        let settingsProvidersURL = try XCTUnwrap(URL(string: "zmeter://settings?tab=providers"))
+        XCTAssertTrue(delegate.handleDeepLink(settingsProvidersURL))
+        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .providers)
         delegate.settingsWindowController.close()
 
         // Dashboard route activates app and opens popover.
@@ -462,12 +494,40 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         // Subscriptions route activates app and forwards explicit or default year.
         var openedYears: [Int] = []
         delegate.store.onOpenSubscriptionLedger = { openedYears.append($0) }
-        let subsYearURL = try XCTUnwrap(URL(string: "zmeter://subscriptions?year=2025"))
+        let subsYearURL = try XCTUnwrap(URL(string: "zmeter://subscriptions/2026"))
         let subsDefaultURL = try XCTUnwrap(URL(string: "zmeter://ledger"))
         XCTAssertTrue(delegate.handleDeepLink(subsYearURL))
         XCTAssertTrue(delegate.handleDeepLink(subsDefaultURL))
         XCTAssertEqual(activationCount, 3)
-        XCTAssertEqual(openedYears.first, 2025)
+        XCTAssertEqual(openedYears.first, 2026)
         XCTAssertEqual(openedYears.count, 2)
+    }
+
+    @MainActor
+    func testInvalidDeepLinkLogsRedactedWarningWithoutActivating() throws {
+        let runner = MockRunner()
+        var activationCount = 0
+        let delegate = try makeDelegate(runner: runner) { activationCount += 1 }
+        let logDir = FileManager.default.temporaryDirectory
+            .appending(component: "ZMeterDeepLinkLog-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: logDir) }
+        let logger = ZMeterLogger(logURL: logDir.appending(component: "zmeter.log", directoryHint: .notDirectory))
+        delegate.logger = logger
+
+        let invalidURL = try XCTUnwrap(
+            URL(string: "zmeter://settings/unknown?token=sk-secret-token-1234567890&user=alice")
+        )
+        XCTAssertFalse(delegate.handleDeepLink(invalidURL))
+        XCTAssertEqual(activationCount, 0)
+
+        let lines = logger.recentLines(maxLines: 5)
+        XCTAssertEqual(lines.count, 1)
+        let logLine = try XCTUnwrap(lines.first)
+        XCTAssertTrue(logLine.contains("\"level\":\"warning\""))
+        XCTAssertTrue(logLine.contains("\"category\":\"deeplink\""))
+        XCTAssertTrue(logLine.contains("\"stage\":\"invalid_settings_tab\""))
+        XCTAssertFalse(logLine.contains("sk-secret-token-1234567890"))
+        XCTAssertFalse(logLine.contains("alice"))
     }
 }
