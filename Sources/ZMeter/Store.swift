@@ -1419,6 +1419,12 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func setDefaultProviderStyle(_ style: StatusBarProviderStyle) {
+        var next = quotaSettings
+        next.setDefaultProviderStyle(style)
+        applyQuotaSettings(next)
+    }
+
     func setStatusBarProviderStyle(_ style: StatusBarProviderStyle?, forProvider canonicalKey: String) {
         var next = quotaSettings
         next.setProviderStyle(style, forProvider: canonicalKey)
@@ -1508,7 +1514,6 @@ final class Store: ObservableObject {
         next.setNotchHUDAutoHideWhenIdle(enabled)
         applyQuotaSettings(next)
     }
-
 
     func setKeepAwakeMode(_ mode: KeepAwakeMode) {
         var next = quotaSettings
@@ -1721,6 +1726,7 @@ final class Store: ObservableObject {
         let widgetDisplayChanged = previousMode != nextMode
             || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
             || previous.providerStyles != sanitized.providerStyles
+            || previous.defaultProviderStyle != sanitized.defaultProviderStyle
         if widgetDisplayChanged {
             syncWidgetSnapshot(immediateReload: true)
         }

@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.onOpenSettings = { [weak self] tab in
             self?.openSettingsWindow(tab: tab)
         }
+        installMainMenu()
         setupGlobalHotkey()
         setupStatusItem()
         setupPopover()
@@ -118,6 +119,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         appearanceObservation = nil
         widgetRefreshObserver?.invalidate()
         widgetRefreshObserver = nil
+    }
+
+    func installMainMenu() {
+        NSApp.mainMenu = makeMainMenu()
+    }
+
+    func makeMainMenu() -> NSMenu {
+        let mainMenu = NSMenu()
+        mainMenu.addItem(makeAppSubmenuItem())
+        mainMenu.addItem(makeEditSubmenuItem())
+        mainMenu.addItem(makeWindowSubmenuItem())
+        return mainMenu
+    }
+
+    private func makeAppSubmenuItem() -> NSMenuItem {
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "ZMeter")
+        let settingsItem = NSMenuItem(
+            title: L("Settings…"),
+            action: #selector(openQuotaSettings),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            NSMenuItem(
+                title: L("Quit ZMeter"),
+                action: #selector(NSApplication.terminate(_:)),
+                keyEquivalent: "q"
+            )
+        )
+        appItem.submenu = appMenu
+        return appItem
+    }
+
+    private func makeEditSubmenuItem() -> NSMenuItem {
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: L("Edit"))
+        editMenu.addItem(NSMenuItem(title: L("Undo"), action: Selector(("undo:")), keyEquivalent: "z"))
+        let redoItem = NSMenuItem(title: L("Redo"), action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: L("Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: L("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: L("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(
+            NSMenuItem(title: L("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        )
+        editItem.submenu = editMenu
+        return editItem
+    }
+
+    private func makeWindowSubmenuItem() -> NSMenuItem {
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: L("Window"))
+        windowMenu.addItem(
+            NSMenuItem(title: L("Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        )
+        windowMenu.addItem(
+            NSMenuItem(title: L("Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        )
+        windowItem.submenu = windowMenu
+        return windowItem
     }
 
     func setupNotchHUD() {

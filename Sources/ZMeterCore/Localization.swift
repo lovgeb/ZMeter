@@ -576,7 +576,24 @@ private let zhMap: [String: String] = [
     "Clear shortcut": "清除快捷键",
     "Cancel shortcut recording": "取消录制快捷键",
     "Include ⌘, ⌥, ⌃, or ⇧": "请至少包含 ⌘、⌥、⌃ 或 ⇧ 修饰键",
-    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用"
+    "Shortcut unavailable — already used by another app": "快捷键不可用 — 已被其他应用占用",
+    "Menu Bar": "状态栏",
+    "Providers": "服务商",
+    "Alerts": "提醒",
+    "CLI": "命令行",
+    "Default style": "默认样式",
+    "Used for new providers and empty widgets": "用于新服务商与空小组件",
+    "Use Default (%@)": "使用默认（%@）",
+    "Default · %@": "默认 · %@",
+    "Subscriptions are detected automatically.": "订阅信息会自动检测。",
+    "Window": "窗口",
+    "Undo": "撤销",
+    "Redo": "重做",
+    "Cut": "剪切",
+    "Paste": "粘贴",
+    "Select All": "全选",
+    "Close": "关闭",
+    "Minimize": "最小化"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
