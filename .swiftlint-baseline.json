@@ -3410,7 +3410,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 131
+        "line": 90
       },
       "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 693 lines",
       "ruleDescription": "Type bodies should not span too many lines",
@@ -3425,7 +3425,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 255
+        "line": 214
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 71 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3440,7 +3440,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 457
+        "line": 416
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 122 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3455,7 +3455,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 628
+        "line": 587
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 102 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3470,9 +3470,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 889
+        "line": 848
       },
-      "reason": "File should contain 400 lines or less: currently contains 889",
+      "reason": "File should contain 400 lines or less: currently contains 848",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
