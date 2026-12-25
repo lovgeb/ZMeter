@@ -216,6 +216,7 @@ final class Store: ObservableObject {
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published var notificationAuthStatus: QuotaNotificationAuthStatus = .notDetermined
+    @Published var testNotificationNotice: QuotaStatusNotice?
     @Published private(set) var keepAwakeStatus: KeepAwakeStatus = .inactive
     @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
     @Published var isRecordingGlobalHotkey = false
@@ -255,7 +256,7 @@ final class Store: ObservableObject {
         }
     }
 
-    let notificationManager = QuotaNotificationManager()
+    let notificationManager: QuotaNotificationManager
 
     private var isSyncingError = false
     private var apiKeyStateRevision: UInt64 = 0
@@ -367,6 +368,8 @@ final class Store: ObservableObject {
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
+    private var quotaFetchGeneration: UInt64 = 0
+    private var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
     private(set) var hourlyInflight = false
@@ -405,6 +408,7 @@ final class Store: ObservableObject {
     var hasPendingFlush: Bool { flushWorkItem != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
+    private var activeObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window derived from the active refresh interval.
     var hourlyTTL: TimeInterval {
@@ -443,6 +447,7 @@ final class Store: ObservableObject {
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
         widgetReloader: DebouncedWidgetReloader? = nil,
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
+        notificationManager: QuotaNotificationManager? = nil,
         powerAssertionManager: PowerAssertionManaging? = nil
     ) {
         self.service = service
@@ -465,6 +470,7 @@ final class Store: ObservableObject {
         self.widgetSnapshotStore = widgetSnapshotStore
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
+        self.notificationManager = notificationManager ?? QuotaNotificationManager()
         keepAwakeController = KeepAwakeController(
             manager: powerAssertionManager ?? SystemPowerAssertionManager(),
             now: now
@@ -473,9 +479,12 @@ final class Store: ObservableObject {
         discoveredExtensions = service.discoverExtensions()
         refreshAPIKeyState()
         cliNeedsPathSetup = Self.computeCLINeedsPathSetup(installPath: cliInstallPath)
-        notificationAuthStatus = notificationManager.authStatus
-        notificationManager.onAuthStatusChange = { [weak self] status in
+        notificationAuthStatus = self.notificationManager.authStatus
+        self.notificationManager.onAuthStatusChange = { [weak self] status in
             self?.notificationAuthStatus = status
+            if status == .authorized {
+                self?.testNotificationNotice = nil
+            }
         }
         keepAwakeController.onStatusChange = { [weak self] status in
             self?.keepAwakeStatus = status
@@ -512,6 +521,9 @@ final class Store: ObservableObject {
         }
         if let dayObserver {
             NotificationCenter.default.removeObserver(dayObserver)
+        }
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
         }
     }
 
@@ -617,7 +629,7 @@ final class Store: ObservableObject {
         refresh(force: true)
     }
 
-    private func installLifecycleObservers() {
+    func installLifecycleObservers() {
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification,
@@ -637,6 +649,17 @@ final class Store: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.handleCalendarDayChanged()
+                }
+            }
+        }
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshNotificationAuthorizationStatus()
                 }
             }
         }
@@ -1028,68 +1051,86 @@ final class Store: ObservableObject {
         }
     }
 
-    func saveAndTestAPIKey(_ rawKey: String, forProvider providerKey: String = "z.ai") {
+    private struct APIKeyTestContext: Sendable {
+        let targetKey: String
+        let targetID: String
+        let revision: UInt64
+        var generation: UInt64 = 0
+    }
+
+    @discardableResult
+    func saveAndTestAPIKey(
+        _ rawKey: String,
+        forProvider providerKey: String = "z.ai"
+    ) async -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
         let targetKey = canonical.isEmpty ? providerKey : canonical
         let targetID = "provider:\(targetKey)"
         apiKeyStateRevision &+= 1
-        let revision = apiKeyStateRevision
+        let context = APIKeyTestContext(targetKey: targetKey, targetID: targetID, revision: apiKeyStateRevision)
+        quotaNoticeGeneration &+= 1
         testingKeyTargetID = targetID
         isTestingAPIKey = true
         providerStatusNotices.removeValue(forKey: targetKey)
         if targetKey == "z.ai" {
             quotaStatusNotice = nil
         }
-        service.saveAPIKeyToKeychain(trimmed, forProvider: targetKey) { [weak self] saved, state in
-            DispatchQueue.main.async {
-                guard let self, revision == self.apiKeyStateRevision else { return }
-                guard saved else {
-                    self.isTestingAPIKey = false
-                    if self.testingKeyTargetID == targetID {
-                        self.testingKeyTargetID = nil
-                    }
-                    let notice = QuotaStatusNotice(
-                        kind: .error,
-                        message: L("Failed to save API key to Keychain")
-                    )
-                    self.providerStatusNotices[targetKey] = notice
-                    if targetKey == "z.ai" {
-                        self.quotaStatusNotice = notice
-                    }
-                    return
-                }
-                self.providerKeySources[targetKey] = state.source
-                self.providerKeychainPresence[targetKey] = state.hasKeychainKey
-                if targetKey == "z.ai" {
-                    self.applyAPIKeyState(state)
-                }
-                self.service.fetchQuota { [weak self] result, fetchedKeyState in
-                    DispatchQueue.main.async {
-                        self?.handleSaveAndTestQuotaResult(
-                            result,
-                            keyState: fetchedKeyState,
-                            targetKey: targetKey,
-                            targetID: targetID,
-                            revision: revision
-                        )
-                    }
-                }
+        let (saved, state) = await withCheckedContinuation { continuation in
+            service.saveAPIKeyToKeychain(trimmed, forProvider: targetKey) { saved, state in
+                continuation.resume(returning: (saved, state))
             }
         }
+        return handleSaveAPIKeyResult(saved: saved, state: state, context: context)
+    }
+
+    private func handleSaveAPIKeyResult(
+        saved: Bool,
+        state: APIKeyState,
+        context: APIKeyTestContext
+    ) -> Bool {
+        guard context.revision == apiKeyStateRevision else { return false }
+        guard saved else {
+            isTestingAPIKey = false
+            if testingKeyTargetID == context.targetID {
+                testingKeyTargetID = nil
+            }
+            quotaNoticeGeneration &+= 1
+            let notice = QuotaStatusNotice(kind: .error, message: L("Failed to save API key to Keychain"))
+            providerStatusNotices[context.targetKey] = notice
+            if context.targetKey == "z.ai" {
+                quotaStatusNotice = notice
+            }
+            return false
+        }
+        providerKeySources[context.targetKey] = state.source
+        providerKeychainPresence[context.targetKey] = state.hasKeychainKey
+        if context.targetKey == "z.ai" {
+            applyAPIKeyState(state)
+        }
+        quotaFetchGeneration &+= 1
+        quotaNoticeGeneration &+= 1
+        var fetchContext = context
+        fetchContext.generation = quotaFetchGeneration
+        isQuotaRefreshing = true
+        service.fetchQuota { [weak self] result, fetchedKeyState in
+            DispatchQueue.main.async {
+                self?.handleSaveAndTestQuotaResult(result, keyState: fetchedKeyState, context: fetchContext)
+            }
+        }
+        return true
     }
 
     private func handleSaveAndTestQuotaResult(
         _ result: Result<QuotaFetchResult, Error>,
         keyState: APIKeyState,
-        targetKey: String,
-        targetID: String,
-        revision: UInt64
+        context: APIKeyTestContext
     ) {
-        guard revision == apiKeyStateRevision else { return }
+        guard context.revision == apiKeyStateRevision, context.generation == quotaFetchGeneration else { return }
+        isQuotaRefreshing = false
         isTestingAPIKey = false
-        if testingKeyTargetID == targetID {
+        if testingKeyTargetID == context.targetID {
             testingKeyTargetID = nil
         }
         lastQuotaFetch = now()
@@ -1098,12 +1139,12 @@ final class Store: ObservableObject {
         switch result {
         case let .success(payload):
             applyQuotaFetchResult(.success(payload))
-            if payload.quotas.contains(where: { $0.canonicalKey == targetKey }) {
+            if payload.quotas.contains(where: { $0.canonicalKey == context.targetKey }) {
                 notice = QuotaStatusNotice(kind: .success, message: L("Connected — live quota updated"))
-            } else if targetKey == "z.ai" {
+            } else if context.targetKey == "z.ai" {
                 notice = QuotaStatusNotice(kind: .warning, message: L("Key saved — no Z.ai quota returned yet"))
             } else {
-                let providerName = QuotaParser.displayName(forProvider: targetKey)
+                let providerName = QuotaParser.displayName(forProvider: context.targetKey)
                 notice = QuotaStatusNotice(
                     kind: .warning,
                     message: String(format: L("Key saved — no %@ quota returned yet"), providerName)
@@ -1113,11 +1154,14 @@ final class Store: ObservableObject {
             applyQuotaFetchResult(.failure(error))
             notice = QuotaStatusNotice(
                 kind: .error,
-                message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: keySource(forProvider: targetKey))
+                message: Self.conciseQuotaErrorMessage(
+                    from: error,
+                    apiKeySource: keySource(forProvider: context.targetKey)
+                )
             )
         }
-        providerStatusNotices[targetKey] = notice
-        if targetKey == "z.ai" {
+        providerStatusNotices[context.targetKey] = notice
+        if context.targetKey == "z.ai" {
             quotaStatusNotice = notice
         }
         persistSnapshotCache()
@@ -1130,6 +1174,9 @@ final class Store: ObservableObject {
         let targetKey = canonical.isEmpty ? providerKey : canonical
         apiKeyStateRevision &+= 1
         let revision = apiKeyStateRevision
+        quotaFetchGeneration &+= 1
+        quotaNoticeGeneration &+= 1
+        isQuotaRefreshing = false
         isTestingAPIKey = false
         testingKeyTargetID = nil
         providerStatusNotices.removeValue(forKey: targetKey)
@@ -1150,47 +1197,81 @@ final class Store: ObservableObject {
         }
     }
 
-    func saveAndTestExtensionSecret(_ rawValue: String, extensionID: String, secretID: String) {
+    @discardableResult
+    func saveAndTestExtensionSecret(
+        _ rawValue: String,
+        extensionID: String,
+        secretID: String
+    ) async -> Bool {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         let targetID = "ext:\(extensionID):\(secretID)"
         let slot = Self.extensionSecretKey(extensionID: extensionID, secretID: secretID)
+        apiKeyStateRevision &+= 1
+        let revision = apiKeyStateRevision
+        quotaNoticeGeneration &+= 1
         testingKeyTargetID = targetID
         isTestingAPIKey = true
         extensionStatusNotices.removeValue(forKey: extensionID)
-        service.saveExtensionSecret(trimmed, extensionID: extensionID, secretID: secretID) { [weak self] saved in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard saved else {
-                    self.isTestingAPIKey = false
-                    if self.testingKeyTargetID == targetID {
-                        self.testingKeyTargetID = nil
-                    }
-                    self.extensionStatusNotices[extensionID] = QuotaStatusNotice(
-                        kind: .error,
-                        message: L("Failed to save API key to Keychain")
-                    )
-                    return
-                }
-                self.extensionSecretSources[slot] = .keychain
-                self.extensionSecretKeychainPresence[slot] = true
-                self.service.fetchQuota { [weak self] result, fetchedKeyState in
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.isTestingAPIKey = false
-                        if self.testingKeyTargetID == targetID {
-                            self.testingKeyTargetID = nil
-                        }
-                        self.lastQuotaFetch = self.now()
-                        self.applyAPIKeyState(fetchedKeyState)
-                        self.handleExtensionSecretTestResult(result, extensionID: extensionID)
-                        self.persistSnapshotCache()
-                        self.syncWidgetSnapshot(immediateReload: true)
-                        self.onUpdate?()
-                    }
-                }
+        let saved = await withCheckedContinuation { continuation in
+            service.saveExtensionSecret(trimmed, extensionID: extensionID, secretID: secretID) { saved in
+                continuation.resume(returning: saved)
             }
         }
+        return handleSaveExtensionSecretResult(
+            saved: saved,
+            extensionID: extensionID,
+            targetID: targetID,
+            slot: slot,
+            revision: revision
+        )
+    }
+
+    private func handleSaveExtensionSecretResult(
+        saved: Bool,
+        extensionID: String,
+        targetID: String,
+        slot: String,
+        revision: UInt64
+    ) -> Bool {
+        guard revision == apiKeyStateRevision else { return false }
+        guard saved else {
+            isTestingAPIKey = false
+            if testingKeyTargetID == targetID {
+                testingKeyTargetID = nil
+            }
+            quotaNoticeGeneration &+= 1
+            extensionStatusNotices[extensionID] = QuotaStatusNotice(
+                kind: .error,
+                message: L("Failed to save API key to Keychain")
+            )
+            return false
+        }
+        extensionSecretSources[slot] = .keychain
+        extensionSecretKeychainPresence[slot] = true
+        quotaFetchGeneration &+= 1
+        quotaNoticeGeneration &+= 1
+        let generation = quotaFetchGeneration
+        isQuotaRefreshing = true
+        service.fetchQuota { [weak self] result, fetchedKeyState in
+            DispatchQueue.main.async {
+                guard let self,
+                      revision == self.apiKeyStateRevision,
+                      generation == self.quotaFetchGeneration else { return }
+                self.isQuotaRefreshing = false
+                self.isTestingAPIKey = false
+                if self.testingKeyTargetID == targetID {
+                    self.testingKeyTargetID = nil
+                }
+                self.lastQuotaFetch = self.now()
+                self.applyAPIKeyState(fetchedKeyState)
+                self.handleExtensionSecretTestResult(result, extensionID: extensionID)
+                self.persistSnapshotCache()
+                self.syncWidgetSnapshot(immediateReload: true)
+                self.onUpdate?()
+            }
+        }
+        return true
     }
 
     private func handleExtensionSecretTestResult(_ result: Result<QuotaFetchResult, Error>, extensionID: String) {
@@ -1226,10 +1307,17 @@ final class Store: ObservableObject {
     }
 
     func clearSavedExtensionSecret(extensionID: String, secretID: String) {
+        apiKeyStateRevision &+= 1
+        let revision = apiKeyStateRevision
+        quotaFetchGeneration &+= 1
+        quotaNoticeGeneration &+= 1
+        isQuotaRefreshing = false
+        isTestingAPIKey = false
+        testingKeyTargetID = nil
         extensionStatusNotices.removeValue(forKey: extensionID)
         service.deleteExtensionSecret(extensionID: extensionID, secretID: secretID) { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, revision == self.apiKeyStateRevision else { return }
                 self.refreshAllProviderKeyStates()
                 self.maybeFetchQuota(force: true, immediateWidgetReload: true)
                 self.onUpdate?()
@@ -1604,7 +1692,20 @@ final class Store: ObservableObject {
     }
 
     func sendTestQuotaNotification() {
-        notificationManager.sendTestNotification(thresholdPercent: quotaSettings.lowThresholdPercent)
+        testNotificationNotice = nil
+        notificationManager.sendTestNotification(
+            thresholdPercent: quotaSettings.lowThresholdPercent
+        ) { [weak self] errorMessage in
+            guard let self else { return }
+            if let errorMessage, !errorMessage.isEmpty {
+                testNotificationNotice = QuotaStatusNotice(
+                    kind: .error,
+                    message: String(format: L("Test notification failed: %@"), errorMessage)
+                )
+            } else {
+                testNotificationNotice = nil
+            }
+        }
     }
 
     func openNotificationSettings() {
@@ -2464,31 +2565,39 @@ final class Store: ObservableObject {
         syncKeepAwake()
     }
 
-    private func maybeFetchQuota(force: Bool, immediateWidgetReload: Bool = false) {
-        if isQuotaRefreshing { return }
+    func maybeFetchQuota(force: Bool, immediateWidgetReload: Bool = false) {
+        if isQuotaRefreshing || isTestingAPIKey { return }
         if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
+        quotaFetchGeneration &+= 1
+        let generation = quotaFetchGeneration
+        let noticeGeneration = quotaNoticeGeneration
         isQuotaRefreshing = true
         let keyRevision = apiKeyStateRevision
         service.fetchQuota { [weak self] result, keyState in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.quotaFetchGeneration == generation else { return }
                 self.isQuotaRefreshing = false
                 self.lastQuotaFetch = self.now()
                 self.applyAPIKeyState(keyState, ifRevisionMatches: keyRevision)
                 self.applyQuotaFetchResult(result)
-                switch result {
-                case let .success(payload):
-                    if !payload.quotas.isEmpty, self.quotaStatusNotice?.kind == .error {
-                        self.quotaStatusNotice = nil
-                    }
-                case let .failure(error):
-                    let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
-                    let isMissingBinary = (underlying as? TokscaleError) == .binaryNotFound
-                    if self.apiKeySource != .none || !isMissingBinary {
-                        self.quotaStatusNotice = QuotaStatusNotice(
-                            kind: .error,
-                            message: Self.conciseQuotaErrorMessage(from: underlying, apiKeySource: self.apiKeySource)
-                        )
+                if self.quotaNoticeGeneration == noticeGeneration {
+                    switch result {
+                    case let .success(payload):
+                        if !payload.quotas.isEmpty, self.quotaStatusNotice?.kind == .error {
+                            self.quotaStatusNotice = nil
+                        }
+                    case let .failure(error):
+                        let underlying = (error as? QuotaFetchFailure)?.underlying ?? error
+                        let isMissingBinary = (underlying as? TokscaleError) == .binaryNotFound
+                        if self.apiKeySource != .none || !isMissingBinary {
+                            self.quotaStatusNotice = QuotaStatusNotice(
+                                kind: .error,
+                                message: Self.conciseQuotaErrorMessage(
+                                    from: underlying,
+                                    apiKeySource: self.apiKeySource
+                                )
+                            )
+                        }
                     }
                 }
                 self.persistSnapshotCache()

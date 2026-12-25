@@ -817,6 +817,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         syncPopoverAnimationBehavior()
         store.isPopoverOpen = true
         store.refreshLaunchAtLoginStatus()
+        store.refreshNotificationAuthorizationStatus()
         store.performPopoverRefreshIfAllowed(.willShow)
         installOutsideClickDismiss()
         installPopoverKeyMonitor()

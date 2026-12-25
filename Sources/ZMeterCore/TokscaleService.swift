@@ -447,7 +447,7 @@ public struct QuotaFetchResult: Equatable, Sendable {
 }
 
 /// Where the active Z.ai / Zhipu GLM API key was resolved from.
-public enum APIKeySource: String, Equatable {
+public enum APIKeySource: String, Equatable, Sendable {
     case keychain
     case environment
     case localConfig
@@ -468,7 +468,7 @@ public enum APIKeySource: String, Equatable {
 }
 
 /// Resolved Z.ai / Zhipu GLM API key state derived from a single lookup.
-public struct APIKeyState: Equatable {
+public struct APIKeyState: Equatable, Sendable {
     public let source: APIKeySource
     public let hasKeychainKey: Bool
 

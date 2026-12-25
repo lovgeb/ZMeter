@@ -154,8 +154,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if settingsWindow.isMiniaturized {
             settingsWindow.deminiaturize(nil)
         }
+        store.refreshNotificationAuthorizationStatus()
         settingsWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowDidBecomeKey(_: Notification) {
+        store.refreshNotificationAuthorizationStatus()
     }
 
     func close() {
