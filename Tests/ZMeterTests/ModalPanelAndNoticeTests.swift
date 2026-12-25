@@ -148,7 +148,7 @@ final class ModalPanelAndNoticeTests: XCTestCase {
     @MainActor
     func testInlineNoticesDismissExplicitly() throws {
         let store = try makeTestStore()
-        store.portablePreferencesNotice = Store.QuotaStatusNotice(
+        store.portablePreferencesNotice = Store.PortablePreferencesNotice(
             kind: .error,
             message: "Could not decode preferences JSON"
         )

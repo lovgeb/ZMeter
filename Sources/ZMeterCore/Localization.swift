@@ -484,6 +484,62 @@ private let zhMap: [String: String] = [
     "Exported to %@": "已导出至 %@",
     "Imported from %@": "已从 %@ 导入",
     "Import Portable Preferences": "导入便携偏好设置",
+    "Ready to import %@": "准备导入 %@",
+    "Menu bar & alerts: no changes": "状态栏与提醒：无变化",
+    "Menu bar & alerts: 1 setting changed": "状态栏与提醒：1 项设置将更改",
+    "Menu bar & alerts: %d settings changed": "状态栏与提醒：%d 项设置将更改",
+    "Subscriptions: %d in file (replaces %d current)": "订阅：文件中 %d 项（将替换当前 %d 项）",
+    "Subscriptions: %d in file": "订阅：文件中 %d 项",
+    "This file has no subscriptions and will clear your 1 saved plan. You can undo right after importing.":
+        "此文件不含订阅记录，将清空你已保存的 1 项订阅。导入后可立即撤销。",
+    "This file has no subscriptions and will clear your %d saved plans. You can undo right after importing.":
+        "此文件不含订阅记录，将清空你已保存的 %d 项订阅。导入后可立即撤销。",
+    "Apply Import": "应用导入",
+    "Undo": "撤销",
+    "Previous preferences restored": "已恢复之前的偏好设置",
+    "This file is empty. Choose a ZMeter preferences backup file.":
+        "所选文件为空，请选择 ZMeter 偏好设置备份文件。",
+    "This file isn’t valid JSON. Choose a ZMeter preferences backup file.":
+        "文件不是有效的 JSON 格式，请选择 ZMeter 偏好设置备份文件。",
+    "This file isn’t a valid ZMeter preferences backup.":
+        "此文件不是有效的 ZMeter 偏好设置备份。",
+    "This file contains unrecognized settings and couldn’t be imported.":
+        "此文件包含无法识别的设置项，无法导入。",
+    "This backup was created by a newer version of ZMeter and isn’t supported yet.":
+        "此备份由更新版本的 ZMeter 创建，当前版本暂不支持。",
+    "This backup version isn’t supported by this version of ZMeter.":
+        "当前版本的 ZMeter 不支持此备份版本。",
+    "This backup is incomplete and missing required preference data.":
+        "此备份文件不完整，缺少必需的偏好设置数据。",
+    "Some settings in this backup have an invalid format and couldn’t be imported.":
+        "此备份中的部分设置格式无效，无法导入。",
+    "The selected file couldn’t be found.": "找不到所选文件。",
+    "This file is too large to import (maximum %@).": "文件过大，无法导入（最大 %@）。",
+    "Couldn’t read the selected file. Check file permissions and try again.":
+        "无法读取所选文件，请检查文件权限后重试。",
+    "Couldn’t save the preferences file. Check folder permissions and try again.":
+        "无法保存偏好设置文件，请检查文件夹权限后重试。",
+    "Basic": "基础",
+    "Pace": "速率",
+    "5h Quota": "5h 配额",
+    "7d Quota": "7d 配额",
+    "Progress Bar": "进度条",
+    "Reset Time": "重置时间",
+    "Cost": "费用",
+    "Live preview": "实时预览",
+    "Segments": "显示段",
+    "ANSI Color": "ANSI 配色",
+    "Claude Code configured": "Claude Code 已配置",
+    "Claude Code not configured": "Claude Code 未配置",
+    "Install to Claude Code": "安装到 Claude Code",
+    "Reset": "重置",
+    "Copy Snippet": "复制片段",
+    "Installed statusLine to ~/.claude/settings.json (backup saved).": "已写入 ~/.claude/settings.json（已保存备份）。",
+    "Installed statusLine to ~/.claude/settings.json.": "已写入 ~/.claude/settings.json。",
+    "Removed statusLine from ~/.claude/settings.json (backup saved).": "已从 ~/.claude/settings.json 移除（已保存备份）。",
+    "No statusLine entry found in ~/.claude/settings.json.": "~/.claude/settings.json 中未找到 statusLine 配置。",
+    "Cannot update %@ because it does not contain a valid JSON object.": "无法更新 %@：文件内容不是有效的 JSON 对象。",
+    "Failed to update %@: %@": "更新 %@ 失败：%@",
     "ACCOUNT PROFILES": "多账号配置",
     "Add Profile": "添加账号",
     "Add another Claude, Codex, or Z.ai account to monitor side by side.": "添加额外的 Claude、Codex 或 Z.ai 账号并排监控。",
@@ -579,7 +635,6 @@ private let zhMap: [String: String] = [
     "Enter webhook URL": "输入 Webhook URL",
     "Clear URL": "清除 URL",
     "URL marked for removal on Save": "URL 已标记为保存时移除",
-    "Undo": "撤销",
     "Delete %@ and its Keychain URL?": "删除“%@”及其钥匙串中的 URL？",
     "Enable %@ webhook": "启用 %@ Webhook",
     "URL not set": "未设置 URL",

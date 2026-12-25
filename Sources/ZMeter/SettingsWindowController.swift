@@ -188,6 +188,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func detachRootView() {
         guard isRootViewAttached else { return }
         hostingController?.rootView = AnyView(EmptyView())
+        hostingController?.view.layoutSubtreeIfNeeded()
         isRootViewAttached = false
     }
 
@@ -259,6 +260,7 @@ struct SettingsWindowView: View {
             store.refreshLaunchAtLoginStatus()
             store.refreshNotificationAuthorizationStatus()
             store.refreshCLIInstallPath()
+            store.refreshClaudeCodeStatus()
         }
     }
 

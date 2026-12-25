@@ -9,6 +9,7 @@ public enum ZMeterCLICommand: Equatable, Sendable {
     case statusline
     case usage
     case quota
+    case cost
     case configPreferencesExport
     case configPreferencesImport
     case help
@@ -55,6 +56,7 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
     public let cacheURL: URL?
     public let fileURL: URL?
     public let defaultsDomain: String?
+    public let provider: String?
     public let orientation: StatusBarQuotaOrientation?
 
     public init(
@@ -65,6 +67,7 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         cacheURL: URL? = nil,
         fileURL: URL? = nil,
         defaultsDomain: String? = nil,
+        provider: String? = nil,
         orientation: StatusBarQuotaOrientation? = nil
     ) {
         self.command = command
@@ -76,7 +79,18 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         self.cacheURL = cacheURL
         self.fileURL = fileURL
         self.defaultsDomain = defaultsDomain
+        self.provider = provider
         self.orientation = orientation
+    }
+
+    private struct StandardFlagState {
+        var format: CLIOutputFormat = .text
+        var fresh = false
+        var maxAge: TimeInterval?
+        var cacheURL: URL?
+        var provider: String?
+        var orientation: StatusBarQuotaOrientation?
+        var requestedHelp = false
     }
 
     public static func parse(_ arguments: [String]) throws -> ZMeterCLIOptions {
@@ -93,166 +107,135 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
             return try parseConfigCommand(arguments)
         }
 
-        let command: ZMeterCLICommand
-        switch first {
-        case "statusline":
-            command = .statusline
-        case "usage":
-            command = .usage
-        case "quota":
-            command = .quota
-        default:
-            throw ZMeterCLIParseError.unknownCommand(first)
-        }
-
-        var format: CLIOutputFormat = .text
-        var fresh = false
-        var maxAge: TimeInterval?
-        var cacheURL: URL?
-        var orientation: StatusBarQuotaOrientation?
-
+        let command = try parseStandardCommand(first)
+        var state = StandardFlagState()
         var index = 1
         while index < arguments.count {
-            let arg = arguments[index]
-            switch arg {
-            case "-h", "--help":
+            try applyStandardFlag(arguments[index], arguments: arguments, index: &index, state: &state)
+            if state.requestedHelp {
                 return ZMeterCLIOptions(command: .help)
-            case "--fresh":
-                fresh = true
-            case "--format", "-f":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                format = try parseFormatValue(raw)
-            case let flag where flag.hasPrefix("--format="):
-                format = try parseFormatValue(String(flag.dropFirst("--format=".count)))
-            case "--orientation":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                orientation = try parseOrientationValue(raw)
-            case let flag where flag.hasPrefix("--orientation="):
-                orientation = try parseOrientationValue(String(flag.dropFirst("--orientation=".count)))
-            case "--max-age":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                maxAge = try parseMaxAgeValue(raw)
-            case let flag where flag.hasPrefix("--max-age="):
-                maxAge = try parseMaxAgeValue(String(flag.dropFirst("--max-age=".count)))
-            case "--cache":
-                let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-                cacheURL = URL(filePath: raw)
-            case let flag where flag.hasPrefix("--cache="):
-                let raw = String(flag.dropFirst("--cache=".count))
-                guard !raw.isEmpty else {
-                    throw ZMeterCLIParseError.missingValue("--cache")
-                }
-                cacheURL = URL(filePath: raw)
-            default:
-                throw ZMeterCLIParseError.unknownFlag(arg)
             }
             index += 1
         }
 
         return ZMeterCLIOptions(
             command: command,
-            format: format,
-            fresh: fresh,
-            maxAge: maxAge,
-            cacheURL: cacheURL,
-            orientation: orientation
+            format: state.format,
+            fresh: state.fresh,
+            maxAge: state.maxAge,
+            cacheURL: state.cacheURL,
+            provider: state.provider,
+            orientation: state.orientation
         )
     }
 
-    private static func parseConfigCommand(_ arguments: [String]) throws -> ZMeterCLIOptions {
-        guard arguments.count >= 2 else {
-            return ZMeterCLIOptions(command: .help)
+    private static func parseStandardCommand(_ token: String) throws -> ZMeterCLICommand {
+        switch token {
+        case "statusline": .statusline
+        case "usage": .usage
+        case "quota": .quota
+        case "cost": .cost
+        default: throw ZMeterCLIParseError.unknownCommand(token)
         }
-        let subcommand = arguments[1]
-        if subcommand == "-h" || subcommand == "--help" {
-            return ZMeterCLIOptions(command: .help)
-        }
-        guard subcommand == "preferences" else {
-            throw ZMeterCLIParseError.unknownCommand("config \(subcommand)")
-        }
-        guard arguments.count >= 3 else {
-            return ZMeterCLIOptions(command: .help)
-        }
-        let action = arguments[2]
-        if action == "-h" || action == "--help" {
-            return ZMeterCLIOptions(command: .help)
-        }
-        let command: ZMeterCLICommand
-        switch action {
-        case "export":
-            command = .configPreferencesExport
-        case "import":
-            command = .configPreferencesImport
-        default:
-            throw ZMeterCLIParseError.unknownCommand("config preferences \(action)")
-        }
-        return try parseConfigPreferencesOptions(arguments, command: command)
     }
 
-    private struct ConfigPreferencesFlags {
-        var format: CLIOutputFormat = .text
-        var fileURL: URL?
-        var defaultsDomain: String?
-        var showHelp = false
-    }
-
-    private static func parseConfigPreferencesOptions(
-        _ arguments: [String],
-        command: ZMeterCLICommand
-    ) throws -> ZMeterCLIOptions {
-        var flags = ConfigPreferencesFlags()
-        var index = 3
-        while index < arguments.count {
-            try applyConfigPreferencesFlag(arguments: arguments, index: &index, flags: &flags)
-            if flags.showHelp {
-                return ZMeterCLIOptions(command: .help)
-            }
-            index += 1
-        }
-        if command == .configPreferencesImport, flags.fileURL == nil {
-            throw ZMeterCLIParseError.missingRequiredOption("--file")
-        }
-        return ZMeterCLIOptions(
-            command: command,
-            format: flags.format,
-            fileURL: flags.fileURL,
-            defaultsDomain: flags.defaultsDomain
-        )
-    }
-
-    private static func applyConfigPreferencesFlag(
+    private static func applyStandardFlag(
+        _ arg: String,
         arguments: [String],
         index: inout Int,
-        flags: inout ConfigPreferencesFlags
+        state: inout StandardFlagState
     ) throws {
-        let arg = arguments[index]
-        switch arg {
-        case "-h", "--help":
-            flags.showHelp = true
-        case "--format", "-f":
-            let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-            flags.format = try parseFormatValue(raw)
-        case let flag where flag.hasPrefix("--format="):
-            let raw = String(flag.dropFirst("--format=".count))
-            flags.format = try parseFormatValue(raw)
-        case "--file":
-            let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-            flags.fileURL = try parseFileURLValue(raw, flag: arg)
-        case let flag where flag.hasPrefix("--file="):
-            let raw = String(flag.dropFirst("--file=".count))
-            flags.fileURL = try parseFileURLValue(raw, flag: "--file")
-        case "--defaults-domain":
-            let raw = try nextOptionValue(arguments: arguments, index: &index, flag: arg)
-            flags.defaultsDomain = try parseNonEmptyOptionValue(raw, flag: arg)
-        case let flag where flag.hasPrefix("--defaults-domain="):
-            let raw = String(flag.dropFirst("--defaults-domain=".count))
-            flags.defaultsDomain = try parseNonEmptyOptionValue(raw, flag: "--defaults-domain")
-        default:
-            throw ZMeterCLIParseError.unknownFlag(arg)
+        if arg == "-h" || arg == "--help" {
+            state.requestedHelp = true
+            return
         }
+        if arg == "--fresh" {
+            state.fresh = true
+            return
+        }
+        if try applyStandardValueFlag(arg, arguments: arguments, index: &index, state: &state) {
+            return
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--provider"],
+            prefix: "--provider=",
+            arguments: arguments,
+            index: &index
+        ) {
+            state.provider = try parseNonEmptyOptionValue(value, flag: "--provider")
+            return
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--orientation"],
+            prefix: "--orientation=",
+            arguments: arguments,
+            index: &index
+        ) {
+            state.orientation = try parseOrientationValue(value)
+            return
+        }
+        throw ZMeterCLIParseError.unknownFlag(arg)
     }
 
-    private static func nextOptionValue(
+    private static func applyStandardValueFlag(
+        _ arg: String,
+        arguments: [String],
+        index: inout Int,
+        state: inout StandardFlagState
+    ) throws -> Bool {
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--format", "-f"],
+            prefix: "--format=",
+            arguments: arguments,
+            index: &index
+        ) {
+            state.format = try parseFormatValue(value)
+            return true
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--max-age"],
+            prefix: "--max-age=",
+            arguments: arguments,
+            index: &index
+        ) {
+            state.maxAge = try parseMaxAgeValue(value)
+            return true
+        }
+        if let value = try inlineOrNextOptionValue(
+            arg: arg,
+            names: ["--cache"],
+            prefix: "--cache=",
+            arguments: arguments,
+            index: &index
+        ) {
+            let validated = try parseNonEmptyOptionValue(value, flag: "--cache")
+            state.cacheURL = URL(filePath: validated)
+            return true
+        }
+        return false
+    }
+
+    private static func inlineOrNextOptionValue(
+        arg: String,
+        names: [String],
+        prefix: String,
+        arguments: [String],
+        index: inout Int
+    ) throws -> String? {
+        if names.contains(arg) {
+            return try nextOptionValue(arguments: arguments, index: &index, flag: arg)
+        }
+        if arg.hasPrefix(prefix) {
+            return String(arg.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    static func nextOptionValue(
         arguments: [String],
         index: inout Int,
         flag: String
@@ -264,7 +247,7 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         return arguments[index]
     }
 
-    private static func parseFormatValue(_ raw: String) throws -> CLIOutputFormat {
+    static func parseFormatValue(_ raw: String) throws -> CLIOutputFormat {
         guard let parsed = CLIOutputFormat(rawValue: raw.lowercased()) else {
             throw ZMeterCLIParseError.invalidFormat(raw)
         }
@@ -289,17 +272,12 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         return parsed
     }
 
-    private static func parseNonEmptyOptionValue(_ raw: String, flag: String) throws -> String {
+    static func parseNonEmptyOptionValue(_ raw: String, flag: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw ZMeterCLIParseError.missingValue(flag)
         }
         return trimmed
-    }
-
-    private static func parseFileURLValue(_ raw: String, flag: String) throws -> URL {
-        let trimmed = try parseNonEmptyOptionValue(raw, flag: flag)
-        return URL(filePath: (trimmed as NSString).expandingTildeInPath)
     }
 }
 
@@ -349,11 +327,13 @@ public enum CLIFormatter {
       statusline                 Print a compact one-line summary for shell prompts, tmux, or Claude Code
       usage                      Print merged token usage across tokscale and ZMeter local readers
       quota                      Print active provider quotas
+      cost                       Print estimated API-equivalent USD spend across today, week, month, and all
       config preferences export  Export portable preferences as versioned JSON (stdout or --file)
       config preferences import  Validate and import portable preferences from --file
 
     Options:
-      --format text|json         Output format for 'usage', 'quota', and 'config preferences' (default: text)
+      --format text|json         Output format for 'usage', 'quota', 'cost', and 'config preferences' (default: text)
+      --provider <name>          Filter output to a specific provider (e.g. claude, codex, z.ai)
       --orientation remaining|used
                                  Override quota orientation for text output (default: saved preference)
       --file <path>              Destination or source JSON file for 'config preferences export|import'
@@ -389,44 +369,20 @@ public enum CLIFormatter {
         _ snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings = .default,
         context: QuotaDefaultContext? = nil,
+        config: StatuslineConfig = .default,
+        provider: String? = nil,
         maxAge: TimeInterval = ZMeterCLIOptions.defaultStatuslineMaxAge,
         now: Date = Date()
     ) -> String {
-        let activeQuotas = orderedActiveQuotas(from: snapshot, settings: settings, context: context)
-        let orientation = settings.quotaOrientation
-        var parts: [String] = []
-
-        for quota in activeQuotas {
-            var metricParts: [String] = []
-            if let sessionText = formatStatuslinePercent(
-                remainingPercent: quota.sessionRemainingPercent,
-                orientation: orientation
-            ) {
-                metricParts.append("5h \(sessionText)")
-            }
-            if let weeklyText = formatStatuslinePercent(
-                remainingPercent: quota.weeklyRemainingPercent,
-                orientation: orientation
-            ) {
-                metricParts.append("7d \(weeklyText)")
-            }
-            if !metricParts.isEmpty {
-                parts.append("\(quota.displayTitle) \(metricParts.joined(separator: " · "))")
-            }
-        }
-
-        parts.append("Today \(Fmt.tokens(snapshot.today.tokens)) tok")
-
-        var line = parts.joined(separator: " | ")
-        if snapshot.isStale(maxAge: maxAge, now: now) || snapshot.isQuotaStale {
-            let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
-            if age >= 60 {
-                line += " (stale \(formatCompactAge(age)))"
-            } else {
-                line += " (stale)"
-            }
-        }
-        return line
+        renderStatusline(
+            snapshot,
+            settings: settings,
+            context: context,
+            config: config,
+            provider: provider,
+            maxAge: maxAge,
+            now: now
+        )
     }
 
     public static func formatUsageText(
@@ -571,7 +527,7 @@ public enum CLIFormatter {
         return active + remaining
     }
 
-    private static func formatCompactAge(_ seconds: Int) -> String {
+    static func formatCompactAge(_ seconds: Int) -> String {
         let clamped = max(0, seconds)
         if clamped < 60 {
             return "\(clamped)s"
@@ -588,7 +544,7 @@ public enum CLIFormatter {
     }
 }
 
-private extension CLIFormatter {
+extension CLIFormatter {
     static func formatStatuslinePercent(
         remainingPercent: Double?,
         orientation: StatusBarQuotaOrientation
@@ -604,7 +560,9 @@ private extension CLIFormatter {
             )
         }
     }
+}
 
+private extension CLIFormatter {
     static func formatQuotaLine(
         _ quota: ProviderQuota,
         orientation: StatusBarQuotaOrientation
@@ -711,10 +669,10 @@ public struct ZMeterCLIOutput: Equatable, Sendable {
 public struct ZMeterCLIRunner {
     public static let cliVersion = "0.1.0"
 
-    private let cache: SnapshotCache
+    let cache: SnapshotCache
     private let defaults: UserDefaults
     private let now: () -> Date
-    private let fetchUsageLive: (Date) throws -> CachedSnapshot
+    let fetchUsageLive: (Date) throws -> CachedSnapshot
     private let fetchQuotaLive: (Date) throws -> CachedSnapshot
 
     public init(
@@ -765,6 +723,8 @@ public struct ZMeterCLIRunner {
             return runUsage(options: options, settings: settings, now: currentDate)
         case .quota:
             return runQuota(options: options, settings: settings, now: currentDate)
+        case .cost:
+            return runCost(options: options, now: currentDate)
         case .configPreferencesExport:
             return runConfigPreferencesExport(options: options)
         case .configPreferencesImport:
@@ -820,13 +780,10 @@ public struct ZMeterCLIRunner {
                 try ZMeterDefaults.resolveUserDefaults(forDomain: $0)
             } ?? defaults
             let bundle = try PortablePreferencesStore.importFromFile(at: fileURL, into: targetDefaults)
+            PortablePreferencesStore.postDidImportNotification(forDomain: options.defaultsDomain)
             let output: String = switch options.format {
             case .text:
-                CLIFormatter.formatPreferencesResultText(
-                    action: "import",
-                    bundle: bundle,
-                    fileURL: fileURL
-                )
+                CLIFormatter.formatPreferencesResultText(action: "import", bundle: bundle, fileURL: fileURL)
             case .json:
                 try CLIFormatter.formatPreferencesResultJSON(
                     action: "import",
@@ -846,6 +803,7 @@ public struct ZMeterCLIRunner {
         settings: QuotaDisplaySettings,
         now: Date
     ) -> ZMeterCLIOutput {
+        let config = StatuslineConfigPersistence.load(from: defaults)
         if options.fresh {
             do {
                 let snapshot = try fetchUsageLive(now)
@@ -853,6 +811,8 @@ public struct ZMeterCLIRunner {
                     snapshot,
                     settings: settings,
                     context: quotaDefaultContext(for: snapshot),
+                    config: config,
+                    provider: options.provider,
                     maxAge: options.maxAge,
                     now: now
                 )
@@ -869,6 +829,8 @@ public struct ZMeterCLIRunner {
             snapshot,
             settings: settings,
             context: quotaDefaultContext(for: snapshot),
+            config: config,
+            provider: options.provider,
             maxAge: options.maxAge,
             now: now
         )
@@ -891,6 +853,7 @@ public struct ZMeterCLIRunner {
             }
         }
 
+        let scoped = CLIFormatter.filteredSnapshot(snapshot, provider: options.provider)
         let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         let context = quotaDefaultContext(for: snapshot)
@@ -898,7 +861,7 @@ public struct ZMeterCLIRunner {
             let output: String = switch options.format {
             case .text:
                 CLIFormatter.formatUsageText(
-                    snapshot,
+                    scoped,
                     settings: settings,
                     context: context,
                     stale: stale,
@@ -906,7 +869,7 @@ public struct ZMeterCLIRunner {
                 )
             case .json:
                 try CLIFormatter.formatUsageJSON(
-                    snapshot,
+                    scoped,
                     settings: settings,
                     context: context,
                     stale: stale,
@@ -935,6 +898,7 @@ public struct ZMeterCLIRunner {
             }
         }
 
+        let scoped = CLIFormatter.filteredSnapshot(snapshot, provider: options.provider)
         let age = SafeNumerics.safeSaturatingRoundedInt(snapshot.ageSeconds(relativeTo: now)) ?? 0
         let stale = snapshot.isStale(maxAge: options.maxAge, now: now)
         let context = quotaDefaultContext(for: snapshot)
@@ -942,7 +906,7 @@ public struct ZMeterCLIRunner {
             let output: String = switch options.format {
             case .text:
                 CLIFormatter.formatQuotaText(
-                    snapshot,
+                    scoped,
                     settings: settings,
                     context: context,
                     stale: stale,
@@ -950,7 +914,7 @@ public struct ZMeterCLIRunner {
                 )
             case .json:
                 try CLIFormatter.formatQuotaJSON(
-                    snapshot,
+                    scoped,
                     settings: settings,
                     context: context,
                     stale: stale,
@@ -964,16 +928,7 @@ public struct ZMeterCLIRunner {
     }
 }
 
-private extension ZMeterCLIRunner {
-    func quotaDefaultContext(for snapshot: CachedSnapshot) -> QuotaDefaultContext {
-        let subscribedKeys = Set(
-            SubscriptionPersistence.load(from: defaults).keys.map {
-                SubscriptionAttribution.canonicalKey(for: $0)
-            }
-        )
-        return CLIFormatter.defaultContext(from: snapshot, subscribedProviderKeys: subscribedKeys)
-    }
-
+extension ZMeterCLIRunner {
     func errorOutput(_ error: Error) -> ZMeterCLIOutput {
         let rawMessage: String = switch error {
         case let tokError as TokscaleError:
@@ -990,5 +945,16 @@ private extension ZMeterCLIRunner {
             exitCode: 1,
             stderr: "Error: \(ZMeterLogger.redact(rawMessage))"
         )
+    }
+}
+
+private extension ZMeterCLIRunner {
+    func quotaDefaultContext(for snapshot: CachedSnapshot) -> QuotaDefaultContext {
+        let subscribedKeys = Set(
+            SubscriptionPersistence.load(from: defaults).keys.map {
+                SubscriptionAttribution.canonicalKey(for: $0)
+            }
+        )
+        return CLIFormatter.defaultContext(from: snapshot, subscribedProviderKeys: subscribedKeys)
     }
 }

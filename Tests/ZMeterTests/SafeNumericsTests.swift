@@ -178,8 +178,7 @@ final class SafeNumericsTests: XCTestCase {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "statev2.sqlite")
         let cacheName = "test-t3-overflow-\(UUID().uuidString).json"
-        let cacheURL = ReaderDiskCache.cacheDir.appending(component: cacheName)
-        addTeardownBlock { try? FileManager.default.removeItem(at: cacheURL) }
+        addTeardownBlock { ReaderDiskCache.removePartitioned(name: cacheName) }
 
         let now = Date()
         let stamp = utcISOString(for: now.addingTimeInterval(-30))

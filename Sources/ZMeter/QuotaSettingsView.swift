@@ -20,8 +20,6 @@ struct QuotaSettingsView: View {
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
-    @State private var copiedCLIPathSnippet = false
-    @State private var copiedCLIQuickStart = false
     @State private var screenRefreshToken = 0
 
     struct NotchHUDSettingsAvailability: Equatable {
@@ -507,153 +505,7 @@ struct QuotaSettingsView: View {
     }
 
     private func commandLineSection() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(L("COMMAND LINE"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                cliStatusBadge()
-            }
-
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("zmeter CLI"))
-                        .font(ZType.rowTitle)
-                        .foregroundStyle(.primary)
-                    Text(store.cliInstallPath ?? L("Symlink zmeter onto PATH for terminal statuslines and scripts."))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 6)
-                Button {
-                    _ = store.installCLI()
-                } label: {
-                    Text(store.cliInstallPath != nil ? L("Reinstall CLI") : L("Install CLI"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 8,
-                        verticalPadding: 3,
-                        cornerRadius: 6,
-                        baseOpacity: 0.08
-                    )
-                )
-                .fixedSize()
-            }
-            .hoverRowHighlight()
-
-            if let notice = store.cliInstallNotice {
-                Text(notice.message)
-                    .font(ZType.micro)
-                    .foregroundStyle(cliNoticeColor(for: notice.kind))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            cliSnippetRows()
-        }
-    }
-
-    @ViewBuilder
-    private func cliSnippetRows() -> some View {
-        if store.cliNeedsPathSetup {
-            let snippet = CLIInstaller.pathExportSnippet()
-            cliCommandRow(
-                label: L("Add to PATH"),
-                command: snippet,
-                copied: copiedCLIPathSnippet
-            ) {
-                store.copyToPasteboard(snippet)
-                copiedCLIPathSnippet = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    copiedCLIPathSnippet = false
-                }
-            }
-        }
-
-        if store.cliInstallPath != nil {
-            cliCommandRow(
-                label: L("Quick start"),
-                command: CLIInstaller.quickStartCommand,
-                copied: copiedCLIQuickStart
-            ) {
-                store.copyToPasteboard(CLIInstaller.quickStartCommand)
-                copiedCLIQuickStart = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    copiedCLIQuickStart = false
-                }
-            }
-        }
-    }
-
-    private func cliStatusBadge() -> some View {
-        let title: String
-        let color: Color
-        if store.cliInstallPath == nil {
-            title = L("Not installed")
-            color = Color.secondary
-        } else if store.cliNeedsPathSetup {
-            title = L("Not on PATH")
-            color = ZColor.warning(for: colorScheme)
-        } else {
-            title = L("Installed")
-            color = ZColor.positive(for: colorScheme)
-        }
-        return Text(title)
-            .font(ZType.microMedium)
-            .foregroundStyle(color)
-    }
-
-    private func cliNoticeColor(for kind: Store.QuotaStatusNotice.Kind) -> Color {
-        switch kind {
-        case .success:
-            ZColor.positive(for: colorScheme)
-        case .warning:
-            ZColor.warning(for: colorScheme)
-        case .error:
-            ZColor.critical(for: colorScheme)
-        }
-    }
-
-    private func cliCommandRow(
-        label: String,
-        command: String,
-        copied: Bool,
-        onCopy: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(ZType.microMedium)
-                .foregroundStyle(.secondary)
-            MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(command)
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                        .foregroundStyle(Color.primary.opacity(0.88))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 4)
-                    Button(action: onCopy) {
-                        Text(copied ? L("Copied") : L("Copy"))
-                            .font(ZType.microSemibold)
-                            .foregroundStyle(copied ? ZColor.positive(for: colorScheme) : Color.primary)
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(HoverPillButtonStyle(
-                        horizontalPadding: 7,
-                        verticalPadding: 2.5,
-                        cornerRadius: 5,
-                        baseOpacity: 0.11
-                    ))
-                    .fixedSize()
-                }
-            }
-        }
+        StatuslineBuilderSection()
     }
 
     private func portablePreferencesSection() -> some View {
@@ -684,12 +536,138 @@ struct QuotaSettingsView: View {
             }
             .hoverRowHighlight()
 
+            if let preview = store.stagedPortablePreferencesImport {
+                portablePreferencesPreviewCard(preview)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+
             if let notice = store.portablePreferencesNotice {
                 portablePreferencesNoticeStrip(notice)
                     .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
         }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.stagedPortablePreferencesImport)
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.portablePreferencesNotice)
+    }
+
+    private func portablePreferencesPreviewCard(
+        _ preview: PortablePreferencesImportPreview
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            portablePreferencesPreviewHeader(fileName: preview.fileName)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(preview.settingsChangeSummary())
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(preview.subscriptionsSummary())
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let warning = preview.emptySubscriptionsWarning() {
+                portablePreferencesEmptySubsWarning(warning)
+            }
+
+            portablePreferencesPreviewActions()
+        }
+        .padding(10)
+        .background(
+            colorScheme == .dark
+                ? Color.black.opacity(0.28)
+                : Color.primary.opacity(0.04),
+            in: shape
+        )
+        .overlay {
+            shape.strokeBorder(
+                Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09),
+                lineWidth: 0.5
+            )
+        }
+    }
+
+    private func portablePreferencesPreviewHeader(fileName: String) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+            Text(String(format: L("Ready to import %@"), fileName))
+                .font(ZType.rowTitleBold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button {
+                store.cancelStagedPortablePreferencesImport()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .buttonStyle(ChromeIconButtonStyle())
+            .accessibleIconButton(L("Dismiss"))
+        }
+    }
+
+    private func portablePreferencesPreviewActions() -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Spacer(minLength: 0)
+            Button {
+                store.cancelStagedPortablePreferencesImport()
+            } label: {
+                Text(L("Cancel"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.primary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 10,
+                    verticalPadding: 4,
+                    cornerRadius: 999,
+                    baseOpacity: 0.10
+                )
+            )
+
+            Button {
+                _ = store.applyStagedPortablePreferencesImport()
+            } label: {
+                Text(L("Apply Import"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.accentColor, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func portablePreferencesEmptySubsWarning(_ message: String) -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(warningColor)
+                .padding(.top, 1)
+            Text(message)
+                .font(ZType.micro)
+                .foregroundStyle(warningColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10), in: shape)
+        .overlay {
+            shape.strokeBorder(
+                warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24),
+                lineWidth: 0.5
+            )
+        }
     }
 
     private func portablePreferencesButtons() -> some View {
@@ -729,7 +707,7 @@ struct QuotaSettingsView: View {
         .fixedSize()
     }
 
-    private func portablePreferencesNoticeStrip(_ notice: Store.QuotaStatusNotice) -> some View {
+    private func portablePreferencesNoticeStrip(_ notice: Store.PortablePreferencesNotice) -> some View {
         let tint: Color = switch notice.kind {
         case .success:
             ZColor.positive(for: colorScheme)
@@ -756,26 +734,51 @@ struct QuotaSettingsView: View {
                 .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button {
-                store.dismissPortablePreferencesNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(tint.opacity(0.85))
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 0,
-                verticalPadding: 0,
-                cornerRadius: 4,
-                baseOpacity: 0.08
-            ))
-            .accessibleIconButton(L("Dismiss"))
+            portablePreferencesNoticeActions(notice: notice, tint: tint)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
         .overlay { shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
+    }
+
+    @ViewBuilder
+    private func portablePreferencesNoticeActions(
+        notice: Store.PortablePreferencesNotice,
+        tint: Color
+    ) -> some View {
+        if notice.canUndo, store.canUndoPortablePreferencesImport {
+            Button {
+                store.undoLastPortablePreferencesImport()
+            } label: {
+                Text(L("Undo"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(tint)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 7,
+                    verticalPadding: 2,
+                    cornerRadius: 999,
+                    baseOpacity: 0.12
+                )
+            )
+        }
+        Button {
+            store.dismissPortablePreferencesNotice()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(tint.opacity(0.85))
+                .frame(width: 16, height: 16)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 0,
+            verticalPadding: 0,
+            cornerRadius: 4,
+            baseOpacity: 0.08
+        ))
+        .accessibleIconButton(L("Dismiss"))
     }
 
     private func launchAtLoginSection() -> some View {

@@ -82,6 +82,25 @@ final class Store: ObservableObject {
         let message: String
     }
 
+    struct PortablePreferencesNotice: Equatable {
+        let id: UUID
+        let kind: QuotaStatusNotice.Kind
+        let message: String
+        let canUndo: Bool
+
+        init(
+            id: UUID = UUID(),
+            kind: QuotaStatusNotice.Kind,
+            message: String,
+            canUndo: Bool = false
+        ) {
+            self.id = id
+            self.kind = kind
+            self.message = message
+            self.canUndo = canUndo
+        }
+    }
+
     static let tokscaleInstallCommand = "npm install -g tokscale"
 
     @Published var snapshot: UsageSnapshot? {
@@ -221,7 +240,11 @@ final class Store: ObservableObject {
     @Published var cliInstallPath: String? = CLIInstaller.existingInstallPath()
     @Published var cliNeedsPathSetup = false
     @Published var cliInstallNotice: QuotaStatusNotice?
-    @Published var portablePreferencesNotice: QuotaStatusNotice?
+    @Published var portablePreferencesNotice: PortablePreferencesNotice?
+    @Published var stagedPortablePreferencesImport: PortablePreferencesImportPreview?
+    @Published var statuslineConfig: StatuslineConfig
+    @Published var claudeCodeStatus: ClaudeCodeStatus = ClaudeCodeSettingsInstaller.status()
+    @Published var claudeCodeNotice: QuotaStatusNotice?
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
@@ -372,6 +395,8 @@ final class Store: ObservableObject {
     let service: TokscaleService
     let providerStatusService: ProviderStatusService
     let defaults: UserDefaults
+    private let defaultsDomain: String
+    private let distributedNotificationCenter: DistributedNotificationCenter
     private let keychain: APIKeyStoring
     private let webhookClient: QuotaWebhookDeliveryClient
     private let installedAgentDetector: InstalledAgentDetector
@@ -428,13 +453,17 @@ final class Store: ObservableObject {
     private var installedScanArrived = false
     private var flushWorkItem: DispatchWorkItem?
     private var exportNoticeWorkItem: DispatchWorkItem?
+    private var portablePreferencesNoticeWorkItem: DispatchWorkItem?
+    private var lastImportUndoSnapshot: PortablePreferencesBundle?
     var exportNoticeDismissDelay: TimeInterval = 4
     private var pendingSnapshotRebuild = false
     private var pendingInventoryUpdate = false
     var hasPendingFlush: Bool { flushWorkItem != nil }
+    var canUndoPortablePreferencesImport: Bool { lastImportUndoSnapshot != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
+    private var preferencesImportObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window derived from the active refresh interval.
     var hourlyTTL: TimeInterval {
@@ -462,6 +491,8 @@ final class Store: ObservableObject {
         service: TokscaleService = TokscaleService(),
         providerStatusService: ProviderStatusService = ProviderStatusService(),
         defaults: UserDefaults = ZMeterDefaults.shared,
+        defaultsDomain: String = ZMeterDefaults.appSuiteName,
+        distributedNotificationCenter: DistributedNotificationCenter = .default(),
         keychain: APIKeyStoring = KeychainStore.shared,
         webhookClient: QuotaWebhookDeliveryClient = QuotaWebhookDeliveryClient(),
         installedAgentDetector: InstalledAgentDetector = .shared,
@@ -479,9 +510,12 @@ final class Store: ObservableObject {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
+        self.defaultsDomain = ZMeterDefaults.canonicalDomainName(for: defaultsDomain)
+        self.distributedNotificationCenter = distributedNotificationCenter
         self.keychain = keychain
         self.webhookClient = webhookClient
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+        statuslineConfig = StatuslineConfigPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
@@ -543,6 +577,7 @@ final class Store: ObservableObject {
         providerStatusTask?.cancel()
         flushWorkItem?.cancel()
         exportNoticeWorkItem?.cancel()
+        portablePreferencesNoticeWorkItem?.cancel()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
@@ -551,6 +586,9 @@ final class Store: ObservableObject {
         }
         if let activeObserver {
             NotificationCenter.default.removeObserver(activeObserver)
+        }
+        if let preferencesImportObserver {
+            distributedNotificationCenter.removeObserver(preferencesImportObserver)
         }
     }
 
@@ -696,6 +734,47 @@ final class Store: ObservableObject {
                 }
             }
         }
+        if preferencesImportObserver == nil {
+            preferencesImportObserver = distributedNotificationCenter.addObserver(
+                forName: PortablePreferencesStore.didImportNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let notifiedDomain = notification.object as? String
+                Task { @MainActor [weak self] in
+                    self?.handleExternalPortablePreferencesImport(domain: notifiedDomain)
+                }
+            }
+        }
+    }
+
+    func handleExternalPortablePreferencesImport(domain: String?) {
+        guard let domain, domain == defaultsDomain else { return }
+        reloadPortablePreferencesFromDefaults()
+    }
+
+    private func reloadPortablePreferencesFromDefaults() {
+        let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
+        let loadedSubscriptions = SubscriptionPersistence.load(from: defaults)
+        guard loadedSettings != quotaSettings || loadedSubscriptions != subscriptions else { return }
+        quotaSettings = loadedSettings
+        subscriptions = loadedSubscriptions
+        if let staged = stagedPortablePreferencesImport {
+            stagedPortablePreferencesImport = PortablePreferencesImportPreview(
+                fileURL: staged.fileURL,
+                bundle: staged.bundle,
+                currentSettings: loadedSettings,
+                currentSubscriptions: loadedSubscriptions
+            )
+        }
+        syncKeepAwake()
+        refreshWebhookKeychainState()
+        scheduleNextRefresh()
+        updateReadoutCountdownTimer()
+        onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+        persistSnapshotCache()
+        syncWidgetSnapshot()
+        onUpdate?()
     }
 
     nonisolated static func nextRefreshInterval(
@@ -1465,10 +1544,6 @@ final class Store: ObservableObject {
         exportNoticeWorkItem?.cancel()
         exportNoticeWorkItem = nil
         exportNotice = nil
-    }
-
-    func dismissPortablePreferencesNotice() {
-        portablePreferencesNotice = nil
     }
 
     func dismissSetupNotice() {
@@ -2748,15 +2823,16 @@ final class Store: ObservableObject {
     func exportPortablePreferences(to url: URL) -> Result<PortablePreferencesBundle, Error> {
         do {
             let bundle = try PortablePreferencesStore.exportToFile(at: url, from: defaults)
-            portablePreferencesNotice = QuotaStatusNotice(
+            setPortablePreferencesNotice(
                 kind: .success,
-                message: String(format: L("Exported to %@"), url.lastPathComponent)
+                message: String(format: L("Exported to %@"), url.lastPathComponent),
+                autoDismissAfter: 5
             )
             return .success(bundle)
         } catch {
-            portablePreferencesNotice = QuotaStatusNotice(
+            setPortablePreferencesNotice(
                 kind: .error,
-                message: ZMeterLogger.redact(error.localizedDescription)
+                message: portablePreferencesErrorMessage(error)
             )
             return .failure(error)
         }
@@ -2773,13 +2849,66 @@ final class Store: ObservableObject {
             return panel.runModal() == .OK ? panel.url : nil
         }
         guard let url = selectedURL else { return }
-        _ = importPortablePreferences(from: url)
+        _ = stagePortablePreferencesImport(from: url)
+    }
+
+    @discardableResult
+    func stagePortablePreferencesImport(
+        from url: URL
+    ) -> Result<PortablePreferencesImportPreview, Error> {
+        do {
+            let bundle = try PortablePreferencesStore.readBundle(from: url)
+            let preview = PortablePreferencesImportPreview(
+                fileURL: url,
+                bundle: bundle,
+                currentSettings: quotaSettings,
+                currentSubscriptions: subscriptions
+            )
+            dismissPortablePreferencesNotice()
+            stagedPortablePreferencesImport = preview
+            return .success(preview)
+        } catch {
+            stagedPortablePreferencesImport = nil
+            setPortablePreferencesNotice(
+                kind: .error,
+                message: portablePreferencesErrorMessage(error)
+            )
+            return .failure(error)
+        }
+    }
+
+    func cancelStagedPortablePreferencesImport() {
+        stagedPortablePreferencesImport = nil
+    }
+
+    @discardableResult
+    func applyStagedPortablePreferencesImport() -> Result<PortablePreferencesBundle, Error> {
+        guard let preview = stagedPortablePreferencesImport else {
+            return .failure(PortablePreferencesError.emptyInput)
+        }
+        return commitPortablePreferencesBundle(preview.bundle, fileName: preview.fileName)
     }
 
     @discardableResult
     func importPortablePreferences(from url: URL) -> Result<PortablePreferencesBundle, Error> {
         do {
-            let bundle = try PortablePreferencesStore.importFromFile(at: url, into: defaults)
+            let bundle = try PortablePreferencesStore.readBundle(from: url)
+            return commitPortablePreferencesBundle(bundle, fileName: url.lastPathComponent)
+        } catch {
+            setPortablePreferencesNotice(
+                kind: .error,
+                message: portablePreferencesErrorMessage(error)
+            )
+            return .failure(error)
+        }
+    }
+
+    func undoLastPortablePreferencesImport() {
+        guard let previous = lastImportUndoSnapshot else { return }
+        lastImportUndoSnapshot = nil
+        stagedPortablePreferencesImport = nil
+        do {
+            _ = try PortablePreferencesStore.applyBundle(previous, into: defaults)
             quotaSettings = QuotaDisplayPersistence.load(from: defaults)
             subscriptions = SubscriptionPersistence.load(from: defaults)
             syncKeepAwake()
@@ -2794,18 +2923,87 @@ final class Store: ObservableObject {
             persistSnapshotCache()
             syncWidgetSnapshot()
             onUpdate?()
-            portablePreferencesNotice = QuotaStatusNotice(
+            setPortablePreferencesNotice(
                 kind: .success,
-                message: String(format: L("Imported from %@"), url.lastPathComponent)
+                message: L("Previous preferences restored"),
+                autoDismissAfter: 5
             )
-            return .success(bundle)
         } catch {
-            portablePreferencesNotice = QuotaStatusNotice(
+            setPortablePreferencesNotice(
                 kind: .error,
-                message: ZMeterLogger.redact(error.localizedDescription)
+                message: portablePreferencesErrorMessage(error)
+            )
+        }
+    }
+
+    func dismissPortablePreferencesNotice() {
+        portablePreferencesNoticeWorkItem?.cancel()
+        portablePreferencesNoticeWorkItem = nil
+        portablePreferencesNotice = nil
+    }
+
+    private func commitPortablePreferencesBundle(
+        _ bundle: PortablePreferencesBundle,
+        fileName: String
+    ) -> Result<PortablePreferencesBundle, Error> {
+        let previousBundle = PortablePreferencesBundle(
+            quotaSettings: quotaSettings,
+            subscriptions: subscriptions
+        )
+        do {
+            let applied = try PortablePreferencesStore.applyBundle(bundle, into: defaults)
+            lastImportUndoSnapshot = previousBundle
+            stagedPortablePreferencesImport = nil
+            quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+            subscriptions = SubscriptionPersistence.load(from: defaults)
+            syncKeepAwake()
+            refreshWebhookKeychainState()
+            scheduleNextRefresh()
+            updateReadoutCountdownTimer()
+            onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+            persistSnapshotCache()
+            syncWidgetSnapshot()
+            onUpdate?()
+            setPortablePreferencesNotice(
+                kind: .success,
+                message: String(format: L("Imported from %@"), fileName),
+                canUndo: true
+            )
+            return .success(applied)
+        } catch {
+            setPortablePreferencesNotice(
+                kind: .error,
+                message: portablePreferencesErrorMessage(error)
             )
             return .failure(error)
         }
+    }
+
+    private func setPortablePreferencesNotice(
+        kind: QuotaStatusNotice.Kind,
+        message: String,
+        canUndo: Bool = false,
+        autoDismissAfter delay: TimeInterval? = nil
+    ) {
+        portablePreferencesNoticeWorkItem?.cancel()
+        portablePreferencesNoticeWorkItem = nil
+        let notice = PortablePreferencesNotice(kind: kind, message: message, canUndo: canUndo)
+        portablePreferencesNotice = notice
+        guard kind == .success, !canUndo, let delay, delay > 0 else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, portablePreferencesNotice?.id == notice.id else { return }
+            portablePreferencesNotice = nil
+            portablePreferencesNoticeWorkItem = nil
+        }
+        portablePreferencesNoticeWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func portablePreferencesErrorMessage(_ error: Error) -> String {
+        if let prefError = error as? PortablePreferencesError {
+            return prefError.userFacingMessage()
+        }
+        return ZMeterLogger.redact(error.localizedDescription)
     }
 
     func applyQuotaFetchResult(_ result: Result<QuotaFetchResult, Error>, at now: Date = Date()) {

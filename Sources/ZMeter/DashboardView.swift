@@ -50,18 +50,6 @@ struct DashboardView: View {
         self.previewHoveredTimeModel = previewHoveredTimeModel
     }
 
-    private static let isoDayInputFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    private static let shortDayOutputFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d"
-        return formatter
-    }()
-
     private static let integerFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -1939,16 +1927,7 @@ struct DashboardView: View {
     }
 
     static func formatDayKey(_ key: String, includeYear: Bool = false) -> String {
-        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
-        if parts.count == 3,
-           let year = Int(parts[0]),
-           let month = Int(parts[1]),
-           let day = Int(parts[2])
-        {
-            return includeYear ? "\(year)/\(month)/\(day)" : "\(month)/\(day)"
-        }
-        guard let parsed = isoDayInputFormatter.date(from: key) else { return key }
-        return shortDayOutputFormatter.string(from: parsed)
+        Fmt.shortDay(key, includeYear: includeYear)
     }
 
     static func formatPeriodRangeLabel(
@@ -2048,11 +2027,6 @@ struct DashboardView: View {
             return "\(prefix)（\(range)）：\(transition)（\(deltaText)）"
         }
         return "\(prefix) (\(range)): \(transition) (\(deltaText))"
-    }
-
-    static func shortDay(_ date: String) -> String {
-        guard let parsed = isoDayInputFormatter.date(from: date) else { return date }
-        return shortDayOutputFormatter.string(from: parsed)
     }
 
     static func modelTileTooltip(
@@ -2488,7 +2462,7 @@ struct ModelTreemapSectionView: View {
         let metrics = DashboardView.timeIdleFooterMetrics(
             period: period,
             snapshot: snapshot,
-            shortDay: DashboardView.shortDay,
+            shortDay: { Fmt.shortDay($0) },
             chinese: chinese
         )
         return VStack(alignment: .leading, spacing: 6) {
@@ -2846,7 +2820,7 @@ struct AgentTreemapSectionView: View {
         let idleTrailing: String? = period.period == .day
             ? "\(models.count) \(modelUnit)"
             : period.peakDay(forAgent: agent)
-            .map { "\(L("Peak", chinese: chinese)) \(Fmt.tokens($0.tokens)) (\(DashboardView.shortDay($0.date)))" }
+            .map { "\(L("Peak", chinese: chinese)) \(Fmt.tokens($0.tokens)) (\(Fmt.shortDay($0.date)))" }
         treemapFooterStrip(
             hovered: activeAgentTile,
             idleLeading: idleLeading,

@@ -148,13 +148,6 @@ struct QuotaAlertEvaluator {
         return events
     }
 
-    /// Removes any tracked hysteresis state for a paused or deleted account.
-    mutating func clearAccount(_ accountKey: String) {
-        let normalized = QuotaParser.accountKey(for: accountKey)
-        guard !normalized.isEmpty else { return }
-        states = states.filter { $0.key.accountKey != normalized }
-    }
-
     /// Evaluates per-source health snapshots to detect expired credentials.
     /// Cold-launch failures for sources that have never succeeded in the current
     /// session are suppressed. Once alerted, duplicate `.authExpired` polls are
@@ -211,6 +204,13 @@ struct QuotaAlertEvaluator {
         }
 
         return events
+    }
+
+    /// Removes any tracked hysteresis state for a paused or deleted account.
+    mutating func clearAccount(_ accountKey: String) {
+        let normalized = QuotaParser.accountKey(for: accountKey)
+        guard !normalized.isEmpty else { return }
+        states = states.filter { $0.key.accountKey != normalized }
     }
 
     private mutating func evaluateSample(
