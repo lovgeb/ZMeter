@@ -6210,21 +6210,6 @@
     }
   },
   {
-    "text": "public struct WidgetSnapshot: Codable, Equatable, Sendable {",
-    "violation": {
-      "location": {
-        "character": 8,
-        "file": "Sources/ZMeterShared/WidgetSnapshot.swift",
-        "line": 29
-      },
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 253 lines",
-      "ruleDescription": "Type bodies should not span too many lines",
-      "ruleIdentifier": "type_body_length",
-      "ruleName": "Type Body Length",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "            {",
     "violation": {
       "location": {
