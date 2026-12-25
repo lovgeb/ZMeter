@@ -8110,6 +8110,61 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(npxCLIPath.contains("%2F"))
     }
 
+    func testTokscaleServiceConfigureProcessIsolatesExtensionEnvironment() throws {
+        let root = try makeTempDir()
+        let extDir = root.appending(component: "custom-demo", directoryHint: .isDirectory)
+        let scriptPath = extDir.appending(component: "probe.sh").path(percentEncoded: false)
+
+        let service = TokscaleService(
+            environmentProvider: {
+                [
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/Users/tester",
+                    "TMPDIR": "/tmp",
+                    "USER": "tester",
+                    "LOGNAME": "tester",
+                    "SHELL": "/bin/zsh",
+                    "LANG": "en_US.UTF-8",
+                    "LC_ALL": "en_US.UTF-8",
+                    "ANTHROPIC_API_KEY": "sk-ant-parent-secret",
+                    "OPENAI_API_KEY": "sk-openai-parent-secret",
+                    "ZMETER_OTHER_SECRET": "undeclared-secret"
+                ]
+            }
+        )
+
+        let isolatedProcess = Process()
+        service.configureProcess(
+            isolatedProcess,
+            argv: [scriptPath, "--json"],
+            extraEnvironment: [
+                "ZMETER_EXTENSION_ID": "custom-demo",
+                "ZMETER_API_KEY": "declared-ext-secret"
+            ],
+            inheritParentEnvironment: false
+        )
+
+        let isolatedEnv = try XCTUnwrap(isolatedProcess.environment)
+        XCTAssertNil(isolatedEnv["ANTHROPIC_API_KEY"])
+        XCTAssertNil(isolatedEnv["OPENAI_API_KEY"])
+        XCTAssertNil(isolatedEnv["ZMETER_OTHER_SECRET"])
+        XCTAssertEqual(isolatedEnv["HOME"], "/Users/tester")
+        XCTAssertEqual(isolatedEnv["TMPDIR"], "/tmp")
+        XCTAssertEqual(isolatedEnv["USER"], "tester")
+        XCTAssertEqual(isolatedEnv["LOGNAME"], "tester")
+        XCTAssertEqual(isolatedEnv["SHELL"], "/bin/zsh")
+        XCTAssertEqual(isolatedEnv["LANG"], "en_US.UTF-8")
+        XCTAssertEqual(isolatedEnv["LC_ALL"], "en_US.UTF-8")
+        XCTAssertEqual(isolatedEnv["ZMETER_EXTENSION_ID"], "custom-demo")
+        XCTAssertEqual(isolatedEnv["ZMETER_API_KEY"], "declared-ext-secret")
+        let isolatedPath = try XCTUnwrap(isolatedEnv["PATH"])
+        XCTAssertTrue(isolatedPath.hasPrefix(extDir.path(percentEncoded: false) + ":"))
+
+        let inheritedProcess = Process()
+        service.configureProcess(inheritedProcess, argv: [scriptPath], extraEnvironment: [:])
+        XCTAssertEqual(inheritedProcess.environment?["ANTHROPIC_API_KEY"], "sk-ant-parent-secret")
+    }
+
     func testCSVEncodingEscapesRFC4180SpecialCharactersAndAddsBOM() {
         let row = CSVEncoding.row(["plain", "a,b", "a\"b", "a\nb", "a\rb", "a\r\nb"])
         XCTAssertEqual(row, "plain,\"a,b\",\"a\"\"b\",\"a\nb\",\"a\rb\",\"a\r\nb\"")
