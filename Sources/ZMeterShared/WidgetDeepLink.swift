@@ -244,6 +244,7 @@ public enum WidgetDeepLink: Equatable, Sendable {
         }
         return .success(.subscriptions(year: parseSubscriptionYear(from: queryItems)))
     }
+
     private static func parseSilentFlag(from queryItems: [URLQueryItem]) -> Bool {
         for item in queryItems {
             let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
