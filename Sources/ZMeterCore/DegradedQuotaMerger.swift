@@ -44,8 +44,8 @@ public struct DegradedQuotaMerger: Sendable {
         if payload.quotas.isEmpty {
             mergedQuotas = cachedQuotas
         } else {
-            let liveKeys = Set(payload.quotas.map(\.canonicalKey))
-            let retained = cachedQuotas.filter { !liveKeys.contains($0.canonicalKey) }
+            let liveKeys = Set(payload.quotas.map(\.accountKey))
+            let retained = cachedQuotas.filter { !liveKeys.contains($0.accountKey) }
             mergedQuotas = payload.quotas + retained
         }
 

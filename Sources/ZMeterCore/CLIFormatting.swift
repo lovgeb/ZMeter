@@ -357,8 +357,8 @@ public enum CLIFormatter {
         }
         let byKey = Dictionary(
             snapshot.quotas
-                .filter { $0.hasWindowQuota && !settings.isProviderHidden($0.canonicalKey) }
-                .map { ($0.canonicalKey, $0) },
+                .filter { $0.hasWindowQuota && !settings.isProviderHidden($0.accountKey) }
+                .map { ($0.accountKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         let cachedOrder = snapshot.statusBarProviderKeys.compactMap { byKey[$0] }
@@ -497,7 +497,7 @@ public enum CLIFormatter {
         ageSeconds: Int
     ) throws -> String {
         let ordered = prioritizedQuotas(from: snapshot, settings: settings, context: context)
-        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings, context: context).map(\.canonicalKey)
+        let activeKeys = orderedActiveQuotas(from: snapshot, settings: settings, context: context).map(\.accountKey)
         let payload = CLIQuotaPayload(
             schemaVersion: snapshot.schemaVersion,
             generatedAt: snapshot.generatedAt,
@@ -520,9 +520,9 @@ public enum CLIFormatter {
         context: QuotaDefaultContext? = nil
     ) -> [ProviderQuota] {
         let active = orderedActiveQuotas(from: snapshot, settings: settings, context: context)
-        let activeKeys = Set(active.map(\.canonicalKey))
+        let activeKeys = Set(active.map(\.accountKey))
         let remaining = snapshot.quotas.filter {
-            !activeKeys.contains($0.canonicalKey) && !settings.isProviderHidden($0.canonicalKey)
+            !activeKeys.contains($0.accountKey) && !settings.isProviderHidden($0.accountKey)
         }
         return active + remaining
     }
@@ -599,7 +599,7 @@ private extension CLIFormatter {
         }
         let planSuffix = quota.plan.isEmpty ? "" : " (\(quota.plan))"
         let summary = segments.isEmpty ? "no metrics" : segments.joined(separator: " · ")
-        return "\(quota.provider)\(planSuffix): \(summary)"
+        return "\(quota.displayTitle)\(planSuffix): \(summary)"
     }
 }
 

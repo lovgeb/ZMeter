@@ -74,8 +74,9 @@ public final class LiveDataLoader: @unchecked Sendable {
             group.leave()
         }
 
+        let profiles = AccountProfilePersistence.load(from: defaults)
         group.enter()
-        service.fetchQuota { result in
+        service.fetchQuota(profiles: profiles) { result in
             lock.lock()
             quotaResult = result
             lock.unlock()
@@ -223,9 +224,10 @@ public final class LiveDataLoader: @unchecked Sendable {
 
     /// Fetches live provider quotas only, updating the cached snapshot atomically.
     public func loadQuotaOnly(now: Date = Date()) throws -> CachedSnapshot {
+        let profiles = AccountProfilePersistence.load(from: defaults)
         let semaphore = DispatchSemaphore(value: 0)
         var quotaResult: Result<QuotaFetchResult, Error> = .failure(TokscaleError.binaryNotFound)
-        service.fetchQuota { result in
+        service.fetchQuota(profiles: profiles) { result in
             quotaResult = result
             semaphore.signal()
         }
@@ -256,7 +258,7 @@ public final class LiveDataLoader: @unchecked Sendable {
         let context = QuotaDefaultContext(subscribedProviderKeys: subscribedKeys)
         let statusBarKeys = settings
             .resolvedStatusBarQuotas(from: merged.quotas, context: context)
-            .map(\.canonicalKey)
+            .map(\.accountKey)
 
         let cached = CachedSnapshot(
             schemaVersion: CachedSnapshot.currentSchemaVersion,
@@ -296,7 +298,7 @@ public final class LiveDataLoader: @unchecked Sendable {
         )
         return settings
             .resolvedStatusBarQuotas(from: quotas, context: context)
-            .map(\.canonicalKey)
+            .map(\.accountKey)
     }
 
     static func buildLiveAgents(

@@ -443,7 +443,7 @@ struct StatusBarView: View {
                 }
             ].compactMap { $0 }
             if !qParts.isEmpty {
-                parts.append("\(quota.provider) " + qParts.joined(separator: ", "))
+                parts.append("\(quota.displayTitle) " + qParts.joined(separator: ", "))
             }
         }
         if let healthPart = quotaHealthAccessibilityPart(

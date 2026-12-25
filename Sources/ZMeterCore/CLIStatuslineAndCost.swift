@@ -190,7 +190,7 @@ public extension CLIFormatter {
         }
 
         guard !metricParts.isEmpty else { return nil }
-        return "\(quota.provider) \(metricParts.joined(separator: " · "))"
+        return "\(quota.displayTitle) \(metricParts.joined(separator: " · "))"
     }
 
     private static func appendSummaryParts(
