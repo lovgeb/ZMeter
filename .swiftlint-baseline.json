@@ -4980,36 +4980,6 @@
     }
   },
   {
-    "text": "    public static func canonical(_ raw: String) -> String {",
-    "violation": {
-      "location": {
-        "character": 19,
-        "file": "Sources/ZMeterCore/ModelName.swift",
-        "line": 21
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        {",
-    "violation": {
-      "location": {
-        "character": 9,
-        "file": "Sources/ZMeterCore/ModelName.swift",
-        "line": 32
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {",
     "violation": {
       "location": {
@@ -5992,11 +5962,11 @@
         "file": "Sources/ZMeterCore/ZMeterLogger.swift",
         "line": 7
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 353 lines",
+      "reason": "Class body should span 250 lines or less excluding comments and whitespace: currently spans 323 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
-      "severity": "error"
+      "severity": "warning"
     }
   },
   {
@@ -6060,44 +6030,14 @@
     }
   },
   {
-    "text": "        pattern: #\"(?i)(\"?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|oauth[_-]?token|id[_-]?token|client[_-]?secret|auth[_-]?token|token|secret)\"?\\s*[:=]\\s*\"?)([^\\s\"',;\\}]+)(\"?)\"#",
-    "violation": {
-      "location": {
-        "character": 1,
-        "file": "Sources/ZMeterCore/ZMeterLogger.swift",
-        "line": 276
-      },
-      "reason": "Line should be 120 characters or less; currently it has 186 characters",
-      "ruleDescription": "Lines should not span too many characters.",
-      "ruleIdentifier": "line_length",
-      "ruleName": "Line Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        pattern: #\"\\b(?:sk-[A-Za-z0-9_\\-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_\\-]{16,}|ya29\\.[A-Za-z0-9_\\-\\.]{16,}|eyJ[A-Za-z0-9_\\-]{10,}\\.[A-Za-z0-9_\\-]{10,}\\.[A-Za-z0-9_\\-]{10,})\\b\"#",
-    "violation": {
-      "location": {
-        "character": 1,
-        "file": "Sources/ZMeterCore/ZMeterLogger.swift",
-        "line": 279
-      },
-      "reason": "Line should be 120 characters or less; currently it has 196 characters",
-      "ruleDescription": "Lines should not span too many characters.",
-      "ruleIdentifier": "line_length",
-      "ruleName": "Line Length",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "}",
     "violation": {
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/ZMeterLogger.swift",
-        "line": 437
+        "line": 427
       },
-      "reason": "File should contain 400 lines or less: currently contains 437",
+      "reason": "File should contain 400 lines or less: currently contains 427",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

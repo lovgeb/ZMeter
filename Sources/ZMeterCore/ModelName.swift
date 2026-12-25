@@ -16,7 +16,7 @@ import Foundation
 public enum ModelName {
     /// route prefixes that are themselves the category, not a vendor
     private static let keptPrefixes = ["openrouter/"]
-    private static let hermesDefaultRegex = try? NSRegularExpression(pattern: #""default"\s*:\s*"([^"]+)""#)
+    private static let hermesDefaultRegex = #/"default"\s*:\s*"([^"]+)"/#
 
     public static func canonical(_ raw: String) -> String {
         var id = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,13 +24,8 @@ public enum ModelName {
 
         // hermes occasionally leaks a JSON config blob as the model id;
         // its "default" field holds the real model
-        if id.hasPrefix("{"),
-           let regex = hermesDefaultRegex,
-           let match = regex.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)),
-           match.numberOfRanges > 1,
-           let range = Range(match.range(at: 1), in: id)
-        {
-            return canonical(String(id[range]))
+        if id.hasPrefix("{"), let match = id.firstMatch(of: hermesDefaultRegex) {
+            return canonical(String(match.output.1))
         }
 
         if id.hasPrefix("~") { id.removeFirst() }
