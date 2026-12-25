@@ -94,14 +94,26 @@ public enum Fmt {
     }
 
     public static func tokens(_ n: Int) -> String {
-        let d = Double(n)
-        switch n {
-        case ..<1000: return "\(n)"
-        case ..<1_000_000: return String(format: "%.1fK", d / 1000)
-        case 1_000_000 ..< 100_000_000: return String(format: "%.1fM", d / 1_000_000)
-        case 100_000_000 ..< 1_000_000_000: return String(format: "%.0fM", d / 1_000_000)
-        default: return String(format: "%.2fB", d / 1_000_000_000)
+        let sign = n < 0 ? "-" : ""
+        let magnitude = n.magnitude
+        if magnitude < 1000 {
+            return "\(sign)\(magnitude)"
         }
+        let scaled = Double(magnitude)
+        let thousandsTenths = (scaled / 100).rounded()
+        if thousandsTenths < 10000 {
+            return String(format: "%@%.1fK", sign, thousandsTenths / 10)
+        }
+        let millionsTenths = (scaled / 100_000).rounded()
+        if millionsTenths < 1000 {
+            return String(format: "%@%.1fM", sign, millionsTenths / 10)
+        }
+        let millions = (scaled / 1_000_000).rounded()
+        if millions < 1000 {
+            return String(format: "%@%.0fM", sign, millions)
+        }
+        let billions = (scaled / 10_000_000).rounded() / 100
+        return String(format: "%@%.2fB", sign, billions)
     }
 
     /// Formats a compact remaining duration until a quota reset timestamp
@@ -159,10 +171,11 @@ public enum Fmt {
         }
         let sign = value < 0 ? "-" : ""
         let mag = abs(value)
-        if mag >= 1000 {
-            return String(format: "%@$%.0f", sign, mag)
+        let roundedCents = (mag * 100).rounded()
+        if roundedCents >= 100_000 {
+            return String(format: "%@$%.0f", sign, mag.rounded())
         }
-        return String(format: "%@$%.2f", sign, mag)
+        return String(format: "%@$%.2f", sign, roundedCents / 100)
     }
 
     public static func usdSigned(_ value: Double) -> String {
@@ -171,10 +184,11 @@ public enum Fmt {
         }
         let sign = value > 0 ? "+" : "-"
         let mag = abs(value)
-        if mag >= 1000 {
-            return String(format: "%@$%.0f", sign, mag)
+        let roundedCents = (mag * 100).rounded()
+        if roundedCents >= 100_000 {
+            return String(format: "%@$%.0f", sign, mag.rounded())
         }
-        return String(format: "%@$%.2f", sign, mag)
+        return String(format: "%@$%.2f", sign, roundedCents / 100)
     }
 
     public static func usdCompact(_ value: Double) -> String {
@@ -183,21 +197,28 @@ public enum Fmt {
         }
         let sign = value < 0 ? "-" : ""
         let mag = abs(value)
-        if mag >= 1000 {
-            let tenths = (mag / 100).rounded() / 10
-            return String(format: "%@$%.1fK", sign, tenths)
+        let roundedCents = (mag * 100).rounded()
+        if roundedCents < 1000 {
+            return String(format: "%@$%.2f", sign, roundedCents / 100)
         }
-        if mag >= 10 {
-            return String(format: "%@$%.0f", sign, mag)
+        let roundedDollars = mag.rounded()
+        if roundedDollars < 1000 {
+            return String(format: "%@$%.0f", sign, roundedDollars)
         }
-        return String(format: "%@$%.2f", sign, mag)
+        let thousandsTenths = (mag / 100).rounded()
+        if thousandsTenths < 10000 {
+            return String(format: "%@$%.1fK", sign, thousandsTenths / 10)
+        }
+        let millions = (mag / 100_000).rounded() / 10
+        return String(format: "%@$%.1fM", sign, millions)
     }
 
     public static func roiMultiple(_ ratio: Double) -> String {
         guard ratio.isFinite, ratio > 0 else { return "0x" }
-        if ratio >= 10 {
-            return String(format: "%.0fx", ratio)
+        let roundedTenths = (ratio * 10).rounded()
+        if roundedTenths >= 100 {
+            return String(format: "%.0fx", ratio.rounded())
         }
-        return String(format: "%.1fx", ratio)
+        return String(format: "%.1fx", roundedTenths / 10)
     }
 }

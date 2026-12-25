@@ -260,42 +260,26 @@ struct SubscriptionLedgerWindowView: View {
     ) -> some View {
         HStack(alignment: .center, spacing: 10) {
             HStack(spacing: 4) {
-                Button {
+                yearStepperButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: L("Previous year"),
+                    disabled: state.year <= 2020
+                ) {
                     shiftYear(by: -1)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 22, height: 22)
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 0,
-                    verticalPadding: 0,
-                    cornerRadius: 6,
-                    baseOpacity: 0.06
-                ))
-                .disabled(state.year <= 2020)
-                .accessibleIconButton(L("Previous year"))
 
                 Text(prefersChinese ? "\(String(model.year))年" : "\(String(model.year))")
                     .font(ZType.rowMetric)
                     .foregroundStyle(.primary)
                     .frame(minWidth: 48, alignment: .center)
 
-                Button {
+                yearStepperButton(
+                    systemName: "chevron.right",
+                    accessibilityLabel: L("Next year"),
+                    disabled: state.year >= 2100
+                ) {
                     shiftYear(by: 1)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 22, height: 22)
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 0,
-                    verticalPadding: 0,
-                    cornerRadius: 6,
-                    baseOpacity: 0.06
-                ))
-                .disabled(state.year >= 2100)
-                .accessibleIconButton(L("Next year"))
             }
             .padding(.horizontal, 5)
             .padding(.vertical, 3)
@@ -317,7 +301,11 @@ struct SubscriptionLedgerWindowView: View {
 
             let exportDisabled = !Self.canExport(model: model)
             HStack(spacing: 6) {
-                Button {
+                exportToolbarButton(
+                    title: L("Export PNG"),
+                    systemName: "photo",
+                    disabled: exportDisabled
+                ) {
                     let year = model.year
                     let subscriptions = store.subscriptions
                     let exportCalendar = calendar
@@ -330,24 +318,13 @@ struct SubscriptionLedgerWindowView: View {
                             store.notifyExported(url: url)
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "photo")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text(L("Export PNG"))
-                            .font(ZType.microMedium)
-                    }
-                    .foregroundStyle(Color.primary.opacity(exportDisabled ? 0.4 : 0.88))
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 9,
-                    verticalPadding: 5,
-                    cornerRadius: 7,
-                    baseOpacity: 0.07
-                ))
-                .disabled(exportDisabled)
 
-                Button {
+                exportToolbarButton(
+                    title: L("Export CSV"),
+                    systemName: "tablecells",
+                    disabled: exportDisabled
+                ) {
                     if let url = SubscriptionLedgerExporter.saveCSV(
                         year: model.year,
                         subscriptions: store.subscriptions,
@@ -355,24 +332,54 @@ struct SubscriptionLedgerWindowView: View {
                     ) {
                         store.notifyExported(url: url)
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "tablecells")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text(L("Export CSV"))
-                            .font(ZType.microMedium)
-                    }
-                    .foregroundStyle(Color.primary.opacity(exportDisabled ? 0.4 : 0.88))
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 9,
-                    verticalPadding: 5,
-                    cornerRadius: 7,
-                    baseOpacity: 0.07
-                ))
-                .disabled(exportDisabled)
             }
         }
+    }
+
+    private func yearStepperButton(
+        systemName: String,
+        accessibilityLabel: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 22, height: 22)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 0,
+            verticalPadding: 0,
+            cornerRadius: 6,
+            baseOpacity: 0.06
+        ))
+        .disabled(disabled)
+        .accessibleIconButton(accessibilityLabel)
+    }
+
+    private func exportToolbarButton(
+        title: String,
+        systemName: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemName)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(title)
+                    .font(ZType.microMedium)
+            }
+            .foregroundStyle(Color.primary.opacity(disabled ? 0.4 : 0.88))
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 9,
+            verticalPadding: 5,
+            cornerRadius: 7,
+            baseOpacity: 0.07
+        ))
+        .disabled(disabled)
     }
 
     private func legendPill(color: Color, label: String) -> some View {

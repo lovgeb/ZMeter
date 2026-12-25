@@ -32,6 +32,8 @@ final class NotchHUDViewModel: ObservableObject {
 
     var onOpenPopover: (() -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onToggleExpanded: (() -> Void)?
+    var onCollapse: (() -> Void)?
 }
 
 /// Custom shape with flat top edge and rounded bottom corners, compatible with macOS 13+.
@@ -66,13 +68,18 @@ struct BottomRoundedRect: Shape {
 
 /// Miniature circular progress ring used in the Notch HUD compact bar and expanded tray.
 struct NotchMiniQuotaRing: View {
-    let remainingPercent: Double
+    let displayedPercent: Double
     let tint: Color
     var size: CGFloat = 14
     var lineWidth: CGFloat = 2
 
+    static func trimFraction(for displayedPercent: Double) -> Double {
+        guard displayedPercent.isFinite else { return 0 }
+        return min(max(displayedPercent, 0), 100) / 100.0
+    }
+
     var body: some View {
-        let clamped = min(max(remainingPercent, 0), 100) / 100.0
+        let clamped = Self.trimFraction(for: displayedPercent)
         ZStack {
             Circle()
                 .stroke(Color.white.opacity(0.18), lineWidth: lineWidth)
@@ -90,6 +97,7 @@ struct NotchHUDExpandedTrayView: View {
     let snapshot: NotchHUDSnapshot
     let width: CGFloat
     let onOpenSettings: (() -> Void)?
+    var onCollapse: (() -> Void)?
 
     var body: some View {
         let shape = BottomRoundedRect(bottomRadius: 14)
@@ -129,6 +137,22 @@ struct NotchHUDExpandedTrayView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.56))
             Spacer()
+            Button {
+                onCollapse?()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text(L("Collapse"))
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundStyle(Color.white.opacity(0.72))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("Collapse tray"))
             Button {
                 onOpenSettings?()
             } label: {
@@ -231,7 +255,7 @@ struct NotchHUDExpandedTrayView: View {
         )
         return HStack(alignment: .center, spacing: 7) {
             NotchMiniQuotaRing(
-                remainingPercent: quota.remainingPercent,
+                displayedPercent: Double(quota.displayedPercent),
                 tint: tint,
                 size: 15,
                 lineWidth: 2
@@ -259,8 +283,8 @@ struct NotchHUDSettingsPreview: View {
     var body: some View {
         let shape = BottomRoundedRect(bottomRadius: 8)
         let previewActiveCount = max(snapshot.activeAgentCount, 2)
-        let previewPercent = snapshot.primaryQuotaDisplayedPercent ?? 72
-        let previewRemaining = snapshot.primaryQuotaRemainingPercent ?? 72
+        let fallbackPercent = snapshot.quotaOrientation == .used ? 28 : 72
+        let previewPercent = snapshot.primaryQuotaDisplayedPercent ?? fallbackPercent
         let ringTint = NotchHUDPalette.quotaTint(
             isLow: snapshot.primaryQuotaIsLow,
             isCritical: snapshot.primaryQuotaIsCritical,
@@ -283,7 +307,12 @@ struct NotchHUDSettingsPreview: View {
                 .frame(width: 7, height: 7)
             Spacer(minLength: 6)
             HStack(spacing: 4) {
-                NotchMiniQuotaRing(remainingPercent: previewRemaining, tint: ringTint, size: 11, lineWidth: 1.8)
+                NotchMiniQuotaRing(
+                    displayedPercent: Double(previewPercent),
+                    tint: ringTint,
+                    size: 11,
+                    lineWidth: 1.8
+                )
                 Text("\(previewPercent)%")
                     .font(.system(size: 9.5, weight: .medium, design: .monospaced).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.90))

@@ -19,6 +19,7 @@ struct QuotaAlertEvent: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case low(remainingPercent: Double, thresholdPercent: Int, resetsAt: Date?)
         case reset(remainingPercent: Double, resetsAt: Date?)
+        case authExpired(source: QuotaSource, reauthCommand: String?)
     }
 
     let providerKey: String
@@ -48,6 +49,11 @@ struct QuotaAlertEvaluator {
         var isLowAlerted: Bool
     }
 
+    private struct SourceAuthState: Equatable {
+        var hasBeenHealthy: Bool
+        var isAuthExpiredAlerted: Bool
+    }
+
     private struct WindowSample {
         let window: QuotaAlertWindow
         let remaining: Double
@@ -59,6 +65,7 @@ struct QuotaAlertEvaluator {
         let sanitizedThreshold: Int
         let rearmLevel: Double
         let now: Date
+        let isActive: Bool
     }
 
     /// Percentage points above the threshold required before a low-quota alert
@@ -70,6 +77,7 @@ struct QuotaAlertEvaluator {
     static let resetJumpThreshold: Double = 25.0
 
     private var states: [WindowKey: WindowState] = [:]
+    private var authStates: [QuotaSource: SourceAuthState] = [:]
 
     /// Evaluates active provider quotas against alert settings.
     /// The first observation for each provider window is recorded as a baseline
@@ -77,15 +85,20 @@ struct QuotaAlertEvaluator {
     mutating func evaluate(
         quotas: [ProviderQuota],
         settings: QuotaDisplaySettings,
+        configuredWebhookIDs: Set<UUID> = [],
         now: Date = Date()
     ) -> [QuotaAlertEvent] {
         let sanitized = QuotaDisplaySettings.sanitizeThreshold(settings.lowThresholdPercent)
         let threshold = Double(sanitized)
+        let hasActiveWebhook = settings.webhookDestinations.contains { destination in
+            destination.isEnabled && configuredWebhookIDs.contains(destination.id)
+        }
         let ctx = EvalThresholds(
             threshold: threshold,
             sanitizedThreshold: sanitized,
             rearmLevel: threshold + Self.hysteresisMargin,
-            now: now
+            now: now,
+            isActive: settings.alertsEnabled || hasActiveWebhook
         )
         var events: [QuotaAlertEvent] = []
 
@@ -109,6 +122,64 @@ struct QuotaAlertEvaluator {
         return events
     }
 
+    /// Evaluates per-source health snapshots to detect expired credentials.
+    /// Cold-launch failures for sources that have never succeeded in the current
+    /// session are suppressed. Once alerted, duplicate `.authExpired` polls are
+    /// suppressed until the source completes a `.healthy` refresh.
+    mutating func evaluateSourceHealth(
+        _ sources: [SourceHealth],
+        settings: QuotaDisplaySettings
+    ) -> [QuotaAlertEvent] {
+        var events: [QuotaAlertEvent] = []
+
+        for entry in sources {
+            switch entry.status {
+            case .healthy:
+                authStates[entry.source] = SourceAuthState(
+                    hasBeenHealthy: true,
+                    isAuthExpiredAlerted: false
+                )
+
+            case .failed where entry.errorCategory == .authExpired:
+                guard let previous = authStates[entry.source], previous.hasBeenHealthy else {
+                    authStates[entry.source] = SourceAuthState(
+                        hasBeenHealthy: false,
+                        isAuthExpiredAlerted: false
+                    )
+                    continue
+                }
+                guard settings.alertsEnabled, settings.notifyOnAuthExpired else {
+                    authStates[entry.source] = SourceAuthState(
+                        hasBeenHealthy: true,
+                        isAuthExpiredAlerted: true
+                    )
+                    continue
+                }
+                guard !previous.isAuthExpiredAlerted else { continue }
+                authStates[entry.source] = SourceAuthState(
+                    hasBeenHealthy: true,
+                    isAuthExpiredAlerted: true
+                )
+                events.append(
+                    QuotaAlertEvent(
+                        providerKey: entry.source.rawValue,
+                        providerName: entry.source.displayName(chinese: false),
+                        window: .session,
+                        kind: .authExpired(
+                            source: entry.source,
+                            reauthCommand: entry.source.reauthCommand
+                        )
+                    )
+                )
+
+            case .failed, .notInstalled:
+                break
+            }
+        }
+
+        return events
+    }
+
     private mutating func evaluateSample(
         _ sample: WindowSample,
         quota: ProviderQuota,
@@ -116,7 +187,7 @@ struct QuotaAlertEvaluator {
         ctx: EvalThresholds
     ) -> QuotaAlertEvent? {
         let key = WindowKey(providerKey: quota.canonicalKey, window: sample.window)
-        guard let previous = states[key], settings.alertsEnabled else {
+        guard let previous = states[key], ctx.isActive else {
             states[key] = WindowState(
                 lastRemainingPercent: sample.remaining,
                 lastResetsAt: sample.resetsAt,
@@ -268,7 +339,35 @@ enum QuotaNotificationContentBuilder {
             }
             let available = L("Quota is available again", chinese: chinese)
             return (title, "\(available) · \(clickHint)")
+
+        case let .authExpired(source, reauthCommand):
+            return authExpiredContent(
+                source: source,
+                reauthCommand: reauthCommand,
+                clickHint: clickHint,
+                chinese: chinese
+            )
         }
+    }
+
+    private static func authExpiredContent(
+        source: QuotaSource,
+        reauthCommand: String?,
+        clickHint: String,
+        chinese: Bool
+    ) -> (title: String, body: String) {
+        let sourceName = source.displayName(chinese: chinese)
+        let title = chinese
+            ? "\(sourceName) 凭据已过期"
+            : "\(sourceName) credentials expired"
+        if let command = reauthCommand, !command.isEmpty {
+            let body = chinese
+                ? "在终端运行 \(command) · \(clickHint)"
+                : "Run \(command) in Terminal · \(clickHint)"
+            return (title, body)
+        }
+        let fallback = L("Sign in again in Providers & Keys", chinese: chinese)
+        return (title, "\(fallback) · \(clickHint)")
     }
 
     static func testContent(

@@ -142,7 +142,7 @@ final class ZMeterCoreCLITests: XCTestCase {
             maxAge: 600,
             now: baseDate.addingTimeInterval(30)
         )
-        XCTAssertEqual(freshLine, "Codex 5h 45% · 7d 91% | Claude 5h 82% · 7d 64% | Today 1.2M tok")
+        XCTAssertEqual(freshLine, "Codex 5h 45% · 7d 91% | Claude 5h 82% · 7d 64% | Today 1.3M tok")
         XCTAssertFalse(freshLine.contains("\n"))
         XCTAssertFalse(freshLine.contains("stale"))
 
@@ -234,7 +234,7 @@ final class ZMeterCoreCLITests: XCTestCase {
         let output = runner.execute(ZMeterCLIOptions(command: .statusline))
         XCTAssertEqual(output.exitCode, 0)
         XCTAssertFalse(liveFetchCalled)
-        XCTAssertTrue(output.stdout.contains("Today 1.2M tok"))
+        XCTAssertTrue(output.stdout.contains("Today 1.3M tok"))
         XCTAssertTrue(output.stderr.isEmpty)
     }
 

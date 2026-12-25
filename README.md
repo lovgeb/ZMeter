@@ -124,14 +124,17 @@ ZMeter 注册了 `zmeter://` URL Scheme，可用于 Shell / `cron`、Raycast、A
 
 | URL | 行为 |
 | --- | --- |
-| `zmeter://open` / `zmeter://dashboard` | 激活 ZMeter 并打开主仪表盘（自动退出设置页） |
-| `zmeter://refresh` / `zmeter://reload` | 触发刷新并打开仪表盘（受 15 秒刷新冷却保护） |
+| `zmeter://open` / `zmeter://dashboard` | 激活 ZMeter 并打开主仪表盘 |
+| `zmeter://refresh` / `zmeter://reload` | 触发刷新（受 15 秒刷新冷却保护）并激活应用打开仪表盘；冷却期内仍会激活并展示缓存数据（`?silent=0` / `?background=false` 同样表示交互式刷新） |
 | `zmeter://refresh?silent=1` / `zmeter://refresh?background=true` | 后台静默刷新，不激活应用也不弹出面板 |
-| `zmeter://settings` / `zmeter://preferences` | 激活 ZMeter 并直接打开设置面板 |
+| `zmeter://settings` / `zmeter://preferences` | 激活 ZMeter 并打开独立设置窗口 |
+| `zmeter://settings/<tab>` / `zmeter://settings?tab=<tab>` | 打开设置窗口并跳转到指定标签页（支持 `general`、`menubar` / `menu-bar`、`providers`、`alerts` / `cli`） |
 | `zmeter://subscriptions` / `zmeter://ledger` | 激活 ZMeter 并打开当前年份的订阅账本窗口 |
-| `zmeter://subscriptions?year=2026` | 打开指定年份（`2000–2100`，无效值自动回退当前年份）的订阅账本 |
+| `zmeter://subscriptions/2026` / `zmeter://subscriptions?year=2026` | 打开指定年份（`2000–2100`，query 无效值自动回退当前年份）的订阅账本 |
 
 > 在 Shell 或 `cron` 中触发静默刷新时，建议搭配 macOS 的 `open -g`（background）参数，避免 Launch Services 在应用处理 URL 前把 ZMeter 切到前台。
+>
+> **诊断排错**：遇到未知路由、多余路径段或无效的设置标签页时，ZMeter 会拒绝路由且不激活应用，并向 `~/Library/Logs/ZMeter/zmeter.log`（及系统 Console 日志，category: `deeplink`）写入脱敏后的告警记录（query 参数值与敏感凭据均自动脱敏）。可通过菜单栏右键「打开日志」或在终端执行 `tail -n 20 ~/Library/Logs/ZMeter/zmeter.log` 查看失败原因。
 
 ### 常见集成示例
 
@@ -168,7 +171,7 @@ open "zmeter://subscriptions?year=2026"
 
 ## 已知事项
 
-- 菜单栏空间不足时状态项会被折叠进 `«` 溢出区（macOS 行为）；可 ⌘-拖拽调整其他图标位置让它常驻。
+- 菜单栏空间不足时状态项会被折叠进 `«` 溢出区或隐藏在刘海后方（macOS 行为）；可 ⌘-拖拽调整图标位置让它常驻——ZMeter 为状态项设置了固定的 `autosaveName`，重启后会保留 ⌘-拖拽后的位置，并兼容 Ice 等菜单栏管理工具。若图标被隐藏无法点击，从 Finder、Spotlight 或启动台再次打开 ZMeter 即可直接唤出设置窗口。
 
 ## 自定义
 

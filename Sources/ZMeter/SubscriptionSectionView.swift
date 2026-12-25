@@ -115,6 +115,18 @@ struct SubscriptionSectionView: View {
         return L("Partial API pricing", chinese: chinese)
     }
 
+    static func cacheSavingsSubline(
+        for period: PeriodSnapshot,
+        compact: Bool = false,
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        CacheEfficiencyFormatter.subscriptionSavingsLine(
+            for: period,
+            compact: compact,
+            chinese: chinese
+        )
+    }
+
     // MARK: - Display Mode + Bottom Quick-Add
 
     @ViewBuilder
@@ -125,6 +137,8 @@ struct SubscriptionSectionView: View {
         let periodTotal = summary.periodTotal
         let dailyAvg = summary.dailyAvg
         let partialNote = Self.partialCoverageText(for: period, chinese: prefersChinese)
+        let cacheSavingsLine = Self.cacheSavingsSubline(for: period, chinese: prefersChinese)
+        let compactCacheSavingsLine = Self.cacheSavingsSubline(for: period, compact: true, chinese: prefersChinese)
 
         if store.subscriptions.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -149,6 +163,7 @@ struct SubscriptionSectionView: View {
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
+                            CacheSavingsSublineView(text: cacheSavingsLine)
                             if let partialNote {
                                 Text(partialNote)
                                     .font(ZType.micro)
@@ -206,6 +221,7 @@ struct SubscriptionSectionView: View {
                                 }
                             }
                         }
+                        CacheSavingsSublineView(text: cacheSavingsLine)
                         if let partialNote {
                             Text(partialNote)
                                 .font(ZType.micro)
@@ -301,6 +317,7 @@ struct SubscriptionSectionView: View {
                                             .foregroundStyle(Color.secondary.opacity(0.85))
                                             .lineLimit(1)
                                     }
+                                    CacheSavingsSublineView(text: compactCacheSavingsLine, minimumScaleFactor: 0.8)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -599,6 +616,61 @@ struct SubscriptionSectionView: View {
         return parts.joined(separator: " · ")
     }
 
+    private func subscriptionRowHeader(
+        _ config: SubscriptionRowHeaderConfig,
+        @ViewBuilder trailingSubtitle: () -> some View
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            AgentIconView(
+                clientID: config.clientID,
+                size: 18,
+                ringColor: Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
+            )
+            VStack(alignment: .leading, spacing: 1.5) {
+                if let badgeText = config.badgeText {
+                    HStack(alignment: .center, spacing: 5) {
+                        Text(AgentStyle.displayName(for: config.clientID))
+                            .font(ZType.rowTitleBold)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(badgeText)
+                            .font(ZType.microMedium.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 0.5)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                                in: Capsule()
+                            )
+                            .fixedSize()
+                    }
+                } else {
+                    Text(AgentStyle.displayName(for: config.clientID))
+                        .font(ZType.rowTitleBold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                Text(config.usageText)
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(config.usageColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.85)
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: config.trailingSpacing) {
+                Text(config.metricText)
+                    .font(ZType.rowMetric)
+                    .foregroundStyle(config.metricColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(config.metricMinScaleFactor)
+                trailingSubtitle()
+            }
+        }
+    }
+
     private func subscriptionSingleRow(
         id: String,
         item: AllocatedSubscription,
@@ -619,44 +691,28 @@ struct SubscriptionSectionView: View {
         let rowROI = SubscriptionROI.evaluate(items: [item], estimatedAPIUSD: agentCostUSD)
         let roiDelta = rowROI.rowDeltaLabel(chinese: prefersChinese)
 
-        return HStack(alignment: .center, spacing: 8) {
-            AgentIconView(
+        return subscriptionRowHeader(
+            SubscriptionRowHeaderConfig(
                 clientID: id,
-                size: 18,
-                ringColor: Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
+                badgeText: nil,
+                usageText: usageLabel.text,
+                usageColor: usageLabel.color,
+                metricText: isProrated ? allocatedText : sub.formatted,
+                metricColor: item.allocatedAmount < -0.005 ? incomeColor : Color.primary,
+                trailingSpacing: 1,
+                metricMinScaleFactor: 0.85
             )
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(AgentStyle.displayName(for: id))
-                    .font(ZType.rowTitleBold)
-                    .foregroundStyle(.primary)
+        ) {
+            if let roiDelta {
+                Text(roiDelta.text)
+                    .font(ZType.microMedium.monospacedDigit())
+                    .foregroundStyle(roiDelta.isPositive ? incomeColor : Color.secondary)
                     .lineLimit(1)
-                Text(usageLabel.text)
+            } else if !metaLine.isEmpty {
+                Text(metaLine)
                     .font(ZType.micro.monospacedDigit())
-                    .foregroundStyle(usageLabel.color)
+                    .foregroundStyle(sub.isIncome && !isProrated ? incomeColor.opacity(0.9) : Color.secondary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .minimumScaleFactor(0.85)
-            }
-
-            Spacer(minLength: 8)
-
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(isProrated ? allocatedText : sub.formatted)
-                    .font(ZType.rowMetric)
-                    .foregroundStyle(item.allocatedAmount < -0.005 ? incomeColor : Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                if let roiDelta {
-                    Text(roiDelta.text)
-                        .font(ZType.microMedium.monospacedDigit())
-                        .foregroundStyle(roiDelta.isPositive ? incomeColor : Color.secondary)
-                        .lineLimit(1)
-                } else if !metaLine.isEmpty {
-                    Text(metaLine)
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(sub.isIncome && !isProrated ? incomeColor.opacity(0.9) : Color.secondary)
-                        .lineLimit(1)
-                }
             }
         }
     }
@@ -683,55 +739,27 @@ struct SubscriptionSectionView: View {
         let refYear = snapshot.calendar.component(.year, from: period.calendarStartDate)
 
         return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .center, spacing: 8) {
-                AgentIconView(
+            subscriptionRowHeader(
+                SubscriptionRowHeaderConfig(
                     clientID: id,
-                    size: 18,
-                    ringColor: Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
+                    badgeText: slotCountLabel,
+                    usageText: usageLabel.text,
+                    usageColor: usageLabel.color,
+                    metricText: netPeriodTotal,
+                    metricColor: isNetIncome ? incomeColor : Color.primary,
+                    trailingSpacing: 2,
+                    metricMinScaleFactor: 0.82
                 )
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(alignment: .center, spacing: 5) {
-                        Text(AgentStyle.displayName(for: id))
-                            .font(ZType.rowTitleBold)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text(slotCountLabel)
-                            .font(ZType.microMedium.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 0.5)
-                            .background(
-                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
-                                in: Capsule()
-                            )
-                            .fixedSize()
-                    }
-                    Text(usageLabel.text)
-                        .font(ZType.micro.monospacedDigit())
-                        .foregroundStyle(usageLabel.color)
+            ) {
+                if isNetIncome {
+                    Text(L("Net income"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(incomeColor.opacity(0.9))
+                } else if let roiDelta {
+                    Text(roiDelta.text)
+                        .font(ZType.microMedium.monospacedDigit())
+                        .foregroundStyle(roiDelta.isPositive ? incomeColor : Color.secondary)
                         .lineLimit(1)
-                        .truncationMode(.tail)
-                        .minimumScaleFactor(0.85)
-                }
-
-                Spacer(minLength: 8)
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(netPeriodTotal)
-                        .font(ZType.rowMetric)
-                        .foregroundStyle(isNetIncome ? incomeColor : Color.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    if isNetIncome {
-                        Text(L("Net income"))
-                            .font(ZType.microMedium)
-                            .foregroundStyle(incomeColor.opacity(0.9))
-                    } else if let roiDelta {
-                        Text(roiDelta.text)
-                            .font(ZType.microMedium.monospacedDigit())
-                            .foregroundStyle(roiDelta.isPositive ? incomeColor : Color.secondary)
-                            .lineLimit(1)
-                    }
                 }
             }
 
@@ -878,6 +906,19 @@ struct SubscriptionSectionView: View {
         }
         return lines.joined(separator: "\n")
     }
+}
+
+// MARK: - Row Header Configuration
+
+private struct SubscriptionRowHeaderConfig {
+    let clientID: String
+    let badgeText: String?
+    let usageText: String
+    let usageColor: Color
+    let metricText: String
+    let metricColor: Color
+    let trailingSpacing: CGFloat
+    let metricMinScaleFactor: CGFloat
 }
 
 // MARK: - Isolated Quick-Add Footer
@@ -1065,14 +1106,7 @@ struct SubscriptionEntryComposerView: View {
     }
 
     var body: some View {
-        let validation = SubscriptionSectionView.validateComposer(
-            draftAgentID: draftAgentID,
-            showCustomAgentField: showCustomAgentField,
-            customAgentInput: customAgentInput,
-            draftAmount: draftAmount,
-            draftDateText: draftDateText,
-            calendar: calendar
-        )
+        let validation = currentComposerValidation()
         let isDateInvalid = validation.isDateInvalid
         let isAmountInvalid = validation.isAmountInvalid
         let canSave = validation.canSave
@@ -1423,8 +1457,8 @@ struct SubscriptionEntryComposerView: View {
         showCustomAgentField = false
     }
 
-    private func saveComposer() {
-        let validation = SubscriptionSectionView.validateComposer(
+    func currentComposerValidation() -> SubscriptionSectionView.ComposerValidation {
+        SubscriptionSectionView.validateComposer(
             draftAgentID: draftAgentID,
             showCustomAgentField: showCustomAgentField,
             customAgentInput: customAgentInput,
@@ -1432,6 +1466,10 @@ struct SubscriptionEntryComposerView: View {
             draftDateText: draftDateText,
             calendar: calendar
         )
+    }
+
+    private func saveComposer() {
+        let validation = currentComposerValidation()
         guard validation.canSave,
               let rawValue = validation.parsedAmount else { return }
 

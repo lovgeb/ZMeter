@@ -6,11 +6,18 @@ import ZMeterCore
 enum GlobalHotkeyRegistrationState: Equatable, Sendable {
     case disabled
     case registered(GlobalHotkey)
-    case conflict(GlobalHotkey, OSStatus)
+    case conflict(rejected: GlobalHotkey, retained: GlobalHotkey?, status: OSStatus)
 
     var conflictHotkey: GlobalHotkey? {
-        if case let .conflict(hotkey, _) = self {
-            return hotkey
+        if case let .conflict(rejected, _, _) = self {
+            return rejected
+        }
+        return nil
+    }
+
+    var retainedHotkey: GlobalHotkey? {
+        if case let .conflict(_, retained, _) = self {
+            return retained
         }
         return nil
     }
@@ -161,16 +168,31 @@ final class GlobalHotkeyManager {
         self.hotKeyID = hotKeyID
     }
 
-    func update(hotkey: GlobalHotkey?) {
-        activeHotkey = hotkey?.sanitized
+    @discardableResult
+    func update(hotkey: GlobalHotkey?, resumeIfPaused: Bool = false) -> Bool {
+        let sanitized: GlobalHotkey?
+        if let hotkey {
+            guard let valid = hotkey.sanitized else {
+                return false
+            }
+            sanitized = valid
+        } else {
+            sanitized = nil
+        }
+
+        if resumeIfPaused {
+            isPaused = false
+        }
+
         guard !isPaused else {
+            activeHotkey = sanitized
             registrar.unregister()
             if activeHotkey == nil {
                 publishState(.disabled)
             }
-            return
+            return true
         }
-        applyRegistration()
+        return applyTransactionalRegistration(candidate: sanitized)
     }
 
     func pause() {
@@ -192,23 +214,57 @@ final class GlobalHotkeyManager {
         publishState(.disabled)
     }
 
+    private func applyTransactionalRegistration(candidate: GlobalHotkey?) -> Bool {
+        let previousHotkey = activeHotkey?.sanitized
+        registrar.unregister()
+
+        guard let hotkey = candidate else {
+            activeHotkey = nil
+            publishState(.disabled)
+            return true
+        }
+
+        let status = register(hotkey)
+        if status == noErr {
+            activeHotkey = hotkey
+            publishState(.registered(hotkey))
+            return true
+        }
+
+        var retained: GlobalHotkey?
+        if let previousHotkey {
+            let rollbackStatus = register(previousHotkey)
+            if rollbackStatus == noErr {
+                retained = previousHotkey
+            }
+        }
+        activeHotkey = retained
+        publishState(.conflict(rejected: hotkey, retained: retained, status: status))
+        return false
+    }
+
     private func applyRegistration() {
         registrar.unregister()
         guard let hotkey = activeHotkey?.sanitized else {
+            activeHotkey = nil
             publishState(.disabled)
             return
         }
-        let status = registrar.register(
+        let status = register(hotkey)
+        if status == noErr {
+            publishState(.registered(hotkey))
+        } else {
+            publishState(.conflict(rejected: hotkey, retained: nil, status: status))
+        }
+    }
+
+    private func register(_ hotkey: GlobalHotkey) -> OSStatus {
+        registrar.register(
             hotkey: hotkey,
             signature: signature,
             hotKeyID: hotKeyID
         ) { [weak self] in
             self?.onTrigger?()
-        }
-        if status == noErr {
-            publishState(.registered(hotkey))
-        } else {
-            publishState(.conflict(hotkey, status))
         }
     }
 
