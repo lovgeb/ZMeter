@@ -10,6 +10,8 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     private(set) var authStatus: QuotaNotificationAuthStatus
     var onAuthStatusChange: ((QuotaNotificationAuthStatus) -> Void)?
     var onNotificationClick: (() -> Void)?
+    var onDeliverEvent: ((QuotaAlertEvent) -> Void)?
+    var onRequestAuthorization: (() -> Void)?
 
     private var isDelegateInstalled = false
 
@@ -50,6 +52,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
 
     /// Lazily requests notification authorization when status is `.notDetermined`.
     func requestAuthorizationIfNeeded(completion: ((QuotaNotificationAuthStatus) -> Void)? = nil) {
+        onRequestAuthorization?()
         guard Self.isRunningInAppBundle else {
             updateStatus(.unavailable)
             completion?(.unavailable)
@@ -83,6 +86,7 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     }
 
     func deliver(_ event: QuotaAlertEvent) {
+        onDeliverEvent?(event)
         guard Self.isRunningInAppBundle else { return }
         let copy = QuotaNotificationContentBuilder.content(for: event)
         let kindTag = switch event.kind {

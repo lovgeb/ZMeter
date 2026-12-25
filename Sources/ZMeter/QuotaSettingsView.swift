@@ -920,15 +920,23 @@ struct QuotaSettingsView: View {
     }
 
     private func alertsSection(settings: QuotaDisplaySettings) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let alertsControlsActive = settings.alertsEnabled
+            || settings.webhookDestinations.contains(where: \.isEnabled)
+        return VStack(alignment: .leading, spacing: 7) {
             Text(L("ALERTS"))
                 .font(ZType.microSemibold)
                 .foregroundStyle(.secondary)
 
             HStack(alignment: .center, spacing: 8) {
-                Text(L("Quota alerts"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Desktop notifications"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                    Text(L("macOS banners only. Active webhooks still fire."))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 6)
                 Toggle("", isOn: Binding(
                     get: { store.quotaSettings.alertsEnabled },
@@ -941,19 +949,19 @@ struct QuotaSettingsView: View {
             .hoverRowHighlight()
             .accessibilityElement(children: .combine)
 
-            alertsThresholdRow(settings: settings)
-            alertsResetRow(settings: settings)
+            alertsThresholdRow(settings: settings, isActive: alertsControlsActive)
+            alertsResetRow(settings: settings, isActive: alertsControlsActive)
             alertsPermissionRow(status: store.notificationAuthStatus)
             QuotaWebhookSettingsSection(settings: settings)
         }
     }
 
-    private func alertsThresholdRow(settings: QuotaDisplaySettings) -> some View {
+    private func alertsThresholdRow(settings: QuotaDisplaySettings, isActive: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
                 Text(L("Low threshold"))
                     .font(ZType.rowTitle)
-                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+                    .foregroundStyle(isActive ? .primary : .secondary)
                 Spacer(minLength: 6)
                 HStack(spacing: 4) {
                     ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
@@ -969,8 +977,8 @@ struct QuotaSettingsView: View {
                         .buttonStyle(FilterPillButtonStyle(isSelected: selected))
                     }
                 }
-                .disabled(!settings.alertsEnabled)
-                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+                .disabled(!isActive)
+                .opacity(isActive ? 1.0 : 0.45)
             }
 
             Text(L("Triggers when remaining quota drops to or below this level"))
@@ -980,11 +988,11 @@ struct QuotaSettingsView: View {
         }
     }
 
-    private func alertsResetRow(settings: QuotaDisplaySettings) -> some View {
+    private func alertsResetRow(settings _: QuotaDisplaySettings, isActive: Bool) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Text(L("Notify on reset"))
                 .font(ZType.rowTitle)
-                .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+                .foregroundStyle(isActive ? .primary : .secondary)
             Spacer(minLength: 6)
             Toggle("", isOn: Binding(
                 get: { store.quotaSettings.notifyOnReset },
@@ -993,8 +1001,8 @@ struct QuotaSettingsView: View {
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
             .fixedSize()
-            .disabled(!settings.alertsEnabled)
-            .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+            .disabled(!isActive)
+            .opacity(isActive ? 1.0 : 0.45)
         }
         .hoverRowHighlight()
         .accessibilityElement(children: .combine)
