@@ -1053,6 +1053,7 @@ struct QuotaSettingsView: View {
 
             alertsThresholdRow(settings: settings, isActive: alertsControlsActive)
             alertsResetRow(settings: settings, isActive: alertsControlsActive)
+            alertsAuthExpiredRow(settings: settings)
             alertsPermissionRow(status: store.notificationAuthStatus)
             if let notice = store.testNotificationNotice {
                 CredentialStatusNoticeView(notice: notice)
@@ -1108,6 +1109,33 @@ struct QuotaSettingsView: View {
             .fixedSize()
             .disabled(!isActive)
             .opacity(isActive ? 1.0 : 0.45)
+        }
+        .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func alertsAuthExpiredRow(settings: QuotaDisplaySettings) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Notify on expired credentials"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(
+                    get: { store.quotaSettings.notifyOnAuthExpired },
+                    set: { store.setQuotaAlertNotifyOnAuthExpired($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(ZSwitchStyle())
+                .fixedSize()
+                .disabled(!settings.alertsEnabled)
+                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
+            }
+
+            Text(L("Alert once via macOS notification and webhooks when a login expires"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .hoverRowHighlight()
         .accessibilityElement(children: .combine)
