@@ -59,6 +59,7 @@ struct QuotaAlertEvaluator {
         let sanitizedThreshold: Int
         let rearmLevel: Double
         let now: Date
+        let isActive: Bool
     }
 
     /// Percentage points above the threshold required before a low-quota alert
@@ -77,15 +78,20 @@ struct QuotaAlertEvaluator {
     mutating func evaluate(
         quotas: [ProviderQuota],
         settings: QuotaDisplaySettings,
+        configuredWebhookIDs: Set<UUID> = [],
         now: Date = Date()
     ) -> [QuotaAlertEvent] {
         let sanitized = QuotaDisplaySettings.sanitizeThreshold(settings.lowThresholdPercent)
         let threshold = Double(sanitized)
+        let hasActiveWebhook = settings.webhookDestinations.contains { destination in
+            destination.isEnabled && configuredWebhookIDs.contains(destination.id)
+        }
         let ctx = EvalThresholds(
             threshold: threshold,
             sanitizedThreshold: sanitized,
             rearmLevel: threshold + Self.hysteresisMargin,
-            now: now
+            now: now,
+            isActive: settings.alertsEnabled || hasActiveWebhook
         )
         var events: [QuotaAlertEvent] = []
 
@@ -116,7 +122,7 @@ struct QuotaAlertEvaluator {
         ctx: EvalThresholds
     ) -> QuotaAlertEvent? {
         let key = WindowKey(providerKey: quota.canonicalKey, window: sample.window)
-        guard let previous = states[key], settings.alertsEnabled else {
+        guard let previous = states[key], ctx.isActive else {
             states[key] = WindowState(
                 lastRemainingPercent: sample.remaining,
                 lastResetsAt: sample.resetsAt,

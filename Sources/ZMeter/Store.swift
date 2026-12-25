@@ -1671,35 +1671,27 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func sendTestWebhook(id: UUID, pendingURL: String? = nil) -> WebhookURLValidationError? {
-        guard let destination = quotaSettings.webhookDestinations.first(where: { $0.id == id }) else {
+    func sendTestWebhook(
+        id: UUID,
+        draftDestination: WebhookDestination? = nil,
+        draftURL: String? = nil,
+        allowSavedURLFallback: Bool = true
+    ) -> WebhookURLValidationError? {
+        let destination: WebhookDestination
+        if let draftDestination {
+            destination = draftDestination.sanitized
+        } else if let saved = quotaSettings.webhookDestinations.first(where: { $0.id == id }) {
+            destination = saved
+        } else {
             return .empty
         }
+
         let resolvedURL: URL
-        if let pendingURL, !pendingURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            switch WebhookURLValidator.validate(pendingURL) {
-            case let .failure(error):
-                return error
-            case let .success(validatedURL):
-                let absolute = validatedURL.absoluteString
-                guard keychain.saveKey(absolute, account: destination.keychainAccount) else {
-                    return .keychainSaveFailed
-                }
-                ZMeterLogger.registerSensitiveValue(absolute, forKey: destination.keychainAccount)
-                refreshWebhookKeychainState()
-                resolvedURL = validatedURL
-            }
-        } else {
-            guard let stored = keychain.readKey(account: destination.keychainAccount) else {
-                return .empty
-            }
-            switch WebhookURLValidator.validate(stored) {
-            case let .failure(error):
-                return error
-            case let .success(validatedURL):
-                ZMeterLogger.registerSensitiveValue(stored, forKey: destination.keychainAccount)
-                resolvedURL = validatedURL
-            }
+        switch resolveTestWebhookURL(id: id, draftURL: draftURL, allowSavedURLFallback: allowSavedURLFallback) {
+        case let .failure(error):
+            return error
+        case let .success(url):
+            resolvedURL = url
         }
 
         let threshold = quotaSettings.lowThresholdPercent
@@ -1717,6 +1709,28 @@ final class Store: ObservableObject {
             webhookDeliveryStatuses[id] = result.deliveryStatus
         }
         return nil
+    }
+
+    private func resolveTestWebhookURL(
+        id: UUID,
+        draftURL: String?,
+        allowSavedURLFallback: Bool
+    ) -> Result<URL, WebhookURLValidationError> {
+        let account = KeychainStore.webhookURLAccount(for: id)
+        let trimmedDraft = draftURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedDraft.isEmpty {
+            return WebhookURLValidator.validate(trimmedDraft).map { validatedURL in
+                ZMeterLogger.registerSensitiveValue(validatedURL.absoluteString, forKey: "\(account).draft")
+                return validatedURL
+            }
+        }
+        guard allowSavedURLFallback, let stored = keychain.readKey(account: account) else {
+            return .failure(.empty)
+        }
+        return WebhookURLValidator.validate(stored).map { validatedURL in
+            ZMeterLogger.registerSensitiveValue(stored, forKey: account)
+            return validatedURL
+        }
     }
 
     func applyQuotaSettings(_ next: QuotaDisplaySettings) {
@@ -2699,10 +2713,11 @@ final class Store: ObservableObject {
         }
     }
 
-    private func evaluateAndDeliverAlerts(now: Date) {
+    func evaluateAndDeliverAlerts(now: Date = Date()) {
         let events = alertEvaluator.evaluate(
             quotas: activeQuotas,
             settings: quotaSettings,
+            configuredWebhookIDs: webhookConfiguredIDs,
             now: now
         )
         deliverAlertEvents(events, now: now)
@@ -2710,7 +2725,9 @@ final class Store: ObservableObject {
 
     func deliverAlertEvents(_ events: [QuotaAlertEvent], now: Date = Date()) {
         for event in events {
-            notificationManager.deliver(event)
+            if quotaSettings.alertsEnabled {
+                notificationManager.deliver(event)
+            }
             deliverEventToWebhooks(event, now: now)
         }
     }
