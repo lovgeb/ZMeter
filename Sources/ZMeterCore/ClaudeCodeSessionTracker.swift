@@ -3,10 +3,14 @@ import Foundation
 /// Pure in-memory state machine tracking active Claude Code hook sessions.
 public struct ClaudeCodeSessionTracker: Equatable, Sendable {
     public static let defaultStaleSessionTimeout: TimeInterval = 6 * 3600
+    public static let maxTrackedSessions = 128
 
+    public let maxSessions: Int
     public private(set) var sessions: [String: ClaudeCodeSessionRecord] = [:]
 
-    public init() {}
+    public init(maxSessions: Int = ClaudeCodeSessionTracker.maxTrackedSessions) {
+        self.maxSessions = max(1, maxSessions)
+    }
 
     public var activeSessions: [ClaudeCodeSessionRecord] {
         sessions.values
@@ -93,6 +97,28 @@ public struct ClaudeCodeSessionTracker: Equatable, Sendable {
             startedAt: context.startedAt,
             updatedAt: context.now
         )
+        evictExcessSessions(preserving: context.sessionID)
+    }
+
+    private mutating func evictExcessSessions(preserving protectedSessionID: String) {
+        guard sessions.count > maxSessions else { return }
+        let overflow = sessions.count - maxSessions
+        let candidates = sessions.values
+            .filter { $0.sessionID != protectedSessionID }
+            .sorted { lhs, rhs in
+                let lhsActive = lhs.state.isActiveForKeepAwake
+                let rhsActive = rhs.state.isActiveForKeepAwake
+                if lhsActive != rhsActive {
+                    return !lhsActive
+                }
+                if lhs.updatedAt != rhs.updatedAt {
+                    return lhs.updatedAt < rhs.updatedAt
+                }
+                return lhs.sessionID < rhs.sessionID
+            }
+        for record in candidates.prefix(overflow) {
+            sessions.removeValue(forKey: record.sessionID)
+        }
     }
 
     private mutating func handlePreToolUse(

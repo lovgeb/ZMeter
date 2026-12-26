@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import IOKit.pwr_mgt
 import UserNotifications
@@ -32,6 +33,19 @@ private final class RecordedCommandsBox: @unchecked Sendable {
 
     func snapshot() -> [(executable: String, arguments: [String])] {
         lock.withLock { commands }
+    }
+}
+
+private final class RecordedStringsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+
+    func append(_ value: String) {
+        lock.withLock { values.append(value) }
+    }
+
+    func snapshot() -> [String] {
+        lock.withLock { values }
     }
 }
 
@@ -106,9 +120,9 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testTerminalFocusHelperSelectsTmuxPaneAndActivatesSupportedTerminals() {
+    func testTerminalFocusHelperSelectsTmuxPaneAndActivatesSupportedTerminals() async {
         let commands = RecordedCommandsBox()
-        var activatedBundles: [String] = []
+        let activatedBundles = RecordedStringsBox()
 
         let helper = TerminalFocusHelper(
             runCommand: { executable, arguments in
@@ -118,7 +132,11 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
             activateBundle: { bundleID in
                 activatedBundles.append(bundleID)
                 return true
-            }
+            },
+            socketValidator: { path, uid in
+                path == "/tmp/tmux-\(uid)/default"
+            },
+            uid: 501
         )
 
         let itermContext = TerminalContext(
@@ -127,7 +145,8 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
             tmux: "/tmp/tmux-501/default,123,0",
             tmuxPane: "%3"
         )
-        XCTAssertTrue(helper.focus(itermContext))
+        let focusedITerm = await helper.focus(itermContext)
+        XCTAssertTrue(focusedITerm)
 
         let recorded = commands.snapshot()
         XCTAssertTrue(recorded
@@ -142,13 +161,104 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
             ("WarpTerminal", "dev.warp.Warp-Stable"),
             ("WezTerm", "com.github.wez.wezterm")
         ] {
-            XCTAssertTrue(helper.focus(TerminalContext(termProgram: termProgram)))
-            XCTAssertTrue(activatedBundles.contains(expectedBundle))
+            let focused = await helper.focus(TerminalContext(termProgram: termProgram))
+            XCTAssertTrue(focused)
+            XCTAssertTrue(activatedBundles.snapshot().contains(expectedBundle))
         }
 
         XCTAssertNil(TerminalFocusHelper.validatedTmuxPane("; rm -rf /"))
         XCTAssertNil(TerminalFocusHelper.validatedTmuxPane("3"))
         XCTAssertEqual(TerminalFocusHelper.validatedTmuxPane("%12"), "%12")
+    }
+
+    func testTerminalFocusHelperValidatesTmuxSocketPaths() throws {
+        XCTAssertNil(
+            TerminalFocusHelper.tmuxSocketPath(
+                from: "/etc/passwd,1,0",
+                environment: [:],
+                uid: 501,
+                socketValidator: { _, _ in true }
+            )
+        )
+        XCTAssertNil(
+            TerminalFocusHelper.tmuxSocketPath(
+                from: "/tmp/tmux-0/default,1,0",
+                environment: [:],
+                uid: 501,
+                socketValidator: { _, _ in true }
+            )
+        )
+        XCTAssertNil(
+            TerminalFocusHelper.tmuxSocketPath(
+                from: "/tmp/tmux-501/../other/default,1,0",
+                environment: [:],
+                uid: 501,
+                socketValidator: { _, _ in true }
+            )
+        )
+        XCTAssertEqual(
+            TerminalFocusHelper.tmuxSocketPath(
+                from: "/var/folders/custom/tmux-501/default,1,0",
+                environment: ["TMUX_TMPDIR": "/var/folders/custom"],
+                uid: 501,
+                socketValidator: { _, _ in true }
+            ),
+            "/var/folders/custom/tmux-501/default"
+        )
+
+        let dir = try makeTempDir()
+        let regularFile = dir.appending(component: "not-a-socket", directoryHint: .notDirectory)
+        try Data("x".utf8).write(to: regularFile)
+        XCTAssertFalse(
+            TerminalFocusHelper.isOwnedUnixSocket(
+                path: regularFile.path(percentEncoded: false),
+                uid: Darwin.getuid()
+            )
+        )
+    }
+}
+
+extension ClaudeCodeHooksIntegrationTests {
+    @MainActor
+    func testHookServerDoesNotAutoStartWhenDisabledEvenIfHooksInstalled() throws {
+        let dir = try makeTempDir()
+        let suiteName = "ZMeterTests.ClaudeHooksDisabled.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = TokscaleService(
+            userDefaults: defaults,
+            tokscaleCandidatePaths: ["/mock/tokscale"],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            environmentProvider: { [:] },
+            shellWhichProvider: { _ in nil },
+            isExecutableFile: { $0 == "/mock/tokscale" },
+            commandRunner: { _, _, _, _ in Data() }
+        )
+        let store = Store(
+            service: service,
+            defaults: defaults,
+            snapshotCache: SnapshotCache(
+                cacheURL: dir.appending(component: "snapshot.json", directoryHint: .notDirectory)
+            ),
+            quotaHistoryStore: QuotaHistoryStore(
+                historyURL: dir.appending(component: "quota-history.json", directoryHint: .notDirectory)
+            ),
+            widgetSnapshotStore: WidgetSnapshotStore(
+                fileURL: dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
+            ),
+            widgetReloader: DebouncedWidgetReloader(debounceInterval: 0) {}
+        )
+
+        store.claudeHooksStatus = ClaudeCodeHooksStatus(
+            isInstalled: true,
+            installedPort: 19848,
+            settingsPath: "/tmp/settings.json"
+        )
+        XCTAssertFalse(store.quotaSettings.claudeHooksEnabled)
+        store.startClaudeCodeHookServerIfEnabled()
+        XCTAssertEqual(store.claudeHookServerState, .stopped)
     }
 
     @MainActor

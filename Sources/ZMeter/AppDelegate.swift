@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
 
         store.startScheduler()
+        store.startLocalAPIServerIfEnabled()
         checkFirstRunPrerequisites()
 
         if ProcessInfo.processInfo.environment["ZMETER_WINDOW"] == "1" {
@@ -121,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func applicationWillTerminate(_: Notification) {
         store.stopClaudeCodeHookServer()
+        store.stopLocalAPIServer()
         store.releaseKeepAwake()
         hotkeyManager.unregister()
         if ModalPanelCoordinator.suspender === self {

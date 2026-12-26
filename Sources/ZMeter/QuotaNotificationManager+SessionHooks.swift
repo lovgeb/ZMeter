@@ -2,6 +2,14 @@ import Foundation
 import ZMeterCore
 
 extension QuotaNotificationManager {
+    static let notificationKindUserInfoKey = "zmeter.notificationKind"
+    static let sessionNotificationKindValue = "session"
+    static let termProgramUserInfoKey = "zmeter.termProgram"
+    static let itermSessionIDUserInfoKey = "zmeter.itermSessionID"
+    static let tmuxUserInfoKey = "zmeter.tmux"
+    static let tmuxPaneUserInfoKey = "zmeter.tmuxPane"
+    static let pidUserInfoKey = "zmeter.pid"
+
     func deliverSessionEvent(_ event: ClaudeCodeSessionNotificationEvent) {
         onDeliverSessionEvent?(event)
         guard authStatus == .authorized else { return }

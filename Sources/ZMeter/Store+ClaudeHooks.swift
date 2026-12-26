@@ -13,7 +13,7 @@ extension Store {
     }
 
     func startClaudeCodeHookServerIfEnabled() {
-        guard quotaSettings.claudeHooksEnabled || claudeHooksStatus.isInstalled else { return }
+        guard quotaSettings.claudeHooksEnabled else { return }
         startClaudeCodeHookServer()
     }
 
@@ -164,8 +164,10 @@ extension Store {
         }
     }
 
-    @discardableResult
-    func focusTerminal(_ context: TerminalContext) -> Bool {
-        terminalFocusHelper.focus(context)
+    func focusTerminal(_ context: TerminalContext) {
+        let helper = terminalFocusHelper
+        Task(priority: .userInitiated) {
+            _ = await helper.focus(context)
+        }
     }
 }

@@ -35,24 +35,33 @@ public enum ClaudeCodeHookServerError: Error, LocalizedError, Equatable, Sendabl
 }
 
 /// Loopback-only (`127.0.0.1`) HTTP receiver for Claude Code hook POST payloads.
-/// Rejects bodies larger than 64 KB (`65_536` bytes) with HTTP 413.
+/// Reuses `LocalHTTPParser` and `LocalHTTPHostValidator` for strict request parsing,
+/// enforces `Host` / `Origin` / `Content-Type: application/json` validation, caps
+/// concurrent connections and total request duration, and rejects bodies > 64 KB with 413.
 public final class ClaudeCodeHookServer: @unchecked Sendable {
     public static let loopbackHost = "127.0.0.1"
     public static let maxPayloadBytes = 65536
-    private static let clientReadTimeoutSeconds = 2
+    public static let maxConcurrentConnections = 32
+    public static let requestTimeoutSeconds: TimeInterval = LocalAPIHTTPConstants.requestTimeoutSeconds
+    private static let maxTotalRequestBytes = maxPayloadBytes + LocalAPIHTTPConstants.maxHeaderBytes
+    private static let clientSendTimeoutSeconds = 2
+    private static let listenerQueueKey = DispatchSpecificKey<Bool>()
 
     public typealias PayloadHandler = @Sendable (ClaudeCodeHookPayload) -> Void
     public typealias StateChangeHandler = @Sendable (ClaudeCodeHookServerState) -> Void
 
     private let lock = NSLock()
-    private let listenerQueue = DispatchQueue(label: "com.zmeter.claude-hooks.listener", qos: .utility)
+    private let listenerQueue: DispatchQueue
     private let clientQueue = DispatchQueue(
         label: "com.zmeter.claude-hooks.client",
         qos: .utility,
         attributes: .concurrent
     )
     private var listenFD: Int32 = -1
+    private var boundPort: UInt16 = 0
     private var readSource: DispatchSourceRead?
+    private var cancelSemaphore: DispatchSemaphore?
+    private var activeConnectionCount = 0
     private var _state: ClaudeCodeHookServerState = .stopped
     private let onPayload: PayloadHandler
     private let onStateChange: StateChangeHandler?
@@ -65,6 +74,9 @@ public final class ClaudeCodeHookServer: @unchecked Sendable {
         onPayload: @escaping PayloadHandler,
         onStateChange: StateChangeHandler? = nil
     ) {
+        let queue = DispatchQueue(label: "com.zmeter.claude-hooks.listener", qos: .utility)
+        queue.setSpecific(key: Self.listenerQueueKey, value: true)
+        listenerQueue = queue
         self.onPayload = onPayload
         self.onStateChange = onStateChange
     }
@@ -78,41 +90,122 @@ public final class ClaudeCodeHookServer: @unchecked Sendable {
         stop()
 
         let socketFD = try createAndBindSocket(port: port)
-        let boundPort = ClaudeCodeHookHTTP.resolveBoundPort(socketFD: socketFD) ?? port
+        let resolvedPort = Self.resolveBoundPort(socketFD: socketFD) ?? port
         let flags = Darwin.fcntl(socketFD, F_GETFL, 0)
         if flags >= 0 {
             _ = Darwin.fcntl(socketFD, F_SETFL, flags | O_NONBLOCK)
         }
 
+        let closeSemaphore = DispatchSemaphore(value: 0)
         let source = DispatchSource.makeReadSource(fileDescriptor: socketFD, queue: listenerQueue)
         source.setEventHandler { [weak self] in
-            self?.acceptPendingConnections(listenFD: socketFD)
+            self?.acceptPendingConnections(listenFD: socketFD, port: resolvedPort)
         }
         source.setCancelHandler {
             Darwin.close(socketFD)
+            closeSemaphore.signal()
         }
 
         lock.withLock {
             listenFD = socketFD
+            boundPort = resolvedPort
             readSource = source
+            cancelSemaphore = closeSemaphore
         }
         source.resume()
-        publishState(.listening(host: Self.loopbackHost, port: boundPort))
-        return boundPort
+        publishState(.listening(host: Self.loopbackHost, port: resolvedPort))
+        return resolvedPort
     }
 
+    /// Synchronously cancels the listener source and waits for the listening socket
+    /// file descriptor to close so an immediate restart never races with `EADDRINUSE`.
     public func stop() {
-        let sourceToCancel: DispatchSourceRead? = lock.withLock {
-            let existing = readSource
+        let (sourceToCancel, semaphore): (DispatchSourceRead?, DispatchSemaphore?) = lock.withLock {
+            let existingSource = readSource
+            let existingSemaphore = cancelSemaphore
             readSource = nil
+            cancelSemaphore = nil
             listenFD = -1
-            return existing
+            boundPort = 0
+            return (existingSource, existingSemaphore)
         }
-        sourceToCancel?.cancel()
+        if let sourceToCancel {
+            sourceToCancel.cancel()
+            if DispatchQueue.getSpecific(key: Self.listenerQueueKey) != true {
+                semaphore?.wait()
+            }
+        }
         publishState(.stopped)
     }
 
-    private func createAndBindSocket(port: UInt16) throws -> Int32 {
+    /// Pure request router exposed internally for deterministic unit testing.
+    static func route(
+        _ request: LocalHTTPRequest,
+        expectedPort: Int,
+        onPayload: PayloadHandler
+    ) -> LocalHTTPResponse {
+        guard LocalHTTPHostValidator.isAllowedHost(request.header("host"), expectedPort: expectedPort) else {
+            return LocalHTTPResponse.error(
+                statusCode: 403,
+                reasonPhrase: "Forbidden",
+                message: "Forbidden Host header."
+            )
+        }
+        guard request.header("origin") == nil else {
+            return LocalHTTPResponse.error(
+                statusCode: 403,
+                reasonPhrase: "Forbidden",
+                message: "Cross-origin requests are not allowed."
+            )
+        }
+        guard request.method == "POST" else {
+            return LocalHTTPResponse.methodNotAllowed(allow: "POST")
+        }
+        guard request.routePath == "/hook" || request.routePath == "/hook/" else {
+            return LocalHTTPResponse.error(
+                statusCode: 404,
+                reasonPhrase: "Not Found",
+                message: "Route not found."
+            )
+        }
+        guard isJSONContentType(request.header("content-type")) else {
+            return LocalHTTPResponse.error(
+                statusCode: 415,
+                reasonPhrase: "Unsupported Media Type",
+                message: "Content-Type must be application/json."
+            )
+        }
+        guard request.body.count <= maxPayloadBytes else {
+            return LocalHTTPResponse.error(
+                statusCode: 413,
+                reasonPhrase: "Payload Too Large",
+                message: "Payload exceeds maximum size of \(maxPayloadBytes) bytes."
+            )
+        }
+        guard let payload = ClaudeCodeHookPayload.parse(jsonData: request.body, headers: request.headers) else {
+            return LocalHTTPResponse.error(
+                statusCode: 400,
+                reasonPhrase: "Bad Request",
+                message: "Invalid Claude Code hook JSON payload."
+            )
+        }
+        onPayload(payload)
+        return LocalHTTPResponse.json(body: Data("{\"ok\":true}".utf8))
+    }
+
+    static func isJSONContentType(_ rawHeader: String?) -> Bool {
+        guard let rawHeader else { return false }
+        let mediaType = rawHeader
+            .split(separator: ";", maxSplits: 1)
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return mediaType == "application/json"
+    }
+}
+
+private extension ClaudeCodeHookServer {
+    func createAndBindSocket(port: UInt16) throws -> Int32 {
         let socketFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard socketFD >= 0 else {
             let error = ClaudeCodeHookServerError.socketFailed(errno)
@@ -144,7 +237,7 @@ public final class ClaudeCodeHookServer: @unchecked Sendable {
             throw error
         }
 
-        guard Darwin.listen(socketFD, 16) == 0 else {
+        guard Darwin.listen(socketFD, Int32(Self.maxConcurrentConnections)) == 0 else {
             let code = errno
             Darwin.close(socketFD)
             let error = ClaudeCodeHookServerError.listenFailed(code)
@@ -165,7 +258,7 @@ public final class ClaudeCodeHookServer: @unchecked Sendable {
         }
     }
 
-    private func acceptPendingConnections(listenFD: Int32) {
+    private func acceptPendingConnections(listenFD: Int32, port: UInt16) {
         while true {
             var clientAddr = sockaddr_in()
             var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -177,210 +270,120 @@ public final class ClaudeCodeHookServer: @unchecked Sendable {
             if clientFD < 0 {
                 break
             }
+            let admitted: Bool = lock.withLock {
+                guard activeConnectionCount < Self.maxConcurrentConnections else { return false }
+                activeConnectionCount += 1
+                return true
+            }
+            guard admitted else {
+                Darwin.close(clientFD)
+                continue
+            }
             clientQueue.async { [weak self] in
-                self?.handleClient(clientFD: clientFD)
+                self?.handleClient(clientFD: clientFD, expectedPort: Int(port))
             }
         }
     }
 
-    private func handleClient(clientFD: Int32) {
-        defer { Darwin.close(clientFD) }
+    private func handleClient(clientFD: Int32, expectedPort: Int) {
+        defer {
+            Darwin.close(clientFD)
+            lock.withLock {
+                activeConnectionCount = max(0, activeConnectionCount - 1)
+            }
+        }
 
         var noSigPipe: Int32 = 1
         _ = Darwin.setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        var timeout = timeval(tv_sec: Self.clientReadTimeoutSeconds, tv_usec: 0)
-        _ = Darwin.setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var sendTimeout = timeval(tv_sec: Self.clientSendTimeoutSeconds, tv_usec: 0)
+        _ = Darwin.setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, socklen_t(MemoryLayout<timeval>.size))
 
-        let outcome = ClaudeCodeHookHTTP.readRequest(
-            from: clientFD,
-            maxPayloadBytes: Self.maxPayloadBytes
-        )
-        switch outcome {
-        case let .parsed(request):
-            let response = route(request)
-            ClaudeCodeHookHTTP.sendResponse(response, to: clientFD)
-        case let .error(status, reason):
-            let response = ClaudeCodeHookHTTP.Response(statusCode: status, reason: reason, body: "{\"ok\":false}")
-            ClaudeCodeHookHTTP.sendResponse(response, to: clientFD)
-        }
+        let response = readAndRouteRequest(from: clientFD, expectedPort: expectedPort)
+        Self.sendResponse(response, to: clientFD)
     }
 
-    private func route(_ request: ClaudeCodeHookHTTP.Request) -> ClaudeCodeHookHTTP.Response {
-        guard request.method == "POST" else {
-            return .init(statusCode: 405, reason: "Method Not Allowed", body: "{\"ok\":false}")
-        }
-        let pathOnly = request.target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? request.target
-        guard pathOnly == "/hook" || pathOnly == "/hook/" else {
-            return .init(statusCode: 404, reason: "Not Found", body: "{\"ok\":false}")
-        }
-        guard request.body.count <= Self.maxPayloadBytes else {
-            return .init(statusCode: 413, reason: "Payload Too Large", body: "{\"ok\":false}")
-        }
-        guard let payload = ClaudeCodeHookPayload.parse(jsonData: request.body, headers: request.headers) else {
-            return .init(statusCode: 400, reason: "Bad Request", body: "{\"ok\":false}")
-        }
-        onPayload(payload)
-        return .init(statusCode: 200, reason: "OK", body: "{\"ok\":true}")
-    }
-}
-
-private enum ClaudeCodeHookHTTP {
-    static let maxHeaderBytes = 16384
-    private static let headerTerminator = Data("\r\n\r\n".utf8)
-
-    struct Request {
-        let method: String
-        let target: String
-        let headers: [String: String]
-        let body: Data
-    }
-
-    struct Response {
-        let statusCode: Int
-        let reason: String
-        let body: String
-    }
-
-    enum ReadOutcome {
-        case parsed(Request)
-        case error(Int, String)
-    }
-
-    private struct HeaderBlock {
-        let method: String
-        let target: String
-        let headers: [String: String]
-        let contentLength: Int?
-    }
-
-    static func readRequest(from socketFD: Int32, maxPayloadBytes: Int) -> ReadOutcome {
+    private func readAndRouteRequest(from clientFD: Int32, expectedPort: Int) -> LocalHTTPResponse {
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
-        var headerEndRange: Range<Data.Index>?
-        var expectedBodyLength: Int?
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.requestTimeoutSeconds
 
         while true {
-            let received = Darwin.recv(socketFD, &chunk, chunk.count, 0)
-            if received <= 0 { break }
-            buffer.append(chunk, count: received)
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else {
+                return LocalHTTPResponse.error(
+                    statusCode: 408,
+                    reasonPhrase: "Request Timeout",
+                    message: "HTTP request timed out."
+                )
+            }
+            Self.applyReceiveTimeout(remaining, to: clientFD)
 
-            if headerEndRange == nil {
-                if let error = inspectHeader(
-                    in: buffer,
-                    maxPayloadBytes: maxPayloadBytes,
-                    headerEndRange: &headerEndRange,
-                    expectedBodyLength: &expectedBodyLength
-                ) {
-                    return error
+            let received = Darwin.recv(clientFD, &chunk, chunk.count, 0)
+            if received < 0 {
+                let code = errno
+                if code == EINTR {
+                    continue
                 }
+                if code == EAGAIN || code == EWOULDBLOCK {
+                    return LocalHTTPResponse.error(
+                        statusCode: 408,
+                        reasonPhrase: "Request Timeout",
+                        message: "HTTP request timed out."
+                    )
+                }
+                return LocalHTTPResponse.error(
+                    statusCode: 400,
+                    reasonPhrase: "Bad Request",
+                    message: "Failed to read HTTP request."
+                )
+            }
+            if received == 0 {
+                return LocalHTTPResponse.error(
+                    statusCode: 400,
+                    reasonPhrase: "Bad Request",
+                    message: "Incomplete HTTP request."
+                )
             }
 
-            if let range = headerEndRange, let expected = expectedBodyLength {
-                let bodyCount = buffer.count - range.upperBound
-                if bodyCount > maxPayloadBytes { return .error(413, "Payload Too Large") }
-                if bodyCount >= expected { break }
+            buffer.append(chunk, count: received)
+            switch LocalHTTPParser.parseIncremental(buffer, maxBytes: Self.maxTotalRequestBytes) {
+            case let .complete(request):
+                return Self.route(request, expectedPort: expectedPort, onPayload: onPayload)
+            case let .failed(errorResponse):
+                return errorResponse
+            case .incomplete:
+                continue
             }
         }
-
-        return finalizeRequest(
-            buffer: buffer,
-            headerEndRange: headerEndRange,
-            expectedBodyLength: expectedBodyLength,
-            maxPayloadBytes: maxPayloadBytes
-        )
     }
 
-    private static func inspectHeader(
-        in buffer: Data,
-        maxPayloadBytes: Int,
-        headerEndRange: inout Range<Data.Index>?,
-        expectedBodyLength: inout Int?
-    ) -> ReadOutcome? {
-        guard let range = buffer.range(of: headerTerminator) else {
-            return buffer.count > maxHeaderBytes ? .error(431, "Request Header Fields Too Large") : nil
-        }
-        headerEndRange = range
-        guard let parsed = parseHeaderBlock(buffer[..<range.lowerBound]) else {
-            return .error(400, "Bad Request")
-        }
-        guard let length = parsed.contentLength else {
-            expectedBodyLength = 0
-            return nil
-        }
-        if length < 0 { return .error(400, "Bad Request") }
-        if length > maxPayloadBytes { return .error(413, "Payload Too Large") }
-        expectedBodyLength = length
-        return nil
+    private static func applyReceiveTimeout(_ seconds: TimeInterval, to socketFD: Int32) {
+        let clamped = max(0.01, seconds)
+        let wholeSeconds = Int(clamped)
+        let microseconds = Int32((clamped - Double(wholeSeconds)) * 1_000_000)
+        var timeout = timeval(tv_sec: wholeSeconds, tv_usec: microseconds)
+        _ = Darwin.setsockopt(socketFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     }
 
-    private static func finalizeRequest(
-        buffer: Data,
-        headerEndRange: Range<Data.Index>?,
-        expectedBodyLength: Int?,
-        maxPayloadBytes: Int
-    ) -> ReadOutcome {
-        guard let range = headerEndRange else {
-            return .error(400, "Bad Request")
-        }
-        let headerData = buffer[..<range.lowerBound]
-        guard let parsed = parseHeaderBlock(headerData) else {
-            return .error(400, "Bad Request")
-        }
-        let bodySlice = buffer[range.upperBound...]
-        if bodySlice.count > maxPayloadBytes {
-            return .error(413, "Payload Too Large")
-        }
-        let bodyData = if let expected = expectedBodyLength, bodySlice.count > expected {
-            Data(bodySlice.prefix(expected))
-        } else {
-            Data(bodySlice)
-        }
-        return .parsed(
-            Request(method: parsed.method, target: parsed.target, headers: parsed.headers, body: bodyData)
-        )
-    }
-
-    private static func parseHeaderBlock(_ data: Data.SubSequence) -> HeaderBlock? {
-        guard let text = String(data: Data(data), encoding: .utf8) else { return nil }
-        let lines = text.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
-        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
-        guard parts.count >= 2 else { return nil }
-
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() {
-            guard let colonIndex = line.firstIndex(of: ":") else { continue }
-            let key = String(line[..<colonIndex]).trimmingCharacters(in: .whitespaces).lowercased()
-            let value = String(line[line.index(after: colonIndex)...]).trimmingCharacters(in: .whitespaces)
-            if !key.isEmpty { headers[key] = value }
-        }
-        return HeaderBlock(
-            method: String(parts[0]).uppercased(),
-            target: String(parts[1]),
-            headers: headers,
-            contentLength: headers["content-length"].flatMap { Int($0) }
-        )
-    }
-
-    static func sendResponse(_ response: Response, to socketFD: Int32) {
-        let bodyBytes = Array(response.body.utf8)
-        let header = [
-            "HTTP/1.1 \(response.statusCode) \(response.reason)",
-            "Content-Type: application/json",
-            "Content-Length: \(bodyBytes.count)",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
-        var payload = Array(header.utf8)
-        payload.append(contentsOf: bodyBytes)
-        _ = payload.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return 0 }
-            return Darwin.send(socketFD, base, rawBuf.count, 0)
+    private static func sendResponse(_ response: LocalHTTPResponse, to socketFD: Int32) {
+        let payload = response.serialized()
+        payload.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var totalSent = 0
+            while totalSent < rawBuf.count {
+                let written = Darwin.send(socketFD, base.advanced(by: totalSent), rawBuf.count - totalSent, 0)
+                if written <= 0 {
+                    if written < 0, errno == EINTR {
+                        continue
+                    }
+                    break
+                }
+                totalSent += written
+            }
         }
     }
 
-    static func resolveBoundPort(socketFD: Int32) -> UInt16? {
+    private static func resolveBoundPort(socketFD: Int32) -> UInt16? {
         var addr = sockaddr_in()
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         let result = withUnsafeMutablePointer(to: &addr) { ptr in

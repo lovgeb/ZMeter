@@ -128,24 +128,6 @@ enum SubscriptionLedgerBuilder {
     private static let enMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-    static func availableYears(
-        from subscriptions: [String: [AgentSubscription]],
-        referenceDate: Date = Date(),
-        calendar: Calendar = .current
-    ) -> [Int] {
-        var years: Set<Int> = [calendar.component(.year, from: referenceDate)]
-        for items in subscriptions.values {
-            for sub in items where sub.isValid {
-                if let key = sub.startDate,
-                   let date = SubscriptionFmt.date(from: key, calendar: calendar)
-                {
-                    years.insert(calendar.component(.year, from: date))
-                }
-            }
-        }
-        return years.sorted()
-    }
-
     static func buildYear(
         _ year: Int,
         from subscriptions: [String: [AgentSubscription]],

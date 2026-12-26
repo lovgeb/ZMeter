@@ -1,10 +1,13 @@
 import AppKit
+import Darwin
 import Foundation
 import ZMeterCore
 
 /// Focuses the originating terminal application (iTerm2, Ghostty, Terminal, Warp, or WezTerm)
 /// and selects the matching tmux window/pane when `TMUX_PANE` is present.
-struct TerminalFocusHelper {
+struct TerminalFocusHelper: Sendable {
+    static let defaultCommandTimeoutSeconds: TimeInterval = 3
+
     enum SupportedTerminal: String, Equatable, CaseIterable, Sendable {
         case iterm2
         case ghostty
@@ -53,34 +56,54 @@ struct TerminalFocusHelper {
     }
 
     typealias CommandRunner = @Sendable (String, [String]) -> Bool
-    typealias BundleActivator = @MainActor (String) -> Bool
+    typealias BundleActivator = @MainActor @Sendable (String) -> Bool
+    typealias SocketValidator = @Sendable (String, uid_t) -> Bool
 
     private let runCommand: CommandRunner
     private let activateBundle: BundleActivator
+    private let socketValidator: SocketValidator
+    private let environment: [String: String]
+    private let uid: uid_t
 
     init(
         runCommand: @escaping CommandRunner = TerminalFocusHelper.defaultRunCommand,
-        activateBundle: @escaping BundleActivator = TerminalFocusHelper.defaultActivateBundle
+        activateBundle: @escaping BundleActivator = TerminalFocusHelper.defaultActivateBundle,
+        socketValidator: @escaping SocketValidator = TerminalFocusHelper.isOwnedUnixSocket,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        uid: uid_t = Darwin.getuid()
     ) {
         self.runCommand = runCommand
         self.activateBundle = activateBundle
+        self.socketValidator = socketValidator
+        self.environment = environment
+        self.uid = uid
     }
 
-    @MainActor
+    /// Runs subprocesses (`tmux`, `osascript`, `open`) off `@MainActor` with a bounded
+    /// timeout while activating application bundles on `@MainActor`.
     @discardableResult
-    func focus(_ context: TerminalContext) -> Bool {
+    func focus(_ context: TerminalContext) async -> Bool {
         var didAction = false
 
         if let pane = Self.validatedTmuxPane(context.tmuxPane) {
-            let socketPath = Self.tmuxSocketPath(from: context.tmux)
+            let socketPath = Self.tmuxSocketPath(
+                from: context.tmux,
+                environment: environment,
+                uid: uid,
+                socketValidator: socketValidator
+            )
             var baseArgs: [String] = []
             if let socketPath {
                 baseArgs = ["-S", socketPath]
             }
             let tmuxExecutable = Self.resolveTmuxExecutable()
-            let selectedWindow = runCommand(tmuxExecutable, baseArgs + ["select-window", "-t", pane])
-            let selectedPane = runCommand(tmuxExecutable, baseArgs + ["select-pane", "-t", pane])
-            didAction = didAction || selectedWindow || selectedPane
+            let runner = runCommand
+            let tmuxSucceeded = await Task.detached(priority: .userInitiated) {
+                let selectedWindow = runner(tmuxExecutable, baseArgs + ["select-window", "-t", pane])
+                let selectedPane = runner(tmuxExecutable, baseArgs + ["select-pane", "-t", pane])
+                return selectedWindow || selectedPane
+            }.value
+            didAction = didAction || tmuxSucceeded
         }
 
         guard let terminal = SupportedTerminal.resolve(from: context) else {
@@ -89,18 +112,32 @@ struct TerminalFocusHelper {
 
         if terminal == .iterm2, let sessionID = context.itermSessionID {
             let normalizedID = Self.normalizedITermSessionID(sessionID)
-            if !normalizedID.isEmpty, focusITermSession(uniqueID: normalizedID) {
+            if !normalizedID.isEmpty, await focusITermSession(uniqueID: normalizedID) {
                 return true
             }
         }
 
-        for bundleID in terminal.bundleIdentifiers where activateBundle(bundleID) {
+        let activator = activateBundle
+        let activated = await MainActor.run {
+            for bundleID in terminal.bundleIdentifiers where activator(bundleID) {
+                return true
+            }
+            return false
+        }
+        if activated {
             return true
         }
 
-        return runCommand("/usr/bin/open", ["-a", terminal.applicationName]) || didAction
+        let runner = runCommand
+        let appName = terminal.applicationName
+        let opened = await Task.detached(priority: .userInitiated) {
+            runner("/usr/bin/open", ["-a", appName])
+        }.value
+        return opened || didAction
     }
+}
 
+extension TerminalFocusHelper {
     static func validatedTmuxPane(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,12 +147,63 @@ struct TerminalFocusHelper {
         return trimmed
     }
 
-    static func tmuxSocketPath(from rawTmux: String?) -> String? {
+    /// Validates a `TMUX` socket path so only sockets owned by `uid` inside
+    /// `/tmp/tmux-<uid>/`, `/private/tmp/tmux-<uid>/`, or `$TMUX_TMPDIR/tmux-<uid>/` are accepted.
+    static func tmuxSocketPath(
+        from rawTmux: String?,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        uid: uid_t = Darwin.getuid(),
+        socketValidator: SocketValidator = TerminalFocusHelper.isOwnedUnixSocket
+    ) -> String? {
         guard let rawTmux else { return nil }
         let trimmed = rawTmux.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
         let socket = trimmed.split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
-        return socket.hasPrefix("/") ? socket : nil
+        guard socket.hasPrefix("/") else { return nil }
+        let rawComponents = socket.split(separator: "/")
+        guard !rawComponents.contains(".."), !rawComponents.contains(".") else { return nil }
+
+        let standardizedURL = URL(filePath: socket).standardizedFileURL
+        let fileName = standardizedURL.lastPathComponent
+        guard !fileName.isEmpty, fileName != "/", fileName != ".", fileName != ".." else { return nil }
+
+        let parentPath = standardizedURL.deletingLastPathComponent().path(percentEncoded: false)
+        let allowedParents = allowedTmuxDirectories(environment: environment, uid: uid)
+        guard allowedParents.contains(parentPath) else { return nil }
+
+        let standardizedPath = standardizedURL.path(percentEncoded: false)
+        guard socketValidator(standardizedPath, uid) else { return nil }
+        return standardizedPath
+    }
+
+    static func allowedTmuxDirectories(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        uid: uid_t = Darwin.getuid()
+    ) -> Set<String> {
+        let dirName = "tmux-\(uid)"
+        var allowed: Set = [
+            "/tmp/\(dirName)",
+            "/private/tmp/\(dirName)"
+        ]
+        if let rawTmpDir = environment["TMUX_TMPDIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTmpDir.isEmpty,
+           rawTmpDir.hasPrefix("/"),
+           !rawTmpDir.contains("\0")
+        {
+            let base = URL(filePath: rawTmpDir).standardizedFileURL
+            let candidate = base.appending(component: dirName, directoryHint: .isDirectory)
+            allowed.insert(candidate.path(percentEncoded: false))
+            let resolved = candidate.resolvingSymlinksInPath().path(percentEncoded: false)
+            allowed.insert(resolved)
+        }
+        return allowed
+    }
+
+    static func isOwnedUnixSocket(path: String, uid: uid_t) -> Bool {
+        var fileStat = stat()
+        guard Darwin.lstat(path, &fileStat) == 0 else { return false }
+        let isSocket = (fileStat.st_mode & S_IFMT) == S_IFSOCK
+        return isSocket && fileStat.st_uid == uid
     }
 
     static func normalizedITermSessionID(_ raw: String) -> String {
@@ -126,7 +214,7 @@ struct TerminalFocusHelper {
         return trimmed
     }
 
-    private func focusITermSession(uniqueID: String) -> Bool {
+    private func focusITermSession(uniqueID: String) async -> Bool {
         let script = """
         on run argv
             set targetID to item 1 of argv
@@ -147,7 +235,10 @@ struct TerminalFocusHelper {
             end tell
         end run
         """
-        return runCommand("/usr/bin/osascript", ["-e", script, uniqueID])
+        let runner = runCommand
+        return await Task.detached(priority: .userInitiated) {
+            runner("/usr/bin/osascript", ["-e", script, uniqueID])
+        }.value
     }
 
     private static func resolveTmuxExecutable() -> String {
@@ -167,15 +258,32 @@ struct TerminalFocusHelper {
             process.executableURL = URL(filePath: executablePath)
             process.arguments = arguments
         }
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
         do {
             try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
         } catch {
             return false
         }
+
+        let waitResult = exitSemaphore.wait(timeout: .now() + defaultCommandTimeoutSeconds)
+        if waitResult == .timedOut {
+            process.terminate()
+            if exitSemaphore.wait(timeout: .now() + 0.25) == .timedOut {
+                let pid = process.processIdentifier
+                if pid > 0 {
+                    Darwin.kill(pid, SIGKILL)
+                }
+            }
+            return false
+        }
+        return process.terminationStatus == 0
     }
 
     @MainActor

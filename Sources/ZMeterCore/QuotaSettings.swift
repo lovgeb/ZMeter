@@ -298,11 +298,18 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let defaultActiveQuotaCount = 2
     public static let thresholdPresets = [25, 15, 10]
     public static let defaultLowThresholdPercent = 15
+    public static let minAlertThresholdPercent = 1
+    public static let maxAlertThresholdPercent = 99
+    public static let maxAlertThresholds = 5
+    public static let defaultAlertThresholds = [defaultLowThresholdPercent]
     public static let keepAwakeCooldownPresets = [5, 15, 30]
     public static let defaultKeepAwakeCooldownMinutes = 15
     public static let defaultClaudeHooksPort = 19848
     public static let minClaudeHooksPort = 1024
     public static let maxClaudeHooksPort = 65535
+    public static let defaultLocalAPIPort = 19849
+    public static let minLocalAPIPort = 1024
+    public static let maxLocalAPIPort = 65535
 
     public var statusBarSourceMode: StatusBarQuotaSourceMode = .pinned
     public var statusBarStyle: StatusBarQuotaStyle = .rings
@@ -315,8 +322,19 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var hiddenProviderKeys: [String] = []
     public var hasCustomized: Bool = false
     public var alertsEnabled: Bool = false
-    public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
+    public var alertThresholds: [Int] = QuotaDisplaySettings.defaultAlertThresholds
+    public var paceAlertsEnabled: Bool = false
     public var notifyOnReset: Bool = true
+
+    public var lowThresholdPercent: Int {
+        get {
+            alertThresholds.first ?? Self.defaultLowThresholdPercent
+        }
+        set {
+            alertThresholds = [Self.sanitizeThreshold(newValue)]
+        }
+    }
+
     public var notifyOnAuthExpired: Bool = true
     public var refreshInterval: RefreshInterval = .auto
     public var notchHUDEnabled: Bool = false
@@ -334,6 +352,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var notifyOnSessionNeedsInput: Bool = true
     public var notifyOnSessionFinished: Bool = true
     public var notifyOnSessionFailed: Bool = true
+    public var localAPIEnabled: Bool = false
+    public var localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -350,6 +370,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hasCustomized: Bool = false,
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
+        alertThresholds: [Int]? = nil,
+        paceAlertsEnabled: Bool = false,
         notifyOnReset: Bool = true,
         notifyOnAuthExpired: Bool = true,
         refreshInterval: RefreshInterval = .auto,
@@ -367,7 +389,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         claudeHooksPort: Int = QuotaDisplaySettings.defaultClaudeHooksPort,
         notifyOnSessionNeedsInput: Bool = true,
         notifyOnSessionFinished: Bool = true,
-        notifyOnSessionFailed: Bool = true
+        notifyOnSessionFailed: Bool = true,
+        localAPIEnabled: Bool = false,
+        localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
@@ -388,7 +412,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         self.hasCustomized = hasCustomized
         self.alertsEnabled = alertsEnabled
-        self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
+        if let alertThresholds {
+            self.alertThresholds = Self.sanitizeThresholds(alertThresholds)
+        } else {
+            self.alertThresholds = [Self.sanitizeThreshold(lowThresholdPercent)]
+        }
+        self.paceAlertsEnabled = paceAlertsEnabled
         self.notifyOnReset = notifyOnReset
         self.notifyOnAuthExpired = notifyOnAuthExpired
         self.refreshInterval = refreshInterval
@@ -409,6 +438,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.notifyOnSessionNeedsInput = notifyOnSessionNeedsInput
         self.notifyOnSessionFinished = notifyOnSessionFinished
         self.notifyOnSessionFailed = notifyOnSessionFailed
+        self.localAPIEnabled = localAPIEnabled
+        self.localAPIPort = Self.sanitizeLocalAPIPort(localAPIPort)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -424,6 +455,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case hasCustomized
         case alertsEnabled
         case lowThresholdPercent
+        case alertThresholds
+        case paceAlertsEnabled
         case notifyOnReset
         case notifyOnAuthExpired
         case refreshInterval
@@ -442,6 +475,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case notifyOnSessionNeedsInput
         case notifyOnSessionFinished
         case notifyOnSessionFailed
+        case localAPIEnabled
+        case localAPIPort
     }
 
     public init(from decoder: Decoder) throws {
@@ -476,11 +511,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         hasCustomized = try container.decodeIfPresent(Bool.self, forKey: .hasCustomized) ?? false
         alertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertsEnabled) ?? false
-        let rawThreshold = try container.decodeIfPresent(
-            Int.self,
-            forKey: .lowThresholdPercent
-        ) ?? Self.defaultLowThresholdPercent
-        lowThresholdPercent = Self.sanitizeThreshold(rawThreshold)
+        alertThresholds = try Self.decodeAlertThresholds(from: container)
+        paceAlertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .paceAlertsEnabled) ?? false
         notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
         notifyOnAuthExpired = try container.decodeIfPresent(Bool.self, forKey: .notifyOnAuthExpired) ?? true
         refreshInterval = try container.decodeIfPresent(
@@ -536,6 +568,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notifyOnSessionNeedsInput = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionNeedsInput) ?? true
         notifyOnSessionFinished = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFinished) ?? true
         notifyOnSessionFailed = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFailed) ?? true
+        localAPIEnabled = try container.decodeIfPresent(Bool.self, forKey: .localAPIEnabled) ?? false
+        let rawLocalAPIPort = try container.decodeIfPresent(
+            Int.self,
+            forKey: .localAPIPort
+        ) ?? Self.defaultLocalAPIPort
+        localAPIPort = Self.sanitizeLocalAPIPort(rawLocalAPIPort)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -564,10 +602,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         try container.encode(cleanedHidden, forKey: .hiddenProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
-        try container.encode(alertsEnabled, forKey: .alertsEnabled)
-        try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
-        try container.encode(notifyOnReset, forKey: .notifyOnReset)
-        try container.encode(notifyOnAuthExpired, forKey: .notifyOnAuthExpired)
+        try encodeAlertSettings(to: &container)
         try container.encode(refreshInterval, forKey: .refreshInterval)
         try container.encode(notchHUDEnabled, forKey: .notchHUDEnabled)
         try container.encode(notchHUDDisplayTarget != .builtInNotch, forKey: .notchHUDShowOnExternalDisplays)
@@ -581,8 +616,13 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
         try container.encode(globalHotkey?.sanitized, forKey: .globalHotkey)
         try container.encode(providerStatusChecksEnabled, forKey: .providerStatusChecksEnabled)
-        try container.encode(Self.sanitizeWebhookDestinations(webhookDestinations), forKey: .webhookDestinations)
+        try container.encode(
+            Self.sanitizeWebhookDestinations(webhookDestinations),
+            forKey: .webhookDestinations
+        )
         try encodeClaudeHooks(to: &container)
+        try container.encode(localAPIEnabled, forKey: .localAPIEnabled)
+        try container.encode(Self.sanitizeLocalAPIPort(localAPIPort), forKey: .localAPIPort)
     }
 
     private func encodeClaudeHooks(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -892,7 +932,48 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     }
 
     public mutating func setLowThresholdPercent(_ percent: Int) {
-        lowThresholdPercent = Self.sanitizeThreshold(percent)
+        alertThresholds = [Self.sanitizeThreshold(percent)]
+    }
+
+    public mutating func setAlertThresholds(_ thresholds: [Int]) {
+        alertThresholds = Self.sanitizeThresholds(thresholds)
+    }
+
+    @discardableResult
+    public mutating func toggleAlertThreshold(_ percent: Int) -> Bool {
+        guard (Self.minAlertThresholdPercent ... Self.maxAlertThresholdPercent).contains(percent) else {
+            return false
+        }
+        var current = Self.sanitizeThresholds(alertThresholds)
+        if let index = current.firstIndex(of: percent) {
+            current.remove(at: index)
+            alertThresholds = current
+            return true
+        }
+        guard current.count < Self.maxAlertThresholds else { return false }
+        current.append(percent)
+        alertThresholds = Self.sanitizeThresholds(current)
+        return true
+    }
+
+    @discardableResult
+    public mutating func addAlertThreshold(_ percent: Int) -> Bool {
+        guard (Self.minAlertThresholdPercent ... Self.maxAlertThresholdPercent).contains(percent) else {
+            return false
+        }
+        var current = Self.sanitizeThresholds(alertThresholds)
+        guard !current.contains(percent), current.count < Self.maxAlertThresholds else { return false }
+        current.append(percent)
+        alertThresholds = Self.sanitizeThresholds(current)
+        return true
+    }
+
+    public mutating func removeAlertThreshold(_ percent: Int) {
+        alertThresholds = Self.sanitizeThresholds(alertThresholds).filter { $0 != percent }
+    }
+
+    public mutating func setPaceAlertsEnabled(_ enabled: Bool) {
+        paceAlertsEnabled = enabled
     }
 
     public mutating func setNotifyOnReset(_ enabled: Bool) {
@@ -989,6 +1070,14 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notifyOnSessionFailed = enabled
     }
 
+    public mutating func setLocalAPIEnabled(_ enabled: Bool) {
+        localAPIEnabled = enabled
+    }
+
+    public mutating func setLocalAPIPort(_ port: Int) {
+        localAPIPort = Self.sanitizeLocalAPIPort(port)
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarSourceMode: statusBarSourceMode,
@@ -1002,7 +1091,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             hiddenProviderKeys: hiddenProviderKeys,
             hasCustomized: hasCustomized,
             alertsEnabled: alertsEnabled,
-            lowThresholdPercent: lowThresholdPercent,
+            alertThresholds: alertThresholds,
+            paceAlertsEnabled: paceAlertsEnabled,
             notifyOnReset: notifyOnReset,
             notifyOnAuthExpired: notifyOnAuthExpired,
             refreshInterval: refreshInterval,
@@ -1020,7 +1110,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             claudeHooksPort: claudeHooksPort,
             notifyOnSessionNeedsInput: notifyOnSessionNeedsInput,
             notifyOnSessionFinished: notifyOnSessionFinished,
-            notifyOnSessionFailed: notifyOnSessionFailed
+            notifyOnSessionFailed: notifyOnSessionFailed,
+            localAPIEnabled: localAPIEnabled,
+            localAPIPort: localAPIPort
         )
     }
 
@@ -1045,7 +1137,42 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     }
 
     public static func sanitizeThreshold(_ value: Int) -> Int {
-        thresholdPresets.contains(value) ? value : defaultLowThresholdPercent
+        (minAlertThresholdPercent ... maxAlertThresholdPercent).contains(value)
+            ? value
+            : defaultLowThresholdPercent
+    }
+
+    public static func sanitizeThresholds(_ values: [Int]) -> [Int] {
+        let valid = values.filter { (minAlertThresholdPercent ... maxAlertThresholdPercent).contains($0) }
+        return Array(Set(valid).sorted(by: >).prefix(maxAlertThresholds))
+    }
+
+    private func encodeAlertSettings(
+        to container: inout KeyedEncodingContainer<CodingKeys>
+    ) throws {
+        try container.encode(alertsEnabled, forKey: .alertsEnabled)
+        let cleanedThresholds = Self.sanitizeThresholds(alertThresholds)
+        try container.encode(cleanedThresholds, forKey: .alertThresholds)
+        try container.encode(
+            cleanedThresholds.first ?? Self.defaultLowThresholdPercent,
+            forKey: .lowThresholdPercent
+        )
+        try container.encode(paceAlertsEnabled, forKey: .paceAlertsEnabled)
+        try container.encode(notifyOnReset, forKey: .notifyOnReset)
+        try container.encode(notifyOnAuthExpired, forKey: .notifyOnAuthExpired)
+    }
+
+    private static func decodeAlertThresholds(
+        from container: KeyedDecodingContainer<CodingKeys>
+    ) throws -> [Int] {
+        if let rawThresholds = try container.decodeIfPresent([Int].self, forKey: .alertThresholds) {
+            return sanitizeThresholds(rawThresholds)
+        }
+        let rawThreshold = try container.decodeIfPresent(
+            Int.self,
+            forKey: .lowThresholdPercent
+        ) ?? defaultLowThresholdPercent
+        return [sanitizeThreshold(rawThreshold)]
     }
 
     public static func sanitizeKeepAwakeCooldown(_ value: Int) -> Int {
@@ -1054,6 +1181,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public static func sanitizeClaudeHooksPort(_ value: Int) -> Int {
         (minClaudeHooksPort ... maxClaudeHooksPort).contains(value) ? value : defaultClaudeHooksPort
+    }
+
+    public static func sanitizeLocalAPIPort(_ value: Int) -> Int {
+        (minLocalAPIPort ... maxLocalAPIPort).contains(value) ? value : defaultLocalAPIPort
+    }
+
+    public static func parseLocalAPIPort(_ raw: String) -> Int? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isASCIIDigits = !trimmed.isEmpty && trimmed.allSatisfy { $0.isASCII && $0.isNumber }
+        guard isASCIIDigits, let parsed = Int(trimmed) else { return nil }
+        return (minLocalAPIPort ... maxLocalAPIPort).contains(parsed) ? parsed : nil
     }
 
     private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {

@@ -118,12 +118,15 @@ public struct ExtensionManifest: Codable, Equatable, Sendable {
 public enum ExtensionValidationError: Error, LocalizedError, Equatable, Sendable {
     case unsupportedSchemaVersion(Int)
     case invalidIdentifier(String)
+    case directoryNameMismatch(expected: String, actual: String)
+    case duplicateIdentifier(String)
     case emptyName
     case emptyCommand
     case invalidTimeout
     case invalidSecretDescriptor(String)
     case duplicateSecretID(String)
     case invalidSecretEnvVar(String)
+    case manifestEscapesDirectory
     case executableEscapesDirectory
     case executableNotFound
     case executableNotRunnable
@@ -136,6 +139,10 @@ public enum ExtensionValidationError: Error, LocalizedError, Equatable, Sendable
             "Unsupported extension schemaVersion \(version)"
         case let .invalidIdentifier(identifier):
             "Invalid extension identifier '\(identifier)'"
+        case let .directoryNameMismatch(expected, actual):
+            "Extension manifest id '\(actual)' must match directory name '\(expected)'"
+        case let .duplicateIdentifier(identifier):
+            "Duplicate extension identifier '\(identifier)'"
         case .emptyName:
             "Extension manifest name cannot be empty"
         case .emptyCommand:
@@ -148,6 +155,8 @@ public enum ExtensionValidationError: Error, LocalizedError, Equatable, Sendable
             "Duplicate extension secret identifier '\(secretID)'"
         case let .invalidSecretEnvVar(envVar):
             "Extension secret envVar '\(envVar)' must match ZMETER_[A-Z0-9_]+"
+        case .manifestEscapesDirectory:
+            "Extension manifest path escapes its extension directory"
         case .executableEscapesDirectory:
             "Extension executable path escapes its extension directory"
         case .executableNotFound:

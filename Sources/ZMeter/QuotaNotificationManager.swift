@@ -6,19 +6,11 @@ import ZMeterCore
 /// Manages macOS `UNUserNotificationCenter` authorization, delegate registration,
 /// and delivery of quota alert banners.
 @MainActor
-final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate {
+final class QuotaNotificationManager: NSObject {
     typealias AuthStatusFetcher = (@escaping @Sendable (QuotaNotificationAuthStatus) -> Void) -> Void
     typealias AuthRequester = @Sendable (@escaping @Sendable (Bool, Error?) -> Void) -> Void
     typealias RequestEnqueuer = (UNNotificationRequest, @escaping @Sendable (Error?) -> Void) -> Void
     typealias DelegateRegistrar = (UNUserNotificationCenterDelegate) -> Void
-
-    static let notificationKindUserInfoKey = "zmeter.notificationKind"
-    static let sessionNotificationKindValue = "session"
-    static let termProgramUserInfoKey = "zmeter.termProgram"
-    static let itermSessionIDUserInfoKey = "zmeter.itermSessionID"
-    static let tmuxUserInfoKey = "zmeter.tmux"
-    static let tmuxPaneUserInfoKey = "zmeter.tmuxPane"
-    static let pidUserInfoKey = "zmeter.pid"
 
     private(set) var authStatus: QuotaNotificationAuthStatus
     var onAuthStatusChange: ((QuotaNotificationAuthStatus) -> Void)?
@@ -134,18 +126,25 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         }
     }
 
+    nonisolated static func notificationIdentifier(for event: QuotaAlertEvent) -> String {
+        switch event.kind {
+        case let .low(_, thresholdPercent, _):
+            let threshold = QuotaDisplaySettings.sanitizeThreshold(thresholdPercent)
+            return "zmeter.quota.\(event.accountKey).\(event.window.rawValue).low.\(threshold)"
+        case .pace:
+            return "zmeter.quota.\(event.accountKey).\(event.window.rawValue).pace"
+        case .reset:
+            return "zmeter.quota.\(event.accountKey).\(event.window.rawValue).reset"
+        case let .authExpired(source, _):
+            return "zmeter.quota.auth.\(source.rawValue)"
+        }
+    }
+
     func deliver(_ event: QuotaAlertEvent) {
         onDeliverEvent?(event)
         guard isAppBundle(), authStatus == .authorized else { return }
         let copy = QuotaNotificationContentBuilder.content(for: event)
-        let identifier = switch event.kind {
-        case .low:
-            "zmeter.quota.\(event.accountKey).\(event.window.rawValue).low"
-        case .reset:
-            "zmeter.quota.\(event.accountKey).\(event.window.rawValue).reset"
-        case let .authExpired(source, _):
-            "zmeter.quota.auth.\(source.rawValue)"
-        }
+        let identifier = Self.notificationIdentifier(for: event)
         postNotification(identifier: identifier, title: copy.title, body: copy.body)
     }
 
@@ -153,11 +152,26 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         thresholdPercent: Int,
         completion: (@MainActor @Sendable (String?) -> Void)? = nil
     ) {
+        sendTestNotification(
+            thresholds: [QuotaDisplaySettings.sanitizeThreshold(thresholdPercent)],
+            paceAlertsEnabled: false,
+            completion: completion
+        )
+    }
+
+    func sendTestNotification(
+        thresholds: [Int],
+        paceAlertsEnabled: Bool = false,
+        completion: (@MainActor @Sendable (String?) -> Void)? = nil
+    ) {
         requestAuthorizationIfNeeded { [weak self] status in
             guard let self else { return }
             switch status {
             case .authorized:
-                let copy = QuotaNotificationContentBuilder.testContent(thresholdPercent: thresholdPercent)
+                let copy = QuotaNotificationContentBuilder.testContent(
+                    thresholds: thresholds,
+                    paceAlertsEnabled: paceAlertsEnabled
+                )
                 postNotification(
                     identifier: "zmeter.quota.test.\(UUID().uuidString)",
                     title: copy.title,
@@ -246,9 +260,9 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
             .notDetermined
         }
     }
+}
 
-    // MARK: - UNUserNotificationCenterDelegate
-
+extension QuotaNotificationManager: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _: UNUserNotificationCenter,
         willPresent _: UNNotification,

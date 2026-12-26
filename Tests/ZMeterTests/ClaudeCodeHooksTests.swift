@@ -193,6 +193,106 @@ final class ClaudeCodeHooksTests: XCTestCase {
         XCTAssertEqual((oversizedResponse as? HTTPURLResponse)?.statusCode, 413)
     }
 
+    func testLoopbackServerRejectsNonJSONAndCrossOriginRequests() async throws {
+        let server = ClaudeCodeHookServer(onPayload: { _ in })
+        let port = try server.start(port: 0)
+        defer { server.stop() }
+
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/hook"))
+        let bodyJSON = "{\"session_id\":\"sess-1\",\"hook_event_name\":\"SessionStart\"}"
+
+        var textPlainRequest = URLRequest(url: url)
+        textPlainRequest.httpMethod = "POST"
+        textPlainRequest.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+        textPlainRequest.httpBody = Data(bodyJSON.utf8)
+        let (_, textPlainResponse) = try await URLSession.shared.data(for: textPlainRequest)
+        XCTAssertEqual((textPlainResponse as? HTTPURLResponse)?.statusCode, 415)
+
+        var crossOriginRequest = URLRequest(url: url)
+        crossOriginRequest.httpMethod = "POST"
+        crossOriginRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        crossOriginRequest.setValue("https://evil.example", forHTTPHeaderField: "Origin")
+        crossOriginRequest.httpBody = Data(bodyJSON.utf8)
+        let (_, crossOriginResponse) = try await URLSession.shared.data(for: crossOriginRequest)
+        XCTAssertEqual((crossOriginResponse as? HTTPURLResponse)?.statusCode, 403)
+    }
+
+    func testLoopbackServerRouteRejectsForbiddenHostAndSupportsImmediateRestart() throws {
+        let validBody = Data("{\"session_id\":\"s1\",\"hook_event_name\":\"SessionStart\"}".utf8)
+        let badHost = LocalHTTPRequest(
+            method: "POST",
+            target: "/hook",
+            routePath: "/hook",
+            headers: [
+                "host": "evil.example:19848",
+                "content-type": "application/json"
+            ],
+            body: validBody
+        )
+        let badHostResponse = ClaudeCodeHookServer.route(badHost, expectedPort: 19848, onPayload: { _ in })
+        XCTAssertEqual(badHostResponse.statusCode, 403)
+
+        let wrongPortHost = LocalHTTPRequest(
+            method: "POST",
+            target: "/hook",
+            routePath: "/hook",
+            headers: [
+                "host": "127.0.0.1:9999",
+                "content-type": "application/json"
+            ],
+            body: validBody
+        )
+        let wrongPortResponse = ClaudeCodeHookServer.route(wrongPortHost, expectedPort: 19848, onPayload: { _ in })
+        XCTAssertEqual(wrongPortResponse.statusCode, 403)
+
+        let server = ClaudeCodeHookServer(onPayload: { _ in })
+        let boundPort = try server.start(port: 0)
+        server.stop()
+        let restartedPort = try server.start(port: boundPort)
+        defer { server.stop() }
+        XCTAssertEqual(restartedPort, boundPort)
+    }
+}
+
+extension ClaudeCodeHooksTests {
+    func testSessionTrackerEnforcesMaxTrackedSessionsCap() {
+        var tracker = ClaudeCodeSessionTracker(maxSessions: 3)
+        let baseDate = Date(timeIntervalSince1970: 1_740_000_000)
+        let settings = QuotaDisplaySettings.default
+
+        _ = tracker.ingest(
+            ClaudeCodeHookPayload(sessionID: "s1", eventName: .sessionStart),
+            settings: settings,
+            now: baseDate
+        )
+        _ = tracker.ingest(
+            ClaudeCodeHookPayload(sessionID: "s1", eventName: .stop),
+            settings: settings,
+            now: baseDate.addingTimeInterval(1)
+        )
+        _ = tracker.ingest(
+            ClaudeCodeHookPayload(sessionID: "s2", eventName: .sessionStart),
+            settings: settings,
+            now: baseDate.addingTimeInterval(2)
+        )
+        _ = tracker.ingest(
+            ClaudeCodeHookPayload(sessionID: "s3", eventName: .sessionStart),
+            settings: settings,
+            now: baseDate.addingTimeInterval(3)
+        )
+        _ = tracker.ingest(
+            ClaudeCodeHookPayload(sessionID: "s4", eventName: .sessionStart),
+            settings: settings,
+            now: baseDate.addingTimeInterval(4)
+        )
+
+        XCTAssertEqual(tracker.sessions.count, 3)
+        XCTAssertNil(tracker.sessions["s1"])
+        XCTAssertNotNil(tracker.sessions["s2"])
+        XCTAssertNotNil(tracker.sessions["s3"])
+        XCTAssertNotNil(tracker.sessions["s4"])
+    }
+
     // MARK: - Session Tracker
 
     func testSessionTrackerLifecycleTransitions() {

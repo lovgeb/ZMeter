@@ -660,12 +660,6 @@ struct DashboardView: View {
         return chinese ? "\(minutes) 分钟前活跃" : "active \(minutes) min ago"
     }
 
-    static func compactActivityAge(_ date: Date, now: Date = Date(), chinese: Bool = prefersChinese) -> String {
-        let minutes = SafeNumerics.safeSaturatingRoundedInt(floor(now.timeIntervalSince(date) / 60)) ?? 0
-        if minutes < 1 { return chinese ? "刚刚" : "now" }
-        return chinese ? "\(minutes)m前" : "\(minutes)m ago"
-    }
-
     private var resolvedExtraQuotas: [ProviderQuota] {
         if let overrideQuotas {
             let shownKeys = Set(store.statusBarQuotas.map(\.accountKey))

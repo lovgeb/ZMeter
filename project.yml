@@ -100,6 +100,7 @@ targets:
       - sdk: SwiftUI.framework
       - sdk: ServiceManagement.framework
       - sdk: UserNotifications.framework
+      - sdk: Network.framework
     settings:
       base:
         PRODUCT_NAME: ZMeter

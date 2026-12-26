@@ -82,6 +82,7 @@ struct LocalExtensionsSectionView: View {
             ))
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
+            .disabled(!ext.isValid)
             .fixedSize()
         }
     }

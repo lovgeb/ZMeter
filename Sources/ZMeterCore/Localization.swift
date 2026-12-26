@@ -3,18 +3,22 @@ import Foundation
 /// Resolves active UI language dynamically from `ZMETER_LANG` override or
 /// current `Locale.preferredLanguages`.
 public enum AppLanguage {
+    public static func prefersChinese() -> Bool {
+        AppLanguageCache.shared.prefersChinese()
+    }
+
     public static func prefersChinese(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> Bool {
-        let rawOverride = environment["ZMETER_LANG"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        if let override = rawOverride, !override.isEmpty {
-            if override.hasPrefix("en") { return false }
-            if override.hasPrefix("zh") { return true }
+        if let override = AppLanguageCache.parseOverride(environment["ZMETER_LANG"]) {
+            return override
         }
         return preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    }
+
+    public static func invalidateCache() {
+        AppLanguageCache.shared.invalidate()
     }
 }
 
@@ -728,13 +732,32 @@ private let zhMap: [String: String] = [
     "Weekly": "本周",
     "Include in auto-selection": "纳入自动选择",
     "Exclude from auto-selection": "从自动选择中排除",
+    "Alert thresholds": "提醒阈值",
+    "Triggers once per level as remaining quota drops (up to 5)": "剩余配额每降至设定比例时提醒一次（最多 5 个）",
+    "Warn on fast burn rate": "消耗过快提醒",
+    "Alerts once when current pace will run out before reset": "按当前速率预计在重置前用尽时提醒一次",
+    "Custom threshold percentage": "自定义阈值百分比",
+    "Remove %d%% threshold": "移除 %d%% 阈值",
+    "Quota alerts ready": "配额提醒已就绪",
+    "Fast burn alerts on": "已开启快速消耗预警",
+    "LOCAL API & MCP": "本地 API 与 MCP",
+    "Local HTTP & MCP Server": "本地 HTTP 与 MCP 服务",
+    "Read-only loopback API for scripts and coding agents": "面向脚本与编程代理的只读回环 API",
+    "Loopback Port": "回环端口",
+    "Bound strictly to 127.0.0.1": "仅绑定 127.0.0.1",
+    "Listening": "监听中",
+    "Starting": "启动中",
+    "Stopped": "已停止",
+    "Port %d in use": "端口 %d 已被占用",
+    "Port must be between 1024 and 65535.": "端口必须在 1024 到 65535 之间。",
+    "Port %d is already in use on 127.0.0.1. Enter another port and click Apply.":
+        "127.0.0.1 上的端口 %d 已被占用，请输入其他端口并点击应用。",
+    "Could not start local API on port %d (%@).": "无法在端口 %d 上启动本地 API（%@）。",
     "AGENT SESSION HOOKS": "智能体会话钩子",
     "Claude Code hooks": "Claude Code 钩子",
     "Preserves existing ~/.claude/settings.json hooks": "保留 ~/.claude/settings.json 中已有钩子",
     "Install Hooks": "安装钩子",
     "Remove Hooks": "移除钩子",
-    "Listening": "监听中",
-    "Stopped": "已停止",
     "Port": "端口",
     "Needs input": "等待输入",
     "Finished": "已完成",
