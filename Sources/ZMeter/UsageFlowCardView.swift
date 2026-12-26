@@ -76,6 +76,7 @@ struct UsageFlowCardView: View {
                     selectedAgentID: activeAgent,
                     chinese: chinese,
                     onHover: { selection.hover($0) },
+                    onEndHover: { selection.endHover($0) },
                     onTapAgent: { handleTapAgent($0, activeAgent: activeAgent) },
                     onTapModel: { selection.togglePin(.model($0.id)) },
                     onTapFlow: { selection.togglePin(.flow(agentID: $0.agentID, modelID: $0.modelID)) }
@@ -295,12 +296,13 @@ extension UsageFlowCardView {
         let prevEndYear = yearFromDayKey(period.previousEndKey)
         let includeStartYear = prevStartYear != nil && prevStartYear != currentYear
         let includeEndYear = prevEndYear != nil && prevEndYear != currentYear && prevEndYear != prevStartYear
-        let range: String = if period.previousStartKey == period.previousEndKey {
-            DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)
+        let range: String
+        if period.previousStartKey == period.previousEndKey {
+            range = DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)
         } else {
             let start = DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)
             let end = DashboardView.formatDayKey(period.previousEndKey, includeYear: includeEndYear)
-            "\(start) – \(end)"
+            range = "\(start) – \(end)"
         }
         return DashboardView.formatPeriodDeltaTooltip(
             prefix: DashboardView.periodDeltaPrefix(period, chinese: chinese),

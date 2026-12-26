@@ -284,10 +284,14 @@ final class SankeySelectionAndCacheTests: XCTestCase {
         XCTAssertFalse(SankeySelectionState.isAgentHighlighted("claude", activeTarget: .model("gpt-5"), graph: graph))
 
         state.hover(.flow(agentID: "claude", modelID: "sonnet"))
+        state.endHover(.agent("codex"))
+        XCTAssertEqual(state.hovered, .flow(agentID: "claude", modelID: "sonnet"))
         XCTAssertEqual(
             state.activeTarget(in: graph, selectedAgentID: "claude", previewHoveredModelID: "gpt-5"),
             .flow(agentID: "claude", modelID: "sonnet")
         )
+        state.endHover(.flow(agentID: "claude", modelID: "sonnet"))
+        XCTAssertNil(state.hovered)
         state.togglePin(.model("gpt-5"))
         XCTAssertNil(state.pinned)
         state.clear()

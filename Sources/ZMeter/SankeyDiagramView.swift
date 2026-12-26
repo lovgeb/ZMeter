@@ -10,7 +10,8 @@ struct SankeyDiagramView: View {
     let pinnedTarget: SankeyInteractionTarget?
     let selectedAgentID: String?
     let chinese: Bool
-    let onHover: (SankeyInteractionTarget?) -> Void
+    let onHover: (SankeyInteractionTarget) -> Void
+    let onEndHover: (SankeyInteractionTarget) -> Void
     let onTapAgent: (SankeyNode) -> Void
     let onTapModel: (SankeyNode) -> Void
     let onTapFlow: (SankeyFlow) -> Void
@@ -18,7 +19,7 @@ struct SankeyDiagramView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.colorSchemeContrast) var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveredRibbonID: String?
+    @State private var hoveredRibbonTarget: SankeyInteractionTarget?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -49,18 +50,19 @@ struct SankeyDiagramView: View {
             switch phase {
             case let .active(location):
                 if let flow = layout.hitTestRibbon(at: location) {
-                    if hoveredRibbonID != flow.id {
-                        hoveredRibbonID = flow.id
-                        onHover(.flow(agentID: flow.agentID, modelID: flow.modelID))
+                    let target = SankeyInteractionTarget.flow(agentID: flow.agentID, modelID: flow.modelID)
+                    if hoveredRibbonTarget != target {
+                        hoveredRibbonTarget = target
+                        onHover(target)
                     }
-                } else if hoveredRibbonID != nil {
-                    hoveredRibbonID = nil
-                    onHover(nil)
+                } else if let prev = hoveredRibbonTarget {
+                    hoveredRibbonTarget = nil
+                    onEndHover(prev)
                 }
             case .ended:
-                if hoveredRibbonID != nil {
-                    hoveredRibbonID = nil
-                    onHover(nil)
+                if let prev = hoveredRibbonTarget {
+                    hoveredRibbonTarget = nil
+                    onEndHover(prev)
                 }
             }
         }
@@ -112,6 +114,15 @@ struct SankeyDiagramView: View {
         }
     }
 
+    private func handleNodeHover(_ target: SankeyInteractionTarget, inside: Bool) {
+        if inside {
+            hoveredRibbonTarget = nil
+            onHover(target)
+        } else {
+            onEndHover(target)
+        }
+    }
+
     private func agentNodeButton(_ geom: SankeyNodeGeometry) -> some View {
         let node = geom.node
         let isHighlighted = SankeySelectionState.isAgentHighlighted(
@@ -153,10 +164,7 @@ struct SankeyDiagramView: View {
         }
         .buttonStyle(.plain)
         .position(x: geom.labelRect.minX + totalWidth * 0.5, y: geom.barRect.midY)
-        .onHover { inside in
-            hoveredRibbonID = nil
-            onHover(inside ? .agent(node.id) : nil)
-        }
+        .onHover { handleNodeHover(.agent(node.id), inside: $0) }
         .help(agentTooltip(node))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(descriptor.label)
@@ -206,10 +214,7 @@ struct SankeyDiagramView: View {
         }
         .buttonStyle(.plain)
         .position(x: geom.barRect.minX + totalWidth * 0.5, y: geom.barRect.midY)
-        .onHover { inside in
-            hoveredRibbonID = nil
-            onHover(inside ? .model(node.id) : nil)
-        }
+        .onHover { handleNodeHover(.model(node.id), inside: $0) }
         .help(modelTooltip(node))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(descriptor.label)
