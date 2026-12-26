@@ -1445,7 +1445,7 @@ private func findPeakDay(in days: [DayContribution]) -> MaxDayInfo? {
 }
 
 public extension PeriodSnapshot {
-    var cacheWriteTokens: Int {
+    private var effectiveCacheWrite: Int {
         bucket.cacheWrite > 0
             ? bucket.cacheWrite
             : SafeNumerics.sumSaturating(modelTotals.map(\.cacheWrite))
@@ -1455,7 +1455,7 @@ public extension PeriodSnapshot {
         PromptCacheMetrics.hitRate(
             input: bucket.input,
             cacheRead: bucket.cacheRead,
-            cacheWrite: cacheWriteTokens
+            cacheWrite: effectiveCacheWrite
         )
     }
 
@@ -1468,7 +1468,7 @@ public extension PeriodSnapshot {
     var cacheSummary: PromptCacheSummary {
         PromptCacheSummary(
             cacheRead: bucket.cacheRead,
-            cacheWrite: cacheWriteTokens,
+            cacheWrite: effectiveCacheWrite,
             freshInput: bucket.input,
             hitRate: cacheHitRate,
             estimatedSavingsUSD: estimatedCacheSavingsUSD,

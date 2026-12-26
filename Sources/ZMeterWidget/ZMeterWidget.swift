@@ -22,46 +22,84 @@ struct ZMeterWidgetEntry: TimelineEntry {
     }
 }
 
-struct ZMeterWidgetTimelineProvider: TimelineProvider {
+struct ZMeterWidgetTimelineLoader {
     private let store: WidgetSnapshotStore
 
     init(store: WidgetSnapshotStore = .shared) {
         self.store = store
     }
 
-    func placeholder(in _: Context) -> ZMeterWidgetEntry {
-        let now = Date()
-        return ZMeterWidgetEntry(
+    func placeholder(selectedProviderKey: String? = nil, now: Date = Date()) -> ZMeterWidgetEntry {
+        ZMeterWidgetEntry(
             date: now,
             snapshot: WidgetSnapshot.placeholder(now: now),
-            isPlaceholder: true
+            isPlaceholder: true,
+            selectedProviderKey: selectedProviderKey
         )
+    }
+
+    func snapshotEntry(
+        isPreview: Bool,
+        selectedProviderKey: String? = nil,
+        now: Date = Date()
+    ) -> ZMeterWidgetEntry {
+        if let stored = store.load() {
+            return ZMeterWidgetEntry(
+                date: now,
+                snapshot: stored,
+                isPlaceholder: false,
+                selectedProviderKey: selectedProviderKey
+            )
+        }
+        if isPreview {
+            return placeholder(selectedProviderKey: selectedProviderKey, now: now)
+        }
+        return ZMeterWidgetEntry(
+            date: now,
+            snapshot: nil,
+            isPlaceholder: false,
+            selectedProviderKey: selectedProviderKey
+        )
+    }
+
+    func timeline(
+        family: WidgetFamily,
+        selectedProviderKey: String? = nil,
+        now: Date = Date()
+    ) -> Timeline<ZMeterWidgetEntry> {
+        let stored = store.load()
+        let entries = ZMeterWidgetTimelineProvider.makeEntries(
+            for: stored,
+            selectedProviderKey: selectedProviderKey,
+            now: now
+        )
+        let nextRefresh = ZMeterWidgetTimelineProvider.nextRefreshDate(
+            for: stored,
+            providerKey: selectedProviderKey,
+            scope: ZMeterWidgetTimelineProvider.displayScope(for: family),
+            now: now
+        )
+        return Timeline(entries: entries, policy: .after(nextRefresh))
+    }
+}
+
+struct ZMeterWidgetTimelineProvider: TimelineProvider {
+    private let loader: ZMeterWidgetTimelineLoader
+
+    init(store: WidgetSnapshotStore = .shared) {
+        loader = ZMeterWidgetTimelineLoader(store: store)
+    }
+
+    func placeholder(in _: Context) -> ZMeterWidgetEntry {
+        loader.placeholder()
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ZMeterWidgetEntry) -> Void) {
-        let now = Date()
-        if let stored = store.load() {
-            completion(ZMeterWidgetEntry(date: now, snapshot: stored, isPlaceholder: false))
-            return
-        }
-        if context.isPreview {
-            completion(placeholder(in: context))
-            return
-        }
-        completion(ZMeterWidgetEntry(date: now, snapshot: nil, isPlaceholder: false))
+        completion(loader.snapshotEntry(isPreview: context.isPreview))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ZMeterWidgetEntry>) -> Void) {
-        let now = Date()
-        let stored = store.load()
-        let entries = Self.makeEntries(for: stored, now: now)
-        let nextRefresh = Self.nextRefreshDate(
-            for: stored,
-            providerKey: nil,
-            scope: Self.displayScope(for: context.family),
-            now: now
-        )
-        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+        completion(loader.timeline(family: context.family))
     }
 
     static func makeEntries(
@@ -134,49 +172,23 @@ struct ZMeterQuotaWidget: Widget {
 #if canImport(AppIntents)
     @available(macOS 14.0, *)
     struct ZMeterAppIntentTimelineProvider: AppIntentTimelineProvider {
-        private let store: WidgetSnapshotStore
+        private let loader: ZMeterWidgetTimelineLoader
 
         init(store: WidgetSnapshotStore = .shared) {
-            self.store = store
+            loader = ZMeterWidgetTimelineLoader(store: store)
         }
 
         func placeholder(in _: Context) -> ZMeterWidgetEntry {
-            let now = Date()
-            return ZMeterWidgetEntry(
-                date: now,
-                snapshot: WidgetSnapshot.placeholder(now: now),
-                isPlaceholder: true,
-                selectedProviderKey: nil
-            )
+            loader.placeholder()
         }
 
         func snapshot(
             for configuration: ZMeterWidgetConfigurationIntent,
             in context: Context
         ) async -> ZMeterWidgetEntry {
-            let now = Date()
-            let providerKey = configuration.provider?.canonicalProviderKey
-            if let stored = store.load() {
-                return ZMeterWidgetEntry(
-                    date: now,
-                    snapshot: stored,
-                    isPlaceholder: false,
-                    selectedProviderKey: providerKey
-                )
-            }
-            if context.isPreview {
-                return ZMeterWidgetEntry(
-                    date: now,
-                    snapshot: WidgetSnapshot.placeholder(now: now),
-                    isPlaceholder: true,
-                    selectedProviderKey: providerKey
-                )
-            }
-            return ZMeterWidgetEntry(
-                date: now,
-                snapshot: nil,
-                isPlaceholder: false,
-                selectedProviderKey: providerKey
+            loader.snapshotEntry(
+                isPreview: context.isPreview,
+                selectedProviderKey: configuration.provider?.canonicalProviderKey
             )
         }
 
@@ -184,21 +196,10 @@ struct ZMeterQuotaWidget: Widget {
             for configuration: ZMeterWidgetConfigurationIntent,
             in context: Context
         ) async -> Timeline<ZMeterWidgetEntry> {
-            let now = Date()
-            let stored = store.load()
-            let providerKey = configuration.provider?.canonicalProviderKey
-            let entries = ZMeterWidgetTimelineProvider.makeEntries(
-                for: stored,
-                selectedProviderKey: providerKey,
-                now: now
+            loader.timeline(
+                family: context.family,
+                selectedProviderKey: configuration.provider?.canonicalProviderKey
             )
-            let nextRefresh = ZMeterWidgetTimelineProvider.nextRefreshDate(
-                for: stored,
-                providerKey: providerKey,
-                scope: ZMeterWidgetTimelineProvider.displayScope(for: context.family),
-                now: now
-            )
-            return Timeline(entries: entries, policy: .after(nextRefresh))
         }
     }
 

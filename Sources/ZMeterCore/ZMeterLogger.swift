@@ -83,11 +83,12 @@ public final class ZMeterLogger: @unchecked Sendable {
         metadata: [String: String]? = nil,
         at date: Date = Date()
     ) {
-        let safeMessage = Self.redact(message, homePath: homePath)
+        let snapshot = Self.makeRedactionSnapshot(homePath: homePath)
+        let safeMessage = Self.redact(message, using: snapshot)
         let safeMeta: [String: String]? = metadata.map { dict in
             var cleaned: [String: String] = [:]
-            for (k, v) in dict {
-                cleaned[k] = Self.redact(v, homePath: homePath)
+            for (key, value) in dict {
+                cleaned[key] = Self.redact(value, using: snapshot)
             }
             return cleaned
         }
@@ -148,21 +149,21 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     /// Reads up to `maxLines` recent redacted lines from the active log file.
     public func recentLines(maxLines: Int = 80) -> [String] {
+        recentLines(maxLines: maxLines, snapshot: nil)
+    }
+
+    private func recentLines(maxLines: Int, snapshot: RedactionSnapshot?) -> [String] {
         guard maxLines > 0 else { return [] }
         lock.lock()
-        defer { lock.unlock() }
-        guard let data = ZMeterLogFileSecurity.readSecureRegularFile(at: logURL),
-              let content = String(data: data, encoding: .utf8) else
-        {
-            return []
-        }
-        let lines = content
-            .split(whereSeparator: \.isNewline)
-            .map { Self.redact(String($0), homePath: homePath) }
-        if lines.count <= maxLines {
-            return lines
-        }
-        return Array(lines.suffix(maxLines))
+        let data = ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: logURL, maxLines: maxLines)
+        lock.unlock()
+
+        guard let data, let content = String(bytes: data, encoding: .utf8) else { return [] }
+        let keptLines = content.split(whereSeparator: \.isNewline).suffix(maxLines)
+        guard !keptLines.isEmpty else { return [] }
+
+        let activeSnapshot = snapshot ?? Self.makeRedactionSnapshot(homePath: homePath)
+        return keptLines.map { Self.redact(String($0), using: activeSnapshot) }
     }
 
     /// Builds a redacted JSONL diagnostic bundle suitable for clipboard sharing or bug reports.
@@ -175,6 +176,7 @@ public final class ZMeterLogger: @unchecked Sendable {
     ) -> String {
         let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "dev"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        let snapshot = Self.makeRedactionSnapshot(homePath: homePath)
         let redactedSources = quotaHealth.sources.map { item in
             SourceHealth(
                 source: item.source,
@@ -182,27 +184,25 @@ public final class ZMeterLogger: @unchecked Sendable {
                 timestamp: item.timestamp,
                 errorCategory: item.errorCategory,
                 exitCode: item.exitCode,
-                message: item.message.map { Self.redact($0, homePath: homePath) }
+                message: item.message.map { Self.redact($0, using: snapshot) }
             )
         }
         let header = DiagnosticHeader(
             type: "diagnostics_header",
             timestamp: Self.isoTimestamp(date),
             appVersion: appVersion,
-            osVersion: Self.redact(osVersion, homePath: homePath),
+            osVersion: Self.redact(osVersion, using: snapshot),
             isQuotaStale: quotaHealth.isDegraded,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch.map { Self.isoTimestamp($0) },
-            errorMessage: errorMessage.map { Self.redact($0, homePath: homePath) },
+            errorMessage: errorMessage.map { Self.redact($0, using: snapshot) },
             sourceHealth: redactedSources
         )
 
         var lines: [String] = []
-        if let data = try? encoder.encode(header),
-           let headerLine = String(data: data, encoding: .utf8)
-        {
-            lines.append(Self.redact(headerLine, homePath: homePath))
+        if let data = try? encoder.encode(header), let headerLine = String(bytes: data, encoding: .utf8) {
+            lines.append(Self.redact(headerLine, using: snapshot))
         }
-        lines.append(contentsOf: recentLines(maxLines: maxLogLines))
+        lines.append(contentsOf: recentLines(maxLines: maxLogLines, snapshot: snapshot))
         return lines.joined(separator: "\n")
     }
 
@@ -252,38 +252,43 @@ public final class ZMeterLogger: @unchecked Sendable {
         "ZMETER_EXPORT_TEST"
     ]
 
-    private static let envKeyRegex: NSRegularExpression? = {
-        let nonSecretLookahead = nonSecretZMeterEnvKeys
-            .sorted()
-            .map { $0.replacingOccurrences(of: "ZMETER_", with: "") + "\\b" }
-            .joined(separator: "|")
-        let names = [
-            "GLM_API_KEY", "ZAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
-            "GOOGLE_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "COPILOT_API_KEY",
-            "MOONSHOT_API_KEY", "KIMI_API_KEY", "MINIMAX_API_KEY", "OPENCODE_API_KEY",
-            "CURSOR_API_KEY", "ZMETER_(?!\(nonSecretLookahead))[A-Z0-9_]+"
-        ].joined(separator: "|")
-        return try? NSRegularExpression(pattern: #"(?i)\b("# + names + #")(\s*[:=]\s*["']?)([^\s"',;\}]+)(["']?)"#)
-    }()
+    private static let envKeyRegex = #/
+        (?i)\b(
+            GLM_API_KEY|ZAI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|
+            GOOGLE_API_KEY|GEMINI_API_KEY|GITHUB_TOKEN|COPILOT_API_KEY|
+            MOONSHOT_API_KEY|KIMI_API_KEY|MINIMAX_API_KEY|OPENCODE_API_KEY|
+            CURSOR_API_KEY|
+            ZMETER_(?!
+                AGENT\b|DEBUG\b|EXPORT_TEST\b|LANG\b|SETTINGS\b|
+                SETUP\b|SUBS\b|UNCLIPPED\b|WINDOW\b
+            )[A-Z0-9_]+
+        )(\s*[:=]\s*["']?)([^\s"',\x3B\}]+)(["']?)
+    /#
 
-    private static let bearerHeaderRegex = try? NSRegularExpression(
-        pattern: #"(?i)(Authorization\s*:\s*Bearer\s+)[^\s"',;\}]+"#
-    )
-    private static let bearerTokenRegex = try? NSRegularExpression(
-        pattern: #"(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*"#
-    )
-    private static let secretFieldRegex = try? NSRegularExpression(
-        pattern: #"(?i)("?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|oauth[_-]?token|id[_-]?token|client[_-]?secret|auth[_-]?token|token|secret)"?\s*[:=]\s*"?)([^\s"',;\}]+)("?)"#
-    )
-    private static let tokenPrefixRegex = try? NSRegularExpression(
-        pattern: #"\b(?:sk-[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_\-]{16,}|ya29\.[A-Za-z0-9_\-\.]{16,}|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,})\b"#
-    )
-    private static let macUserPathRegex = try? NSRegularExpression(
-        pattern: #"/Users/[^/\s"']+"#
-    )
-    private static let linuxUserPathRegex = try? NSRegularExpression(
-        pattern: #"/home/[^/\s"']+"#
-    )
+    private static let bearerHeaderRegex = #/(?i)(Authorization\s*:\s*Bearer\s+)[^\s"',\x3B\}]+/#
+    private static let bearerTokenRegex = #/(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/#
+    private static let secretFieldRegex = #/
+        (?i)("?(?:
+            api[_-]?key|access[_-]?token|refresh[_-]?token|oauth[_-]?token|
+            id[_-]?token|client[_-]?secret|auth[_-]?token|token|secret
+        )"?\s*[:=]\s*"?)([^\s"',\x3B\}]+)("?)
+    /#
+    private static let tokenPrefixRegex = #/
+        \b(?:
+            sk-[A-Za-z0-9_\-]{12,}|
+            gh[pousr]_[A-Za-z0-9_]{12,}|
+            AIza[A-Za-z0-9_\-]{16,}|
+            ya29\.[A-Za-z0-9_\-\.]{16,}|
+            eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}
+        )\b
+    /#
+    private static let macUserPathRegex = #//Users/[^/\s"']+/#
+    private static let linuxUserPathRegex = #//home/[^/\s"']+/#
+
+    private struct RedactionSnapshot: Sendable {
+        let sortedSecrets: [String]
+        let normalizedHomePath: String?
+    }
 
     public static func redact(
         _ input: String,
@@ -291,9 +296,14 @@ public final class ZMeterLogger: @unchecked Sendable {
         extraSecrets: [String] = []
     ) -> String {
         guard !input.isEmpty else { return input }
-        var result = input
+        let snapshot = makeRedactionSnapshot(homePath: homePath, extraSecrets: extraSecrets)
+        return redact(input, using: snapshot)
+    }
 
-        // 1. Strip registered active secrets, live environment API keys, and caller-supplied secrets.
+    private static func makeRedactionSnapshot(
+        homePath: String,
+        extraSecrets: [String] = []
+    ) -> RedactionSnapshot {
         let env = ProcessInfo.processInfo.environment
         var secretSet = Set(extraSecrets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
         secretSet.formUnion(activeSensitiveValues())
@@ -308,41 +318,44 @@ public final class ZMeterLogger: @unchecked Sendable {
                 secretSet.insert(value)
             }
         }
-        for secret in secretSet.sorted(by: { $0.count > $1.count }) where secret.count >= 4 {
+        let sortedSecrets = secretSet
+            .filter { $0.count >= 4 }
+            .sorted { $0.count > $1.count }
+        let normalized = normalizeHomePath(homePath)
+        let effectiveHomePath = (!homePath.isEmpty && normalized != "/") ? normalized : nil
+        return RedactionSnapshot(sortedSecrets: sortedSecrets, normalizedHomePath: effectiveHomePath)
+    }
+
+    private static func redact(_ input: String, using snapshot: RedactionSnapshot) -> String {
+        guard !input.isEmpty else { return input }
+        var result = input
+
+        // 1. Strip registered active secrets, live environment API keys, and caller-supplied secrets.
+        for secret in snapshot.sortedSecrets {
             result = result.replacingOccurrences(of: secret, with: "[REDACTED]")
         }
 
         // 2. Strip named API key env assignments.
-        result = replaceMatches(in: result, regex: envKeyRegex, template: "$1$2[REDACTED]$4")
+        result = result.replacing(envKeyRegex) { "\($0.output.1)\($0.output.2)[REDACTED]\($0.output.4)" }
 
         // 3. Strip Bearer / Authorization headers.
-        result = replaceMatches(in: result, regex: bearerHeaderRegex, template: "$1[REDACTED]")
-        result = replaceMatches(in: result, regex: bearerTokenRegex, template: "$1[REDACTED]")
+        result = result.replacing(bearerHeaderRegex) { "\($0.output.1)[REDACTED]" }
+        result = result.replacing(bearerTokenRegex) { "\($0.output.1)[REDACTED]" }
 
         // 4. Strip JSON / key-value secret fields.
-        result = replaceMatches(in: result, regex: secretFieldRegex, template: "$1[REDACTED]$3")
+        result = result.replacing(secretFieldRegex) { "\($0.output.1)[REDACTED]\($0.output.3)" }
 
         // 5. Strip known API key / OAuth / JWT token formats.
-        result = replaceMatches(in: result, regex: tokenPrefixRegex, template: "[REDACTED]")
+        result = result.replacing(tokenPrefixRegex, with: "[REDACTED]")
 
         // 6. Strip home directory path and macOS/Linux usernames.
-        if !homePath.isEmpty, Self.normalizeHomePath(homePath) != "/" {
-            result = result.replacingOccurrences(of: Self.normalizeHomePath(homePath), with: "~")
+        if let normalizedHomePath = snapshot.normalizedHomePath {
+            result = result.replacingOccurrences(of: normalizedHomePath, with: "~")
         }
-        result = replaceMatches(in: result, regex: macUserPathRegex, template: "/Users/<redacted>")
-        result = replaceMatches(in: result, regex: linuxUserPathRegex, template: "/home/<redacted>")
+        result = result.replacing(macUserPathRegex, with: "/Users/<redacted>")
+        result = result.replacing(linuxUserPathRegex, with: "/home/<redacted>")
 
         return result
-    }
-
-    private static func replaceMatches(
-        in string: String,
-        regex: NSRegularExpression?,
-        template: String
-    ) -> String {
-        guard let regex else { return string }
-        let range = NSRange(string.startIndex ..< string.endIndex, in: string)
-        return regex.stringByReplacingMatches(in: string, options: [], range: range, withTemplate: template)
     }
 
     // MARK: - Persistence & Rotation

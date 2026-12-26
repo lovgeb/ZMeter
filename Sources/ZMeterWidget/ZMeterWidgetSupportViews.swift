@@ -15,10 +15,6 @@ struct ZMeterPinnedUnavailableView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
 
-    private var isFullColor: Bool {
-        renderingMode == .fullColor
-    }
-
     private var symbolName: String {
         switch reason {
         case .hidden:
@@ -95,9 +91,7 @@ struct ZMeterPinnedUnavailableView: View {
     }
 
     private var expandedBody: some View {
-        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.06 : 0.04) : 0.10
-        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
             HStack(alignment: .center, spacing: 12) {
                 statusIcon(diameter: 32, symbolSize: 14)
@@ -119,19 +113,13 @@ struct ZMeterPinnedUnavailableView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(fillOpacity))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
-            }
+            .zmeterWidgetCardChrome(cornerRadius: 12)
             Spacer(minLength: 0)
         }
     }
 
     private func statusIcon(diameter: CGFloat, symbolSize: CGFloat) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let accent = SharedQuotaColors.warning(for: colorScheme)
         let iconColor: Color = isFullColor ? accent : .primary
         let bgColor: Color = isFullColor
@@ -185,7 +173,7 @@ struct ZMeterEmptyWidgetView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
-        let placeholderStyle: StatusBarProviderStyle = renderingMode == .fullColor
+        let placeholderStyle: StatusBarProviderStyle = renderingMode.isFullColor
             ? .rainbowRings
             : .monochromeRings
         VStack(alignment: .leading, spacing: 8) {
@@ -215,6 +203,99 @@ struct ZMeterEmptyWidgetView: View {
                 .lineLimit(2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+struct ZMeterEmptyQuotaStateView: View {
+    let placeholderStyle: StatusBarProviderStyle
+    let isStale: Bool
+    let orientation: StatusBarQuotaOrientation
+    let now: Date
+    let gaugeScale: CGFloat
+    let gaugeFrameSize: CGFloat
+    let fontSize: CGFloat
+
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        let isFullColor = renderingMode.isFullColor
+        let resolvedStyle = isFullColor ? placeholderStyle : placeholderStyle.desktopMonochromeVariant
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                StatusBarQuotaGauge(
+                    mode: StatusBarQuotaMode(
+                        items: [],
+                        placeholderStyle: resolvedStyle,
+                        quotaOrientation: orientation
+                    ),
+                    isStale: isFullColor ? isStale : false,
+                    showsStaleBadge: false,
+                    quotaOrientation: orientation,
+                    now: now
+                )
+                .zmeterWidgetAccentable()
+                .scaleEffect(gaugeScale)
+                .frame(width: gaugeFrameSize, height: gaugeFrameSize)
+                Text(L("No active quota providers"))
+                    .font(.system(size: fontSize, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+struct ZMeterProviderIdentityView: View {
+    let title: String
+    let plan: String
+    let spacing: CGFloat
+    let providerFontSize: CGFloat
+    let planFontSize: CGFloat
+    let minWidth: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            Text(title)
+                .font(.system(size: providerFontSize, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if !plan.isEmpty {
+                Text(plan)
+                    .font(.system(size: planFontSize, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(minWidth: minWidth, alignment: .leading)
+    }
+}
+
+struct ZMeterWidgetCardChromeModifier: ViewModifier {
+    let cornerRadius: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    func body(content: Content) -> some View {
+        let isFullColor = renderingMode.isFullColor
+        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.06 : 0.04) : 0.10
+        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
+        content
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(fillOpacity))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
+            }
+    }
+}
+
+extension WidgetRenderingMode {
+    var isFullColor: Bool {
+        self == .fullColor
     }
 }
 
@@ -261,6 +342,10 @@ extension View {
         } else {
             self
         }
+    }
+
+    func zmeterWidgetCardChrome(cornerRadius: CGFloat) -> some View {
+        modifier(ZMeterWidgetCardChromeModifier(cornerRadius: cornerRadius))
     }
 }
 

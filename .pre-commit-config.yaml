@@ -31,3 +31,15 @@ repos:
         language: system
         pass_filenames: false
         files: ^\.swiftlint(\.yml|-baseline\.json)$
+      - id: check-version
+        name: Check version metadata
+        entry: make check-version
+        language: system
+        pass_filenames: false
+        files: ^(Resources/(Info|ZMeterWidget-Info)\.plist|project\.yml)$
+      - id: swiftlint-baseline-ratchet
+        name: SwiftLint baseline ratchet
+        entry: make lint-baseline-ratchet
+        language: system
+        pass_filenames: false
+        files: ^\.swiftlint-baseline\.json$

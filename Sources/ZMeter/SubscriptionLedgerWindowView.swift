@@ -34,95 +34,54 @@ final class SubscriptionLedgerWindowState: ObservableObject {
 /// root SwiftUI view on close so background `Store` updates stop when closed.
 @MainActor
 final class SubscriptionLedgerWindowController: NSObject, NSWindowDelegate {
-    private let store: Store
     let state: SubscriptionLedgerWindowState
-    private(set) var window: NSWindow?
-    private var hostingController: NSHostingController<AnyView>?
-    private(set) var isRootViewAttached = false
+    private let hostingWindowController: DetachedHostingWindowController
+
+    var window: NSWindow? { hostingWindowController.window }
+    var isRootViewAttached: Bool { hostingWindowController.isRootViewAttached }
 
     init(
         store: Store,
         heatmapCache: SubscriptionLedgerHeatmapCache = SubscriptionLedgerHeatmapCache()
     ) {
-        self.store = store
         let initialYear = store.snapshot.map { $0.calendar.component(.year, from: $0.generatedAt) }
             ?? Calendar.current.component(.year, from: Date())
-        state = SubscriptionLedgerWindowState(year: initialYear, heatmapCache: heatmapCache)
+        let state = SubscriptionLedgerWindowState(year: initialYear, heatmapCache: heatmapCache)
+        self.state = state
+        hostingWindowController = DetachedHostingWindowController(
+            configuration: DetachedHostingWindowController.Configuration(
+                title: { L("ZMeter · Subscription Ledger") },
+                minSize: NSSize(
+                    width: ZMetrics.ledgerWindowMinWidth,
+                    height: ZMetrics.ledgerWindowMinHeight
+                ),
+                initialSize: NSSize(
+                    width: max(ZMetrics.ledgerWindowMinWidth, 740),
+                    height: max(ZMetrics.ledgerWindowMinHeight, 600)
+                ),
+                detachesRootViewOnClose: true,
+                makeRootView: {
+                    AnyView(
+                        SubscriptionLedgerWindowView(state: state)
+                            .environmentObject(store)
+                    )
+                }
+            )
+        )
         super.init()
     }
 
     func show(year: Int) {
         state.year = year
-        let ledgerWindow = ensureWindow()
-        attachRootViewIfNeeded()
-        ledgerWindow.title = L("ZMeter · Subscription Ledger")
-        ledgerWindow.animationBehavior = ZMotion.shouldReduce(false) ? .none : .documentWindow
-        if ledgerWindow.isMiniaturized {
-            ledgerWindow.deminiaturize(nil)
-        }
-        ledgerWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        hostingWindowController.show()
     }
 
     func close() {
-        detachRootView()
-        window?.orderOut(nil)
+        hostingWindowController.close()
     }
 
-    func windowWillClose(_: Notification) {
-        detachRootView()
-    }
-
-    private func makeRootView() -> AnyView {
-        AnyView(
-            SubscriptionLedgerWindowView(state: state)
-                .environmentObject(store)
-        )
-    }
-
-    private func attachRootViewIfNeeded() {
-        guard !isRootViewAttached else { return }
-        hostingController?.rootView = makeRootView()
-        isRootViewAttached = true
-    }
-
-    private func detachRootView() {
-        guard isRootViewAttached else { return }
-        hostingController?.rootView = AnyView(EmptyView())
-        isRootViewAttached = false
-    }
-
-    private func ensureWindow() -> NSWindow {
-        if let existing = window {
-            return existing
-        }
-
-        let initialSize = NSSize(
-            width: max(ZMetrics.ledgerWindowMinWidth, 740),
-            height: max(ZMetrics.ledgerWindowMinHeight, 600)
-        )
-        let newWindow = NSWindow(
-            contentRect: NSRect(origin: .zero, size: initialSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        newWindow.title = L("ZMeter · Subscription Ledger")
-        newWindow.minSize = NSSize(
-            width: ZMetrics.ledgerWindowMinWidth,
-            height: ZMetrics.ledgerWindowMinHeight
-        )
-        newWindow.isReleasedWhenClosed = false
-        newWindow.delegate = self
-
-        let hosting = NSHostingController(rootView: makeRootView())
-        newWindow.contentViewController = hosting
-        newWindow.center()
-
-        hostingController = hosting
-        isRootViewAttached = true
-        window = newWindow
-        return newWindow
+    func windowWillClose(_ notification: Notification) {
+        hostingWindowController.windowWillClose(notification)
     }
 }
 

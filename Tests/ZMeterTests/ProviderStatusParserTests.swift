@@ -241,3 +241,101 @@ final class ProviderStatusParserTests: XCTestCase {
         XCTAssertFalse(roundTrip.sanitized.providerStatusChecksEnabled)
     }
 }
+
+extension ProviderStatusParserTests {
+    func testStatuspageParserEnforcesHostAllowlistAndRejectsUserinfo() throws {
+        let endpoint = try XCTUnwrap(ProviderStatusEndpoint.endpoint(for: "claude"))
+        let untrustedURLs = [
+            "https://evil.example/status",
+            "https://status.claude.com.evil.example/status",
+            "http://status.claude.com/incidents/1",
+            "https://user:pass@status.claude.com/incidents/1",
+            "https://@status.claude.com/incidents/1",
+            "https://status.claude.com@evil.example/incidents/1",
+            "https://status.claude.com:8443/incidents/1"
+        ]
+
+        for rawURL in untrustedURLs {
+            let json = """
+            {
+              "page": { "id": "page-1", "url": "\(rawURL)", "updated_at": "2026-01-01T11:55:00Z" },
+              "status": { "indicator": "minor", "description": "Degraded" }
+            }
+            """
+            let parsed = try ProviderStatusParser.parseStatuspage(
+                data: Data(json.utf8),
+                endpoint: endpoint,
+                checkedAt: anchorDate
+            )
+            XCTAssertEqual(parsed.statusPageURL, endpoint.statusPageURL, "Expected fallback for \(rawURL)")
+        }
+
+        let upperHostJSON = """
+        {
+          "page": { "id": "page-1", "url": "https://STATUS.CLAUDE.COM/incidents/42" },
+          "status": { "indicator": "minor", "description": "Degraded" }
+        }
+        """
+        let upperParsed = try ProviderStatusParser.parseStatuspage(
+            data: Data(upperHostJSON.utf8),
+            endpoint: endpoint,
+            checkedAt: anchorDate
+        )
+        XCTAssertEqual(upperParsed.statusPageURL.absoluteString, "https://STATUS.CLAUDE.COM/incidents/42")
+    }
+
+    func testGoogleWorkspaceParserEnforcesHostAllowlistAndRejectsProtocolRelativeURIs() throws {
+        let endpoint = try XCTUnwrap(ProviderStatusEndpoint.endpoint(for: "google-one"))
+        let untrustedURIs = [
+            "https://evil.example/incident",
+            "//untrusted.example/incident",
+            "///untrusted.example/incident",
+            "http://www.google.com/appsstatus/dashboard/incidents/inc-1",
+            "https://user:pass@www.google.com/appsstatus/dashboard/incidents/inc-1",
+            "javascript:alert(1)"
+        ]
+
+        for rawURI in untrustedURIs {
+            let json = """
+            [
+              {
+                "id": "inc-untrusted",
+                "external_desc": "Gemini outage",
+                "status_impact": "SERVICE_OUTAGE",
+                "severity": "high",
+                "affected_products": [{"title": "Gemini"}],
+                "uri": "\(rawURI)"
+              }
+            ]
+            """
+            let parsed = try ProviderStatusParser.parseGoogleWorkspace(
+                data: Data(json.utf8),
+                endpoint: endpoint,
+                checkedAt: anchorDate
+            )
+            XCTAssertEqual(parsed.statusPageURL, endpoint.statusPageURL, "Expected fallback for \(rawURI)")
+        }
+
+        let upperHostJSON = """
+        [
+          {
+            "id": "inc-valid",
+            "external_desc": "Gemini disruption",
+            "status_impact": "SERVICE_DISRUPTION",
+            "severity": "low",
+            "affected_products": [{"title": "Gemini"}],
+            "uri": "https://WWW.GOOGLE.COM/appsstatus/dashboard/incidents/inc-99"
+          }
+        ]
+        """
+        let validParsed = try ProviderStatusParser.parseGoogleWorkspace(
+            data: Data(upperHostJSON.utf8),
+            endpoint: endpoint,
+            checkedAt: anchorDate
+        )
+        XCTAssertEqual(
+            validParsed.statusPageURL.absoluteString,
+            "https://WWW.GOOGLE.COM/appsstatus/dashboard/incidents/inc-99"
+        )
+    }
+}
