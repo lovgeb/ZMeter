@@ -110,16 +110,23 @@ final class PeriodSubscriptionSummaryCache {
         Bool
     ) -> PeriodSubscriptionSummary
 
-    let maxEntries: Int
     private let computeHandler: ComputeHandler
-    private var storage: [Key: PeriodSubscriptionSummary] = [:]
-    private var insertionOrder: [Key] = []
+    private let cache: BoundedFIFOCache<Key, PeriodSubscriptionSummary>
 
-    private(set) var hitCount = 0
-    private(set) var missCount = 0
+    var maxEntries: Int {
+        cache.maxEntries
+    }
+
+    var hitCount: Int {
+        cache.hitCount
+    }
+
+    var missCount: Int {
+        cache.missCount
+    }
 
     var count: Int {
-        storage.count
+        cache.count
     }
 
     init(
@@ -134,7 +141,7 @@ final class PeriodSubscriptionSummaryCache {
             )
         }
     ) {
-        self.maxEntries = max(1, maxEntries)
+        cache = BoundedFIFOCache(maxEntries: maxEntries)
         computeHandler = compute
     }
 
@@ -146,35 +153,25 @@ final class PeriodSubscriptionSummaryCache {
         chinese: Bool = prefersChinese
     ) -> PeriodSubscriptionSummary {
         let hasNonFiniteValue = !period.estimatedCostUSD.isFinite
-            || subscriptions.values.contains { entries in entries.contains { !$0.amount.isFinite } }
-        if hasNonFiniteValue {
-            missCount += 1
-            return computeHandler(subscriptions, period, referenceDate, calendar, chinese)
-        }
-        let key = Key(
-            subscriptions: subscriptions,
-            period: period,
-            referenceDate: referenceDate,
-            calendar: calendar,
-            chinese: chinese
+            || hasNonFiniteSubscriptionAmount(subscriptions)
+        return cache.value(
+            bypassingCache: hasNonFiniteValue,
+            key: {
+                Key(
+                    subscriptions: subscriptions,
+                    period: period,
+                    referenceDate: referenceDate,
+                    calendar: calendar,
+                    chinese: chinese
+                )
+            },
+            compute: {
+                computeHandler(subscriptions, period, referenceDate, calendar, chinese)
+            }
         )
-        if let cached = storage[key] {
-            hitCount += 1
-            return cached
-        }
-        missCount += 1
-        let computed = computeHandler(subscriptions, period, referenceDate, calendar, chinese)
-        if storage.count >= maxEntries, !insertionOrder.isEmpty {
-            let evicted = insertionOrder.removeFirst()
-            storage.removeValue(forKey: evicted)
-        }
-        storage[key] = computed
-        insertionOrder.append(key)
-        return computed
     }
 
     func invalidate() {
-        storage.removeAll(keepingCapacity: true)
-        insertionOrder.removeAll(keepingCapacity: true)
+        cache.invalidate()
     }
 }

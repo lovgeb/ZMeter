@@ -163,6 +163,7 @@ struct StatusBarContent: Equatable {
     let formattedTodayTokens: String
     let readoutMode: StatusBarReadoutMode
     let quotaOrientation: StatusBarQuotaOrientation
+    let paceSchedule: QuotaPaceSchedule
     let readoutText: String?
     let accessibilityText: String
     let paceReferenceDate: Date
@@ -175,6 +176,7 @@ struct StatusBarContent: Equatable {
         formattedTodayTokens: String,
         readoutMode: StatusBarReadoutMode = .tokens,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule? = nil,
         statusBarNow: Date = .distantPast,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
@@ -184,22 +186,13 @@ struct StatusBarContent: Equatable {
         self.formattedTodayTokens = formattedTodayTokens
         self.readoutMode = readoutMode
         self.quotaOrientation = quotaOrientation
+        let resolvedSchedule = (paceSchedule ?? mode.paceSchedule).sanitized
+        self.paceSchedule = resolvedSchedule
         paceReferenceDate = statusBarNow
-        let normalizedHealth: QuotaHealthState
-        let normalizedLastFetch: Date?
-        if quotaHealth.isDegraded {
-            // Normalize out popover-only `isDismissed` and healthy source timestamps so
-            // dismissing the popover banner or unrelated refreshes never invalidate the menu bar.
-            normalizedHealth = QuotaHealthState(
-                sources: quotaHealth.failedSources,
-                isStale: quotaHealth.isStale,
-                isDismissed: false
-            )
-            normalizedLastFetch = lastSuccessfulQuotaFetch
-        } else {
-            normalizedHealth = QuotaHealthState()
-            normalizedLastFetch = nil
-        }
+        let normalizedHealth = quotaHealth.isDegraded
+            ? QuotaHealthState(sources: quotaHealth.failedSources, isStale: quotaHealth.isStale, isDismissed: false)
+            : QuotaHealthState()
+        let normalizedLastFetch: Date? = quotaHealth.isDegraded ? lastSuccessfulQuotaFetch : nil
         var activeIncidents: [String: ProviderServiceStatus] = [:]
         for (rawKey, status) in providerStatuses where status.isIncident {
             let key = QuotaParser.canonicalKey(for: rawKey)
@@ -227,6 +220,7 @@ struct StatusBarContent: Equatable {
             tokens: formattedTodayTokens,
             mode: mode,
             quotaOrientation: quotaOrientation,
+            paceSchedule: resolvedSchedule,
             quotaHealth: normalizedHealth,
             lastSuccessfulQuotaFetch: normalizedLastFetch,
             providerStatuses: activeIncidents,
@@ -239,6 +233,7 @@ struct StatusBarContent: Equatable {
             && lhs.formattedTodayTokens == rhs.formattedTodayTokens
             && lhs.readoutMode == rhs.readoutMode
             && lhs.quotaOrientation == rhs.quotaOrientation
+            && lhs.paceSchedule == rhs.paceSchedule
             && lhs.readoutText == rhs.readoutText
             && lhs.accessibilityText == rhs.accessibilityText
             && lhs.quotaHealth == rhs.quotaHealth
@@ -283,6 +278,7 @@ final class StatusBarState: ObservableObject {
             formattedTodayTokens: snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—",
             readoutMode: quotaSettings.readoutMode,
             quotaOrientation: quotaSettings.quotaOrientation,
+            paceSchedule: quotaSettings.paceSchedule,
             statusBarNow: statusBarNow,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
@@ -307,6 +303,7 @@ struct StatusBarView: View {
                 mode: content.mode,
                 isStale: content.quotaHealth.isDegraded,
                 quotaOrientation: content.quotaOrientation,
+                paceSchedule: content.paceSchedule,
                 now: content.paceReferenceDate,
                 providerSeverities: content.providerStatuses.mapValues(\.severity)
             )
@@ -389,6 +386,7 @@ struct StatusBarView: View {
         tokens: String,
         mode: StatusBarQuotaMode,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule? = nil,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
@@ -400,6 +398,7 @@ struct StatusBarView: View {
             quotas: mode.displayedQuotas,
             limitingSelection: mode.limitingSelection,
             quotaOrientation: quotaOrientation,
+            paceSchedule: paceSchedule ?? mode.paceSchedule,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: providerStatuses,
@@ -413,6 +412,7 @@ struct StatusBarView: View {
         quotas: [ProviderQuota],
         limitingSelection: LimitingQuotaSelection? = nil,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule = .default,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
@@ -431,7 +431,7 @@ struct StatusBarView: View {
                     quotaOrientation: quotaOrientation,
                     chinese: chinese
                 ) {
-                    QuotaPaceCalculator.evaluateSession(for: quota, now: now)
+                    QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
                 },
                 windowAccessibilityText(
                     remainingPercent: quota.weeklyRemainingPercent,
@@ -439,7 +439,7 @@ struct StatusBarView: View {
                     quotaOrientation: quotaOrientation,
                     chinese: chinese
                 ) {
-                    QuotaPaceCalculator.evaluateWeekly(for: quota, now: now)
+                    QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
                 }
             ].compactMap { $0 }
             if !qParts.isEmpty {

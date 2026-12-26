@@ -37,6 +37,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         public let hiddenProviderKeys: [String]
         public let providerStyles: [String: StatusBarProviderStyle]
         public let quotaOrientation: StatusBarQuotaOrientation
+        public let paceSchedule: QuotaPaceSchedule
         public let isQuotaStale: Bool
         public let tokenTotals: WidgetTokenTotals?
 
@@ -46,6 +47,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             hiddenProviderKeys: [String],
             providerStyles: [String: StatusBarProviderStyle],
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
+            paceSchedule: QuotaPaceSchedule = .default,
             isQuotaStale: Bool,
             tokenTotals: WidgetTokenTotals?
         ) {
@@ -54,6 +56,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             self.hiddenProviderKeys = hiddenProviderKeys
             self.providerStyles = providerStyles
             self.quotaOrientation = quotaOrientation
+            self.paceSchedule = paceSchedule.sanitized
             self.isQuotaStale = isQuotaStale
             self.tokenTotals = tokenTotals
         }
@@ -125,6 +128,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             hiddenProviderKeys: displaySettings.hiddenProviderKeys,
             providerStyles: displaySettings.providerStyles,
             quotaOrientation: displaySettings.quotaOrientation,
+            paceSchedule: displaySettings.paceSchedule,
             isQuotaStale: isQuotaStale,
             tokenTotals: tokenTotals
         )

@@ -352,6 +352,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var notifyOnSessionNeedsInput: Bool = true
     public var notifyOnSessionFinished: Bool = true
     public var notifyOnSessionFailed: Bool = true
+    public var paceSchedule: QuotaPaceSchedule = .default
     public var localAPIEnabled: Bool = false
     public var localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
 
@@ -390,6 +391,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notifyOnSessionNeedsInput: Bool = true,
         notifyOnSessionFinished: Bool = true,
         notifyOnSessionFailed: Bool = true,
+        paceSchedule: QuotaPaceSchedule = .default,
         localAPIEnabled: Bool = false,
         localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
     ) {
@@ -438,6 +440,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.notifyOnSessionNeedsInput = notifyOnSessionNeedsInput
         self.notifyOnSessionFinished = notifyOnSessionFinished
         self.notifyOnSessionFailed = notifyOnSessionFailed
+        self.paceSchedule = paceSchedule.sanitized
         self.localAPIEnabled = localAPIEnabled
         self.localAPIPort = Self.sanitizeLocalAPIPort(localAPIPort)
     }
@@ -475,6 +478,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case notifyOnSessionNeedsInput
         case notifyOnSessionFinished
         case notifyOnSessionFailed
+        case paceSchedule
         case localAPIEnabled
         case localAPIPort
     }
@@ -568,6 +572,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notifyOnSessionNeedsInput = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionNeedsInput) ?? true
         notifyOnSessionFinished = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFinished) ?? true
         notifyOnSessionFailed = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFailed) ?? true
+        paceSchedule = try container.decodeIfPresent(
+            QuotaPaceSchedule.self,
+            forKey: .paceSchedule
+        )?.sanitized ?? .default
         localAPIEnabled = try container.decodeIfPresent(Bool.self, forKey: .localAPIEnabled) ?? false
         let rawLocalAPIPort = try container.decodeIfPresent(
             Int.self,
@@ -621,6 +629,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .webhookDestinations
         )
         try encodeClaudeHooks(to: &container)
+        try container.encode(paceSchedule.sanitized, forKey: .paceSchedule)
         try container.encode(localAPIEnabled, forKey: .localAPIEnabled)
         try container.encode(Self.sanitizeLocalAPIPort(localAPIPort), forKey: .localAPIPort)
     }
@@ -1070,6 +1079,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         notifyOnSessionFailed = enabled
     }
 
+    public mutating func setPaceSchedule(_ schedule: QuotaPaceSchedule) {
+        paceSchedule = schedule.sanitized
+    }
+
     public mutating func setLocalAPIEnabled(_ enabled: Bool) {
         localAPIEnabled = enabled
     }
@@ -1111,6 +1124,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             notifyOnSessionNeedsInput: notifyOnSessionNeedsInput,
             notifyOnSessionFinished: notifyOnSessionFinished,
             notifyOnSessionFailed: notifyOnSessionFailed,
+            paceSchedule: paceSchedule.sanitized,
             localAPIEnabled: localAPIEnabled,
             localAPIPort: localAPIPort
         )

@@ -21,17 +21,20 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
     public let items: [StatusBarQuotaItem]
     public let placeholderStyle: StatusBarProviderStyle
     public let quotaOrientation: StatusBarQuotaOrientation
+    public let paceSchedule: QuotaPaceSchedule
     public let limitingSelection: LimitingQuotaSelection?
 
     public init(
         items: [StatusBarQuotaItem],
         placeholderStyle: StatusBarProviderStyle = .rainbowRings,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule = .default,
         limitingSelection: LimitingQuotaSelection? = nil
     ) {
         self.items = Array(items.prefix(QuotaDisplaySettings.maxStatusBarProviders))
         self.placeholderStyle = placeholderStyle
         self.quotaOrientation = quotaOrientation
+        self.paceSchedule = paceSchedule.sanitized
         self.limitingSelection = limitingSelection
     }
 
@@ -91,7 +94,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                 from: quotas,
                 hiddenProviderKeys: settings.hiddenProviderKeys,
                 previous: previousLimitingSelection,
-                now: now
+                now: now,
+                paceSchedule: settings.paceSchedule
             )
             let matched = selection.flatMap { sel in
                 quotas.first(where: { $0.canonicalKey == sel.providerKey })
@@ -111,6 +115,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                 items: items,
                 placeholderStyle: settings.defaultProviderStyle,
                 quotaOrientation: settings.quotaOrientation,
+                paceSchedule: settings.paceSchedule,
                 limitingSelection: items.isEmpty ? nil : selection
             )
         }
@@ -128,7 +133,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         return StatusBarQuotaMode(
             items: items,
             placeholderStyle: settings.defaultProviderStyle,
-            quotaOrientation: settings.quotaOrientation
+            quotaOrientation: settings.quotaOrientation,
+            paceSchedule: settings.paceSchedule
         )
     }
 }
@@ -231,6 +237,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         public var isStale: Bool
         public var showsStaleBadge: Bool
         public var quotaOrientation: StatusBarQuotaOrientation
+        public var paceSchedule: QuotaPaceSchedule
         public var now: Date
         public var providerSeverities: [String: ProviderServiceSeverity]
 
@@ -241,6 +248,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             isStale: Bool = false,
             showsStaleBadge: Bool = true,
             quotaOrientation: StatusBarQuotaOrientation? = nil,
+            paceSchedule: QuotaPaceSchedule? = nil,
             now: Date = Date(),
             providerSeverities: [String: ProviderServiceSeverity] = [:]
         ) {
@@ -248,6 +256,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             self.isStale = isStale
             self.showsStaleBadge = showsStaleBadge
             self.quotaOrientation = quotaOrientation ?? mode.quotaOrientation
+            self.paceSchedule = (paceSchedule ?? mode.paceSchedule).sanitized
             self.now = now
             self.providerSeverities = providerSeverities
         }
@@ -355,15 +364,20 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     weeklyResetsAt: quota?.weeklyResetsAt,
                     weeklyWindowDuration: quota?.weeklyWindowDuration,
                     now: now,
-                    monogram: monogram
+                    monogram: monogram,
+                    paceSchedule: paceSchedule
                 )
                 .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
             } else {
                 QuotaBarPair(
                     session: session,
-                    sessionPace: quota.flatMap { QuotaPaceCalculator.evaluateSession(for: $0, now: now) },
+                    sessionPace: quota.flatMap {
+                        QuotaPaceCalculator.evaluateSession(for: $0, now: now, schedule: paceSchedule)
+                    },
                     weekly: weekly,
-                    weeklyPace: quota.flatMap { QuotaPaceCalculator.evaluateWeekly(for: $0, now: now) },
+                    weeklyPace: quota.flatMap {
+                        QuotaPaceCalculator.evaluateWeekly(for: $0, now: now, schedule: paceSchedule)
+                    },
                     quotaOrientation: quotaOrientation,
                     monochrome: style.isMonochromeBars,
                     monogram: monogram

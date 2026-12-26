@@ -94,6 +94,8 @@ struct QuotaSettingsView: View {
             refreshCadenceSection()
             providerStatusChecksSection()
             CardHairline()
+            PaceScheduleSettingsSection()
+            CardHairline()
             KeepAwakeSettingsSection()
             CardHairline()
             portablePreferencesSection()
@@ -2122,6 +2124,7 @@ private struct QuotaSettingsPreviewWell: View {
                 StatusBarQuotaGauge(
                     mode: mode,
                     quotaOrientation: settings.quotaOrientation,
+                    paceSchedule: settings.paceSchedule,
                     now: previewNow
                 )
                 if let readout {
