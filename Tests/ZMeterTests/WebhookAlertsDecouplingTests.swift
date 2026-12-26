@@ -195,7 +195,8 @@ final class WebhookAlertsDecouplingTests: XCTestCase {
 
         let webhook = WebhookDestination(label: "Ops Slack", format: .slack, isEnabled: true)
         let secretURL = "https://hooks.slack.com/services/T1/B1/OPS_ONLY_SECRET"
-        XCTAssertNil(store.saveWebhookDestination(webhook, rawURL: secretURL))
+        let saveError = await store.saveWebhookDestination(webhook, rawURL: secretURL)
+        XCTAssertNil(saveError)
         XCTAssertFalse(store.quotaSettings.alertsEnabled)
 
         store.quotas = [makeQuota(session: 40, weekly: 80)]
@@ -255,7 +256,8 @@ final class WebhookAlertsDecouplingTests: XCTestCase {
         let saved = WebhookDestination(label: "Prod Slack", format: .slack, isEnabled: true, providerKey: nil)
         let savedURL = "https://hooks.slack.com/services/T1/B1/SAVED_PROD_SECRET"
         let draftURL = "https://staging.example.com/webhooks/DRAFT_SECRET_TOKEN"
-        XCTAssertNil(store.saveWebhookDestination(saved, rawURL: savedURL))
+        let saveError = await store.saveWebhookDestination(saved, rawURL: savedURL)
+        XCTAssertNil(saveError)
 
         let draft = WebhookDestination(
             id: saved.id,
@@ -264,7 +266,7 @@ final class WebhookAlertsDecouplingTests: XCTestCase {
             isEnabled: true,
             providerKey: "claude"
         )
-        let error = store.sendTestWebhook(
+        let error = await store.sendTestWebhook(
             id: saved.id,
             draftDestination: draft,
             draftURL: draftURL,
@@ -290,7 +292,7 @@ final class WebhookAlertsDecouplingTests: XCTestCase {
     }
 
     @MainActor
-    func testSendTestWebhookRejectsEmptyDraftWhenSavedFallbackDisabled() throws {
+    func testSendTestWebhookRejectsEmptyDraftWhenSavedFallbackDisabled() async throws {
         let suiteName = "ZMeterDraftWebhookNoFallback.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -299,9 +301,10 @@ final class WebhookAlertsDecouplingTests: XCTestCase {
         let store = Store(defaults: defaults, keychain: keychain)
         let saved = WebhookDestination(label: "Ops Slack", format: .slack, isEnabled: true)
         let savedURL = "https://hooks.slack.com/services/T1/B1/KEPT_SECRET"
-        XCTAssertNil(store.saveWebhookDestination(saved, rawURL: savedURL))
+        let saveError = await store.saveWebhookDestination(saved, rawURL: savedURL)
+        XCTAssertNil(saveError)
 
-        let error = store.sendTestWebhook(
+        let error = await store.sendTestWebhook(
             id: saved.id,
             draftDestination: saved,
             draftURL: nil,

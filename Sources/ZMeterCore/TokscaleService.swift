@@ -1293,8 +1293,8 @@ public final class TokscaleService {
         )
     }
 
-    public func discoverExtensions() -> [DiscoveredExtension] {
-        extensionHost.discoverExtensions()
+    public func discoverExtensions(forceRefresh: Bool = false) -> [DiscoveredExtension] {
+        extensionHost.discoverExtensions(forceRefresh: forceRefresh)
     }
 
     public func isExtensionEnabled(_ extensionID: String) -> Bool {
@@ -1390,6 +1390,7 @@ public final class TokscaleService {
     public func checkPrerequisites(forceRefresh: Bool = false) -> PrerequisiteStatus {
         if forceRefresh {
             invalidateBinaryCaches()
+            (keychain as? KeychainStore)?.invalidateCache()
         }
         let tokscale = resolveBinary(for: .tokscale)
         let omp = resolveBinary(for: .omp)
