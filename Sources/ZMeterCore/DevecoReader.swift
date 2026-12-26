@@ -32,10 +32,11 @@ public final class DevecoReader {
     private var cacheLoaded = false
     private let dates = ReaderDateParsers()
 
-    /// Counters for unit tests verifying idle skips and incremental scans.
+    /// Counters for unit tests verifying idle skips, incremental scans, and query batching.
     private(set) var databaseOpenCount = 0
     private(set) var fullRescanCount = 0
     private(set) var scannedRowCount = 0
+    private(set) var queryCount = 0
 
     public init(
         dbURL: URL? = nil,
@@ -111,38 +112,27 @@ public final class DevecoReader {
 
     /// Prefix filter skips multi-megabyte `"role":"user"` inline diff blobs
     /// before SQLite runs `json_extract` over them.
-    private static let sessionSQL = """
-    SELECT rowid, time_created, json_extract(data,
+    private static let batchedMessagesSQL = """
+    SELECT session_id, rowid, time_created, time_updated, json_extract(data,
         '$.role', '$.modelID',
         '$.tokens.input', '$.tokens.output',
         '$.tokens.cache.read', '$.tokens.cache.write',
         '$.tokens.reasoning')
     FROM message
-    WHERE session_id = ? AND time_updated >= ? AND substr(data, 1, 64) LIKE '%"role":"assistant"%'
-    """
-
-    private static let changedSessionsSQL = """
-    SELECT session_id, MAX(time_updated)
-    FROM message
-    WHERE time_updated >= ?
-    GROUP BY session_id
+    WHERE time_updated >= ? AND substr(data, 1, 64) LIKE '%"role":"assistant"%'
     """
 
     /// Compares global row count and watermark with the cache, incrementally
-    /// folds only changed sessions at or after `globalWatermark`, and falls
-    /// back to pruning + full session rescans on deletion, regression, or shrink.
+    /// folds changed messages at or after `globalWatermark` in a single batched
+    /// SQLite scan, and falls back to a single-scan full rebuild on deletion,
+    /// regression, or shrink.
     private func syncWatermarks(
         using database: ReadOnlySQLite,
         fileSignature: SQLiteFileSignature?,
         dbShrank: Bool,
         now: Date
     ) throws {
-        var totalRows: Int64 = 0
-        var maxUpdated: Int64 = 0
-        try database.query("SELECT COUNT(*), MAX(time_updated) FROM message") { stmt in
-            totalRows = ReadOnlySQLite.int64(stmt, 0)
-            maxUpdated = ReadOnlySQLite.int64(stmt, 1)
-        }
+        let (totalRows, maxUpdated) = try fetchGlobalProbe(using: database)
 
         let hasBaseline = store.hasBaseline
         if hasBaseline, !dbShrank, totalRows == store.totalRows, maxUpdated == store.globalWatermark {
@@ -162,7 +152,12 @@ public final class DevecoReader {
             return
         }
 
-        let needsFullRebuild = dbShrank || totalRows < nextStore.totalRows || maxUpdated < nextStore.globalWatermark
+        let needsFullRebuild = shouldFullRebuild(
+            dbShrank: dbShrank,
+            totalRows: totalRows,
+            maxUpdated: maxUpdated,
+            store: nextStore
+        )
         let rowsScannedThisPass: Int
         if needsFullRebuild {
             rowsScannedThisPass = try rebuildAllSessions(
@@ -190,6 +185,26 @@ public final class DevecoReader {
             fileSignature: fileSignature,
             now: now
         )
+    }
+
+    private func fetchGlobalProbe(using database: ReadOnlySQLite) throws -> (totalRows: Int64, maxUpdated: Int64) {
+        var totalRows: Int64 = 0
+        var maxUpdated: Int64 = 0
+        queryCount += 1
+        try database.query("SELECT COUNT(*), MAX(time_updated) FROM message") { stmt in
+            totalRows = ReadOnlySQLite.int64(stmt, 0)
+            maxUpdated = ReadOnlySQLite.int64(stmt, 1)
+        }
+        return (totalRows, maxUpdated)
+    }
+
+    private func shouldFullRebuild(
+        dbShrank: Bool,
+        totalRows: Int64,
+        maxUpdated: Int64,
+        store: DevecoCacheStore
+    ) -> Bool {
+        dbShrank || totalRows < store.totalRows || maxUpdated < store.globalWatermark || store.needsLegacyV1Rebuild
     }
 
     private func commitStore(
@@ -236,19 +251,16 @@ private extension DevecoReader {
         using database: ReadOnlySQLite,
         now: Date
     ) throws -> Int {
-        var activeSessions = Set<String>()
-        try database.query("SELECT DISTINCT session_id FROM message") { stmt in
-            if let sessionID = ReadOnlySQLite.text(stmt, 0) { activeSessions.insert(sessionID) }
-        }
-
         var rebuiltSessions: [String: DevecoCachedSession] = [:]
-        var scannedTotal = 0
-        for sessionID in activeSessions {
-            var rebuilt = DevecoCachedSession(watermark: maxUpdated, daily: [:], last: nil, messages: [:])
-            scannedTotal += try autoreleasepool {
-                try applyDelta(to: &rebuilt, sessionID: sessionID, since: Int64.min, using: database)
-            }
-            rebuiltSessions[sessionID] = rebuilt
+        let scannedTotal = try scanMessages(since: Int64.min, using: database) { sessionID, rowUpdated, stmt in
+            self.foldRow(
+                stmt,
+                rowUpdated: rowUpdated,
+                into: &rebuiltSessions[
+                    sessionID,
+                    default: DevecoCachedSession(watermark: maxUpdated, daily: [:], last: nil, messages: [:])
+                ]
+            )
         }
         nextStore.replaceAllSessions(rebuiltSessions, now: now)
         return scannedTotal
@@ -260,33 +272,30 @@ private extension DevecoReader {
         using database: ReadOnlySQLite,
         now: Date
     ) throws -> Int {
-        var changedSessions: [(id: String, watermark: Int64)] = []
-        try database.query(
-            Self.changedSessionsSQL,
-            bind: { sqlite3_bind_int64($0, 1, lowerBound) },
-            row: { stmt in
-                if let sessionID = ReadOnlySQLite.text(stmt, 0) {
-                    changedSessions.append((sessionID, ReadOnlySQLite.int64(stmt, 1)))
-                }
+        var sessions: [String: DevecoCachedSession] = [:]
+        var cachedIDs = Set<String>()
+        let scannedTotal = try scanMessages(since: lowerBound, using: database) { sessionID, rowUpdated, stmt in
+            if sessions[sessionID] == nil, let existing = nextStore[sessionID] {
+                sessions[sessionID] = existing
+                cachedIDs.insert(sessionID)
             }
-        )
+            self.foldRow(
+                stmt,
+                rowUpdated: rowUpdated,
+                into: &sessions[
+                    sessionID,
+                    default: DevecoCachedSession(watermark: rowUpdated, daily: [:], last: nil, messages: [:])
+                ]
+            )
+        }
 
-        var scannedTotal = 0
         var updatedIDs = Set<String>()
-        for (sessionID, sessionWatermark) in changedSessions {
-            let existing = nextStore[sessionID]
-            let needsSessionRebuild = existing.map { $0.messages.isEmpty && !$0.daily.isEmpty } ?? false
-            var session = (!needsSessionRebuild ? existing : nil)
-                ?? DevecoCachedSession(watermark: sessionWatermark, daily: [:], last: nil, messages: [:])
-            let since = (existing != nil && !needsSessionRebuild) ? session.watermark : Int64.min
-            scannedTotal += try autoreleasepool {
-                try applyDelta(to: &session, sessionID: sessionID, since: since, using: database)
-            }
-            session.watermark = max(session.watermark, sessionWatermark)
+        updatedIDs.reserveCapacity(sessions.count)
+        for (sessionID, session) in sessions {
             nextStore.setSession(
                 session,
                 forKey: sessionID,
-                wasCached: existing != nil && !needsSessionRebuild,
+                wasCached: cachedIDs.contains(sessionID),
                 now: now
             )
             updatedIDs.insert(sessionID)
@@ -295,32 +304,34 @@ private extension DevecoReader {
         return scannedTotal
     }
 
-    func applyDelta(
-        to session: inout DevecoCachedSession,
-        sessionID: String,
-        since: Int64,
-        using database: ReadOnlySQLite
+    func scanMessages(
+        since lowerBound: Int64,
+        using database: ReadOnlySQLite,
+        onRow: (String, Int64, OpaquePointer) -> Void
     ) throws -> Int {
         var scanned = 0
+        queryCount += 1
         try database.query(
-            Self.sessionSQL,
-            bind: { stmt in
-                sqlite3_bind_text(stmt, 1, sessionID, -1, ReadOnlySQLite.transient)
-                sqlite3_bind_int64(stmt, 2, since)
-            },
+            Self.batchedMessagesSQL,
+            bind: { sqlite3_bind_int64($0, 1, lowerBound) },
             row: { stmt in
-                scanned += 1
-                self.foldRow(stmt, into: &session)
+                autoreleasepool {
+                    guard let sessionID = ReadOnlySQLite.text(stmt, 0) else { return }
+                    let rowUpdated = ReadOnlySQLite.int64(stmt, 3)
+                    scanned += 1
+                    onRow(sessionID, rowUpdated, stmt)
+                }
             }
         )
         return scanned
     }
 
-    func foldRow(_ stmt: OpaquePointer, into session: inout DevecoCachedSession) {
-        let rowID = ReadOnlySQLite.int64(stmt, 0)
-        let createdSec = Double(ReadOnlySQLite.int64(stmt, 1)) / 1000
+    func foldRow(_ stmt: OpaquePointer, rowUpdated: Int64, into session: inout DevecoCachedSession) {
+        session.watermark = max(session.watermark, rowUpdated)
+        let rowID = ReadOnlySQLite.int64(stmt, 1)
+        let createdSec = Double(ReadOnlySQLite.int64(stmt, 2)) / 1000
         let created = Date(timeIntervalSince1970: createdSec)
-        guard let payload = ReadOnlySQLite.text(stmt, 2),
+        guard let payload = ReadOnlySQLite.text(stmt, 4),
               let raw = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [Any],
               raw.count >= 7, raw[0] as? String == "assistant" else { return }
 
