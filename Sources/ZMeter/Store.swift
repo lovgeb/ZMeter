@@ -251,6 +251,10 @@ final class Store: ObservableObject {
     @Published var statuslineConfig: StatuslineConfig
     @Published var claudeCodeStatus: ClaudeCodeStatus = ClaudeCodeSettingsInstaller.status()
     @Published var claudeCodeNotice: QuotaStatusNotice?
+    @Published var claudeHooksStatus: ClaudeCodeHooksStatus = ClaudeCodeHookInstaller.status()
+    @Published var claudeHookServerState: ClaudeCodeHookServerState = .stopped
+    @Published var claudeHooksNotice: QuotaStatusNotice?
+    @Published var activeHookSessions: [ClaudeCodeSessionRecord] = []
     @Published var exportNotice: ExportNotice?
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
@@ -432,6 +436,9 @@ final class Store: ObservableObject {
     private let launchAtLoginManager: LaunchAtLoginManaging
     private let keepAwakeController: KeepAwakeController
     private var lastLiveAgentSeen: Date?
+    var claudeSessionTracker = ClaudeCodeSessionTracker()
+    var claudeHookServer: ClaudeCodeHookServer?
+    let terminalFocusHelper: TerminalFocusHelper
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     var alertEvaluator = QuotaAlertEvaluator()
     private var inflight = false
@@ -522,7 +529,8 @@ final class Store: ObservableObject {
         widgetReloader: DebouncedWidgetReloader? = nil,
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
         notificationManager: QuotaNotificationManager? = nil,
-        powerAssertionManager: PowerAssertionManaging? = nil
+        powerAssertionManager: PowerAssertionManaging? = nil,
+        terminalFocusHelper: TerminalFocusHelper = TerminalFocusHelper()
     ) {
         self.service = service
         self.providerStatusService = providerStatusService
@@ -549,6 +557,7 @@ final class Store: ObservableObject {
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
         self.launchAtLoginManager = launchAtLoginManager
         self.notificationManager = notificationManager ?? QuotaNotificationManager()
+        self.terminalFocusHelper = terminalFocusHelper
         keepAwakeController = KeepAwakeController(
             manager: powerAssertionManager ?? SystemPowerAssertionManager(),
             now: now
@@ -589,6 +598,7 @@ final class Store: ObservableObject {
     }
 
     deinit {
+        claudeHookServer?.stop()
         localAPIServer?.stopSynchronously()
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
@@ -643,6 +653,7 @@ final class Store: ObservableObject {
         installLifecycleObservers()
         scheduleNextRefresh()
         updateReadoutCountdownTimer()
+        startClaudeCodeHookServerIfEnabled()
         refresh(force: true)
     }
 
@@ -1785,13 +1796,18 @@ final class Store: ObservableObject {
         keepAwakeController.releaseAll()
     }
 
+    func recordClaudeHookActivity(at date: Date) {
+        lastActiveSeen = date
+        lastLiveAgentSeen = date
+    }
+
     func syncKeepAwake() {
         keepAwakeController.update(
             KeepAwakeInputs(
                 mode: quotaSettings.keepAwakeMode,
                 cooldownMinutes: quotaSettings.keepAwakeCooldownMinutes,
                 preventDisplaySleep: quotaSettings.keepAwakePreventDisplaySleep,
-                hasLiveAgents: !liveAgents.isEmpty,
+                hasLiveAgents: !liveAgents.isEmpty || claudeSessionTracker.hasActiveWorkingSessions,
                 lastActiveSeen: lastLiveAgentSeen
             )
         )

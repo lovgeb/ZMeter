@@ -163,6 +163,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 },
                 onDidBecomeKey: {
                     store.refreshNotificationAuthorizationStatus()
+                    store.refreshClaudeHooksStatus()
                 },
                 makeRootView: {
                     AnyView(
