@@ -124,6 +124,8 @@ struct QuotaSettingsView: View {
     private var cliTabContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             commandLineSection()
+            CardHairline()
+            LocalAPISettingsSection()
         }
     }
 

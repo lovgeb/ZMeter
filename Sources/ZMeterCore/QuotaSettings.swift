@@ -304,6 +304,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let defaultAlertThresholds = [defaultLowThresholdPercent]
     public static let keepAwakeCooldownPresets = [5, 15, 30]
     public static let defaultKeepAwakeCooldownMinutes = 15
+    public static let defaultLocalAPIPort = 19849
+    public static let minLocalAPIPort = 1024
+    public static let maxLocalAPIPort = 65535
 
     public var statusBarSourceMode: StatusBarQuotaSourceMode = .pinned
     public var statusBarStyle: StatusBarQuotaStyle = .rings
@@ -341,6 +344,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var globalHotkey: GlobalHotkey? = .defaultToggle
     public var providerStatusChecksEnabled: Bool = true
     public var webhookDestinations: [WebhookDestination] = []
+    public var localAPIEnabled: Bool = false
+    public var localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -371,7 +376,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         keepAwakePreventDisplaySleep: Bool = false,
         globalHotkey: GlobalHotkey? = .defaultToggle,
         providerStatusChecksEnabled: Bool = true,
-        webhookDestinations: [WebhookDestination] = []
+        webhookDestinations: [WebhookDestination] = [],
+        localAPIEnabled: Bool = false,
+        localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
@@ -413,6 +420,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.globalHotkey = globalHotkey?.sanitized
         self.providerStatusChecksEnabled = providerStatusChecksEnabled
         self.webhookDestinations = Self.sanitizeWebhookDestinations(webhookDestinations)
+        self.localAPIEnabled = localAPIEnabled
+        self.localAPIPort = Self.sanitizeLocalAPIPort(localAPIPort)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -443,6 +452,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case globalHotkey
         case providerStatusChecksEnabled
         case webhookDestinations
+        case localAPIEnabled
+        case localAPIPort
     }
 
     public init(from decoder: Decoder) throws {
@@ -527,6 +538,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .webhookDestinations
         ) ?? []
         webhookDestinations = Self.sanitizeWebhookDestinations(rawWebhooks)
+        localAPIEnabled = try container.decodeIfPresent(Bool.self, forKey: .localAPIEnabled) ?? false
+        let rawLocalAPIPort = try container.decodeIfPresent(
+            Int.self,
+            forKey: .localAPIPort
+        ) ?? Self.defaultLocalAPIPort
+        localAPIPort = Self.sanitizeLocalAPIPort(rawLocalAPIPort)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -573,6 +590,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             Self.sanitizeWebhookDestinations(webhookDestinations),
             forKey: .webhookDestinations
         )
+        try container.encode(localAPIEnabled, forKey: .localAPIEnabled)
+        try container.encode(Self.sanitizeLocalAPIPort(localAPIPort), forKey: .localAPIPort)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -992,6 +1011,14 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         webhookDestinations[index].isEnabled = enabled
     }
 
+    public mutating func setLocalAPIEnabled(_ enabled: Bool) {
+        localAPIEnabled = enabled
+    }
+
+    public mutating func setLocalAPIPort(_ port: Int) {
+        localAPIPort = Self.sanitizeLocalAPIPort(port)
+    }
+
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarSourceMode: statusBarSourceMode,
@@ -1019,7 +1046,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep,
             globalHotkey: globalHotkey?.sanitized,
             providerStatusChecksEnabled: providerStatusChecksEnabled,
-            webhookDestinations: webhookDestinations
+            webhookDestinations: webhookDestinations,
+            localAPIEnabled: localAPIEnabled,
+            localAPIPort: localAPIPort
         )
     }
 
@@ -1084,6 +1113,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public static func sanitizeKeepAwakeCooldown(_ value: Int) -> Int {
         keepAwakeCooldownPresets.contains(value) ? value : defaultKeepAwakeCooldownMinutes
+    }
+
+    public static func sanitizeLocalAPIPort(_ value: Int) -> Int {
+        (minLocalAPIPort ... maxLocalAPIPort).contains(value) ? value : defaultLocalAPIPort
+    }
+
+    public static func parseLocalAPIPort(_ raw: String) -> Int? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isASCIIDigits = !trimmed.isEmpty && trimmed.allSatisfy { $0.isASCII && $0.isNumber }
+        guard isASCIIDigits, let parsed = Int(trimmed) else { return nil }
+        return (minLocalAPIPort ... maxLocalAPIPort).contains(parsed) ? parsed : nil
     }
 
     private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {

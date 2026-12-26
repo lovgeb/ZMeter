@@ -739,7 +739,20 @@ private let zhMap: [String: String] = [
     "Custom threshold percentage": "自定义阈值百分比",
     "Remove %d%% threshold": "移除 %d%% 阈值",
     "Quota alerts ready": "配额提醒已就绪",
-    "Fast burn alerts on": "已开启快速消耗预警"
+    "Fast burn alerts on": "已开启快速消耗预警",
+    "LOCAL API & MCP": "本地 API 与 MCP",
+    "Local HTTP & MCP Server": "本地 HTTP 与 MCP 服务",
+    "Read-only loopback API for scripts and coding agents": "面向脚本与编程代理的只读回环 API",
+    "Loopback Port": "回环端口",
+    "Bound strictly to 127.0.0.1": "仅绑定 127.0.0.1",
+    "Listening": "监听中",
+    "Starting": "启动中",
+    "Stopped": "已停止",
+    "Port %d in use": "端口 %d 已被占用",
+    "Port must be between 1024 and 65535.": "端口必须在 1024 到 65535 之间。",
+    "Port %d is already in use on 127.0.0.1. Enter another port and click Apply.":
+        "127.0.0.1 上的端口 %d 已被占用，请输入其他端口并点击应用。",
+    "Could not start local API on port %d (%@).": "无法在端口 %d 上启动本地 API（%@）。"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
