@@ -351,3 +351,36 @@ public struct ClaudeCodeSessionNotificationEvent: Equatable, Sendable {
         self.timestamp = timestamp
     }
 }
+
+public enum ClaudeCodeHookServerState: Equatable, Sendable {
+    case stopped
+    case listening(host: String, port: UInt16)
+    case failed(reason: String)
+
+    public var isListening: Bool {
+        if case .listening = self { return true }
+        return false
+    }
+
+    public var boundPort: UInt16? {
+        if case let .listening(_, port) = self { return port }
+        return nil
+    }
+}
+
+public enum ClaudeCodeHookServerError: Error, LocalizedError, Equatable, Sendable {
+    case socketFailed(Int32)
+    case bindFailed(port: UInt16, code: Int32)
+    case listenFailed(Int32)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .socketFailed(code):
+            "Socket creation failed (errno \(code))"
+        case let .bindFailed(port, code):
+            "Could not bind 127.0.0.1:\(port) (errno \(code))"
+        case let .listenFailed(code):
+            "Socket listen failed (errno \(code))"
+        }
+    }
+}

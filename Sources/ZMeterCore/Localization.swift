@@ -765,7 +765,7 @@ private let zhMap: [String: String] = [
     "Port %d is already in use on 127.0.0.1. Enter another port and click Apply.":
         "127.0.0.1 上的端口 %d 已被占用，请输入其他端口并点击应用。",
     "Could not start local API on port %d (%@).": "无法在端口 %d 上启动本地 API（%@）。",
-    "AGENT SESSION HOOKS": "智能体会话钩子",
+    "AGENT SESSION HOOKS": "Agent 会话钩子",
     "Claude Code hooks": "Claude Code 钩子",
     "Preserves existing ~/.claude/settings.json hooks": "保留 ~/.claude/settings.json 中已有钩子",
     "Install Hooks": "安装钩子",

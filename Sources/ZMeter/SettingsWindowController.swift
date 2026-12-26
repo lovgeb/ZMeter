@@ -160,7 +160,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 },
                 onBeforePresent: {
                     store.refreshNotificationAuthorizationStatus()
-                    store.refreshClaudeHooksStatus()
                 },
                 onDidBecomeKey: {
                     store.refreshNotificationAuthorizationStatus()

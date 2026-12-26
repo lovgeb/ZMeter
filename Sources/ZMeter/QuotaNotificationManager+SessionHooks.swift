@@ -10,10 +10,13 @@ extension QuotaNotificationManager {
     static let tmuxPaneUserInfoKey = "zmeter.tmuxPane"
     static let pidUserInfoKey = "zmeter.pid"
 
-    func deliverSessionEvent(_ event: ClaudeCodeSessionNotificationEvent) {
+    func deliverSessionEvent(
+        _ event: ClaudeCodeSessionNotificationEvent,
+        chinese: Bool = prefersChinese
+    ) {
         onDeliverSessionEvent?(event)
         guard authStatus == .authorized else { return }
-        let copy = Self.sessionNotificationContent(for: event)
+        let copy = Self.sessionNotificationContent(for: event, chinese: chinese)
         let identifier = "zmeter.session.\(event.sessionID).\(event.kind.rawValue)"
         let userInfo = Self.makeSessionUserInfo(for: event.terminal)
         postNotification(identifier: identifier, title: copy.title, body: copy.body, userInfo: userInfo)

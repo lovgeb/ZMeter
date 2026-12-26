@@ -93,7 +93,8 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
                 summary: "Approve running database migration?",
                 terminal: terminal,
                 timestamp: Date()
-            )
+            ),
+            chinese: false
         )
 
         let sessionRequest = try XCTUnwrap(enqueuedRequests.first)

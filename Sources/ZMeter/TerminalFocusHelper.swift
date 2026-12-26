@@ -7,6 +7,11 @@ import ZMeterCore
 /// and selects the matching tmux window/pane when `TMUX_PANE` is present.
 struct TerminalFocusHelper: Sendable {
     static let defaultCommandTimeoutSeconds: TimeInterval = 3
+    private static let subprocessQueue = DispatchQueue(
+        label: "com.zmeter.terminal-focus.subprocess",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
 
     enum SupportedTerminal: String, Equatable, CaseIterable, Sendable {
         case iterm2
@@ -98,11 +103,11 @@ struct TerminalFocusHelper: Sendable {
             }
             let tmuxExecutable = Self.resolveTmuxExecutable()
             let runner = runCommand
-            let tmuxSucceeded = await Task.detached(priority: .userInitiated) {
+            let tmuxSucceeded = await Self.runSubprocess {
                 let selectedWindow = runner(tmuxExecutable, baseArgs + ["select-window", "-t", pane])
                 let selectedPane = runner(tmuxExecutable, baseArgs + ["select-pane", "-t", pane])
                 return selectedWindow || selectedPane
-            }.value
+            }
             didAction = didAction || tmuxSucceeded
         }
 
@@ -130,9 +135,9 @@ struct TerminalFocusHelper: Sendable {
 
         let runner = runCommand
         let appName = terminal.applicationName
-        let opened = await Task.detached(priority: .userInitiated) {
+        let opened = await Self.runSubprocess {
             runner("/usr/bin/open", ["-a", appName])
-        }.value
+        }
         return opened || didAction
     }
 }
@@ -246,9 +251,17 @@ extension TerminalFocusHelper {
         end run
         """
         let runner = runCommand
-        return await Task.detached(priority: .userInitiated) {
+        return await Self.runSubprocess {
             runner("/usr/bin/osascript", ["-e", script, uniqueID])
-        }.value
+        }
+    }
+
+    private static func runSubprocess<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            subprocessQueue.async {
+                continuation.resume(returning: work())
+            }
+        }
     }
 
     private static func resolveTmuxExecutable() -> String {
@@ -281,19 +294,30 @@ extension TerminalFocusHelper {
         } catch {
             return false
         }
+        let pid = process.processIdentifier
+        if pid > 0 {
+            _ = Darwin.setpgid(pid, pid)
+        }
 
         let waitResult = exitSemaphore.wait(timeout: .now() + defaultCommandTimeoutSeconds)
         if waitResult == .timedOut {
-            process.terminate()
+            terminateProcessOrGroup(process: process, pid: pid, signal: SIGTERM)
             if exitSemaphore.wait(timeout: .now() + 0.25) == .timedOut {
-                let pid = process.processIdentifier
-                if pid > 0 {
-                    Darwin.kill(pid, SIGKILL)
-                }
+                terminateProcessOrGroup(process: process, pid: pid, signal: SIGKILL)
             }
             return false
         }
         return process.terminationStatus == 0
+    }
+
+    private nonisolated static func terminateProcessOrGroup(process: Process, pid: pid_t, signal: Int32) {
+        if pid > 0, Darwin.getpgid(pid) == pid {
+            Darwin.kill(-pid, signal)
+        } else if signal == SIGTERM {
+            process.terminate()
+        } else if pid > 0 {
+            Darwin.kill(pid, signal)
+        }
     }
 
     @MainActor

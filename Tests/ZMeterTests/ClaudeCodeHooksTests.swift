@@ -219,31 +219,20 @@ final class ClaudeCodeHooksTests: XCTestCase {
 
     func testLoopbackServerRouteRejectsForbiddenHostAndSupportsImmediateRestart() throws {
         let validBody = Data("{\"session_id\":\"s1\",\"hook_event_name\":\"SessionStart\"}".utf8)
-        let badHost = LocalHTTPRequest(
-            method: "POST",
-            target: "/hook",
-            routePath: "/hook",
-            headers: [
-                "host": "evil.example:19848",
-                "content-type": "application/json"
-            ],
-            body: validBody
-        )
-        let badHostResponse = ClaudeCodeHookServer.route(badHost, expectedPort: 19848, onPayload: { _ in })
-        XCTAssertEqual(badHostResponse.statusCode, 403)
-
-        let wrongPortHost = LocalHTTPRequest(
-            method: "POST",
-            target: "/hook",
-            routePath: "/hook",
-            headers: [
-                "host": "127.0.0.1:9999",
-                "content-type": "application/json"
-            ],
-            body: validBody
-        )
-        let wrongPortResponse = ClaudeCodeHookServer.route(wrongPortHost, expectedPort: 19848, onPayload: { _ in })
-        XCTAssertEqual(wrongPortResponse.statusCode, 403)
+        for forbiddenHost in ["evil.example:19848", "127.0.0.1:9999", "127.0.0.1"] {
+            let request = LocalHTTPRequest(
+                method: "POST",
+                target: "/hook",
+                routePath: "/hook",
+                headers: [
+                    "host": forbiddenHost,
+                    "content-type": "application/json"
+                ],
+                body: validBody
+            )
+            let response = ClaudeCodeHookServer.route(request, expectedPort: 19848, onPayload: { _ in })
+            XCTAssertEqual(response.statusCode, 403, "Expected 403 for Host: \(forbiddenHost)")
+        }
 
         let server = ClaudeCodeHookServer(onPayload: { _ in })
         let boundPort = try server.start(port: 0)
