@@ -135,7 +135,7 @@ private extension TokscaleService {
     func runEnabledExtensions(
         queue: DispatchQueue
     ) -> [(id: String, result: Result<[ProviderQuota], Error>)] {
-        let enabledExtensions = extensionHost.discoverExtensions().filter(\.isEnabled)
+        let enabledExtensions = extensionHost.discoverExtensions().filter { $0.isValid && $0.isEnabled }
         guard !enabledExtensions.isEmpty else { return [] }
         let extensionLock = NSLock()
         var extensionSlots = [(id: String, result: Result<[ProviderQuota], Error>)?](

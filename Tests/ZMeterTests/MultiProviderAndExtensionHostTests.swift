@@ -41,7 +41,7 @@ final class MultiProviderKeychainTests: XCTestCase {
         XCTAssertEqual(KeychainStore.providerAccount(for: "minimax"), "provider.minimax.api-key")
         XCTAssertEqual(
             KeychainStore.extensionSecretAccount(extensionID: "custom-demo", secretID: "api_key"),
-            "ext.custom-demo.api_key"
+            "ext:custom-demo:api_key"
         )
 
         let registeredKeys = ProviderCredentialRegistry.builtInProviders.map(\.canonicalKey)
@@ -147,7 +147,7 @@ final class LocalExtensionHostTests: XCTestCase {
         let outsideScript = rootDir.appending(component: "outside.sh")
         try writeScript(at: outsideScript, executable: true)
 
-        let extDir = rootDir.appending(component: "ext", directoryHint: .isDirectory)
+        let extDir = rootDir.appending(component: "demo", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: extDir, withIntermediateDirectories: true)
 
         let nonExec = extDir.appending(component: "nonexec.sh")
@@ -209,6 +209,8 @@ final class LocalExtensionHostTests: XCTestCase {
         XCTAssertTrue(
             service.saveExtensionSecret("super-secret-ext-token-999", extensionID: "custom-demo", secretID: "api_key")
         )
+        service.setExtensionEnabled(true, extensionID: "custom-demo")
+        service.setExtensionEnabled(true, extensionID: "broken-ext")
 
         let expectation = expectation(description: "fetchQuota completes")
         var fetched: Result<QuotaFetchResult, Error>?
