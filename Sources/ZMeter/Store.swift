@@ -303,6 +303,7 @@ final class Store: ObservableObject {
     private var isSyncingError = false
     private var apiKeyStateRevision: UInt64 = 0
     private var webhookKeychainRevision: UInt64 = 0
+    private var webhookBulkRevision: UInt64 = 0
     private var webhookMutationGenerations: [UUID: UInt64] = [:]
 
     @discardableResult
@@ -1870,6 +1871,7 @@ final class Store: ObservableObject {
 
     func refreshWebhookKeychainState() {
         webhookKeychainRevision &+= 1
+        webhookBulkRevision &+= 1
         let revision = webhookKeychainRevision
         let destinations = quotaSettings.webhookDestinations
         guard !destinations.isEmpty else {
@@ -1894,6 +1896,22 @@ final class Store: ObservableObject {
         return next
     }
 
+    private func abortSupersededWebhookSave(
+        for destination: WebhookDestination,
+        saved: Bool,
+        mutationGeneration: UInt64,
+        bulkRevision: UInt64
+    ) async -> Bool {
+        let isSupersededByDest = webhookMutationGenerations[destination.id] != mutationGeneration
+        let isSupersededByBulk = webhookBulkRevision != bulkRevision
+        guard isSupersededByDest || isSupersededByBulk else { return false }
+        let isAbsentAfterBulk = !quotaSettings.webhookDestinations.contains { $0.id == destination.id }
+        if saved, !isSupersededByDest, isAbsentAfterBulk {
+            _ = await webhookCoordinator.deleteURL(account: destination.keychainAccount)
+        }
+        return true
+    }
+
     @discardableResult
     func saveWebhookDestination(
         _ destination: WebhookDestination,
@@ -1914,10 +1932,17 @@ final class Store: ObservableObject {
         }
 
         let mutationGeneration = nextWebhookMutationGeneration(for: cleaned.id)
+        let bulkRevision = webhookBulkRevision
         if let urlToSave {
             webhookKeychainRevision &+= 1
             let saved = await webhookCoordinator.saveURL(urlToSave, account: cleaned.keychainAccount)
-            guard webhookMutationGenerations[cleaned.id] == mutationGeneration else {
+            let wasSuperseded = await abortSupersededWebhookSave(
+                for: cleaned,
+                saved: saved,
+                mutationGeneration: mutationGeneration,
+                bulkRevision: bulkRevision
+            )
+            guard !wasSuperseded else {
                 return nil
             }
             guard saved else {

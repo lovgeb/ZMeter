@@ -353,3 +353,45 @@ final class WebhookKeychainCoordinatorTests: XCTestCase {
         )
     }
 }
+
+extension WebhookKeychainCoordinatorTests {
+    func testImportWhileSaveInFlightDoesNotResurrectDestinationOrLeaveSecret() async throws {
+        let suiteName = "ZMeterWebhookBG.SaveImportRace.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = WebhookBackgroundKeychainDouble()
+        let enteredSave = expectation(description: "save entered background keychain write")
+        let releaseSave = DispatchSemaphore(value: 0)
+        keychain.onSave = { _ in
+            keychain.onSave = nil
+            enteredSave.fulfill()
+            releaseSave.wait()
+        }
+
+        let fixedNow = Self.fixedNow
+        let store = Store(defaults: defaults, keychain: keychain, now: { fixedNow })
+        let dest = WebhookDestination(label: "RacedImport", format: .json, isEnabled: true)
+
+        let saveTask = Task { @MainActor in
+            await store.saveWebhookDestination(dest, rawURL: "https://example.com/raced-import")
+        }
+        await fulfillment(of: [enteredSave], timeout: 5)
+
+        let tempFile = FileManager.default.temporaryDirectory
+            .appending(component: "zmeter-empty-import-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+        let emptyBundle = PortablePreferencesBundle(quotaSettings: QuotaDisplaySettings(), subscriptions: [:])
+        try PortablePreferencesStore.encode(emptyBundle).write(to: tempFile, options: .atomic)
+        _ = store.importPortablePreferences(from: tempFile)
+
+        releaseSave.signal()
+        let saveError = await saveTask.value
+
+        XCTAssertNil(saveError)
+        XCTAssertFalse(store.quotaSettings.webhookDestinations.contains { $0.id == dest.id })
+        XCTAssertFalse(store.hasWebhookURL(for: dest.id))
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
+    }
+}
