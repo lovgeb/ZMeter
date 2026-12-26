@@ -3,16 +3,16 @@ import Foundation
 
 /// Geometry parameters tuned for ZMeter's 316pt inner card width.
 struct SankeyLayoutMetrics: Equatable {
-    var leftLabelWidth: CGFloat = 94
-    var rightLabelWidth: CGFloat = 94
-    var labelToBarGap: CGFloat = 4
-    var nodeBarWidth: CGFloat = 5
+    var leftLabelWidth: CGFloat = 26
+    var rightLabelWidth: CGFloat = 88
+    var labelToBarGap: CGFloat = 5
+    var nodeBarWidth: CGFloat = 6
     var verticalPadding: CGFloat = 4
     var nodeGap: CGFloat = 6
-    var minNodeHeight: CGFloat = 16
+    var minNodeHeight: CGFloat = 24
     var minRibbonThickness: CGFloat = 2
     var minCanvasHeight: CGFloat = 112
-    var maxCanvasHeight: CGFloat = 220
+    var maxCanvasHeight: CGFloat = 244
     var singleFlowMaxBarHeight: CGFloat = 56
 
     static let `default` = SankeyLayoutMetrics()
@@ -46,14 +46,60 @@ struct SankeyRibbonGeometry: Identifiable, Equatable {
         )
     }
 
-    /// Evaluates the upper and lower cubic Bézier Y bounds at horizontal coordinate `posX`.
+    /// Evaluates the upper and lower cubic Bézier Y bounds at horizontal coordinate `posX`
+    /// by solving the horizontal cubic Bézier equation `x(t) = posX`.
     func yRange(at posX: CGFloat) -> ClosedRange<CGFloat>? {
         let span = endX - startX
         guard span > 0, posX >= startX, posX <= endX else { return nil }
-        let paramT = max(0, min(1, (posX - startX) / span))
+        let paramT = solveParameterT(forX: posX)
         let topY = cubicY(paramT: paramT, startY: sourceTopY, endY: targetTopY)
         let bottomY = cubicY(paramT: paramT, startY: sourceBottomY, endY: targetBottomY)
         return min(topY, bottomY) ... max(topY, bottomY)
+    }
+
+    func cubicX(paramT: CGFloat) -> CGFloat {
+        let inv = 1 - paramT
+        let inv2 = inv * inv
+        let sqT = paramT * paramT
+        let ctrl1X = startX + controlOffsetX
+        let ctrl2X = endX - controlOffsetX
+        return inv2 * inv * startX
+            + 3 * inv2 * paramT * ctrl1X
+            + 3 * inv * sqT * ctrl2X
+            + sqT * paramT * endX
+    }
+
+    func solveParameterT(forX posX: CGFloat) -> CGFloat {
+        let span = endX - startX
+        guard span > 0 else { return 0 }
+        if posX <= startX { return 0 }
+        if posX >= endX { return 1 }
+
+        var low: CGFloat = 0
+        var high: CGFloat = 1
+        var paramT = (posX - startX) / span
+        for _ in 0 ..< 12 {
+            let currentX = cubicX(paramT: paramT)
+            let error = currentX - posX
+            if abs(error) < 0.0005 { return paramT }
+            if error < 0 {
+                low = paramT
+            } else {
+                high = paramT
+            }
+            let deriv = cubicXDerivative(paramT: paramT)
+            let candidate = deriv > 0.0001 ? paramT - error / deriv : (low + high) * 0.5
+            paramT = (candidate > low && candidate < high) ? candidate : (low + high) * 0.5
+        }
+        return paramT
+    }
+
+    private func cubicXDerivative(paramT: CGFloat) -> CGFloat {
+        let inv = 1 - paramT
+        let span = endX - startX
+        let ctrl = controlOffsetX
+        let midDelta = span - 2 * ctrl
+        return 3 * (inv * inv * ctrl + 2 * inv * paramT * midDelta + paramT * paramT * ctrl)
     }
 
     private func cubicY(paramT: CGFloat, startY: CGFloat, endY: CGFloat) -> CGFloat {
@@ -86,7 +132,7 @@ struct SankeyLayoutResult: Equatable {
     )
 
     /// Returns the topmost ribbon under `point`, favoring narrower ribbons when overlapping.
-    func hitTestRibbon(at point: CGPoint, verticalTolerance: CGFloat = 2.0) -> SankeyFlow? {
+    func hitTestRibbon(at point: CGPoint, verticalTolerance: CGFloat = 3.0) -> SankeyFlow? {
         guard point.x >= ribbonZoneMinX, point.x <= ribbonZoneMaxX else { return nil }
         var bestMatch: (flow: SankeyFlow, thickness: CGFloat)?
         for ribbon in ribbons {
@@ -121,7 +167,7 @@ enum SankeyLayout {
     ) -> CGFloat {
         guard !graph.isEmpty else { return 0 }
         let maxCount = max(graph.agents.count, graph.models.count)
-        let raw = 92 + CGFloat(maxCount) * 18.5
+        let raw = 72 + CGFloat(maxCount) * 24.5
         return min(metrics.maxCanvasHeight, max(metrics.minCanvasHeight, raw.rounded()))
     }
 

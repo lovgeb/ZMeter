@@ -6,7 +6,7 @@ import XCTest
 import ZMeterCore
 
 final class SankeyUsageFlowTests: XCTestCase {
-    private func makeSegment(
+    func makeSegment(
         _ name: String,
         tokens: Int,
         input: Int = 0,
@@ -26,7 +26,7 @@ final class SankeyUsageFlowTests: XCTestCase {
         )
     }
 
-    private func makePeriod(
+    func makePeriod(
         modelsByAgent: [String: [ModelSegment]] = [:],
         modelTotals: [ModelSegment] = [],
         agentTotals: [ModelSegment] = [],
@@ -212,6 +212,8 @@ final class SankeyUsageFlowTests: XCTestCase {
         XCTAssertEqual(modelOnlyGraph.agents.map(\.id), [SankeyGraph.unattributedAgentID])
         XCTAssertEqual(modelOnlyGraph.models.map(\.id), ["gpt-5"])
         XCTAssertEqual(modelOnlyGraph.totalTokens, 400)
+        XCTAssertEqual(modelOnlyGraph.visibleAgentCount, 0)
+        XCTAssertEqual(modelOnlyGraph.visibleModelCount, 1)
 
         let agentOnly = makePeriod(agentTotals: [makeSegment("claude", tokens: 350)])
         let agentOnlyGraph = SankeyGraphBuilder.build(
@@ -221,6 +223,8 @@ final class SankeyUsageFlowTests: XCTestCase {
         XCTAssertEqual(agentOnlyGraph.agents.map(\.id), ["claude"])
         XCTAssertEqual(agentOnlyGraph.models.map(\.id), [SankeyGraph.otherModelID])
         XCTAssertEqual(agentOnlyGraph.totalTokens, 350)
+        XCTAssertEqual(agentOnlyGraph.visibleAgentCount, 1)
+        XCTAssertEqual(agentOnlyGraph.visibleModelCount, 0)
 
         let emptyGraph = SankeyGraphBuilder.build(
             period: makePeriod(),
@@ -232,11 +236,11 @@ final class SankeyUsageFlowTests: XCTestCase {
 }
 
 final class SankeySelectionAndCacheTests: XCTestCase {
-    private func makeSegment(_ name: String, tokens: Int) -> ModelSegment {
+    func makeSegment(_ name: String, tokens: Int) -> ModelSegment {
         ModelSegment(model: name, tokens: tokens, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0)
     }
 
-    private func makePeriod(modelsByAgent: [String: [ModelSegment]]) -> PeriodSnapshot {
+    func makePeriod(modelsByAgent: [String: [ModelSegment]]) -> PeriodSnapshot {
         let total = modelsByAgent.values.joined().reduce(0) { $0 + $1.tokens }
         return PeriodSnapshot(
             period: .month,

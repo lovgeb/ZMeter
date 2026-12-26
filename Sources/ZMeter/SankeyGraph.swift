@@ -128,3 +128,79 @@ struct SankeyGraphBuildOptions {
     var chinese: Bool = prefersChinese
     var isAgentInstalled: (String) -> Bool = { _ in true }
 }
+
+/// Compact two-line display label (primary title + optional muted subtitle) for right-column model nodes.
+struct SankeyModelLabel: Equatable {
+    let primary: String
+    let subtitle: String?
+
+    static func forNode(_ node: SankeyNode) -> SankeyModelLabel {
+        if node.isTail {
+            let sub = node.tailCount > 0 ? "+\(node.tailCount)" : nil
+            return SankeyModelLabel(primary: node.shortLabel, subtitle: sub)
+        }
+        return split(node.label)
+    }
+
+    static func split(_ rawModel: String) -> SankeyModelLabel {
+        let trimmed = rawModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return SankeyModelLabel(primary: rawModel, subtitle: nil)
+        }
+
+        if let slashIdx = trimmed.firstIndex(of: "/") {
+            let provider = String(trimmed[..<slashIdx])
+            let remainder = String(trimmed[trimmed.index(after: slashIdx)...])
+            if !provider.isEmpty, !remainder.isEmpty {
+                let nested = splitUnprefixed(remainder)
+                if nested.subtitle != nil {
+                    return nested
+                }
+                return SankeyModelLabel(primary: nested.primary, subtitle: provider)
+            }
+        }
+        return splitUnprefixed(trimmed)
+    }
+
+    private static func splitUnprefixed(_ name: String) -> SankeyModelLabel {
+        if let colonIdx = name.lastIndex(of: ":") {
+            let head = String(name[..<colonIdx])
+            let tag = String(name[name.index(after: colonIdx)...])
+            if !head.isEmpty, !tag.isEmpty {
+                return SankeyModelLabel(primary: head, subtitle: tag)
+            }
+        }
+
+        let parts = name.split(separator: "-", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count >= 2 else {
+            return SankeyModelLabel(primary: name, subtitle: nil)
+        }
+        if parts.count == 2 {
+            if name.count <= 10 {
+                return SankeyModelLabel(primary: name, subtitle: nil)
+            }
+            return SankeyModelLabel(primary: parts[0], subtitle: parts[1])
+        }
+
+        let splitIdx = hyphenSplitIndex(for: parts)
+        let primary = parts[..<splitIdx].joined(separator: "-")
+        let subtitle = parts[splitIdx...].joined(separator: "-")
+        return SankeyModelLabel(primary: primary, subtitle: subtitle.isEmpty ? nil : subtitle)
+    }
+
+    private static func hyphenSplitIndex(for parts: [String]) -> Int {
+        guard let digitIdx = parts.indices.dropFirst().first(where: { parts[$0].first?.isNumber == true }) else {
+            return 2
+        }
+        if digitIdx >= 2 {
+            return digitIdx
+        }
+        if parts.count >= 4,
+           parts[1].allSatisfy(\.isNumber),
+           parts[2].allSatisfy(\.isNumber)
+        {
+            return 3
+        }
+        return 2
+    }
+}

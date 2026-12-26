@@ -142,10 +142,15 @@ struct UsageFlowInspectorFooterView: View {
                 .fixedSize()
             Text(payload.shareText)
                 .font(ZType.microMedium.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isPinned ? Color.accentColor : .secondary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
-                .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: Capsule())
+                .background(
+                    isPinned
+                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.11)
+                        : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07),
+                    in: Capsule()
+                )
                 .fixedSize()
             if isPinned {
                 TreemapUnpinButton(action: onUnpin)

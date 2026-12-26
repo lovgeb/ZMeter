@@ -15,6 +15,7 @@ struct SankeyDiagramView: View {
     let onTapAgent: (SankeyNode) -> Void
     let onTapModel: (SankeyNode) -> Void
     let onTapFlow: (SankeyFlow) -> Void
+    let onTapBackground: () -> Void
 
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.colorSchemeContrast) var contrast
@@ -71,6 +72,8 @@ struct SankeyDiagramView: View {
                 .onEnded { value in
                     if let flow = layout.hitTestRibbon(at: value.location) {
                         onTapFlow(flow)
+                    } else {
+                        onTapBackground()
                     }
                 }
         )
@@ -130,8 +133,11 @@ struct SankeyDiagramView: View {
             activeTarget: activeTarget,
             graph: layout.graph
         )
+        let isDirectlyFocused = SankeySelectionState.isAgentDirectlyFocused(node.id, activeTarget: activeTarget)
         let isSelected = selectedAgentID == node.id || pinnedTarget == .agent(node.id)
+        let isEmphasized = isDirectlyFocused || isSelected
         let totalWidth = geom.barRect.maxX - geom.labelRect.minX
+        let hitHeight = max(geom.barRect.height, 24)
         let descriptor = SankeyAccessibility.agentDescriptor(
             node: node,
             totalTokens: layout.graph.totalTokens,
@@ -142,23 +148,23 @@ struct SankeyDiagramView: View {
         return Button {
             onTapAgent(node)
         } label: {
-            HStack(alignment: .center, spacing: 4) {
-                agentIcon(for: node)
-                Text(node.label)
-                    .font(isSelected || (activeTarget != nil && isHighlighted)
-                        ? ZType.microSemibold
-                        : ZType.microMedium)
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .center, spacing: SankeyLayoutMetrics.default.labelToBarGap) {
+                agentIcon(for: node, isEmphasized: isEmphasized)
+                    .frame(width: geom.labelRect.width, height: hitHeight, alignment: .center)
                 nodeBar(
                     color: agentColor(for: node),
-                    border: agentBarBorder(for: node, isSelected: isSelected),
+                    border: agentBarBorder(for: node, isSelected: isSelected, isFocused: isDirectlyFocused),
                     height: geom.barRect.height
                 )
             }
-            .frame(width: totalWidth, height: geom.barRect.height, alignment: .leading)
+            .frame(width: totalWidth, height: hitHeight, alignment: .trailing)
+            .background {
+                if isEmphasized {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(focusHaloColor(base: agentColor(for: node), isPinned: isSelected))
+                        .padding(.horizontal, -2)
+                }
+            }
             .opacity(isHighlighted ? 1.0 : dimmedNodeOpacity)
             .contentShape(Rectangle())
         }
@@ -180,6 +186,7 @@ struct SankeyDiagramView: View {
             activeTarget: activeTarget,
             graph: layout.graph
         )
+        let isDirectlyFocused = SankeySelectionState.isModelDirectlyFocused(node.id, activeTarget: activeTarget)
         let isPinned = pinnedTarget == .model(node.id)
         let totalWidth = geom.labelRect.maxX - geom.barRect.minX
         let descriptor = SankeyAccessibility.modelDescriptor(
@@ -192,25 +199,12 @@ struct SankeyDiagramView: View {
         return Button {
             onTapModel(node)
         } label: {
-            HStack(alignment: .center, spacing: 4) {
-                nodeBar(
-                    color: modelColor(for: node),
-                    border: modelBarBorder(isPinned: isPinned),
-                    height: geom.barRect.height
-                )
-                modelLeadingBadge(for: node)
-                Text(node.label)
-                    .font(isPinned || (activeTarget != nil && isHighlighted)
-                        ? ZType.microSemibold
-                        : ZType.microMedium)
-                    .foregroundStyle(isPinned ? Color.accentColor : Color.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(width: totalWidth, height: geom.barRect.height, alignment: .leading)
-            .opacity(isHighlighted ? 1.0 : dimmedNodeOpacity)
-            .contentShape(Rectangle())
+            modelNodeContent(
+                geom: geom,
+                isHighlighted: isHighlighted,
+                isDirectlyFocused: isDirectlyFocused,
+                isPinned: isPinned
+            )
         }
         .buttonStyle(.plain)
         .position(x: geom.barRect.minX + totalWidth * 0.5, y: geom.barRect.midY)

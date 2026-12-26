@@ -76,6 +76,42 @@ struct SankeySelectionState: Equatable {
         }
     }
 
+    /// Coordinates tapping an agent node with `selectedAgentID` so `pinned` and
+    /// `selectedAgentID` never compete. Returns the next `selectedAgentID`.
+    mutating func tapAgent(_ node: SankeyNode, currentSelectedAgentID: String?) -> String? {
+        if node.isTail {
+            togglePin(.agent(node.id))
+            return nil
+        }
+        if pinned != nil {
+            pinned = nil
+            return node.id
+        }
+        return currentSelectedAgentID == node.id ? nil : node.id
+    }
+
+    /// Coordinates tapping a model node, clearing `selectedAgentID` when pinning a model.
+    mutating func tapModel(_ node: SankeyNode, currentSelectedAgentID: String?) -> String? {
+        let target = SankeyInteractionTarget.model(node.id)
+        if pinned == target {
+            pinned = nil
+            return currentSelectedAgentID
+        }
+        pinned = target
+        return nil
+    }
+
+    /// Coordinates tapping a flow ribbon, clearing `selectedAgentID` when pinning a flow.
+    mutating func tapFlow(_ flow: SankeyFlow, currentSelectedAgentID: String?) -> String? {
+        let target = SankeyInteractionTarget.flow(agentID: flow.agentID, modelID: flow.modelID)
+        if pinned == target {
+            pinned = nil
+            return currentSelectedAgentID
+        }
+        pinned = target
+        return nil
+    }
+
     mutating func unpin() {
         pinned = nil
     }
@@ -83,6 +119,20 @@ struct SankeySelectionState: Equatable {
     mutating func clear() {
         hovered = nil
         pinned = nil
+    }
+
+    static func isAgentDirectlyFocused(_ agentID: String, activeTarget: SankeyInteractionTarget?) -> Bool {
+        if case let .agent(targetAgentID) = activeTarget {
+            return agentID == targetAgentID
+        }
+        return false
+    }
+
+    static func isModelDirectlyFocused(_ modelID: String, activeTarget: SankeyInteractionTarget?) -> Bool {
+        if case let .model(targetModelID) = activeTarget {
+            return modelID == targetModelID
+        }
+        return false
     }
 
     static func isAgentHighlighted(

@@ -1500,102 +1500,12 @@
     }
   },
   {
-    "text": "                    ? \"\\(period.modelTotals.count) \\(prefersChinese ? \"个模型\" : (period.modelTotals.count == 1 ? \"model\" : \"models\")) · \"",
-    "violation": {
-      "location": {
-        "character": 1,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2139
-      },
-      "reason": "Line should be 120 characters or less; currently it has 135 characters",
-      "ruleDescription": "Lines should not span too many characters.",
-      "ruleIdentifier": "line_length",
-      "ruleName": "Line Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        let fg: Color = isFlat",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2272
-      },
-      "reason": "Variable name 'fg' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        let bg: Color = isFlat",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2277
-      },
-      "reason": "Variable name 'bg' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "            : \"\\(DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)) – \\(DashboardView.formatDayKey(period.previousEndKey, includeYear: includeEndYear))\"",
-    "violation": {
-      "location": {
-        "character": 1,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2302
-      },
-      "reason": "Line should be 120 characters or less; currently it has 185 characters",
-      "ruleDescription": "Lines should not span too many characters.",
-      "ruleIdentifier": "line_length",
-      "ruleName": "Line Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                        \"\\(visibleAgentTotals.count) \\(prefersChinese ? \"个 Agent\" : (visibleAgentTotals.count == 1 ? \"agent\" : \"agents\")) · \\(periodRangeLabel(period))\"",
-    "violation": {
-      "location": {
-        "character": 1,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2563
-      },
-      "reason": "Line should be 120 characters or less; currently it has 168 characters",
-      "ruleDescription": "Lines should not span too many characters.",
-      "ruleIdentifier": "line_length",
-      "ruleName": "Line Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                        \"\\(models.count) \\(prefersChinese ? \"个模型\" : (models.count == 1 ? \"model\" : \"models\")) · \\(periodRangeLabel(period))\"",
-    "violation": {
-      "location": {
-        "character": 1,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2571
-      },
-      "reason": "Line should be 120 characters or less; currently it has 140 characters",
-      "ruleDescription": "Lines should not span too many characters.",
-      "ruleIdentifier": "line_length",
-      "ruleName": "Line Length",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "    private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {",
     "violation": {
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3016
+        "line": 2605
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 84 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1610,7 +1520,7 @@
       "location": {
         "character": 25,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3060
+        "line": 2649
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -1625,7 +1535,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3315
+        "line": 2904
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -1640,7 +1550,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3316
+        "line": 2905
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -1655,7 +1565,7 @@
       "location": {
         "character": 25,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3330
+        "line": 2919
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -1670,7 +1580,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3331
+        "line": 2920
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -1685,7 +1595,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3353
+        "line": 2942
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -1700,9 +1610,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3810
+        "line": 3399
       },
-      "reason": "File should contain 1000 lines or less: currently contains 3810",
+      "reason": "File should contain 1000 lines or less: currently contains 3399",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

@@ -12,7 +12,7 @@ struct UsageFlowCardView: View {
     let onJumpToCurrentPeriod: () -> Void
     var chinese: Bool = prefersChinese
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection = SankeySelectionState()
     @StateObject private var flowCache = SankeyFlowCache()
@@ -29,9 +29,11 @@ struct UsageFlowCardView: View {
         let visibleAgentIDs = period.agentTotals
             .filter { isAgentInstalled($0.model) }
             .map(\.model)
-        let activeAgent = selectedModelAgent.flatMap { agentID in
-            (isAgentInstalled(agentID) && period.modelsByAgent[agentID] != nil) ? agentID : nil
-        }
+        let activeAgent = SankeyGraphBuilder.resolveActiveAgent(
+            selectedAgentID: selectedModelAgent,
+            period: period,
+            isAgentInstalled: { isAgentInstalled($0) }
+        )
         let memoized = flowCache.resolve(SankeyFlowCacheRequest(
             snapshotGeneratedAt: snapshot.generatedAt,
             period: period,
@@ -66,7 +68,7 @@ struct UsageFlowCardView: View {
                     CacheEfficiencyStripView(summary: period.cacheSummary)
                 }
 
-                columnHeadersRow
+                columnHeadersRow(graph: memoized.graph, activeTarget: activeTarget, isPinned: showingPinned)
 
                 SankeyDiagramView(
                     layout: memoized.layout,
@@ -78,8 +80,9 @@ struct UsageFlowCardView: View {
                     onHover: { selection.hover($0) },
                     onEndHover: { selection.endHover($0) },
                     onTapAgent: { handleTapAgent($0, activeAgent: activeAgent) },
-                    onTapModel: { selection.togglePin(.model($0.id)) },
-                    onTapFlow: { selection.togglePin(.flow(agentID: $0.agentID, modelID: $0.modelID)) }
+                    onTapModel: { handleTapModel($0, activeAgent: activeAgent) },
+                    onTapFlow: { handleTapFlow($0, activeAgent: activeAgent) },
+                    onTapBackground: { handleClearFocus(activeAgent: activeAgent) }
                 )
 
                 UsageFlowInspectorFooterView(
@@ -90,7 +93,7 @@ struct UsageFlowCardView: View {
                     activeTarget: activeTarget,
                     isPinned: showingPinned,
                     chinese: chinese,
-                    onUnpin: { handleUnpin(activeAgent: activeAgent) }
+                    onUnpin: { handleClearFocus(activeAgent: activeAgent) }
                 )
             }
         }
@@ -104,20 +107,35 @@ struct UsageFlowCardView: View {
     }
 
     private func handleTapAgent(_ node: SankeyNode, activeAgent: String?) {
-        if node.isTail {
-            selection.togglePin(.agent(node.id))
-            return
-        }
-        selection.unpin()
-        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-            selectedModelAgent = (activeAgent == node.id) ? nil : node.id
+        let nextAgent = selection.tapAgent(node, currentSelectedAgentID: activeAgent)
+        if nextAgent != selectedModelAgent {
+            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                selectedModelAgent = nextAgent
+            }
         }
     }
 
-    private func handleUnpin(activeAgent: String?) {
-        if selection.pinned != nil {
-            selection.unpin()
-        } else if activeAgent != nil {
+    private func handleTapModel(_ node: SankeyNode, activeAgent: String?) {
+        let nextAgent = selection.tapModel(node, currentSelectedAgentID: activeAgent)
+        if nextAgent != selectedModelAgent {
+            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                selectedModelAgent = nextAgent
+            }
+        }
+    }
+
+    private func handleTapFlow(_ flow: SankeyFlow, activeAgent: String?) {
+        let nextAgent = selection.tapFlow(flow, currentSelectedAgentID: activeAgent)
+        if nextAgent != selectedModelAgent {
+            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                selectedModelAgent = nextAgent
+            }
+        }
+    }
+
+    private func handleClearFocus(activeAgent: String?) {
+        selection.unpin()
+        if activeAgent != nil || selectedModelAgent != nil {
             withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                 selectedModelAgent = nil
             }
@@ -182,21 +200,6 @@ struct UsageFlowCardView: View {
         }
     }
 
-    private func headerCountPrefix(graph: SankeyGraph, compact: Bool) -> String {
-        guard period.bucket.tokens > 0, !graph.isEmpty else { return "" }
-        let agents = graph.visibleAgentCount
-        let models = graph.visibleModelCount
-        if compact {
-            return chinese ? "\(agents)A·\(models)M · " : "\(agents)A · \(models)M · "
-        }
-        if chinese {
-            return "\(agents) 个 Agent · \(models) 个模型 · "
-        }
-        let agentWord = agents == 1 ? "agent" : "agents"
-        let modelWord = models == 1 ? "model" : "models"
-        return "\(agents) \(agentWord) · \(models) \(modelWord) · "
-    }
-
     private var heroMetricsRow: some View {
         HStack(alignment: .center, spacing: 6) {
             Text(Fmt.tokens(period.bucket.tokens))
@@ -213,109 +216,39 @@ struct UsageFlowCardView: View {
         }
     }
 
-    private var columnHeadersRow: some View {
-        HStack(alignment: .center, spacing: 0) {
+    private func columnHeadersRow(
+        graph: SankeyGraph,
+        activeTarget: SankeyInteractionTarget?,
+        isPinned: Bool
+    ) -> some View {
+        let focusSummary = inlineFocusSummary(graph: graph, activeTarget: activeTarget)
+        return HStack(alignment: .center, spacing: 6) {
             Text(L("Agents", chinese: chinese))
                 .font(ZType.microMedium)
                 .foregroundStyle(Color.secondary.opacity(0.82))
+                .fixedSize()
+            Spacer(minLength: 4)
+            if let focusSummary {
+                HStack(spacing: 3) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 7.5, weight: .semibold))
+                    }
+                    Text(focusSummary)
+                        .font(ZType.microMedium.monospacedDigit())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .foregroundStyle(isPinned ? Color.accentColor : Color.secondary)
+                .transition(.opacity)
+            }
             Spacer(minLength: 4)
             Text(L("Models", chinese: chinese))
                 .font(ZType.microMedium)
                 .foregroundStyle(Color.secondary.opacity(0.82))
+                .fixedSize()
         }
+        .frame(height: 14)
         .padding(.bottom, -4)
-    }
-}
-
-extension UsageFlowCardView {
-    private func periodRangeLabel(_ period: PeriodSnapshot) -> String {
-        DashboardView.formatPeriodRangeLabel(
-            period,
-            referenceDate: snapshot.generatedAt,
-            calendar: snapshot.calendar,
-            chinese: chinese
-        )
-    }
-
-    @ViewBuilder
-    private var periodSubLabelView: some View {
-        if period.period == .day {
-            Text("\(DashboardView.countString(period.bucket.messages)) \(L("msgs", chinese: chinese))")
-                .font(ZType.microMedium.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.80)
-                .allowsTightening(true)
-        } else {
-            Text("\(period.activeDays)/\(period.spanDays) \(L("active days", chinese: chinese))")
-                .font(ZType.microMedium.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.80)
-                .allowsTightening(true)
-        }
-    }
-
-    private var periodSubLabelTooltip: String {
-        let msgs = "\(DashboardView.countString(period.bucket.messages)) \(L("msgs", chinese: chinese))"
-        if period.period == .day { return msgs }
-        var parts = [msgs]
-        if period.dailyAverageTokens > 0 {
-            parts.append("\(L("Daily avg", chinese: chinese)) \(Fmt.tokens(period.dailyAverageTokens))")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private func periodDeltaBadge(deltaText: String, pct: Double) -> some View {
-        let isFlat = period.bucket.tokens == period.previousTokens
-        let foreground: Color = isFlat
-            ? .secondary
-            : (pct > 0
-                ? ZColor.positive(for: colorScheme)
-                : ZColor.declineForeground(for: colorScheme))
-        let background: Color = isFlat
-            ? Color.primary.opacity(0.07)
-            : (pct > 0
-                ? Color.green.opacity(colorScheme == .dark ? 0.16 : 0.11)
-                : ZColor.declineBackground(for: colorScheme))
-        return Text("\(DashboardView.periodDeltaPrefix(period, chinese: chinese)) \(deltaText)")
-            .font(ZType.microSemibold.monospacedDigit())
-            .foregroundStyle(foreground)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 2)
-            .background(background, in: Capsule())
-            .help(periodDeltaTooltip(deltaText: deltaText))
-    }
-
-    private func periodDeltaTooltip(deltaText: String) -> String {
-        let cal = snapshot.calendar
-        let currentYear = cal.component(.year, from: snapshot.generatedAt)
-        let prevStartYear = yearFromDayKey(period.previousStartKey)
-        let prevEndYear = yearFromDayKey(period.previousEndKey)
-        let includeStartYear = prevStartYear != nil && prevStartYear != currentYear
-        let includeEndYear = prevEndYear != nil && prevEndYear != currentYear && prevEndYear != prevStartYear
-        let range: String
-        if period.previousStartKey == period.previousEndKey {
-            range = DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)
-        } else {
-            let start = DashboardView.formatDayKey(period.previousStartKey, includeYear: includeStartYear)
-            let end = DashboardView.formatDayKey(period.previousEndKey, includeYear: includeEndYear)
-            range = "\(start) – \(end)"
-        }
-        return DashboardView.formatPeriodDeltaTooltip(
-            prefix: DashboardView.periodDeltaPrefix(period, chinese: chinese),
-            range: range,
-            previousTokens: period.previousTokens,
-            currentTokens: period.bucket.tokens,
-            deltaText: deltaText,
-            chinese: chinese
-        )
-    }
-
-    private func yearFromDayKey(_ key: String) -> Int? {
-        let prefix = key.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).first
-        return prefix.flatMap { Int($0) }
     }
 }

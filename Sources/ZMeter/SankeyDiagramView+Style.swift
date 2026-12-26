@@ -13,22 +13,113 @@ extension SankeyDiagramView {
     }
 
     @ViewBuilder
-    func agentIcon(for node: SankeyNode) -> some View {
-        let ring = Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.12)
+    func agentIcon(for node: SankeyNode, isEmphasized: Bool) -> some View {
+        let ring = isEmphasized
+            ? agentColor(for: node).opacity(colorScheme == .dark ? 0.85 : 0.72)
+            : Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.12)
         if node.isTail {
             ZStack {
                 Circle()
                     .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09))
-                Image(systemName: node.id == SankeyGraph.unattributedAgentID
-                    ? "questionmark"
-                    : "square.grid.2x2.fill")
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                Circle()
+                    .strokeBorder(ring, lineWidth: isEmphasized ? 1.0 : 0.6)
+                if node.id == SankeyGraph.unattributedAgentID {
+                    Image(systemName: "questionmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                } else if node.tailCount > 0 {
+                    Text("+\(node.tailCount)")
+                        .font(.system(size: 8, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "square.grid.2x2.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
             }
-            .frame(width: 14, height: 14)
+            .frame(width: 18, height: 18)
         } else {
-            AgentIconView(clientID: node.id, size: 14, ringColor: ring)
+            AgentIconView(clientID: node.id, size: 18, ringColor: ring)
         }
+    }
+
+    func modelNodeContent(
+        geom: SankeyNodeGeometry,
+        isHighlighted: Bool,
+        isDirectlyFocused: Bool,
+        isPinned: Bool
+    ) -> some View {
+        let node = geom.node
+        let isEmphasized = isDirectlyFocused || isPinned
+        let totalWidth = geom.labelRect.maxX - geom.barRect.minX
+        let hitHeight = max(geom.barRect.height, 24)
+        return HStack(alignment: .center, spacing: SankeyLayoutMetrics.default.labelToBarGap) {
+            nodeBar(
+                color: modelColor(for: node),
+                border: modelBarBorder(isPinned: isPinned, isFocused: isDirectlyFocused),
+                height: geom.barRect.height
+            )
+            HStack(alignment: .center, spacing: 4) {
+                modelLeadingBadge(for: node)
+                modelLabelView(
+                    node: node,
+                    barHeight: geom.barRect.height,
+                    isPinned: isPinned,
+                    isActive: isEmphasized || (activeTarget != nil && isHighlighted)
+                )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: totalWidth, height: hitHeight, alignment: .leading)
+        .background {
+            if isEmphasized {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(focusHaloColor(base: modelColor(for: node), isPinned: isPinned))
+                    .padding(.horizontal, -2)
+            }
+        }
+        .opacity(isHighlighted ? 1.0 : dimmedNodeOpacity)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    func modelLabelView(
+        node: SankeyNode,
+        barHeight: CGFloat,
+        isPinned: Bool,
+        isActive: Bool
+    ) -> some View {
+        let split = SankeyModelLabel.forNode(node)
+        let titleFont = isActive ? ZType.microSemibold : ZType.microMedium
+        if let subtitle = split.subtitle, barHeight >= 21 {
+            VStack(alignment: .leading, spacing: 0.5) {
+                Text(split.primary)
+                    .font(titleFont)
+                    .foregroundStyle(isPinned ? Color.accentColor : Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(subtitle)
+                    .font(.system(size: 8.5, weight: .regular))
+                    .foregroundStyle(isPinned ? Color.accentColor.opacity(0.82) : Color.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text(node.label)
+                .font(titleFont)
+                .foregroundStyle(isPinned ? Color.accentColor : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    func focusHaloColor(base: Color, isPinned: Bool) -> Color {
+        if isPinned {
+            return Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.10)
+        }
+        return base.opacity(colorScheme == .dark ? 0.14 : 0.09)
     }
 
     @ViewBuilder
@@ -39,7 +130,7 @@ extension SankeyDiagramView {
                 .frame(width: 5, height: 5)
         } else if let iconID = ModelColor.iconClientID(for: node.id) {
             let ring = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
-            AgentIconView(clientID: iconID, size: 11, ringColor: ring)
+            AgentIconView(clientID: iconID, size: 10, ringColor: ring)
         } else {
             Circle()
                 .fill(modelColor(for: node))
@@ -69,19 +160,19 @@ extension SankeyDiagramView {
 
     func ribbonOpacity(isHighlighted: Bool, isDirect: Bool) -> Double {
         if activeTarget == nil {
-            if contrast == .increased { return colorScheme == .dark ? 0.60 : 0.56 }
-            return colorScheme == .dark ? 0.44 : 0.38
+            if contrast == .increased { return colorScheme == .dark ? 0.62 : 0.58 }
+            return colorScheme == .dark ? 0.46 : 0.40
         }
         if isHighlighted {
-            if contrast == .increased { return 0.92 }
-            if isDirect { return colorScheme == .dark ? 0.88 : 0.84 }
-            return colorScheme == .dark ? 0.78 : 0.74
+            if contrast == .increased { return 0.94 }
+            if isDirect { return colorScheme == .dark ? 0.90 : 0.86 }
+            return colorScheme == .dark ? 0.82 : 0.78
         }
-        return contrast == .increased ? 0.14 : (colorScheme == .dark ? 0.10 : 0.09)
+        return contrast == .increased ? 0.13 : (colorScheme == .dark ? 0.08 : 0.07)
     }
 
     var dimmedNodeOpacity: Double {
-        contrast == .increased ? 0.45 : 0.34
+        contrast == .increased ? 0.42 : 0.28
     }
 
     func agentColor(for node: SankeyNode) -> Color {
@@ -110,15 +201,17 @@ extension SankeyDiagramView {
             : Color(red: 0.52, green: 0.56, blue: 0.63)
     }
 
-    func agentBarBorder(for node: SankeyNode, isSelected: Bool) -> Color {
+    func agentBarBorder(for node: SankeyNode, isSelected: Bool, isFocused: Bool) -> Color {
         if isSelected { return Color.accentColor }
+        if isFocused { return Color.primary.opacity(colorScheme == .dark ? 0.55 : 0.42) }
         if contrast == .increased { return Color.primary.opacity(0.45) }
         if node.isTail { return Color.primary.opacity(0.14) }
         return AgentStyle.swatchBorder(for: node.id, colorScheme: colorScheme)
     }
 
-    func modelBarBorder(isPinned: Bool) -> Color {
+    func modelBarBorder(isPinned: Bool, isFocused: Bool) -> Color {
         if isPinned { return Color.accentColor }
+        if isFocused { return Color.primary.opacity(colorScheme == .dark ? 0.55 : 0.42) }
         if contrast == .increased { return Color.primary.opacity(0.45) }
         return .clear
     }

@@ -26,6 +26,28 @@ private struct NodeBuildContext {
 
 /// Pure deterministic builder that converts `PeriodSnapshot` bipartite data into a `SankeyGraph`.
 enum SankeyGraphBuilder {
+    /// Resolves whether `selectedAgentID` is active in `period` using the same
+    /// installed-agent filtering and fallback rules as `build(period:options:)`.
+    static func resolveActiveAgent(
+        selectedAgentID: String?,
+        period: PeriodSnapshot,
+        isAgentInstalled: (String) -> Bool = { _ in true }
+    ) -> String? {
+        guard let selectedAgentID, isAgentInstalled(selectedAgentID) else { return nil }
+        let hasBipartiteEdges = period.modelsByAgent.contains { agentID, segments in
+            isAgentInstalled(agentID) && segments.contains { $0.tokens > 0 }
+        }
+        if hasBipartiteEdges {
+            let hasAgentSegments = period.modelsByAgent[selectedAgentID]?.contains { $0.tokens > 0 } ?? false
+            return hasAgentSegments ? selectedAgentID : nil
+        }
+        if period.modelTotals.contains(where: { $0.tokens > 0 }) {
+            return nil
+        }
+        let hasFallbackAgent = period.agentTotals.contains { $0.model == selectedAgentID && $0.tokens > 0 }
+        return hasFallbackAgent ? selectedAgentID : nil
+    }
+
     static func build(
         period: PeriodSnapshot,
         options: SankeyGraphBuildOptions = SankeyGraphBuildOptions()
@@ -127,7 +149,7 @@ enum SankeyGraphBuilder {
             edges: edges,
             agentTotals: [SankeyGraph.unattributedAgentID: total],
             modelTotals: modelTotals,
-            visibleAgentCount: 1,
+            visibleAgentCount: 0,
             visibleModelCount: modelTotals.count
         )
     }
@@ -156,7 +178,7 @@ enum SankeyGraphBuilder {
             agentTotals: agentTotals,
             modelTotals: [SankeyGraph.otherModelID: total],
             visibleAgentCount: agentTotals.count,
-            visibleModelCount: 1
+            visibleModelCount: 0
         )
     }
 
