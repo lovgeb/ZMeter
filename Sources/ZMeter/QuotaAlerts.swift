@@ -102,8 +102,10 @@ struct QuotaAlertEvaluator {
         let thresholds: [Int]
         let thresholdSet: Set<Int>
         let paceAlertsEnabled: Bool
+        let paceSchedule: QuotaPaceSchedule
         let notifyOnReset: Bool
         let now: Date
+        let calendar: Calendar
         let isActive: Bool
     }
 
@@ -125,7 +127,8 @@ struct QuotaAlertEvaluator {
         quotas: [ProviderQuota],
         settings: QuotaDisplaySettings,
         configuredWebhookIDs: Set<UUID> = [],
-        now: Date = Date()
+        now: Date = Date(),
+        calendar: Calendar = .current
     ) -> [QuotaAlertEvent] {
         let sanitizedThresholds = QuotaDisplaySettings.sanitizeThresholds(settings.alertThresholds)
         let hasActiveWebhook = settings.webhookDestinations.contains { destination in
@@ -135,8 +138,10 @@ struct QuotaAlertEvaluator {
             thresholds: sanitizedThresholds,
             thresholdSet: Set(sanitizedThresholds),
             paceAlertsEnabled: settings.paceAlertsEnabled,
+            paceSchedule: settings.paceSchedule,
             notifyOnReset: settings.notifyOnReset,
             now: now,
+            calendar: calendar,
             isActive: settings.alertsEnabled || hasActiveWebhook
         )
         var events: [QuotaAlertEvent] = []
@@ -232,7 +237,15 @@ extension QuotaAlertEvaluator {
         ctx: EvalContext
     ) -> [QuotaAlertEvent] {
         let key = WindowKey(accountKey: quota.accountKey, window: sample.window)
-        let pace = ctx.paceAlertsEnabled ? Self.paceAssessment(for: sample.window, quota: quota, now: ctx.now) : nil
+        let pace = ctx.paceAlertsEnabled
+            ? Self.paceAssessment(
+                for: sample.window,
+                quota: quota,
+                now: ctx.now,
+                schedule: ctx.paceSchedule,
+                calendar: ctx.calendar
+            )
+            : nil
 
         guard let previous = states[key], ctx.isActive else {
             states[key] = Self.baselineState(sample: sample, thresholds: ctx.thresholds, pace: pace)
@@ -359,13 +372,15 @@ extension QuotaAlertEvaluator {
     private static func paceAssessment(
         for window: QuotaAlertWindow,
         quota: ProviderQuota,
-        now: Date
+        now: Date,
+        schedule: QuotaPaceSchedule,
+        calendar: Calendar
     ) -> QuotaPaceAssessment? {
         switch window {
         case .session:
-            QuotaPaceCalculator.evaluateSession(for: quota, now: now)
+            QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: schedule, calendar: calendar)
         case .weekly:
-            QuotaPaceCalculator.evaluateWeekly(for: quota, now: now)
+            QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: schedule, calendar: calendar)
         }
     }
 

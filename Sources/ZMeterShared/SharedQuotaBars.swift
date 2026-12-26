@@ -137,6 +137,7 @@ import Foundation
         public var quotaOrientation: StatusBarQuotaOrientation
         public var monochrome: Bool
         public var now: Date
+        public var paceSchedule: QuotaPaceSchedule?
 
         public static let barWidth: CGFloat = 3
         public static let barHeight: CGFloat = 15
@@ -145,12 +146,14 @@ import Foundation
             quotas: [ProviderQuota],
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
             monochrome: Bool = false,
-            now: Date = Date()
+            now: Date = Date(),
+            paceSchedule: QuotaPaceSchedule? = nil
         ) {
             self.quotas = quotas
             self.quotaOrientation = quotaOrientation
             self.monochrome = monochrome
             self.now = now
+            self.paceSchedule = paceSchedule
         }
 
         public static func fillHeight(
@@ -190,9 +193,17 @@ import Foundation
                     ForEach(displayed) { quota in
                         QuotaBarPair(
                             session: quota.sessionRemainingPercent,
-                            sessionPace: QuotaPaceCalculator.evaluateSession(for: quota, now: now),
+                            sessionPace: QuotaPaceCalculator.evaluateSession(
+                                for: quota,
+                                now: now,
+                                schedule: paceSchedule
+                            ),
                             weekly: quota.weeklyRemainingPercent,
-                            weeklyPace: QuotaPaceCalculator.evaluateWeekly(for: quota, now: now),
+                            weeklyPace: QuotaPaceCalculator.evaluateWeekly(
+                                for: quota,
+                                now: now,
+                                schedule: paceSchedule
+                            ),
                             quotaOrientation: quotaOrientation,
                             monochrome: monochrome,
                             monogram: showMonogram ? quota.monogram : nil

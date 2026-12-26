@@ -70,7 +70,10 @@ public final class LocalExtensionHost {
             enabled: enabled,
             cachedExtensions: cached?.extensions
         )
-        if !forceRefresh, let cached, cached.fingerprint == currentFingerprint {
+        let canReuseCache = !forceRefresh
+            && cached?.extensions.allSatisfy(\.isValid) == true
+            && cached?.fingerprint == currentFingerprint
+        if canReuseCache, let cached {
             return cached.extensions
         }
         let discovered = scanExtensions(enabled: enabled)

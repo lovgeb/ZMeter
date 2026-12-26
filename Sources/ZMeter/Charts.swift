@@ -2870,26 +2870,41 @@ struct QuotaBurndownGeometry: Equatable, Sendable {
         let sample: QuotaHistorySample
     }
 
+    struct EvenUseGuidePoint: Equatable, Sendable {
+        let normalizedX: Double
+        let normalizedY: Double
+    }
+
     static let plotInsetX: CGFloat = 4
     static let plotInsetY: CGFloat = 3
 
     let windowStart: Date?
     let windowEnd: Date?
     let hasEvenUseGuide: Bool
+    let evenUseGuidePoints: [EvenUseGuidePoint]
     let points: [NormalizedPoint]
 
     static func make(
         samples: [QuotaHistorySample],
         resetsAt: Date?,
         windowDuration: TimeInterval?,
-        orientation: StatusBarQuotaOrientation = .remaining
+        orientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule? = nil
     ) -> QuotaBurndownGeometry {
         if let resetsAt, let duration = QuotaWindowDuration.sanitized(windowDuration) {
             let start = resetsAt.addingTimeInterval(-duration)
+            let guide = buildEvenUseGuidePoints(
+                windowStart: start,
+                windowEnd: resetsAt,
+                orientation: orientation,
+                schedule: paceSchedule,
+                calendar: .current
+            )
             return QuotaBurndownGeometry(
                 windowStart: start,
                 windowEnd: resetsAt,
                 hasEvenUseGuide: true,
+                evenUseGuidePoints: guide,
                 points: mapSamples(samples, start: start, span: duration, orientation: orientation)
             )
         }
@@ -2899,6 +2914,7 @@ struct QuotaBurndownGeometry: Equatable, Sendable {
                 windowStart: first.capturedAt,
                 windowEnd: last.capturedAt,
                 hasEvenUseGuide: false,
+                evenUseGuidePoints: [],
                 points: mapSamples(samples, start: first.capturedAt, span: span, orientation: orientation)
             )
         }
@@ -2911,10 +2927,68 @@ struct QuotaBurndownGeometry: Equatable, Sendable {
                 windowStart: only.capturedAt,
                 windowEnd: only.capturedAt,
                 hasEvenUseGuide: false,
+                evenUseGuidePoints: [],
                 points: [NormalizedPoint(normalizedX: 0.5, normalizedY: clampedY, sample: only)]
             )
         }
-        return QuotaBurndownGeometry(windowStart: nil, windowEnd: nil, hasEvenUseGuide: false, points: [])
+        return QuotaBurndownGeometry(
+            windowStart: nil,
+            windowEnd: nil,
+            hasEvenUseGuide: false,
+            evenUseGuidePoints: [],
+            points: []
+        )
+    }
+
+    static func buildEvenUseGuidePoints(
+        windowStart: Date,
+        windowEnd: Date,
+        orientation: StatusBarQuotaOrientation,
+        schedule: QuotaPaceSchedule?,
+        calendar: Calendar = .current
+    ) -> [EvenUseGuidePoint] {
+        let span = windowEnd.timeIntervalSince(windowStart)
+        guard span > 0 else { return [] }
+        let linearPoints = [
+            EvenUseGuidePoint(normalizedX: 0, normalizedY: orientation == .used ? 0 : 1),
+            EvenUseGuidePoint(normalizedX: 1, normalizedY: orientation == .used ? 1 : 0)
+        ]
+        guard let schedule, schedule.applies(toWindowDuration: span) else {
+            return linearPoints
+        }
+        let intervals = QuotaPaceScheduleMath.workingIntervals(
+            from: windowStart,
+            to: windowEnd,
+            schedule: schedule,
+            calendar: calendar
+        )
+        let totalWork = intervals.reduce(0) { $0 + $1.duration }
+        guard totalWork > 0 else { return linearPoints }
+
+        var raw: [EvenUseGuidePoint] = []
+        let appendPoint: (Double, Double) -> Void = { xVal, elapsedFrac in
+            let clampedX = min(max(xVal, 0), 1)
+            let clampedFrac = min(max(elapsedFrac, 0), 1)
+            let yVal = orientation == .used ? clampedFrac : (1.0 - clampedFrac)
+            if let last = raw.last {
+                let sameX = abs(last.normalizedX - clampedX) < 1e-9
+                let sameY = abs(last.normalizedY - yVal) < 1e-9
+                if sameX, sameY { return }
+            }
+            raw.append(EvenUseGuidePoint(normalizedX: clampedX, normalizedY: yVal))
+        }
+
+        appendPoint(0, 0)
+        var cumulativeWork: TimeInterval = 0
+        for interval in intervals {
+            let startX = interval.start.timeIntervalSince(windowStart) / span
+            let endX = interval.end.timeIntervalSince(windowStart) / span
+            appendPoint(startX, cumulativeWork / totalWork)
+            cumulativeWork += interval.duration
+            appendPoint(endX, cumulativeWork / totalWork)
+        }
+        appendPoint(1, 1)
+        return raw.count >= 2 ? raw : linearPoints
     }
 
     private static func mapSamples(
@@ -2998,6 +3072,7 @@ struct QuotaBurndownSparkline: View {
     let windowDuration: TimeInterval?
     let accentColor: Color
     var orientation: StatusBarQuotaOrientation = .remaining
+    var paceSchedule: QuotaPaceSchedule = .default
     var now: Date = .init()
 
     @Environment(\.colorScheme) private var colorScheme
@@ -3035,7 +3110,8 @@ struct QuotaBurndownSparkline: View {
             samples: activeSamples,
             resetsAt: effectiveResetsAt,
             windowDuration: effectiveDuration,
-            orientation: orientation
+            orientation: orientation,
+            paceSchedule: paceSchedule
         )
         let activeHoveredPoint: QuotaBurndownGeometry.NormalizedPoint? = hoveredIndex.flatMap { idx in
             geometry.points.indices.contains(idx) ? geometry.points[idx] : nil
@@ -3148,7 +3224,7 @@ struct QuotaBurndownSparkline: View {
                     plotWidth: plotWidth,
                     insetY: insetY,
                     plotHeight: plotHeight,
-                    hasEvenUseGuide: geometry.hasEvenUseGuide
+                    guidePoints: geometry.hasEvenUseGuide ? geometry.evenUseGuidePoints : []
                 )
                 burndownCurveLayer(screenPoints: screenPoints, insetY: insetY, plotHeight: plotHeight)
                 sampleMarkersLayer(
@@ -3183,12 +3259,11 @@ private extension QuotaBurndownSparkline {
         plotWidth: CGFloat,
         insetY: CGFloat,
         plotHeight: CGFloat,
-        hasEvenUseGuide: Bool
+        guidePoints: [QuotaBurndownGeometry.EvenUseGuidePoint]
     ) -> some View {
         let guideColor = Color.secondary.opacity(colorScheme == .dark ? 0.42 : 0.36)
         let gridColor = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
         let maxX = insetX + plotWidth
-        let maxY = insetY + plotHeight
         return ZStack {
             Path { path in
                 let midY = insetY + plotHeight * 0.5
@@ -3197,15 +3272,18 @@ private extension QuotaBurndownSparkline {
             }
             .stroke(gridColor, lineWidth: 0.5)
 
-            if hasEvenUseGuide {
+            if guidePoints.count >= 2 {
                 Path { path in
-                    switch orientation {
-                    case .remaining:
-                        path.move(to: CGPoint(x: insetX, y: insetY))
-                        path.addLine(to: CGPoint(x: maxX, y: maxY))
-                    case .used:
-                        path.move(to: CGPoint(x: insetX, y: maxY))
-                        path.addLine(to: CGPoint(x: maxX, y: insetY))
+                    for (index, point) in guidePoints.enumerated() {
+                        let screenPoint = CGPoint(
+                            x: insetX + CGFloat(point.normalizedX) * plotWidth,
+                            y: insetY + CGFloat(1.0 - point.normalizedY) * plotHeight
+                        )
+                        if index == 0 {
+                            path.move(to: screenPoint)
+                        } else {
+                            path.addLine(to: screenPoint)
+                        }
                     }
                 }
                 .stroke(guideColor, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))

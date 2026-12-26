@@ -56,12 +56,25 @@ public final class KeychainStore: APIKeyStoring {
         let expiresAt: Date
     }
 
+    private struct CacheGeneration: Equatable {
+        let global: UInt64
+        let account: UInt64
+    }
+
+    private enum CacheLookup {
+        case bypass
+        case hit(String?)
+        case miss(CacheGeneration)
+    }
+
     public let service: String
     private let operations: Operations
     private let cacheTTL: TimeInterval
     private let now: () -> Date
     private let cacheLock = NSLock()
     private var cache: [String: CacheEntry] = [:]
+    private var globalGeneration: UInt64 = 0
+    private var accountGenerations: [String: UInt64] = [:]
 
     public init(
         service: String = KeychainStore.defaultService,
@@ -90,12 +103,147 @@ public final class KeychainStore: APIKeyStoring {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         if let account {
+            accountGenerations[account, default: 0] &+= 1
             cache.removeValue(forKey: account)
         } else {
+            globalGeneration &+= 1
             cache.removeAll()
         }
     }
 
+    public func readKey(account: String) -> String? {
+        let expectedGeneration: CacheGeneration?
+        switch lookupCache(for: account) {
+        case .bypass:
+            expectedGeneration = nil
+        case let .hit(cached):
+            return cached
+        case let .miss(generation):
+            expectedGeneration = generation
+        }
+
+        let (status, item) = operations.copyMatching(readQuery(account: account))
+        if status == errSecSuccess {
+            let resolved = Self.decodeKeyString(from: item)
+            if let expectedGeneration {
+                storeCachedValueIfUnchanged(resolved, for: account, expectedGeneration: expectedGeneration)
+            }
+            return resolved
+        }
+        if status == errSecItemNotFound {
+            if let expectedGeneration {
+                storeCachedValueIfUnchanged(nil, for: account, expectedGeneration: expectedGeneration)
+            }
+            return nil
+        }
+        return nil
+    }
+
+    @discardableResult
+    public func saveKey(_ value: String, account: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
+            return false
+        }
+
+        let mutationGeneration = beginMutation(for: account)
+        let match = matchQuery(account: account)
+        let attributesToUpdate = updateAttributes(data: data)
+
+        let updateStatus = operations.update(match, attributesToUpdate)
+        let saved: Bool = if updateStatus == errSecSuccess {
+            true
+        } else if updateStatus == errSecItemNotFound {
+            operations.add(addQuery(account: account, data: data)) == errSecSuccess
+        } else if Self.attributeUpdateFallbackStatuses.contains(updateStatus) {
+            replaceItemWithNewAccessibility(account: account, matchQuery: match, data: data)
+        } else {
+            false
+        }
+
+        finishMutation(
+            for: account,
+            expectedGeneration: mutationGeneration,
+            cachedValue: saved ? .some(trimmed) : nil
+        )
+        return saved
+    }
+
+    @discardableResult
+    public func deleteKey(account: String) -> Bool {
+        let mutationGeneration = beginMutation(for: account)
+        let status = operations.delete(matchQuery(account: account))
+        let deleted = status == errSecSuccess || status == errSecItemNotFound
+        finishMutation(
+            for: account,
+            expectedGeneration: mutationGeneration,
+            cachedValue: deleted ? .some(nil) : nil
+        )
+        return deleted
+    }
+
+    private func isCacheable(account: String) -> Bool {
+        cacheTTL > 0 && !account.hasPrefix(Self.webhookAccountPrefix)
+    }
+
+    private func currentGenerationLocked(for account: String) -> CacheGeneration {
+        CacheGeneration(global: globalGeneration, account: accountGenerations[account] ?? 0)
+    }
+
+    private func lookupCache(for account: String) -> CacheLookup {
+        guard isCacheable(account: account) else { return .bypass }
+        let currentNow = now()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let entry = cache[account] {
+            if currentNow < entry.expiresAt {
+                return .hit(entry.value)
+            }
+            cache.removeValue(forKey: account)
+        }
+        return .miss(currentGenerationLocked(for: account))
+    }
+
+    private func storeCachedValueIfUnchanged(
+        _ value: String?,
+        for account: String,
+        expectedGeneration: CacheGeneration
+    ) {
+        guard isCacheable(account: account) else { return }
+        let expiresAt = now().addingTimeInterval(cacheTTL)
+        cacheLock.lock()
+        if currentGenerationLocked(for: account) == expectedGeneration {
+            cache[account] = CacheEntry(value: value, expiresAt: expiresAt)
+        }
+        cacheLock.unlock()
+    }
+
+    private func beginMutation(for account: String) -> CacheGeneration {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        accountGenerations[account, default: 0] &+= 1
+        return currentGenerationLocked(for: account)
+    }
+
+    private func finishMutation(
+        for account: String,
+        expectedGeneration: CacheGeneration,
+        cachedValue: String??
+    ) {
+        let expiresAt = now().addingTimeInterval(cacheTTL)
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        let isUncontended = currentGenerationLocked(for: account) == expectedGeneration
+        accountGenerations[account, default: 0] &+= 1
+        if isUncontended, isCacheable(account: account), let value = cachedValue {
+            cache[account] = CacheEntry(value: value, expiresAt: expiresAt)
+        } else {
+            cache.removeValue(forKey: account)
+        }
+    }
+}
+
+extension KeychainStore {
     func matchQuery(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -125,90 +273,7 @@ public final class KeychainStore: APIKeyStoring {
         return query
     }
 
-    public func readKey(account: String) -> String? {
-        if let cached = cachedValue(for: account) {
-            return cached
-        }
-        let (status, item) = operations.copyMatching(readQuery(account: account))
-        if status == errSecSuccess {
-            let resolved = Self.decodeKeyString(from: item)
-            storeCachedValue(resolved, for: account)
-            return resolved
-        }
-        if status == errSecItemNotFound {
-            storeCachedValue(nil, for: account)
-            return nil
-        }
-        return nil
-    }
-
-    @discardableResult
-    public func saveKey(_ value: String, account: String) -> Bool {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
-            return false
-        }
-
-        let match = matchQuery(account: account)
-        let attributesToUpdate = updateAttributes(data: data)
-
-        let updateStatus = operations.update(match, attributesToUpdate)
-        let saved: Bool = if updateStatus == errSecSuccess {
-            true
-        } else if updateStatus == errSecItemNotFound {
-            operations.add(addQuery(account: account, data: data)) == errSecSuccess
-        } else if Self.attributeUpdateFallbackStatuses.contains(updateStatus) {
-            replaceItemWithNewAccessibility(account: account, matchQuery: match, data: data)
-        } else {
-            false
-        }
-
-        if saved {
-            storeCachedValue(trimmed, for: account)
-        } else {
-            invalidateCache(account: account)
-        }
-        return saved
-    }
-
-    @discardableResult
-    public func deleteKey(account: String) -> Bool {
-        let status = operations.delete(matchQuery(account: account))
-        let deleted = status == errSecSuccess || status == errSecItemNotFound
-        if deleted {
-            storeCachedValue(nil, for: account)
-        } else {
-            invalidateCache(account: account)
-        }
-        return deleted
-    }
-
-    private func isCacheable(account: String) -> Bool {
-        cacheTTL > 0 && !account.hasPrefix(Self.webhookAccountPrefix)
-    }
-
-    private func cachedValue(for account: String) -> String?? {
-        guard isCacheable(account: account) else { return nil }
-        let currentNow = now()
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        guard let entry = cache[account] else { return nil }
-        guard currentNow < entry.expiresAt else {
-            cache.removeValue(forKey: account)
-            return nil
-        }
-        return .some(entry.value)
-    }
-
-    private func storeCachedValue(_ value: String?, for account: String) {
-        guard isCacheable(account: account) else { return }
-        let expiresAt = now().addingTimeInterval(cacheTTL)
-        cacheLock.lock()
-        cache[account] = CacheEntry(value: value, expiresAt: expiresAt)
-        cacheLock.unlock()
-    }
-
-    private static func decodeKeyString(from item: Any?) -> String? {
+    static func decodeKeyString(from item: Any?) -> String? {
         guard let data = item as? Data, let raw = String(bytes: data, encoding: .utf8) else {
             return nil
         }
@@ -216,7 +281,7 @@ public final class KeychainStore: APIKeyStoring {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func readKeyData(account: String) -> Data? {
+    func readKeyData(account: String) -> Data? {
         let (status, item) = operations.copyMatching(readQuery(account: account))
         guard status == errSecSuccess, let data = item as? Data else {
             return nil
@@ -224,7 +289,7 @@ public final class KeychainStore: APIKeyStoring {
         return data
     }
 
-    private func replaceItemWithNewAccessibility(
+    func replaceItemWithNewAccessibility(
         account: String,
         matchQuery: [String: Any],
         data: Data

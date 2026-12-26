@@ -132,16 +132,11 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
     }
 
     public static func makeEncoder() -> JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
+        JSONFilePersistence.makeISO8601Encoder()
     }
 
     public static func makeDecoder() -> JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
+        JSONFilePersistence.makeISO8601Decoder()
     }
 
     /// Atomically writes `snapshot` to the shared container.

@@ -344,6 +344,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var globalHotkey: GlobalHotkey? = .defaultToggle
     public var providerStatusChecksEnabled: Bool = true
     public var webhookDestinations: [WebhookDestination] = []
+    public var paceSchedule: QuotaPaceSchedule = .default
     public var localAPIEnabled: Bool = false
     public var localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
 
@@ -377,6 +378,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         globalHotkey: GlobalHotkey? = .defaultToggle,
         providerStatusChecksEnabled: Bool = true,
         webhookDestinations: [WebhookDestination] = [],
+        paceSchedule: QuotaPaceSchedule = .default,
         localAPIEnabled: Bool = false,
         localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
     ) {
@@ -420,6 +422,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.globalHotkey = globalHotkey?.sanitized
         self.providerStatusChecksEnabled = providerStatusChecksEnabled
         self.webhookDestinations = Self.sanitizeWebhookDestinations(webhookDestinations)
+        self.paceSchedule = paceSchedule.sanitized
         self.localAPIEnabled = localAPIEnabled
         self.localAPIPort = Self.sanitizeLocalAPIPort(localAPIPort)
     }
@@ -452,6 +455,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case globalHotkey
         case providerStatusChecksEnabled
         case webhookDestinations
+        case paceSchedule
         case localAPIEnabled
         case localAPIPort
     }
@@ -538,6 +542,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .webhookDestinations
         ) ?? []
         webhookDestinations = Self.sanitizeWebhookDestinations(rawWebhooks)
+        paceSchedule = try container.decodeIfPresent(
+            QuotaPaceSchedule.self,
+            forKey: .paceSchedule
+        )?.sanitized ?? .default
         localAPIEnabled = try container.decodeIfPresent(Bool.self, forKey: .localAPIEnabled) ?? false
         let rawLocalAPIPort = try container.decodeIfPresent(
             Int.self,
@@ -590,6 +598,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             Self.sanitizeWebhookDestinations(webhookDestinations),
             forKey: .webhookDestinations
         )
+        try container.encode(paceSchedule.sanitized, forKey: .paceSchedule)
         try container.encode(localAPIEnabled, forKey: .localAPIEnabled)
         try container.encode(Self.sanitizeLocalAPIPort(localAPIPort), forKey: .localAPIPort)
     }
@@ -1011,6 +1020,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         webhookDestinations[index].isEnabled = enabled
     }
 
+    public mutating func setPaceSchedule(_ schedule: QuotaPaceSchedule) {
+        paceSchedule = schedule.sanitized
+    }
+
     public mutating func setLocalAPIEnabled(_ enabled: Bool) {
         localAPIEnabled = enabled
     }
@@ -1047,6 +1060,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             globalHotkey: globalHotkey?.sanitized,
             providerStatusChecksEnabled: providerStatusChecksEnabled,
             webhookDestinations: webhookDestinations,
+            paceSchedule: paceSchedule.sanitized,
             localAPIEnabled: localAPIEnabled,
             localAPIPort: localAPIPort
         )

@@ -36,16 +36,23 @@ final class SubscriptionLedgerHeatmapCache {
         Calendar
     ) -> SubscriptionHeatmapYear
 
-    let maxEntries: Int
     private let buildHandler: BuildHandler
-    private var storage: [Key: SubscriptionHeatmapYear] = [:]
-    private var insertionOrder: [Key] = []
+    private let cache: BoundedFIFOCache<Key, SubscriptionHeatmapYear>
 
-    private(set) var hitCount = 0
-    private(set) var missCount = 0
+    var maxEntries: Int {
+        cache.maxEntries
+    }
+
+    var hitCount: Int {
+        cache.hitCount
+    }
+
+    var missCount: Int {
+        cache.missCount
+    }
 
     var count: Int {
-        storage.count
+        cache.count
     }
 
     init(
@@ -59,7 +66,7 @@ final class SubscriptionLedgerHeatmapCache {
             )
         }
     ) {
-        self.maxEntries = max(1, maxEntries)
+        cache = BoundedFIFOCache(maxEntries: maxEntries)
         buildHandler = build
     }
 
@@ -69,37 +76,25 @@ final class SubscriptionLedgerHeatmapCache {
         calendar: Calendar = .current,
         chinese: Bool = prefersChinese
     ) -> SubscriptionHeatmapYear {
-        let hasNonFiniteValue = subscriptions.values.contains { entries in
-            entries.contains { !$0.amount.isFinite }
-        }
-        if hasNonFiniteValue {
-            missCount += 1
-            return buildHandler(year, subscriptions, calendar)
-        }
-        let key = Key(
-            year: year,
-            subscriptions: subscriptions,
-            calendar: calendar,
-            chinese: chinese
+        let hasNonFiniteValue = hasNonFiniteSubscriptionAmount(subscriptions)
+        return cache.value(
+            bypassingCache: hasNonFiniteValue,
+            key: {
+                Key(
+                    year: year,
+                    subscriptions: subscriptions,
+                    calendar: calendar,
+                    chinese: chinese
+                )
+            },
+            compute: {
+                buildHandler(year, subscriptions, calendar)
+            }
         )
-        if let cached = storage[key] {
-            hitCount += 1
-            return cached
-        }
-        missCount += 1
-        let computed = buildHandler(year, subscriptions, calendar)
-        if storage.count >= maxEntries, !insertionOrder.isEmpty {
-            let evicted = insertionOrder.removeFirst()
-            storage.removeValue(forKey: evicted)
-        }
-        storage[key] = computed
-        insertionOrder.append(key)
-        return computed
     }
 
     func invalidate() {
-        storage.removeAll(keepingCapacity: true)
-        insertionOrder.removeAll(keepingCapacity: true)
+        cache.invalidate()
     }
 }
 

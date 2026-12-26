@@ -303,6 +303,7 @@ final class Store: ObservableObject {
     private var isSyncingError = false
     private var apiKeyStateRevision: UInt64 = 0
     private var webhookKeychainRevision: UInt64 = 0
+    private var webhookMutationGenerations: [UUID: UInt64] = [:]
 
     @discardableResult
     private func syncStatusBarState() -> Bool {
@@ -1730,6 +1731,12 @@ final class Store: ObservableObject {
         scheduleNextRefresh()
     }
 
+    func setPaceSchedule(_ schedule: QuotaPaceSchedule) {
+        var next = quotaSettings
+        next.setPaceSchedule(schedule)
+        applyQuotaSettings(next)
+    }
+
     func setNotchHUDEnabled(_ enabled: Bool) {
         var next = quotaSettings
         next.setNotchHUDEnabled(enabled)
@@ -1881,6 +1888,12 @@ final class Store: ObservableObject {
         }
     }
 
+    private func nextWebhookMutationGeneration(for id: UUID) -> UInt64 {
+        let next = (webhookMutationGenerations[id] ?? 0) &+ 1
+        webhookMutationGenerations[id] = next
+        return next
+    }
+
     @discardableResult
     func saveWebhookDestination(
         _ destination: WebhookDestination,
@@ -1900,9 +1913,13 @@ final class Store: ObservableObject {
             }
         }
 
+        let mutationGeneration = nextWebhookMutationGeneration(for: cleaned.id)
         if let urlToSave {
             webhookKeychainRevision &+= 1
             let saved = await webhookCoordinator.saveURL(urlToSave, account: cleaned.keychainAccount)
+            guard webhookMutationGenerations[cleaned.id] == mutationGeneration else {
+                return nil
+            }
             guard saved else {
                 return .keychainSaveFailed
             }
@@ -1925,15 +1942,18 @@ final class Store: ObservableObject {
     }
 
     func clearWebhookURL(id: UUID) async {
-        webhookKeychainRevision &+= 1
-        let account = KeychainStore.webhookURLAccount(for: id)
-        _ = await webhookCoordinator.deleteURL(account: account)
+        let mutationGeneration = nextWebhookMutationGeneration(for: id)
         webhookKeychainRevision &+= 1
         webhookDeliveryStatuses.removeValue(forKey: id)
         webhookConfiguredIDs.remove(id)
+        let account = KeychainStore.webhookURLAccount(for: id)
+        _ = await webhookCoordinator.deleteURL(account: account)
+        guard webhookMutationGenerations[id] == mutationGeneration else { return }
+        webhookKeychainRevision &+= 1
     }
 
     func removeWebhookDestination(id: UUID) async {
+        let mutationGeneration = nextWebhookMutationGeneration(for: id)
         webhookKeychainRevision &+= 1
         let account = KeychainStore.webhookURLAccount(for: id)
         webhookDeliveryStatuses.removeValue(forKey: id)
@@ -1943,6 +1963,7 @@ final class Store: ObservableObject {
         next.removeWebhookDestination(id: id)
         applyQuotaSettings(next)
         _ = await webhookCoordinator.deleteURL(account: account)
+        guard webhookMutationGenerations[id] == mutationGeneration else { return }
         webhookKeychainRevision &+= 1
     }
 
@@ -2036,6 +2057,7 @@ final class Store: ObservableObject {
             || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
             || previous.providerStyles != sanitized.providerStyles
             || previous.defaultProviderStyle != sanitized.defaultProviderStyle
+            || previous.paceSchedule != sanitized.paceSchedule
         if widgetDisplayChanged {
             syncWidgetSnapshot(immediateReload: true)
         }

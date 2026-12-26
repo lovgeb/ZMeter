@@ -9,6 +9,7 @@ extension LocalExtensionHost {
         let manifestMtime: Date?
         let manifestSize: UInt64?
         let executablePath: String?
+        let executableIsSymlink: Bool?
         let executableMtime: Date?
         let executableIsRunnable: Bool?
     }
@@ -171,8 +172,11 @@ extension LocalExtensionHost {
         let manifestSize = (manifestAttrs?[.size] as? NSNumber)?.uint64Value
 
         let execPath = cachedExtension?.executablePath
-        let execAttrs = execPath.flatMap { try? fileManager.attributesOfItem(atPath: $0) }
-        let execRunnable = execPath.map { isExecutableFile($0) }
+        let execIsSymlink = execPath.map { Self.isSymbolicLink(at: URL(filePath: $0, directoryHint: .notDirectory)) }
+        let execAttrs = (execIsSymlink == false)
+            ? execPath.flatMap { try? fileManager.attributesOfItem(atPath: $0) }
+            : nil
+        let execRunnable = (execIsSymlink == false) ? execPath.map { isExecutableFile($0) } : nil
 
         return ExtensionEntryFingerprint(
             folderName: childURL.lastPathComponent,
@@ -182,6 +186,7 @@ extension LocalExtensionHost {
             manifestMtime: manifestAttrs?[.modificationDate] as? Date,
             manifestSize: manifestSize,
             executablePath: execPath,
+            executableIsSymlink: execIsSymlink,
             executableMtime: execAttrs?[.modificationDate] as? Date,
             executableIsRunnable: execRunnable
         )

@@ -56,16 +56,22 @@ enum QuotaPaceFormatter {
     }
 
     /// Compact fragment suitable for tooltips and accessibility labels:
-    /// e.g. `"Running hot · Runs out in 38m (34m before reset)"` or `"On track · Lasts until reset"`.
+    /// e.g. `"Running hot · Runs out in 38m (34m before reset)"` or `"On track · Lasts until reset · Work hours"`.
     static func summaryFragment(
         for assessment: QuotaPaceAssessment,
         chinese: Bool = prefersChinese
     ) -> String? {
         guard let tier = assessment.tier else { return nil }
-        let badge = tier.label(chinese: chinese)
+        var parts = [tier.label(chinese: chinese)]
         if let forecast = forecastLine(for: assessment, chinese: chinese) {
-            return "\(badge) · \(forecast)"
+            parts.append(forecast)
         }
-        return badge
+        if assessment.usesWorkSchedule {
+            let hint = assessment.isOutsideWorkingHours
+                ? L("Work hours (off-hours)", chinese: chinese)
+                : L("Work hours", chinese: chinese)
+            parts.append(hint)
+        }
+        return parts.joined(separator: " · ")
     }
 }

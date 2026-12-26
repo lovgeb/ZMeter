@@ -14,6 +14,7 @@ private final class WebhookBackgroundKeychainDouble: APIKeyStoring {
     private var _readAccounts: [String] = []
     private var _shouldFailSave = false
     private var _onRead: ((String) -> Void)?
+    private var _onSave: ((String) -> Void)?
 
     var readCount: Int { lock.withLock { _readCount } }
     var saveCount: Int { lock.withLock { _saveCount } }
@@ -29,6 +30,11 @@ private final class WebhookBackgroundKeychainDouble: APIKeyStoring {
     var onRead: ((String) -> Void)? {
         get { lock.withLock { _onRead } }
         set { lock.withLock { _onRead = newValue } }
+    }
+
+    var onSave: ((String) -> Void)? {
+        get { lock.withLock { _onSave } }
+        set { lock.withLock { _onSave = newValue } }
     }
 
     func seed(_ value: String, account: String) {
@@ -64,9 +70,13 @@ private final class WebhookBackgroundKeychainDouble: APIKeyStoring {
     func saveKey(_ value: String, account: String) -> Bool {
         let isMain = Thread.isMainThread
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return lock.withLock {
+        let hook: ((String) -> Void)? = lock.withLock {
             _saveCount += 1
             if isMain { _mainThreadCalls += 1 }
+            return _onSave
+        }
+        hook?(account)
+        return lock.withLock {
             guard !_shouldFailSave, !trimmed.isEmpty else { return false }
             storage[account] = trimmed
             return true
@@ -127,7 +137,7 @@ final class WebhookKeychainCoordinatorTests: XCTestCase {
             .appending(component: "zmeter-import-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: tempFile) }
         let bundle = PortablePreferencesBundle(quotaSettings: initialSettings, subscriptions: [:])
-        try PortablePreferencesStore.writeBundle(bundle, to: tempFile)
+        try PortablePreferencesStore.encode(bundle).write(to: tempFile, options: .atomic)
         _ = store.importPortablePreferences(from: tempFile)
 
         let testErr = await store.sendTestWebhook(id: initialDest.id)
@@ -283,6 +293,47 @@ final class WebhookKeychainCoordinatorTests: XCTestCase {
         XCTAssertTrue(store.quotaSettings.webhookDestinations.isEmpty)
         XCTAssertFalse(store.hasWebhookURL(for: dest.id))
         XCTAssertEqual(keychain.mainThreadCalls, 0)
+    }
+
+    func testRemoveWhileSaveInFlightDoesNotResurrectDestination() async throws {
+        let suiteName = "ZMeterWebhookBG.SaveRemoveRace.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = WebhookBackgroundKeychainDouble()
+        let enteredSave = expectation(description: "save entered background keychain write")
+        let releaseSave = DispatchSemaphore(value: 0)
+        keychain.onSave = { _ in
+            keychain.onSave = nil
+            enteredSave.fulfill()
+            releaseSave.wait()
+        }
+
+        let fixedNow = Self.fixedNow
+        let store = Store(defaults: defaults, keychain: keychain, now: { fixedNow })
+        let dest = WebhookDestination(label: "Raced", format: .json, isEnabled: true)
+
+        let saveTask = Task { @MainActor in
+            await store.saveWebhookDestination(dest, rawURL: "https://example.com/raced-hook")
+        }
+        await fulfillment(of: [enteredSave], timeout: 5)
+
+        let removeStarted = expectation(description: "remove started while save in flight")
+        let removeTask = Task { @MainActor in
+            removeStarted.fulfill()
+            await store.removeWebhookDestination(id: dest.id)
+        }
+        await fulfillment(of: [removeStarted], timeout: 5)
+        releaseSave.signal()
+
+        let saveError = await saveTask.value
+        await removeTask.value
+
+        XCTAssertNil(saveError)
+        XCTAssertFalse(store.quotaSettings.webhookDestinations.contains { $0.id == dest.id })
+        XCTAssertFalse(store.hasWebhookURL(for: dest.id))
+        XCTAssertEqual(keychain.mainThreadCalls, 0)
+        XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
     }
 
     private func makeClient(

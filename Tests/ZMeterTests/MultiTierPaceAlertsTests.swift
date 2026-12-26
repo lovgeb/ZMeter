@@ -280,3 +280,45 @@ final class MultiTierPaceAlertsTests: XCTestCase {
         )
     }
 }
+
+extension MultiTierPaceAlertsTests {
+    func testPaceAlertRespectsWorkSchedule() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let start = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 4, day: 13, hour: 10)))
+        let monday17 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 4, day: 13, hour: 17)))
+        let reset = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 4, day: 20, hour: 0)))
+        let baseQuota = makeQuota(session: nil, weekly: 98, sessionReset: nil, weeklyReset: reset)
+        let laterQuota = makeQuota(session: nil, weekly: 80, sessionReset: nil, weeklyReset: reset)
+
+        var wallEval = QuotaAlertEvaluator()
+        let wallSettings = QuotaDisplaySettings(
+            alertsEnabled: true,
+            alertThresholds: [15],
+            paceAlertsEnabled: true,
+            paceSchedule: .default
+        )
+        XCTAssertTrue(wallEval.evaluate(quotas: [baseQuota], settings: wallSettings, now: start, calendar: cal).isEmpty)
+        let wallEvents = wallEval.evaluate(quotas: [laterQuota], settings: wallSettings, now: monday17, calendar: cal)
+        XCTAssertEqual(wallEvents.count, 1)
+        if case .pace = wallEvents.first?.kind {
+            // Expected 24/7 wall-clock pace alert at 20% used after 17h of 168h.
+        } else {
+            XCTFail("Expected .pace alert under 24/7 wall-clock pacing")
+        }
+
+        var schedEval = QuotaAlertEvaluator()
+        let schedSettings = QuotaDisplaySettings(
+            alertsEnabled: true,
+            alertThresholds: [15],
+            paceAlertsEnabled: true,
+            paceSchedule: .nineToFive
+        )
+        XCTAssertTrue(
+            schedEval.evaluate(quotas: [baseQuota], settings: schedSettings, now: start, calendar: cal).isEmpty
+        )
+        XCTAssertTrue(
+            schedEval.evaluate(quotas: [laterQuota], settings: schedSettings, now: monday17, calendar: cal).isEmpty
+        )
+    }
+}
