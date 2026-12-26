@@ -129,17 +129,49 @@ final class SettingsWindow: NSWindow {
 /// on close so background `Store` updates stop when closed.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
-    private let store: Store
-    private let onRender: (() -> Void)?
     let state: SettingsWindowState
-    private(set) var window: NSWindow?
-    private var hostingController: NSHostingController<AnyView>?
-    private(set) var isRootViewAttached = false
+    private let hostingWindowController: DetachedHostingWindowController
+
+    var window: NSWindow? { hostingWindowController.window }
+    var isRootViewAttached: Bool { hostingWindowController.isRootViewAttached }
 
     init(store: Store, initialTab: SettingsTab = .general, onRender: (() -> Void)? = nil) {
-        self.store = store
-        self.onRender = onRender
-        state = SettingsWindowState(selectedTab: initialTab)
+        let state = SettingsWindowState(selectedTab: initialTab)
+        self.state = state
+        hostingWindowController = DetachedHostingWindowController(
+            configuration: DetachedHostingWindowController.Configuration(
+                title: { L("ZMeter · Settings") },
+                minSize: NSSize(
+                    width: ZMetrics.settingsWindowMinWidth,
+                    height: ZMetrics.settingsWindowMinHeight
+                ),
+                initialSize: NSSize(
+                    width: max(ZMetrics.settingsWindowMinWidth, 580),
+                    height: max(ZMetrics.settingsWindowMinHeight, 540)
+                ),
+                detachesRootViewOnClose: true,
+                makeWindow: { contentRect, styleMask in
+                    SettingsWindow(
+                        contentRect: contentRect,
+                        styleMask: styleMask,
+                        backing: .buffered,
+                        defer: false
+                    )
+                },
+                onBeforePresent: {
+                    store.refreshNotificationAuthorizationStatus()
+                },
+                onDidBecomeKey: {
+                    store.refreshNotificationAuthorizationStatus()
+                },
+                makeRootView: {
+                    AnyView(
+                        SettingsWindowView(state: state, onRender: onRender)
+                            .environmentObject(store)
+                    )
+                }
+            )
+        )
         super.init()
     }
 
@@ -147,82 +179,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let tab {
             state.selectedTab = tab
         }
-        let settingsWindow = ensureWindow()
-        attachRootViewIfNeeded()
-        settingsWindow.title = L("ZMeter · Settings")
-        settingsWindow.animationBehavior = ZMotion.shouldReduce(false) ? .none : .documentWindow
-        if settingsWindow.isMiniaturized {
-            settingsWindow.deminiaturize(nil)
-        }
-        store.refreshNotificationAuthorizationStatus()
-        settingsWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        hostingWindowController.show()
     }
 
-    func windowDidBecomeKey(_: Notification) {
-        store.refreshNotificationAuthorizationStatus()
+    func windowDidBecomeKey(_ notification: Notification) {
+        hostingWindowController.windowDidBecomeKey(notification)
     }
 
     func close() {
-        detachRootView()
-        window?.orderOut(nil)
+        hostingWindowController.close()
     }
 
-    func windowWillClose(_: Notification) {
-        detachRootView()
-    }
-
-    private func makeRootView() -> AnyView {
-        AnyView(
-            SettingsWindowView(state: state, onRender: onRender)
-                .environmentObject(store)
-        )
-    }
-
-    private func attachRootViewIfNeeded() {
-        guard !isRootViewAttached else { return }
-        hostingController?.rootView = makeRootView()
-        isRootViewAttached = true
-    }
-
-    private func detachRootView() {
-        guard isRootViewAttached else { return }
-        hostingController?.rootView = AnyView(EmptyView())
-        hostingController?.view.layoutSubtreeIfNeeded()
-        isRootViewAttached = false
-    }
-
-    private func ensureWindow() -> NSWindow {
-        if let existing = window {
-            return existing
-        }
-
-        let initialSize = NSSize(
-            width: max(ZMetrics.settingsWindowMinWidth, 580),
-            height: max(ZMetrics.settingsWindowMinHeight, 540)
-        )
-        let newWindow = SettingsWindow(
-            contentRect: NSRect(origin: .zero, size: initialSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        newWindow.title = L("ZMeter · Settings")
-        newWindow.minSize = NSSize(
-            width: ZMetrics.settingsWindowMinWidth,
-            height: ZMetrics.settingsWindowMinHeight
-        )
-        newWindow.isReleasedWhenClosed = false
-        newWindow.delegate = self
-
-        let hosting = NSHostingController(rootView: makeRootView())
-        newWindow.contentViewController = hosting
-        newWindow.center()
-
-        hostingController = hosting
-        isRootViewAttached = true
-        window = newWindow
-        return newWindow
+    func windowWillClose(_ notification: Notification) {
+        hostingWindowController.windowWillClose(notification)
     }
 }
 
