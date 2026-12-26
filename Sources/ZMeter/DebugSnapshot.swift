@@ -48,14 +48,14 @@
             let dashLight = DashboardView(isSnapshot: true).environmentObject(store)
             render(dashLight, appearance: .aqua, to: dir.appending(component: "dashboard_light.png"))
 
-            // 2. Unclipped full 5-card dashboard Dark & Light
+            // 2. Unclipped full dashboard Dark & Light
             let unclippedDark = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
             render(unclippedDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_unclipped_dark.png"))
 
             let unclippedLight = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
             render(unclippedLight, appearance: .aqua, to: dir.appending(component: "dashboard_unclipped_light.png"))
 
-            // 3. By Model Month + By Agent drilled into top agent (Dark & Light)
+            // 3. Usage Flow Month with top agent selected (Dark & Light)
             let topAgent = snapshot.period(.month).agentTotals
                 .first(where: { store.isAgentInstalled($0.model) })?.model
                 ?? snapshot.period(.month).agentTotals.first?.model
@@ -75,7 +75,7 @@
             ).environmentObject(store)
             render(drilldownLight, appearance: .aqua, to: dir.appending(component: "dashboard_drilldown_light.png"))
 
-            // 3b. By Model hovered model tile preview (Dark & Light)
+            // 3b. Usage Flow hovered model node preview (Dark & Light)
             if let topTimeModel = snapshot.period(.month).modelTotals.first?.model {
                 let hoverDark = DashboardView(
                     unclipped: true,

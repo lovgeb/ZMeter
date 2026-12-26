@@ -93,7 +93,7 @@ enum CacheEfficiencyFormatter {
     }
 }
 
-/// Compact single-row recessed strip inside `ModelUsageCardView` showing
+/// Compact single-row recessed strip inside `UsageFlowCardView` showing
 /// input cache hit rate and estimated prompt-cache USD savings.
 struct CacheEfficiencyStripView: View {
     let summary: PromptCacheSummary
