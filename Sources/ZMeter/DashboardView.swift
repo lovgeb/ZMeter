@@ -345,18 +345,13 @@ struct DashboardView: View {
                 quotaHealthBanner()
             }
             if let snapshot = store.snapshot {
-                ModelUsageCardView(
-                    snapshot: snapshot,
-                    period: period,
-                    previewHoveredTimeModel: previewHoveredTimeModel,
-                    selectedModelAgent: selectedModelAgent,
-                    onJumpToCurrentPeriod: { jumpToCurrentPeriod() }
-                )
-                AgentUsageCardView(
+                UsageFlowCardView(
                     snapshot: snapshot,
                     period: period,
                     installedAgentInventory: store.installedAgentInventory,
-                    selectedModelAgent: $selectedModelAgent
+                    previewHoveredTimeModel: previewHoveredTimeModel,
+                    selectedModelAgent: $selectedModelAgent,
+                    onJumpToCurrentPeriod: { jumpToCurrentPeriod() }
                 )
                 .id("card-by-agent")
                 SubscriptionSectionView(
@@ -2098,7 +2093,7 @@ struct DashboardView: View {
 
 // MARK: - Card 1: By Model (Isolated Hover State)
 
-private struct TreemapUnpinButton: View {
+struct TreemapUnpinButton: View {
     let action: () -> Void
 
     var body: some View {
@@ -3299,7 +3294,7 @@ private struct BottomDockLiveTrayView: View {
 
 // MARK: - Shared Card Helper Views
 
-private struct TokenBreakdownStripView: View {
+struct TokenBreakdownStripView: View {
     let total: Int
     let input: Int
     let output: Int
@@ -3477,7 +3472,7 @@ private struct TreemapHoverIconView: View {
     }
 }
 
-private struct EmptyPeriodWellView: View {
+struct EmptyPeriodWellView: View {
     let icon: String
     let title: String
     var subtitle: String?
