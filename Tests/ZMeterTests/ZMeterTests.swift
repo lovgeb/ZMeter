@@ -16557,7 +16557,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testStoreWebhookKeychainSecretIsolationAndCleanup() throws {
+    func testStoreWebhookKeychainSecretIsolationAndCleanup() async throws {
         let suiteName = "ZMeterWebhookKeychainTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -16567,11 +16567,10 @@ final class ZMeterTests: XCTestCase {
         let dest = WebhookDestination(label: "Team", format: .slack, isEnabled: true, providerKey: "claude")
         let secretURL = "https://hooks.slack.com/services/T1/B1/CLAUDE_SECRET"
 
-        XCTAssertEqual(
-            store.saveWebhookDestination(dest, rawURL: "http://example.com/insecure"),
-            .insecureRemoteHost
-        )
-        XCTAssertNil(store.saveWebhookDestination(dest, rawURL: secretURL))
+        let insecureError = await store.saveWebhookDestination(dest, rawURL: "http://example.com/insecure")
+        XCTAssertEqual(insecureError, .insecureRemoteHost)
+        let savedError = await store.saveWebhookDestination(dest, rawURL: secretURL)
+        XCTAssertNil(savedError)
         XCTAssertEqual(keychain.readKey(account: dest.keychainAccount), secretURL)
         XCTAssertTrue(store.hasWebhookURL(for: dest.id))
 
@@ -16580,12 +16579,13 @@ final class ZMeterTests: XCTestCase {
         XCTAssertFalse(persistedJSON.contains("CLAUDE_SECRET"))
         XCTAssertFalse(persistedJSON.contains("hooks.slack.com"))
 
-        store.clearWebhookURL(id: dest.id)
+        await store.clearWebhookURL(id: dest.id)
         XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
         XCTAssertFalse(store.hasWebhookURL(for: dest.id))
 
-        XCTAssertNil(store.saveWebhookDestination(dest, rawURL: secretURL))
-        store.removeWebhookDestination(id: dest.id)
+        let reSaveError = await store.saveWebhookDestination(dest, rawURL: secretURL)
+        XCTAssertNil(reSaveError)
+        await store.removeWebhookDestination(id: dest.id)
         XCTAssertNil(keychain.readKey(account: dest.keychainAccount))
         XCTAssertFalse(store.quotaSettings.webhookDestinations.contains(where: { $0.id == dest.id }))
     }
@@ -16644,16 +16644,20 @@ final class ZMeterTests: XCTestCase {
         let allJSON = WebhookDestination(label: "Local", format: .json, isEnabled: true, providerKey: nil)
         let claudeURL = "https://hooks.slack.com/services/T1/B1/CLAUDE_SECRET"
         let localURL = "http://127.0.0.1:8787/failing-hook"
-        XCTAssertNil(store.saveWebhookDestination(claudeSlack, rawURL: claudeURL))
-        XCTAssertNil(store.saveWebhookDestination(allJSON, rawURL: localURL))
-        XCTAssertNil(store.saveWebhookDestination(
+        let claudeSaveErr = await store.saveWebhookDestination(claudeSlack, rawURL: claudeURL)
+        XCTAssertNil(claudeSaveErr)
+        let allSaveErr = await store.saveWebhookDestination(allJSON, rawURL: localURL)
+        XCTAssertNil(allSaveErr)
+        let zaiSaveErr = await store.saveWebhookDestination(
             WebhookDestination(label: "Z.ai", format: .json, isEnabled: true, providerKey: "z.ai"),
             rawURL: "https://example.com/zai"
-        ))
-        XCTAssertNil(store.saveWebhookDestination(
+        )
+        XCTAssertNil(zaiSaveErr)
+        let offSaveErr = await store.saveWebhookDestination(
             WebhookDestination(label: "Off", format: .slack, isEnabled: false, providerKey: nil),
             rawURL: "https://example.com/off"
-        ))
+        )
+        XCTAssertNil(offSaveErr)
 
         let event = QuotaAlertEvent(
             providerKey: "claude",
@@ -16669,7 +16673,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(store.webhookDeliveryStatuses[claudeSlack.id], .succeeded(date: fixedNow))
         XCTAssertEqual(store.webhookDeliveryStatuses[allJSON.id], .failed(message: "HTTP 500", date: fixedNow))
 
-        XCTAssertNil(store.sendTestWebhook(id: allJSON.id))
+        let testSendErr = await store.sendTestWebhook(id: allJSON.id)
+        XCTAssertNil(testSendErr)
         await fulfillment(of: [testExp], timeout: 2.0)
     }
 

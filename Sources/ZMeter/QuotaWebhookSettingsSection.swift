@@ -261,26 +261,28 @@ struct QuotaWebhookSettingsSection: View {
 
 private extension QuotaWebhookSettingsSection {
     func sendTest(for destination: WebhookDestination, isEditing: Bool) {
-        let error: WebhookURLValidationError?
-        if isEditing {
-            let trimmed = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            let draftDestination = WebhookDestination(
-                id: destination.id,
-                label: draftLabel,
-                format: draftFormat,
-                isEnabled: destination.isEnabled,
-                providerKey: draftProviderKey
-            )
-            error = store.sendTestWebhook(
-                id: destination.id,
-                draftDestination: draftDestination,
-                draftURL: trimmed.isEmpty ? nil : trimmed,
-                allowSavedURLFallback: !pendingClearURL
-            )
-        } else {
-            error = store.sendTestWebhook(id: destination.id)
+        let trimmed = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftDestination = WebhookDestination(
+            id: destination.id,
+            label: draftLabel,
+            format: draftFormat,
+            isEnabled: destination.isEnabled,
+            providerKey: draftProviderKey
+        )
+        let allowFallback = !pendingClearURL
+        Task { @MainActor in
+            let error: WebhookURLValidationError? = if isEditing {
+                await store.sendTestWebhook(
+                    id: destination.id,
+                    draftDestination: draftDestination,
+                    draftURL: trimmed.isEmpty ? nil : trimmed,
+                    allowSavedURLFallback: allowFallback
+                )
+            } else {
+                await store.sendTestWebhook(id: destination.id)
+            }
+            validationErrors[.destination(destination.id)] = error
         }
-        validationErrors[.destination(destination.id)] = error
     }
 
     func confirmDelete(_ destination: WebhookDestination) {
@@ -289,7 +291,9 @@ private extension QuotaWebhookSettingsSection {
         }
         pendingDeleteID = nil
         validationErrors.removeValue(forKey: .destination(destination.id))
-        store.removeWebhookDestination(id: destination.id)
+        Task { @MainActor in
+            await store.removeWebhookDestination(id: destination.id)
+        }
     }
 
     func providerScopeTitle(for key: String?) -> String {
@@ -373,16 +377,19 @@ private extension QuotaWebhookSettingsSection {
             isEnabled: existingEnabled,
             providerKey: draftProviderKey
         )
-        let error = store.saveWebhookDestination(
-            destination,
-            rawURL: trimmedURL.isEmpty ? nil : trimmedURL
-        )
-        validationErrors[errorKey] = error
-        if error == nil {
-            if let existingID, isClearingSavedURL {
-                store.clearWebhookURL(id: existingID)
+        let rawURL = trimmedURL.isEmpty ? nil : trimmedURL
+        Task { @MainActor in
+            let error = await store.saveWebhookDestination(
+                destination,
+                rawURL: rawURL
+            )
+            validationErrors[errorKey] = error
+            if error == nil {
+                if let existingID, isClearingSavedURL {
+                    await store.clearWebhookURL(id: existingID)
+                }
+                cancelEditing()
             }
-            cancelEditing()
         }
     }
 }
