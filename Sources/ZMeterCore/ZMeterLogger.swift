@@ -252,38 +252,38 @@ public final class ZMeterLogger: @unchecked Sendable {
         "ZMETER_EXPORT_TEST"
     ]
 
-    private static let envKeyRegex: NSRegularExpression? = {
-        let nonSecretLookahead = nonSecretZMeterEnvKeys
-            .sorted()
-            .map { $0.replacingOccurrences(of: "ZMETER_", with: "") + "\\b" }
-            .joined(separator: "|")
-        let names = [
-            "GLM_API_KEY", "ZAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
-            "GOOGLE_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "COPILOT_API_KEY",
-            "MOONSHOT_API_KEY", "KIMI_API_KEY", "MINIMAX_API_KEY", "OPENCODE_API_KEY",
-            "CURSOR_API_KEY", "ZMETER_(?!\(nonSecretLookahead))[A-Z0-9_]+"
-        ].joined(separator: "|")
-        return try? NSRegularExpression(pattern: #"(?i)\b("# + names + #")(\s*[:=]\s*["']?)([^\s"',;\}]+)(["']?)"#)
-    }()
+    private static let envKeyRegex = #/
+        (?i)\b(
+            GLM_API_KEY|ZAI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|
+            GOOGLE_API_KEY|GEMINI_API_KEY|GITHUB_TOKEN|COPILOT_API_KEY|
+            MOONSHOT_API_KEY|KIMI_API_KEY|MINIMAX_API_KEY|OPENCODE_API_KEY|
+            CURSOR_API_KEY|
+            ZMETER_(?!
+                AGENT\b|DEBUG\b|EXPORT_TEST\b|LANG\b|SETTINGS\b|
+                SETUP\b|SUBS\b|UNCLIPPED\b|WINDOW\b
+            )[A-Z0-9_]+
+        )(\s*[:=]\s*["']?)([^\s"',\x3B\}]+)(["']?)
+    /#
 
-    private static let bearerHeaderRegex = try? NSRegularExpression(
-        pattern: #"(?i)(Authorization\s*:\s*Bearer\s+)[^\s"',;\}]+"#
-    )
-    private static let bearerTokenRegex = try? NSRegularExpression(
-        pattern: #"(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*"#
-    )
-    private static let secretFieldRegex = try? NSRegularExpression(
-        pattern: #"(?i)("?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|oauth[_-]?token|id[_-]?token|client[_-]?secret|auth[_-]?token|token|secret)"?\s*[:=]\s*"?)([^\s"',;\}]+)("?)"#
-    )
-    private static let tokenPrefixRegex = try? NSRegularExpression(
-        pattern: #"\b(?:sk-[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_\-]{16,}|ya29\.[A-Za-z0-9_\-\.]{16,}|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,})\b"#
-    )
-    private static let macUserPathRegex = try? NSRegularExpression(
-        pattern: #"/Users/[^/\s"']+"#
-    )
-    private static let linuxUserPathRegex = try? NSRegularExpression(
-        pattern: #"/home/[^/\s"']+"#
-    )
+    private static let bearerHeaderRegex = #/(?i)(Authorization\s*:\s*Bearer\s+)[^\s"',\x3B\}]+/#
+    private static let bearerTokenRegex = #/(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/#
+    private static let secretFieldRegex = #/
+        (?i)("?(?:
+            api[_-]?key|access[_-]?token|refresh[_-]?token|oauth[_-]?token|
+            id[_-]?token|client[_-]?secret|auth[_-]?token|token|secret
+        )"?\s*[:=]\s*"?)([^\s"',\x3B\}]+)("?)
+    /#
+    private static let tokenPrefixRegex = #/
+        \b(?:
+            sk-[A-Za-z0-9_\-]{12,}|
+            gh[pousr]_[A-Za-z0-9_]{12,}|
+            AIza[A-Za-z0-9_\-]{16,}|
+            ya29\.[A-Za-z0-9_\-\.]{16,}|
+            eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}
+        )\b
+    /#
+    private static let macUserPathRegex = #//Users/[^/\s"']+/#
+    private static let linuxUserPathRegex = #//home/[^/\s"']+/#
 
     private struct RedactionSnapshot: Sendable {
         let sortedSecrets: [String]
@@ -336,36 +336,26 @@ public final class ZMeterLogger: @unchecked Sendable {
         }
 
         // 2. Strip named API key env assignments.
-        result = replaceMatches(in: result, regex: envKeyRegex, template: "$1$2[REDACTED]$4")
+        result = result.replacing(envKeyRegex) { "\($0.output.1)\($0.output.2)[REDACTED]\($0.output.4)" }
 
         // 3. Strip Bearer / Authorization headers.
-        result = replaceMatches(in: result, regex: bearerHeaderRegex, template: "$1[REDACTED]")
-        result = replaceMatches(in: result, regex: bearerTokenRegex, template: "$1[REDACTED]")
+        result = result.replacing(bearerHeaderRegex) { "\($0.output.1)[REDACTED]" }
+        result = result.replacing(bearerTokenRegex) { "\($0.output.1)[REDACTED]" }
 
         // 4. Strip JSON / key-value secret fields.
-        result = replaceMatches(in: result, regex: secretFieldRegex, template: "$1[REDACTED]$3")
+        result = result.replacing(secretFieldRegex) { "\($0.output.1)[REDACTED]\($0.output.3)" }
 
         // 5. Strip known API key / OAuth / JWT token formats.
-        result = replaceMatches(in: result, regex: tokenPrefixRegex, template: "[REDACTED]")
+        result = result.replacing(tokenPrefixRegex, with: "[REDACTED]")
 
         // 6. Strip home directory path and macOS/Linux usernames.
         if let normalizedHomePath = snapshot.normalizedHomePath {
             result = result.replacingOccurrences(of: normalizedHomePath, with: "~")
         }
-        result = replaceMatches(in: result, regex: macUserPathRegex, template: "/Users/<redacted>")
-        result = replaceMatches(in: result, regex: linuxUserPathRegex, template: "/home/<redacted>")
+        result = result.replacing(macUserPathRegex, with: "/Users/<redacted>")
+        result = result.replacing(linuxUserPathRegex, with: "/home/<redacted>")
 
         return result
-    }
-
-    private static func replaceMatches(
-        in string: String,
-        regex: NSRegularExpression?,
-        template: String
-    ) -> String {
-        guard let regex else { return string }
-        let range = NSRange(string.startIndex ..< string.endIndex, in: string)
-        return regex.stringByReplacingMatches(in: string, options: [], range: range, withTemplate: template)
     }
 
     // MARK: - Persistence & Rotation
