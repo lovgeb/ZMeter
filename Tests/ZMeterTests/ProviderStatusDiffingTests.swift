@@ -158,8 +158,10 @@ final class ProviderStatusDiffingTests: XCTestCase {
             defaults: defaults, now: { clock.now() }
         )
         store.quotas = [makeQuota()]
-        let drained = expectation(description: "drain init main queue work")
-        DispatchQueue.main.async { drained.fulfill() }
+        let drained = expectation(description: "drain init API key refresh")
+        isolatedService.loadAPIKeyState { _ in
+            DispatchQueue.main.async { drained.fulfill() }
+        }
         await fulfillment(of: [drained], timeout: 2.0)
 
         var changeCount = 0

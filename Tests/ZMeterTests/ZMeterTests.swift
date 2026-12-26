@@ -8164,7 +8164,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(isolatedEnv["ZMETER_EXTENSION_ID"], "custom-demo")
         XCTAssertEqual(isolatedEnv["ZMETER_API_KEY"], "declared-ext-secret")
         let isolatedPath = try XCTUnwrap(isolatedEnv["PATH"])
-        XCTAssertTrue(isolatedPath.hasPrefix(extDir.path(percentEncoded: false) + ":"))
+        let rawExtDir = extDir.path(percentEncoded: false)
+        let expectedBinDir = rawExtDir.count > 1 && rawExtDir.hasSuffix("/") ? String(rawExtDir.dropLast()) : rawExtDir
+        XCTAssertTrue(isolatedPath.hasPrefix(expectedBinDir + ":"))
 
         let inheritedProcess = Process()
         service.configureProcess(inheritedProcess, argv: [scriptPath], extraEnvironment: [:])
