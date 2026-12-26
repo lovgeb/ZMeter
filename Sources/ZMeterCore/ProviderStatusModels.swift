@@ -80,6 +80,12 @@ public struct ProviderServiceStatus: Codable, Equatable, Identifiable, Sendable 
         summary.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Compares semantic status fields while ignoring `checkedAt`.
+    public func isSemanticallyEqual(to other: ProviderServiceStatus) -> Bool {
+        providerKey == other.providerKey && severity == other.severity && incidentID == other.incidentID
+            && summary == other.summary && statusPageURL == other.statusPageURL
+    }
+
     public enum IncidentFormatStyle: Sendable {
         case tooltip, accessibility
     }

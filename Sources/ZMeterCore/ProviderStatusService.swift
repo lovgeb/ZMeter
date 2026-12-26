@@ -208,18 +208,10 @@ public actor ProviderStatusService {
 
         do {
             let response = try await transport.fetch(request)
-            let checkedAt = now()
             if response.statusCode == 304, let cachedStatus = cached.status {
-                let refreshed = ProviderServiceStatus(
-                    providerKey: cachedStatus.providerKey,
-                    severity: cachedStatus.severity,
-                    incidentID: cachedStatus.incidentID,
-                    summary: cachedStatus.summary,
-                    checkedAt: checkedAt,
-                    statusPageURL: cachedStatus.statusPageURL
-                )
-                return PollOutcome(status: refreshed, etag: response.etag ?? cached.etag)
+                return PollOutcome(status: cachedStatus, etag: response.etag ?? cached.etag)
             }
+            let checkedAt = now()
             guard (200 ... 299).contains(response.statusCode) else {
                 ZMeterLogger.shared.warning(
                     "Provider status HTTP \(response.statusCode) for \(endpoint.providerKey)",
