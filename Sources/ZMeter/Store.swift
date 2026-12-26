@@ -132,7 +132,11 @@ final class Store: ObservableObject {
 
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
     @Published private(set) var quotaHistory: QuotaHistorySnapshot {
-        didSet { syncLocalAPIState() }
+        didSet {
+            if localAPIServer != nil {
+                syncLocalAPIState()
+            }
+        }
     }
 
     @Published var quotaSettings: QuotaDisplaySettings {
@@ -324,7 +328,9 @@ final class Store: ObservableObject {
             statusBarNow: _statusBarNow,
             resolvedMode: resolvedMode
         )
-        syncLocalAPIState()
+        if localAPIServer != nil {
+            syncLocalAPIState()
+        }
         return updated
     }
 
@@ -433,6 +439,7 @@ final class Store: ObservableObject {
     private var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
+    var localAPIServerStatusGeneration: UInt64 = 0
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
@@ -582,7 +589,7 @@ final class Store: ObservableObject {
     }
 
     deinit {
-        localAPIServer?.stop()
+        localAPIServer?.stopSynchronously()
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
         providerStatusTask?.cancel()

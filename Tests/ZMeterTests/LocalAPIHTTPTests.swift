@@ -108,8 +108,31 @@ final class LocalAPIHTTPTests: XCTestCase {
         XCTAssertTrue(LocalHTTPHostValidator.isAllowedOrigin(nil))
         XCTAssertTrue(LocalHTTPHostValidator.isAllowedOrigin("http://127.0.0.1:19849"))
         XCTAssertTrue(LocalHTTPHostValidator.isAllowedOrigin("http://localhost:3000"))
+        XCTAssertFalse(LocalHTTPHostValidator.isAllowedOrigin(""))
+        XCTAssertFalse(LocalHTTPHostValidator.isAllowedOrigin("http://user:pass@127.0.0.1:19849"))
+        XCTAssertFalse(LocalHTTPHostValidator.isAllowedOrigin("http://127.0.0.1:19849/path"))
         XCTAssertFalse(LocalHTTPHostValidator.isAllowedOrigin("https://evil.example"))
         XCTAssertFalse(LocalHTTPHostValidator.isAllowedOrigin("null"))
+    }
+
+    func testParserRejectsOverflowContentLengthAndDuplicateHostHeaders() {
+        let overflowRaw = Data(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19849\r\nContent-Length: 9223372036854775807\r\n\r\n".utf8
+        )
+        if case let .failed(response) = LocalHTTPParser.parseIncremental(overflowRaw) {
+            XCTAssertEqual(response.statusCode, 413)
+        } else {
+            XCTFail("Expected 413 for overflowing Content-Length")
+        }
+
+        let dupHostRaw = Data(
+            "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:19849\r\nHost: evil.example\r\n\r\n".utf8
+        )
+        if case let .failed(response) = LocalHTTPParser.parseIncremental(dupHostRaw) {
+            XCTAssertEqual(response.statusCode, 400)
+        } else {
+            XCTFail("Expected 400 for duplicate Host headers")
+        }
     }
 
     func testPortFileLifecycleAndSnippets() throws {

@@ -193,14 +193,14 @@ public enum LocalHTTPParser {
         buffer: Data,
         maxBytes: Int
     ) -> LocalHTTPParseState {
-        let totalNeeded = bodyStart + head.contentLength
-        if totalNeeded > maxBytes {
+        guard bodyStart <= maxBytes, head.contentLength <= maxBytes - bodyStart else {
             return .failed(LocalHTTPResponse.error(
                 statusCode: 413,
                 reasonPhrase: "Payload Too Large",
                 message: "Request exceeds maximum size of \(maxBytes) bytes."
             ))
         }
+        let totalNeeded = bodyStart + head.contentLength
         guard buffer.count >= totalNeeded else {
             return .incomplete
         }
@@ -283,6 +283,14 @@ public enum LocalHTTPParser {
             guard !name.isEmpty else { return nil }
             let value = line[line.index(after: colonIndex)...]
                 .trimmingCharacters(in: .whitespaces)
+            if let existing = headers[name] {
+                if name == "host" || name == "origin" {
+                    return nil
+                }
+                if name == "content-length", existing != value {
+                    return nil
+                }
+            }
             headers[name] = value
         }
         return headers
@@ -367,10 +375,16 @@ public enum LocalHTTPHostValidator {
     public static func isAllowedOrigin(_ rawOrigin: String?) -> Bool {
         guard let rawOrigin else { return true }
         let trimmed = rawOrigin.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased() else { return false }
+              components.user == nil,
+              components.password == nil,
+              components.percentEncodedPath.isEmpty || components.percentEncodedPath == "/",
+              components.query == nil,
+              components.fragment == nil,
+              let host = components.host?.lowercased() else { return false }
         return allowedHosts.contains(host)
     }
 }

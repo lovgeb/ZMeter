@@ -181,6 +181,7 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
             expectedLength: Int64
         ) async throws -> Data {
             if expectedLength > Int64(maxResponseBytes) {
+                bytes.task.cancel()
                 throw ProviderStatusTransportError.responseTooLarge(maxBytes: maxResponseBytes)
             }
             var data = Data()
@@ -189,6 +190,7 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
             }
             for try await byte in bytes {
                 if data.count >= maxResponseBytes {
+                    bytes.task.cancel()
                     throw ProviderStatusTransportError.responseTooLarge(maxBytes: maxResponseBytes)
                 }
                 data.append(byte)

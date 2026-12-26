@@ -64,6 +64,7 @@ extension Store {
     }
 
     func stopLocalAPIServer() {
+        localAPIServerStatusGeneration &+= 1
         localAPIServer?.stopSynchronously()
         localAPIServer = nil
         localAPIServerStatus = .stopped
@@ -71,17 +72,16 @@ extension Store {
 
     private func startLocalAPIServer(port: Int) {
         syncLocalAPIState()
-        let server: LoopbackHTTPServer
-        if let existing = localAPIServer {
-            server = existing
-        } else {
-            server = LoopbackHTTPServer(stateBox: localAPIStateBox) { [weak self] status in
-                Task { @MainActor [weak self] in
-                    self?.localAPIServerStatus = status
-                }
+        localAPIServer?.stopSynchronously()
+        localAPIServerStatusGeneration &+= 1
+        let generation = localAPIServerStatusGeneration
+        let server = LoopbackHTTPServer(stateBox: localAPIStateBox) { [weak self] status in
+            Task { @MainActor [weak self] in
+                guard let self, self.localAPIServerStatusGeneration == generation else { return }
+                self.localAPIServerStatus = status
             }
-            localAPIServer = server
         }
+        localAPIServer = server
         server.start(port: port)
     }
 }

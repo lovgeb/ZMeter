@@ -149,8 +149,18 @@ final class ProviderStatusDiffingTests: XCTestCase {
         let clock = DiffingTestClock(anchorDate)
         let statusService = ProviderStatusService(transport: transport, requestTimeout: 10) { clock.now() }
         let defaults = try XCTUnwrap(testDefaults)
-        let store = Store(providerStatusService: statusService, defaults: defaults, now: { clock.now() })
+        let isolatedService = TokscaleService(
+            tokscaleCandidatePaths: [], ompCandidatePaths: [], agyCandidatePaths: [],
+            environmentProvider: { [:] }, shellWhichProvider: { _ in nil }
+        )
+        let store = Store(
+            service: isolatedService, providerStatusService: statusService,
+            defaults: defaults, now: { clock.now() }
+        )
         store.quotas = [makeQuota()]
+        let drained = expectation(description: "drain init main queue work")
+        DispatchQueue.main.async { drained.fulfill() }
+        await fulfillment(of: [drained], timeout: 2.0)
 
         var changeCount = 0
         let cancellable = store.objectWillChange.sink { _ in changeCount += 1 }

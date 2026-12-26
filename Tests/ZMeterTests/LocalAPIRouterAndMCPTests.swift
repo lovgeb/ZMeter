@@ -28,8 +28,17 @@ final class LocalAPIRouterAndMCPTests: XCTestCase {
         let quota = ProviderQuota(
             provider: "Claude",
             plan: "Max",
+            sessionRemainingPercent: 72,
+            sessionResetsAt: Self.anchorDate.addingTimeInterval(3600),
+            weeklyRemainingPercent: 60,
+            weeklyResetsAt: Self.anchorDate.addingTimeInterval(86400 * 3),
             metrics: [
-                QuotaMetric(label: "Session", remainingPercent: 72, resetsAt: Self.anchorDate.addingTimeInterval(3600))
+                QuotaMetricItem(
+                    label: "Session",
+                    remainingPercent: 72,
+                    remainingLabel: nil,
+                    resetsAt: Self.anchorDate.addingTimeInterval(3600)
+                )
             ]
         )
         let cached = CachedSnapshot(
@@ -37,12 +46,19 @@ final class LocalAPIRouterAndMCPTests: XCTestCase {
             quotaUpdatedAt: Self.anchorDate,
             isQuotaStale: false,
             activeDays: 5,
-            today: Bucket(input: 1000, output: 500, cacheRead: 200, cacheWrite: 0, reasoning: 0, cost: 0.25),
+            today: Bucket(
+                input: 1000,
+                output: 500,
+                cacheRead: 200,
+                cacheWrite: 0,
+                reasoning: 0,
+                estimatedCostUSD: 0.25
+            ),
             quotas: [quota],
             statusBarProviderKeys: [quota.accountKey]
         )
         let health = QuotaHealthState(
-            sources: [SourceHealth.healthy(source: .claude, at: Self.anchorDate)],
+            sources: [SourceHealth.healthy(source: .tokscale, at: Self.anchorDate)],
             isStale: false
         )
         let statusURL = URL(string: "https://status.anthropic.com")

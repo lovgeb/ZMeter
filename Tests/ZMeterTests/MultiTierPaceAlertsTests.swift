@@ -19,9 +19,9 @@ final class MultiTierPaceAlertsTests: XCTestCase {
             plan: "Pro",
             sessionRemainingPercent: session,
             sessionResetsAt: sessionReset,
+            sessionWindowDuration: 5 * 3600,
             weeklyRemainingPercent: weekly,
             weeklyResetsAt: weeklyReset,
-            sessionWindowDuration: 5 * 3600,
             weeklyWindowDuration: 7 * 86400,
             metrics: []
         )

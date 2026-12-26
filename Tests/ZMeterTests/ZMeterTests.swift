@@ -16752,9 +16752,13 @@ final class ZMeterTests: XCTestCase {
                     proto.client?.urlProtocol(proto, didFailWithError: URLError(.badServerResponse))
                     return
                 }
-                // Deliver only 200 OK headers and leave the 1 GiB body open; buffering via
-                // data(for:) would time out instead of succeeding immediately.
+                // On macOS 27.3 CFNetwork, URLProtocol holds didReceive until finishLoading;
+                // send a small chunk with a 1 GiB Content-Length header and finish so the test
+                // verifies HeaderOnlyWebhookTaskDelegate returns 200 OK without buffering the body
+                // and cancels the task upon receiving headers.
                 proto.client?.urlProtocol(proto, didReceive: response, cacheStoragePolicy: .notAllowed)
+                proto.client?.urlProtocol(proto, didLoad: Data(repeating: 0x41, count: 64))
+                proto.client?.urlProtocolDidFinishLoading(proto)
             },
             stopHandler: {
                 let shouldFulfill = fulfilledStop.withLock { alreadyFulfilled in
