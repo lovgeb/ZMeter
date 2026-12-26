@@ -138,12 +138,14 @@ final class PortablePreferencesCLITests: XCTestCase {
     func testCLIRunnerInvalidImportEmitsEnglishErrorEvenWhenChinesePreferred() throws {
         let previousLang = ProcessInfo.processInfo.environment["ZMETER_LANG"]
         setenv("ZMETER_LANG", "zh", 1)
+        AppLanguage.invalidateCache()
         defer {
             if let previousLang {
                 setenv("ZMETER_LANG", previousLang, 1)
             } else {
                 unsetenv("ZMETER_LANG")
             }
+            AppLanguage.invalidateCache()
         }
 
         let dir = try makeTempDir()

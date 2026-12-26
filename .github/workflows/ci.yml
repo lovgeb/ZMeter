@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   build-and-test:
     name: Build and test (macOS)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       XCODEGEN_VERSION: 2.49.1
@@ -47,7 +48,7 @@ jobs:
             !.build/ZMeter.app.zip
             !.build/SHA256SUMS.txt
             !.build/xcode
-          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-version.outputs.version }}-
 
@@ -115,7 +116,7 @@ jobs:
           test -d .build/ZMeter.app/Contents/Resources/icons
 
       - name: Save SwiftPM build artifacts
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm-cache.outputs.cache-hit != 'true'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && steps.swiftpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

@@ -119,9 +119,59 @@ enum ZMeterLogFileSecurity {
         return true
     }
 
+    static let defaultTailChunkSize = 16384
+
+    private struct OpenedRegularFile {
+        let descriptor: Int32
+        let size: Int64
+    }
+
     /// Reads `logURL` using `O_RDONLY | O_NOFOLLOW | O_CLOEXEC` after verifying both
     /// the parent directory (`lstat` `S_IFDIR`) and the opened descriptor (`fstat` `S_IFREG`).
     static func readSecureRegularFile(at logURL: URL) -> Data? {
+        guard let opened = openSecureRegularFile(at: logURL) else { return nil }
+        defer { close(opened.descriptor) }
+        return POSIXFileSecurity.readAll(from: opened.descriptor)
+    }
+
+    /// Reads trailing chunks of `logURL` backwards from EOF until at least `maxLines` complete
+    /// non-empty lines are captured or byte offset 0 is reached. Enforces the same `lstat`
+    /// directory check, `O_RDONLY | O_NOFOLLOW | O_CLOEXEC`, and `fstat` `S_IFREG` checks.
+    static func readSecureTailOfRegularFile(
+        at logURL: URL,
+        maxLines: Int,
+        chunkSize: Int = defaultTailChunkSize
+    ) -> Data? {
+        guard maxLines > 0 else { return Data() }
+        guard let opened = openSecureRegularFile(at: logURL) else { return nil }
+        defer { close(opened.descriptor) }
+        guard opened.size > 0 else { return Data() }
+
+        let step = Int64(max(1, chunkSize))
+        var offset = opened.size
+        var reversedChunks: [Data] = []
+        var nonEmptyLines = 0
+        var currentLineHasContent = false
+
+        while offset > 0, nonEmptyLines < maxLines {
+            let nextOffset = max(0, offset - step)
+            let bytesToRead = Int(offset - nextOffset)
+            guard let chunk = readRange(from: opened.descriptor, offset: nextOffset, count: bytesToRead) else {
+                return nil
+            }
+            reversedChunks.append(chunk)
+            countCompletedLinesBackwards(
+                in: chunk,
+                nonEmptyLines: &nonEmptyLines,
+                currentLineHasContent: &currentLineHasContent
+            )
+            offset = nextOffset
+        }
+
+        return assembleTailChunks(reversedChunks, reachedStartOfFile: offset == 0)
+    }
+
+    private static func openSecureRegularFile(at logURL: URL) -> OpenedRegularFile? {
         let parentPath = POSIXFileSecurity.trimmedTrailingSlash(
             logURL.deletingLastPathComponent().path(percentEncoded: false)
         )
@@ -132,8 +182,70 @@ enum ZMeterLogFileSecurity {
         ) else {
             return nil
         }
-        defer { close(opened.fileDescriptor) }
 
-        return POSIXFileSecurity.readAll(from: opened.fileDescriptor)
+        return OpenedRegularFile(descriptor: opened.fileDescriptor, size: Int64(opened.fileStat.st_size))
+    }
+
+    private static func readRange(from fileDescriptor: Int32, offset: Int64, count: Int) -> Data? {
+        guard count > 0 else { return Data() }
+        var data = Data(count: count)
+        var totalRead = 0
+        let succeeded = data.withUnsafeMutableBytes { rawBuffer -> Bool in
+            guard let baseAddress = rawBuffer.baseAddress else { return false }
+            while totalRead < count {
+                let bytesRead = pread(
+                    fileDescriptor,
+                    baseAddress.advanced(by: totalRead),
+                    count - totalRead,
+                    off_t(offset + Int64(totalRead))
+                )
+                if bytesRead > 0 {
+                    totalRead += bytesRead
+                } else if bytesRead == 0 {
+                    break
+                } else if errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
+        guard succeeded else { return nil }
+        if totalRead < count {
+            data.removeSubrange(totalRead ..< count)
+        }
+        return data
+    }
+
+    private static func countCompletedLinesBackwards(
+        in chunk: Data,
+        nonEmptyLines: inout Int,
+        currentLineHasContent: inout Bool
+    ) {
+        for byte in chunk.reversed() {
+            if byte == 0x0A {
+                if currentLineHasContent {
+                    nonEmptyLines += 1
+                    currentLineHasContent = false
+                }
+            } else if byte != 0x0D {
+                currentLineHasContent = true
+            }
+        }
+    }
+
+    private static func assembleTailChunks(_ reversedChunks: [Data], reachedStartOfFile: Bool) -> Data {
+        let totalBytes = reversedChunks.reduce(0) { $0 + $1.count }
+        var combined = Data()
+        combined.reserveCapacity(totalBytes)
+        for chunk in reversedChunks.reversed() {
+            combined.append(chunk)
+        }
+        guard !reachedStartOfFile else { return combined }
+        guard let firstNewlineIndex = combined.firstIndex(of: 0x0A) else { return Data() }
+        let startAfterNewline = combined.index(after: firstNewlineIndex)
+        guard startAfterNewline < combined.endIndex else { return Data() }
+        return Data(combined[startAfterNewline...])
     }
 }

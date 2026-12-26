@@ -464,7 +464,7 @@ public struct QuotaFetchResult: Equatable, Sendable {
 }
 
 /// Where the active Z.ai / Zhipu GLM API key was resolved from.
-public enum APIKeySource: String, Equatable, Sendable {
+public enum APIKeySource: String, Codable, Equatable, Sendable {
     case keychain
     case environment
     case localConfig
@@ -568,24 +568,24 @@ public final class TokscaleService {
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
-    private let pathLock = NSLock()
+    let pathLock = NSLock()
     let keychain: APIKeyStoring
     let localConfigURL: URL
-    private let userDefaults: UserDefaults
+    let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
     private let now: () -> Date
     private let tokscaleCandidatePaths: [String]
     private let ompCandidatePaths: [String]
     private let agyCandidatePaths: [String]
     let environmentProvider: () -> [String: String]
-    private let shellWhichProvider: (String) -> String?
-    private let isExecutableFile: (String) -> Bool
+    let shellWhichProvider: (String) -> String?
+    let isExecutableFile: (String) -> Bool
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
     private let maxStdoutBytes: Int
     private let maxStderrBytes: Int
     private let killGracePeriod: TimeInterval
     let extensionHost: LocalExtensionHost
-    private var cachedBinaries: [CLITool: String] = [:]
+    var cachedBinaries: [CLITool: String] = [:]
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
 
     public var extensionsDirectoryURL: URL {
@@ -846,10 +846,13 @@ public final class TokscaleService {
     }
 
     func executeExtension(_ discovered: DiscoveredExtension) -> Result<[ProviderQuota], Error> {
+        guard discovered.isEnabled else {
+            return .failure(TokscaleError.executionFailed(exitCode: -1, message: "Extension is disabled"))
+        }
         if let validationError = discovered.validationError {
             return .failure(TokscaleError.executionFailed(exitCode: -1, message: ZMeterLogger.redact(validationError)))
         }
-        guard let manifest = discovered.manifest, let executablePath = discovered.executablePath else {
+        guard discovered.isValid, let manifest = discovered.manifest, let execPath = discovered.executablePath else {
             return .failure(TokscaleError.executionFailed(exitCode: -1, message: "Invalid extension manifest"))
         }
         let resolvedEnv = LocalExtensionHost.resolvedEnvironment(
@@ -867,10 +870,11 @@ public final class TokscaleService {
         let timeout = min(manifest.effectiveTimeoutSeconds, LocalExtensionHost.maxTimeoutSeconds)
         do {
             let output = try runCommand(
-                argv: [executablePath] + discovered.arguments,
+                argv: [execPath] + discovered.arguments,
                 extraEnvironment: resolvedEnv.environment,
                 timeout: timeout,
-                toolLabel: manifest.id
+                toolLabel: manifest.id,
+                inheritParentEnvironment: false
             )
             let quotas = try LocalExtensionHost.parseQuotaOutput(output)
             return .success(quotas)
@@ -1157,10 +1161,6 @@ public final class TokscaleService {
         return APIKeyState(source: resolved.source)
     }
 
-    public func currentAPIKeySource() -> APIKeySource {
-        currentAPIKeySource(forProvider: "z.ai")
-    }
-
     public func hasKeychainAPIKey(forProvider providerKey: String) -> Bool {
         let account = KeychainStore.providerAccount(for: providerKey)
         return keychain.readKey(account: account) != nil
@@ -1319,7 +1319,16 @@ public final class TokscaleService {
 
     public func hasKeychainExtensionSecret(extensionID: String, secretID: String) -> Bool {
         let account = KeychainStore.extensionSecretAccount(extensionID: extensionID, secretID: secretID)
-        return keychain.readKey(account: account) != nil
+        if keychain.readKey(account: account) != nil {
+            return true
+        }
+        if let legacyAccount = KeychainStore.legacyExtensionSecretAccount(
+            extensionID: extensionID,
+            secretID: secretID
+        ) {
+            return keychain.readKey(account: legacyAccount) != nil
+        }
+        return false
     }
 
     @discardableResult
@@ -1328,6 +1337,13 @@ public final class TokscaleService {
         let saved = keychain.saveKey(value, account: account)
         if saved {
             ZMeterLogger.registerSensitiveValue(value, forKey: account)
+            if let legacyAccount = KeychainStore.legacyExtensionSecretAccount(
+                extensionID: extensionID,
+                secretID: secretID
+            ) {
+                _ = keychain.deleteKey(account: legacyAccount)
+                ZMeterLogger.registerSensitiveValue(nil, forKey: legacyAccount)
+            }
         }
         return saved
     }
@@ -1349,6 +1365,13 @@ public final class TokscaleService {
         let deleted = keychain.deleteKey(account: account)
         if deleted {
             ZMeterLogger.registerSensitiveValue(nil, forKey: account)
+        }
+        if let legacyAccount = KeychainStore.legacyExtensionSecretAccount(
+            extensionID: extensionID,
+            secretID: secretID
+        ) {
+            _ = keychain.deleteKey(account: legacyAccount)
+            ZMeterLogger.registerSensitiveValue(nil, forKey: legacyAccount)
         }
         return deleted
     }
@@ -1419,17 +1442,33 @@ public final class TokscaleService {
 
     // MARK: - Process plumbing
 
+    static let extensionBaseEnvironmentKeys: Set<String> = [
+        "PATH", "HOME", "TMPDIR", "USER", "LOGNAME", "SHELL", "LANG"
+    ]
+
+    static func filteredExtensionBaseEnvironment(from source: [String: String]) -> [String: String] {
+        var filtered: [String: String] = [:]
+        for (key, value) in source where extensionBaseEnvironmentKeys.contains(key) || key.hasPrefix("LC_") {
+            filtered[key] = value
+        }
+        return filtered
+    }
+
     public func configureProcess(
         _ process: Process,
         argv: [String],
-        extraEnvironment: [String: String]
+        extraEnvironment: [String: String],
+        inheritParentEnvironment: Bool = true
     ) {
         process.executableURL = URL(filePath: argv[0])
         process.arguments = Array(argv.dropFirst())
         // A login-item launch gets PATH=/usr/bin:/bin:/usr/sbin:/sbin; tokscale
         // is a `#!/usr/bin/env node` script, so the shebang can't resolve unless
         // its own bin dir (where node lives) is prepended to PATH.
-        var environment = ProcessInfo.processInfo.environment
+        let sourceEnvironment = environmentProvider()
+        var environment = inheritParentEnvironment
+            ? sourceEnvironment
+            : Self.filteredExtensionBaseEnvironment(from: sourceEnvironment)
         let rawBinDir = URL(filePath: argv[0]).deletingLastPathComponent().path(percentEncoded: false)
         let binDir = rawBinDir.count > 1 && rawBinDir.hasSuffix("/") ? String(rawBinDir.dropLast()) : rawBinDir
         let inheritedPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -1475,13 +1514,19 @@ public final class TokscaleService {
         argv: [String],
         extraEnvironment: [String: String],
         timeout: TimeInterval,
-        toolLabel: String
+        toolLabel: String,
+        inheritParentEnvironment: Bool = true
     ) throws -> Data {
         if let commandRunner {
             return try commandRunner(argv, extraEnvironment, timeout, toolLabel)
         }
         let process = Process()
-        configureProcess(process, argv: argv, extraEnvironment: extraEnvironment)
+        configureProcess(
+            process,
+            argv: argv,
+            extraEnvironment: extraEnvironment,
+            inheritParentEnvironment: inheritParentEnvironment
+        )
 
         let stdout = Pipe()
         let stderr = Pipe()
@@ -1655,7 +1700,7 @@ public final class TokscaleService {
         throw TokscaleError.binaryNotFound
     }
 
-    private func candidatePaths(for tool: CLITool) -> [String] {
+    func candidatePaths(for tool: CLITool) -> [String] {
         switch tool {
         case .tokscale: tokscaleCandidatePaths
         case .omp: ompCandidatePaths
@@ -1701,7 +1746,7 @@ public final class TokscaleService {
         return found
     }
 
-    private func isNegativelyCached(_ tool: CLITool) -> Bool {
+    func isNegativelyCached(_ tool: CLITool) -> Bool {
         guard negativeCacheTTL > 0 else { return false }
         let currentTime = now()
         pathLock.lock()

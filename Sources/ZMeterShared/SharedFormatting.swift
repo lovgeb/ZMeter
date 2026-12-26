@@ -102,21 +102,124 @@ public enum SharedDateFormatter {
         )
     }
 
+    private static let formatterCache = FormatterCache()
+
+    static var cachedFormatterCount: Int {
+        formatterCache.cachedCount
+    }
+
+    static var formatterCacheMissCount: Int {
+        formatterCache.missCount
+    }
+
+    static func invalidateFormatterCache() {
+        formatterCache.clear()
+    }
+
     private static func format(
         _ date: Date,
         template: String,
         calendar: Calendar,
         locale: Locale
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
-        formatter.dateFormat = DateFormatter.dateFormat(
-            fromTemplate: template,
-            options: 0,
-            locale: locale
-        ) ?? template
+        formatterCache.format(date, template: template, calendar: calendar, locale: locale)
+    }
+}
+
+private final class FormatterCache: @unchecked Sendable {
+    private struct CacheKey: Hashable {
+        let template: String
+        let calendarIdentifier: Calendar.Identifier
+        let timeZoneIdentifier: String
+        let localeIdentifier: String
+    }
+
+    static let maxEntries = 64
+
+    private let lock = NSLock()
+    private var formatters: [CacheKey: DateFormatter] = [:]
+    private var misses = 0
+    private var observers: [NSObjectProtocol] = []
+
+    init(notificationCenter: NotificationCenter = .default) {
+        let localeObserver = notificationCenter.addObserver(
+            forName: NSLocale.currentLocaleDidChangeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clear()
+        }
+        let timeZoneObserver = notificationCenter.addObserver(
+            forName: .NSSystemTimeZoneDidChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clear()
+        }
+        observers = [localeObserver, timeZoneObserver]
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    var cachedCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatters.count
+    }
+
+    var missCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return misses
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        formatters.removeAll(keepingCapacity: false)
+    }
+
+    func format(
+        _ date: Date,
+        template: String,
+        calendar: Calendar,
+        locale: Locale
+    ) -> String {
+        let key = CacheKey(
+            template: template,
+            calendarIdentifier: calendar.identifier,
+            timeZoneIdentifier: calendar.timeZone.identifier,
+            localeIdentifier: locale.identifier
+        )
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        let formatter: DateFormatter
+        if let cached = formatters[key] {
+            formatter = cached
+        } else {
+            if formatters.count >= Self.maxEntries {
+                formatters.removeAll(keepingCapacity: true)
+            }
+            let created = DateFormatter()
+            created.calendar = calendar
+            created.timeZone = calendar.timeZone
+            created.locale = locale
+            created.dateFormat = DateFormatter.dateFormat(
+                fromTemplate: template,
+                options: 0,
+                locale: locale
+            ) ?? template
+            formatters[key] = created
+            misses += 1
+            formatter = created
+        }
+
         return formatter.string(from: date)
     }
 }

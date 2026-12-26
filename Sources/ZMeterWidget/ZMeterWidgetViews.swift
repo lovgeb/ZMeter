@@ -48,10 +48,6 @@ struct ZMeterSmallWidgetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
 
-    private var isFullColor: Bool {
-        renderingMode == .fullColor
-    }
-
     var body: some View {
         let resolution = snapshot.resolveProvider(forProviderKey: selectedProviderKey, uncapped: false)
         if let name = resolution.unavailableProviderName, let reason = resolution.unavailableReason {
@@ -96,7 +92,7 @@ struct ZMeterSmallWidgetView: View {
                 ZMeterWidgetStaleBadge(
                     snapshot: snapshot,
                     now: now,
-                    isFullColor: isFullColor,
+                    isFullColor: renderingMode.isFullColor,
                     colorScheme: colorScheme
                 )
             } else if let nextReset {
@@ -113,6 +109,7 @@ struct ZMeterSmallWidgetView: View {
         isStale: Bool,
         orientation: StatusBarQuotaOrientation
     ) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let placeholderStyle = snapshot.displaySettings.defaultProviderStyle
         let baseMode = StatusBarQuotaMode(
             items: primaryItem.map { [$0] } ?? [],
@@ -204,12 +201,7 @@ struct ZMeterMediumWidgetView: View {
     let now: Date
     var selectedProviderKey: String?
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
-
-    private var isFullColor: Bool {
-        renderingMode == .fullColor
-    }
 
     var body: some View {
         let isStale = snapshot.isStale(now: now)
@@ -219,7 +211,7 @@ struct ZMeterMediumWidgetView: View {
             items: Array(resolution.items.prefix(QuotaDisplaySettings.maxStatusBarProviders)),
             placeholderStyle: snapshot.displaySettings.defaultProviderStyle,
             quotaOrientation: orientation
-        ).adaptedForWidgetRendering(isFullColor: isFullColor)
+        ).adaptedForWidgetRendering(isFullColor: renderingMode.isFullColor)
         let items = baseMode.items
 
         VStack(alignment: .leading, spacing: 8) {
@@ -236,27 +228,15 @@ struct ZMeterMediumWidgetView: View {
                     isCompact: false
                 )
             } else if items.isEmpty {
-                Spacer(minLength: 0)
-                HStack(spacing: 10) {
-                    StatusBarQuotaGauge(
-                        mode: StatusBarQuotaMode(
-                            items: [],
-                            placeholderStyle: baseMode.placeholderStyle,
-                            quotaOrientation: orientation
-                        ),
-                        isStale: isFullColor ? isStale : false,
-                        showsStaleBadge: false,
-                        quotaOrientation: orientation,
-                        now: now
-                    )
-                    .zmeterWidgetAccentable()
-                    .scaleEffect(1.2)
-                    .frame(width: 24, height: 24)
-                    Text(L("No active quota providers"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
+                ZMeterEmptyQuotaStateView(
+                    placeholderStyle: baseMode.placeholderStyle,
+                    isStale: isStale,
+                    orientation: orientation,
+                    now: now,
+                    gaugeScale: 1.2,
+                    gaugeFrameSize: 24,
+                    fontSize: 12
+                )
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(items) { item in
@@ -281,13 +261,11 @@ struct ZMeterMediumWidgetView: View {
         )
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
-        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.06 : 0.04) : 0.10
-        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
 
         return HStack(alignment: .center, spacing: 8) {
             StatusBarQuotaGauge(
                 mode: singleMode,
-                isStale: isFullColor ? isStale : false,
+                isStale: renderingMode.isFullColor ? isStale : false,
                 showsStaleBadge: false,
                 quotaOrientation: orientation,
                 now: now
@@ -295,36 +273,20 @@ struct ZMeterMediumWidgetView: View {
             .zmeterWidgetAccentable()
             .frame(width: 20, height: 20)
 
-            providerIdentity(quota: quota)
+            ZMeterProviderIdentityView(
+                title: quota.displayTitle,
+                plan: quota.plan,
+                spacing: 1,
+                providerFontSize: 11.5,
+                planFontSize: 9.5,
+                minWidth: 72
+            )
             Spacer(minLength: 4)
             providerMetrics(quota: quota, nextReset: nextReset, orientation: orientation)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(fillOpacity))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
-        }
-    }
-
-    private func providerIdentity(quota: ProviderQuota) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(quota.displayTitle)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            if !quota.plan.isEmpty {
-                Text(quota.plan)
-                    .font(.system(size: 9.5, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(minWidth: 72, alignment: .leading)
+        .zmeterWidgetCardChrome(cornerRadius: 8)
     }
 
     private func providerMetrics(

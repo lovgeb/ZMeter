@@ -447,7 +447,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNotNil(activeSummary.lastWrite)
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
-        // Missing table (SQLite query error): still falls back to scratch copy once
+        // Missing table (deterministic SQLITE_ERROR): fails without scratch copy
         let brokenDBURL = root.appending(component: "broken_summaries.db")
         var brokenDB: OpaquePointer?
         XCTAssertEqual(sqlite3_open(brokenDBURL.path(percentEncoded: false), &brokenDB), SQLITE_OK)
@@ -462,7 +462,7 @@ final class ZMeterTests: XCTestCase {
         )
         let brokenSummary = brokenReader.summarySync()
         XCTAssertNil(brokenSummary.lastWrite)
-        XCTAssertEqual(copiedPrefixes, ["agy-sum"])
+        XCTAssertTrue(copiedPrefixes.isEmpty)
 
         let tempContents = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
@@ -778,7 +778,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(emptyAttempts, 1)
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
-        // SQLite error (missing table) -> throws, falls back to copy and retries once
+        // Deterministic SQLite error (missing table) -> throws immediately with zero copies
         var errorAttempts = 0
         XCTAssertThrowsError(
             try ReadOnlySQLite
@@ -787,8 +787,8 @@ final class ZMeterTests: XCTestCase {
                     return try ro.exists("SELECT 1 FROM missing_table LIMIT 1")
                 }
         )
-        XCTAssertEqual(errorAttempts, 2)
-        XCTAssertEqual(copiedPrefixes, ["test-exists-error"])
+        XCTAssertEqual(errorAttempts, 1)
+        XCTAssertTrue(copiedPrefixes.isEmpty)
 
         let tempContents = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
@@ -1468,7 +1468,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertNil(emptySummary.lastActivity)
         XCTAssertTrue(copiedPrefixes.isEmpty)
 
-        // Missing session_v2 table (SQLite query error) still falls back to scratch copy once
+        // Missing session_v2 table (deterministic SQLITE_ERROR) fails immediately without copying
         let brokenDBURL = dir.appending(component: "broken-opencode.db")
         var brokenDB: OpaquePointer?
         XCTAssertEqual(sqlite3_open(brokenDBURL.path(percentEncoded: false), &brokenDB), SQLITE_OK)
@@ -1478,7 +1478,7 @@ final class ZMeterTests: XCTestCase {
         let brokenSummary = OpenChamberReader(dbURL: brokenDBURL).summarySync()
         XCTAssertTrue(brokenSummary.hosted.isEmpty)
         XCTAssertNil(brokenSummary.lastActivity)
-        XCTAssertEqual(copiedPrefixes, ["openchamber"])
+        XCTAssertTrue(copiedPrefixes.isEmpty)
 
         let tempContents = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
@@ -2761,7 +2761,8 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testTreemapGridLayoutInvariantsAndSorting() {
-        // 1. prepareItems sorts descending and collapses tail past maxNamed or below minShare
+        // 1. layoutReadable sorts descending and collapses tail past maxNamed or below minShare
+        let wideBounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
         let raw = [
             TreemapItem(id: "m-small", label: "m-small", tokens: 5, color: .gray), // < 1.5%
             TreemapItem(id: "m-mid", label: "m-mid", tokens: 200, color: .blue),
@@ -2769,7 +2770,13 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "m-zero", label: "m-zero", tokens: 0, color: .red),
             TreemapItem(id: "m-tiny", label: "m-tiny", tokens: 5, color: .orange) // < 1.5%
         ]
-        let prepared = TreemapGrid.prepareItems(raw, maxNamed: 10, minShare: 0.015, otherLabel: "Other")
+        let prepared = TreemapGrid.layoutReadable(
+            raw,
+            in: wideBounds,
+            maxNamed: 10,
+            minShare: 0.015,
+            otherLabel: "Other"
+        ).map(\.item)
         XCTAssertEqual(prepared.map(\.id), ["m-big", "m-mid", TreemapGrid.tailID])
         XCTAssertEqual(prepared.map(\.tokens), [790, 200, 10])
         XCTAssertEqual(prepared.reduce(0) { $0 + $1.tokens }, 1000)
@@ -2780,7 +2787,13 @@ final class ZMeterTests: XCTestCase {
         let many = (1 ... 12).map { i in
             TreemapItem(id: "item-\(i)", label: "item-\(i)", tokens: 1000 - i * 10, color: .blue)
         }
-        let capped = TreemapGrid.prepareItems(many, maxNamed: 5, minShare: 0.01, otherLabel: "Other")
+        let capped = TreemapGrid.layoutReadable(
+            many,
+            in: wideBounds,
+            maxNamed: 5,
+            minShare: 0.01,
+            otherLabel: "Other"
+        ).map(\.item)
         XCTAssertEqual(capped.count, 6)
         XCTAssertEqual(capped.last?.id, TreemapGrid.tailID)
         XCTAssertEqual(capped.reduce(0) { $0 + $1.tokens }, many.reduce(0) { $0 + $1.tokens })
@@ -3126,7 +3139,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(protectedTiles.last?.share ?? 0, 0.02, accuracy: 0.001)
     }
 
-    func testTreemapLayoutReadableMatchesPrepareItemsWithoutFolding() {
+    func testTreemapLayoutReadablePartitionsAndSortsWithoutFolding() {
         let wideBounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
         let rawItems: [TreemapItem] = [
             TreemapItem(id: "tie-b", label: "Beta", tokens: 200, color: .green),
@@ -3139,7 +3152,6 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "tiny-two", label: "TinyTwo", tokens: 10, color: .purple)
         ]
 
-        let prepared = TreemapGrid.prepareItems(rawItems, maxNamed: 3, minShare: 0.02, otherLabel: "Other")
         let tiles = TreemapGrid.layoutReadable(
             rawItems,
             in: wideBounds,
@@ -3149,14 +3161,12 @@ final class ZMeterTests: XCTestCase {
             otherLabel: "Other"
         )
 
-        XCTAssertEqual(tiles.map(\.item.id), prepared.map(\.id))
-        XCTAssertEqual(tiles.map(\.item.tokens), prepared.map(\.tokens))
-        XCTAssertEqual(prepared.map(\.id), ["top", "tie-a", "tie-b", TreemapGrid.tailID])
+        XCTAssertEqual(tiles.map(\.item.id), ["top", "tie-a", "tie-b", TreemapGrid.tailID])
+        XCTAssertEqual(tiles.map(\.item.tokens), [500, 200, 200, 100])
         XCTAssertEqual(tiles.reduce(0) { $0 + $1.item.tokens }, 1000)
 
         // Edge cases: non-positive tokens, non-positive bounds, and first item below minShare
         let nonPositive = [TreemapItem(id: "zero", label: "Zero", tokens: 0, color: .gray)]
-        XCTAssertTrue(TreemapGrid.prepareItems(nonPositive).isEmpty)
         XCTAssertTrue(TreemapGrid.layoutReadable(nonPositive, in: wideBounds).isEmpty)
         XCTAssertTrue(TreemapGrid.layoutReadable(rawItems, in: .zero).isEmpty)
 
@@ -3164,7 +3174,6 @@ final class ZMeterTests: XCTestCase {
             TreemapItem(id: "first", label: "First", tokens: 500, color: .blue),
             TreemapItem(id: "second", label: "Second", tokens: 500, color: .green)
         ]
-        let highThresholdPrepared = TreemapGrid.prepareItems(equalPair, maxNamed: 2, minShare: 0.9, otherLabel: "Other")
         let highThresholdTiles = TreemapGrid.layoutReadable(
             equalPair,
             in: wideBounds,
@@ -3172,9 +3181,8 @@ final class ZMeterTests: XCTestCase {
             minShare: 0.9,
             otherLabel: "Other"
         )
-        XCTAssertEqual(highThresholdPrepared.map(\.id), ["first", TreemapGrid.tailID])
-        XCTAssertEqual(highThresholdTiles.map(\.item.id), highThresholdPrepared.map(\.id))
-        XCTAssertEqual(highThresholdTiles.map(\.item.tokens), highThresholdPrepared.map(\.tokens))
+        XCTAssertEqual(highThresholdTiles.map(\.item.id), ["first", TreemapGrid.tailID])
+        XCTAssertEqual(highThresholdTiles.map(\.item.tokens), [500, 500])
     }
 
     func testTreemapTileAppearanceContrastAndSeparation() throws {
@@ -4660,7 +4668,7 @@ final class ZMeterTests: XCTestCase {
         let recent = snapshot.period(.month)
 
         XCTAssertEqual(recent.activeDays, 3)
-        XCTAssertEqual(recent.cacheWriteTokens, 80)
+        XCTAssertEqual(SafeNumerics.sumSaturating(recent.modelTotals.map(\.cacheWrite)), 80)
         XCTAssertEqual(recent.dailyAverageTokens, 1600 / 3)
         XCTAssertEqual(recent.peakDay, MaxDayInfo(date: day2, tokens: 600))
 
@@ -4747,15 +4755,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(zhTip.contains("输入 200 (20%)"))
         XCTAssertFalse(zhTip.contains("缓存写"))
         XCTAssertFalse(zhTip.contains("推理"))
-
-        let now = Date()
-        XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: true), "刚刚")
-        XCTAssertEqual(DashboardView.compactActivityAge(now, now: now, chinese: false), "now")
-        XCTAssertEqual(DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: true), "3m前")
-        XCTAssertEqual(
-            DashboardView.compactActivityAge(now.addingTimeInterval(-180), now: now, chinese: false),
-            "3m ago"
-        )
 
         let tailBounds = CGRect(x: 0, y: 0, width: 316, height: 140)
         let tailItems = [
@@ -5346,7 +5345,9 @@ final class ZMeterTests: XCTestCase {
             )
         }
 
-        let prepared = TreemapGrid.prepareItems(items, maxNamed: 10, minShare: 0.01, otherLabel: "Other")
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        let prepared = TreemapGrid.layoutReadable(items, in: bounds, maxNamed: 10, minShare: 0.01, otherLabel: "Other")
+            .map(\.item)
         XCTAssertEqual(prepared.count, 11)
         let tail = prepared.last
         XCTAssertEqual(tail?.id, TreemapGrid.tailID)
@@ -5355,15 +5356,10 @@ final class ZMeterTests: XCTestCase {
         let folded = (10 ... 12).map { idx -> TreemapTokenBreakdown in
             let base = 400 - idx * 20
             return TreemapTokenBreakdown(
-                input: base / 4,
-                output: base / 10,
-                cacheRead: base / 2,
-                cacheWrite: idx * 3,
-                reasoning: idx * 2
+                input: base / 4, output: base / 10, cacheRead: base / 2, cacheWrite: idx * 3, reasoning: idx * 2
             )
         }
-        let expected = TreemapTokenBreakdown.sum(folded)
-        XCTAssertEqual(tail?.breakdown, expected)
+        XCTAssertEqual(tail?.breakdown, TreemapTokenBreakdown.sum(folded))
     }
 
     @MainActor
@@ -5894,7 +5890,8 @@ final class ZMeterTests: XCTestCase {
                     "\(ctx) modelsByAgent[\(agentID)]"
                 )
             }
-            for source in SubscriptionAttribution.knownProviderKeys {
+            XCTAssertEqual(Set(fromBuild.subscriptionUsage.keys), Set(fromPeriodBuilder.subscriptionUsage.keys), ctx)
+            for source in fromBuild.subscriptionUsage.keys.sorted() {
                 let lSub = fromBuild.subscription(for: source)
                 let rSub = fromPeriodBuilder.subscription(for: source)
                 assertBucketsEqual(lSub.bucket, rSub.bucket, "\(ctx) sub[\(source)]")
@@ -6361,13 +6358,6 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(model.netTotal?.contains("$20") == true)
         XCTAssertFalse(model.isNetIncome)
-
-        let years = try SubscriptionLedgerBuilder.availableYears(
-            from: subs,
-            referenceDate: XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 14))),
-            calendar: cal
-        )
-        XCTAssertEqual(years, [2025, 2026])
     }
 
     @MainActor
@@ -7385,6 +7375,22 @@ final class ZMeterTests: XCTestCase {
         }
     }
 
+    private func ringOuterInnerEdge(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        diameter / 2 - metrics.outerInset - metrics.outerLineWidth / 2
+    }
+
+    private func ringInnerOuterEdge(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        diameter / 2 - metrics.innerInset + metrics.innerLineWidth / 2
+    }
+
+    private func ringHollowRadius(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        diameter / 2 - metrics.innerInset - metrics.innerLineWidth / 2
+    }
+
+    private func ringGap(for metrics: QuotaRings.RainbowRingMetrics, diameter: CGFloat) -> CGFloat {
+        ringOuterInnerEdge(for: metrics, diameter: diameter) - ringInnerOuterEdge(for: metrics, diameter: diameter)
+    }
+
     func testQuotaRingsRainbowSegmentThicknessAndHollowGeometry() {
         let slot = 1.0 / Double(QuotaRings.dayCount)
         let cases: [(compact: Bool, diameter: CGFloat, expectedLineWidth: CGFloat, expectedHollowRadius: CGFloat)] = [
@@ -7396,11 +7402,11 @@ final class ZMeterTests: XCTestCase {
             let metrics = QuotaRings.rainbowRingMetrics(compact: entry.compact)
             XCTAssertEqual(metrics.innerLineWidth, entry.expectedLineWidth, accuracy: 1e-6)
 
-            let interRingGap = metrics.interRingGap(diameter: entry.diameter)
-            XCTAssertEqual(interRingGap, 1.0, accuracy: 1e-6)
-            XCTAssertGreaterThanOrEqual(interRingGap, 0.9)
+            let gap = ringGap(for: metrics, diameter: entry.diameter)
+            XCTAssertEqual(gap, 1.0, accuracy: 1e-6)
+            XCTAssertGreaterThanOrEqual(gap, 0.9)
 
-            let hollowRadius = metrics.hollowCenterRadius(diameter: entry.diameter)
+            let hollowRadius = ringHollowRadius(for: metrics, diameter: entry.diameter)
             XCTAssertEqual(hollowRadius, entry.expectedHollowRadius, accuracy: 1e-6)
             XCTAssertGreaterThanOrEqual(hollowRadius, 2.5)
             XCTAssertGreaterThanOrEqual(hollowRadius * 2.0, 5.5)
@@ -8108,6 +8114,63 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(npxCLIPath, "/opt/My Node/lib/node_modules/npm/bin/npx-cli.js")
         XCTAssertFalse(npxCLIPath.contains("%20"))
         XCTAssertFalse(npxCLIPath.contains("%2F"))
+    }
+
+    func testTokscaleServiceConfigureProcessIsolatesExtensionEnvironment() throws {
+        let root = try makeTempDir()
+        let extDir = root.appending(component: "custom-demo", directoryHint: .isDirectory)
+        let scriptPath = extDir.appending(component: "probe.sh").path(percentEncoded: false)
+
+        let service = TokscaleService(
+            environmentProvider: {
+                [
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/Users/tester",
+                    "TMPDIR": "/tmp",
+                    "USER": "tester",
+                    "LOGNAME": "tester",
+                    "SHELL": "/bin/zsh",
+                    "LANG": "en_US.UTF-8",
+                    "LC_ALL": "en_US.UTF-8",
+                    "ANTHROPIC_API_KEY": "sk-ant-parent-secret",
+                    "OPENAI_API_KEY": "sk-openai-parent-secret",
+                    "ZMETER_OTHER_SECRET": "undeclared-secret"
+                ]
+            }
+        )
+
+        let isolatedProcess = Process()
+        service.configureProcess(
+            isolatedProcess,
+            argv: [scriptPath, "--json"],
+            extraEnvironment: [
+                "ZMETER_EXTENSION_ID": "custom-demo",
+                "ZMETER_API_KEY": "declared-ext-secret"
+            ],
+            inheritParentEnvironment: false
+        )
+
+        let isolatedEnv = try XCTUnwrap(isolatedProcess.environment)
+        XCTAssertNil(isolatedEnv["ANTHROPIC_API_KEY"])
+        XCTAssertNil(isolatedEnv["OPENAI_API_KEY"])
+        XCTAssertNil(isolatedEnv["ZMETER_OTHER_SECRET"])
+        XCTAssertEqual(isolatedEnv["HOME"], "/Users/tester")
+        XCTAssertEqual(isolatedEnv["TMPDIR"], "/tmp")
+        XCTAssertEqual(isolatedEnv["USER"], "tester")
+        XCTAssertEqual(isolatedEnv["LOGNAME"], "tester")
+        XCTAssertEqual(isolatedEnv["SHELL"], "/bin/zsh")
+        XCTAssertEqual(isolatedEnv["LANG"], "en_US.UTF-8")
+        XCTAssertEqual(isolatedEnv["LC_ALL"], "en_US.UTF-8")
+        XCTAssertEqual(isolatedEnv["ZMETER_EXTENSION_ID"], "custom-demo")
+        XCTAssertEqual(isolatedEnv["ZMETER_API_KEY"], "declared-ext-secret")
+        let isolatedPath = try XCTUnwrap(isolatedEnv["PATH"])
+        let rawExtDir = extDir.path(percentEncoded: false)
+        let expectedBinDir = rawExtDir.count > 1 && rawExtDir.hasSuffix("/") ? String(rawExtDir.dropLast()) : rawExtDir
+        XCTAssertTrue(isolatedPath.hasPrefix(expectedBinDir + ":"))
+
+        let inheritedProcess = Process()
+        service.configureProcess(inheritedProcess, argv: [scriptPath], extraEnvironment: [:])
+        XCTAssertEqual(inheritedProcess.environment?["ANTHROPIC_API_KEY"], "sk-ant-parent-secret")
     }
 
     func testCSVEncodingEscapesRFC4180SpecialCharactersAndAddsBOM() {
@@ -9210,7 +9273,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(currentMonth.modelTotals.map(\.tokens), rebuiltMonth.modelTotals.map(\.tokens))
         XCTAssertEqual(currentMonth.agentTotals.map(\.model), rebuiltMonth.agentTotals.map(\.model))
         XCTAssertEqual(currentMonth.agentTotals.map(\.tokens), rebuiltMonth.agentTotals.map(\.tokens))
-        for source in SubscriptionAttribution.knownProviderKeys {
+        XCTAssertEqual(Set(currentMonth.subscriptionUsage.keys), Set(rebuiltMonth.subscriptionUsage.keys))
+        for source in currentMonth.subscriptionUsage.keys.sorted() {
             XCTAssertEqual(
                 currentMonth.subscription(for: source).bucket.tokens,
                 rebuiltMonth.subscription(for: source).bucket.tokens
@@ -11063,11 +11127,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(legacy.lowThresholdPercent, 15)
         XCTAssertTrue(legacy.notifyOnReset)
 
-        // Invalid threshold in persisted JSON sanitizes back to 15%
+        // Out-of-range threshold in persisted JSON sanitizes back to 15%
         let invalidThresholdJSON = """
         {
           "alertsEnabled": true,
-          "lowThresholdPercent": 42,
+          "lowThresholdPercent": 105,
           "notifyOnReset": false
         }
         """
@@ -12438,13 +12502,16 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(directAttempts, 1)
         XCTAssertTrue(copyPrefixes.isEmpty)
 
+        var errorAttempts = 0
         XCTAssertThrowsError(
             try ReadOnlySQLite
                 .withDatabase(at: agyDBURL.path(percentEncoded: false), tempPrefix: "test-bad-sql") { db in
-                    try db.exists("SELECT 1 FROM missing_table LIMIT 1")
+                    errorAttempts += 1
+                    return try db.exists("SELECT 1 FROM missing_table LIMIT 1")
                 }
         )
-        XCTAssertEqual(copyPrefixes, ["test-bad-sql"])
+        XCTAssertEqual(errorAttempts, 1)
+        XCTAssertTrue(copyPrefixes.isEmpty)
     }
 
     func testAntigravityReaderPreservesCacheOnTransientBrainRootAndManifestErrors() throws {
@@ -16604,5 +16671,200 @@ final class ZMeterTests: XCTestCase {
 
         XCTAssertNil(store.sendTestWebhook(id: allJSON.id))
         await fulfillment(of: [testExp], timeout: 2.0)
+    }
+
+    private func makeMockWebhookSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [WebhookDeliveryMockURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    func testWebhookDeliveryClientBlocksHTTPRedirectsWithoutFollowingTarget() async throws {
+        let webhookURL = try XCTUnwrap(URL(string: "https://hooks.example.com/services/T1/B2/SECRETTOKEN"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let destination = WebhookDestination(label: "Team", format: .slack, isEnabled: true)
+
+        for rawTarget in ["http://127.0.0.1/internal", "http://192.168.1.50/hook"] {
+            let targetURL = try XCTUnwrap(URL(string: rawTarget))
+            WebhookDeliveryMockURLProtocol.configure { proto, request in
+                guard let requestURL = request.url else {
+                    proto.client?.urlProtocol(proto, didFailWithError: URLError(.badURL))
+                    return
+                }
+                if requestURL == webhookURL {
+                    let redirectResponse = HTTPURLResponse(
+                        url: requestURL,
+                        statusCode: 307,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Location": targetURL.absoluteString]
+                    )
+                    if let redirectResponse {
+                        proto.client?.urlProtocol(
+                            proto,
+                            wasRedirectedTo: URLRequest(url: targetURL),
+                            redirectResponse: redirectResponse
+                        )
+                        return
+                    }
+                }
+                if let okResponse = HTTPURLResponse(
+                    url: requestURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil
+                ) {
+                    proto.client?.urlProtocol(proto, didReceive: okResponse, cacheStoragePolicy: .notAllowed)
+                }
+                proto.client?.urlProtocolDidFinishLoading(proto)
+            }
+            defer { WebhookDeliveryMockURLProtocol.reset() }
+
+            let session = makeMockWebhookSession()
+            defer { session.invalidateAndCancel() }
+            let client = QuotaWebhookDeliveryClient(timeout: 5, session: session, clock: { fixedNow })
+            let result = await client.sendTest(
+                to: destination, url: webhookURL, thresholdPercent: 15, now: fixedNow, chinese: false
+            )
+
+            XCTAssertEqual(result, .failure(message: "HTTP 307", date: fixedNow))
+            XCTAssertEqual(WebhookDeliveryMockURLProtocol.requestedURLs(), [webhookURL.absoluteString])
+            if case let .failure(message, _) = result {
+                XCTAssertFalse(message.contains("SECRETTOKEN"))
+                XCTAssertFalse(message.contains("hooks.example.com"))
+                XCTAssertFalse(message.contains(rawTarget))
+            }
+        }
+    }
+
+    func testWebhookDeliveryClientSucceedsWithoutBufferingLargeStreamedResponse() async throws {
+        let webhookURL = try XCTUnwrap(URL(string: "https://hooks.example.com/services/T1/B2/STREAMED"))
+        let fixedNow = Date(timeIntervalSince1970: 1_750_000_000)
+        let destination = WebhookDestination(label: "Team", format: .json, isEnabled: true)
+        let stopExpectation = expectation(description: "Streamed response task cancelled after headers")
+        let fulfilledStop = LockedBox(false)
+
+        WebhookDeliveryMockURLProtocol.configure(
+            startHandler: { proto, request in
+                let response = request.url.flatMap { requestURL in
+                    HTTPURLResponse(
+                        url: requestURL,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Length": "1073741824"]
+                    )
+                }
+                guard let response else {
+                    proto.client?.urlProtocol(proto, didFailWithError: URLError(.badServerResponse))
+                    return
+                }
+                // On macOS 27.3 CFNetwork, URLProtocol holds didReceive until finishLoading;
+                // send a small chunk with a 1 GiB Content-Length header and finish so the test
+                // verifies HeaderOnlyWebhookTaskDelegate returns 200 OK without buffering the body
+                // and cancels the task upon receiving headers.
+                proto.client?.urlProtocol(proto, didReceive: response, cacheStoragePolicy: .notAllowed)
+                proto.client?.urlProtocol(proto, didLoad: Data(repeating: 0x41, count: 64))
+                proto.client?.urlProtocolDidFinishLoading(proto)
+            },
+            stopHandler: {
+                let shouldFulfill = fulfilledStop.withLock { alreadyFulfilled in
+                    if alreadyFulfilled { return false }
+                    alreadyFulfilled = true
+                    return true
+                }
+                if shouldFulfill { stopExpectation.fulfill() }
+            }
+        )
+        defer { WebhookDeliveryMockURLProtocol.reset() }
+
+        let session = makeMockWebhookSession()
+        defer { session.invalidateAndCancel() }
+        let client = QuotaWebhookDeliveryClient(timeout: 2, session: session, clock: { fixedNow })
+        let result = await client.sendTest(
+            to: destination, url: webhookURL, thresholdPercent: 15, now: fixedNow, chinese: false
+        )
+
+        XCTAssertEqual(result, .success(statusCode: 200, date: fixedNow))
+        await fulfillment(of: [stopExpectation], timeout: 2.0)
+    }
+}
+
+private final class WebhookDeliveryMockURLProtocol: URLProtocol {
+    typealias StartHandler = @Sendable (URLProtocol, URLRequest) -> Void
+
+    private final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var startHandler: StartHandler?
+        private var stopHandler: (@Sendable () -> Void)?
+        private var requestedURLs: [String] = []
+
+        func configure(startHandler: @escaping StartHandler, stopHandler: (@Sendable () -> Void)? = nil) {
+            lock.lock()
+            self.startHandler = startHandler
+            self.stopHandler = stopHandler
+            requestedURLs = []
+            lock.unlock()
+        }
+
+        func reset() {
+            lock.lock()
+            startHandler = nil
+            stopHandler = nil
+            requestedURLs = []
+            lock.unlock()
+        }
+
+        func recordAndGetStartHandler(for urlString: String) -> StartHandler? {
+            lock.lock()
+            requestedURLs.append(urlString)
+            let handler = startHandler
+            lock.unlock()
+            return handler
+        }
+
+        func currentStopHandler() -> (@Sendable () -> Void)? {
+            lock.lock()
+            let handler = stopHandler
+            lock.unlock()
+            return handler
+        }
+
+        func snapshotRequestedURLs() -> [String] {
+            lock.lock()
+            let snapshot = requestedURLs
+            lock.unlock()
+            return snapshot
+        }
+    }
+
+    private static let state = State()
+
+    static func configure(startHandler: @escaping StartHandler, stopHandler: (@Sendable () -> Void)? = nil) {
+        state.configure(startHandler: startHandler, stopHandler: stopHandler)
+    }
+
+    static func reset() {
+        state.reset()
+    }
+
+    static func requestedURLs() -> [String] {
+        state.snapshotRequestedURLs()
+    }
+
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        let urlString = request.url?.absoluteString ?? ""
+        guard let handler = Self.state.recordAndGetStartHandler(for: urlString) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        handler(self, request)
+    }
+
+    override func stopLoading() {
+        Self.state.currentStopHandler()?()
     }
 }

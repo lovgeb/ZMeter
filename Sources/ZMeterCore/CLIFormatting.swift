@@ -10,8 +10,15 @@ public enum ZMeterCLICommand: Equatable, Sendable {
     case usage
     case quota
     case cost
+    case diagnose
     case configPreferencesExport
     case configPreferencesImport
+    case configProvidersList
+    case configProvidersEnable
+    case configProvidersDisable
+    case configProvidersSetKey
+    case configProvidersClearKey
+    case configValidate
     case help
     case version
 }
@@ -21,6 +28,8 @@ public enum ZMeterCLIParseError: Error, LocalizedError, Equatable, Sendable {
     case unknownFlag(String)
     case missingValue(String)
     case missingRequiredOption(String)
+    case missingProvider(String)
+    case unexpectedArgument(String)
     case invalidFormat(String)
     case invalidMaxAge(String)
     case invalidOrientation(String)
@@ -35,6 +44,10 @@ public enum ZMeterCLIParseError: Error, LocalizedError, Equatable, Sendable {
             "Option '\(flag)' requires a value."
         case let .missingRequiredOption(flag):
             "Option '\(flag)' is required."
+        case let .missingProvider(command):
+            "Command '\(command)' requires a provider key (e.g. z.ai, claude, codex)."
+        case let .unexpectedArgument(message):
+            message
         case let .invalidFormat(value):
             "Invalid format '\(value)'. Expected 'text' or 'json'."
         case let .invalidMaxAge(value):
@@ -58,6 +71,9 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
     public let defaultsDomain: String?
     public let provider: String?
     public let orientation: StatusBarQuotaOrientation?
+    public let noFetch: Bool
+    public let outputURL: URL?
+    public let readFromStdin: Bool
 
     public init(
         command: ZMeterCLICommand,
@@ -68,7 +84,10 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         fileURL: URL? = nil,
         defaultsDomain: String? = nil,
         provider: String? = nil,
-        orientation: StatusBarQuotaOrientation? = nil
+        orientation: StatusBarQuotaOrientation? = nil,
+        noFetch: Bool = false,
+        outputURL: URL? = nil,
+        readFromStdin: Bool = false
     ) {
         self.command = command
         self.format = format
@@ -81,6 +100,9 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         self.defaultsDomain = defaultsDomain
         self.provider = provider
         self.orientation = orientation
+        self.noFetch = noFetch
+        self.outputURL = outputURL
+        self.readFromStdin = readFromStdin
     }
 
     private struct StandardFlagState {
@@ -105,6 +127,9 @@ public struct ZMeterCLIOptions: Equatable, Sendable {
         }
         if first == "config" {
             return try parseConfigCommand(arguments)
+        }
+        if first == "diagnose" {
+            return try parseDiagnoseCommand(arguments)
         }
 
         let command = try parseStandardCommand(first)
@@ -320,31 +345,6 @@ public struct CLIQuotaPayload: Codable, Equatable, Sendable {
 }
 
 public enum CLIFormatter {
-    public static let helpText = """
-    Usage: zmeter <command> [options]
-
-    Commands:
-      statusline                 Print a compact one-line summary for shell prompts, tmux, or Claude Code
-      usage                      Print merged token usage across tokscale and ZMeter local readers
-      quota                      Print active provider quotas
-      cost                       Print estimated API-equivalent USD spend across today, week, month, and all
-      config preferences export  Export portable preferences as versioned JSON (stdout or --file)
-      config preferences import  Validate and import portable preferences from --file
-
-    Options:
-      --format text|json         Output format for 'usage', 'quota', 'cost', and 'config preferences' (default: text)
-      --provider <name>          Filter output to a specific provider (e.g. claude, codex, z.ai)
-      --orientation remaining|used
-                                 Override quota orientation for text output (default: saved preference)
-      --file <path>              Destination or source JSON file for 'config preferences export|import'
-      --defaults-domain <domain> Override UserDefaults domain for 'config preferences export|import'
-      --fresh                    Force a live fetch instead of reading the snapshot cache
-      --max-age <seconds>        Maximum cache age before marking stale or refreshing
-      --cache <path>             Override snapshot cache file path
-      -h, --help                 Show this help message
-      -v, --version              Show CLI version
-    """
-
     public static func orderedActiveQuotas(
         from snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings,
@@ -670,10 +670,11 @@ public struct ZMeterCLIRunner {
     public static let cliVersion = "0.1.0"
 
     let cache: SnapshotCache
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let now: () -> Date
     let fetchUsageLive: (Date) throws -> CachedSnapshot
     private let fetchQuotaLive: (Date) throws -> CachedSnapshot
+    let dependencies: CLIRuntimeDependencies
 
     public init(
         cache: SnapshotCache = .shared,
@@ -688,14 +689,37 @@ public struct ZMeterCLIRunner {
         let loader = LiveDataLoader(cache: cache, defaults: defaults)
         self.fetchUsageLive = fetchUsageLive ?? { try loader.loadUsageAndQuota(now: $0) }
         self.fetchQuotaLive = fetchQuotaLive ?? { try loader.loadQuotaOnly(now: $0) }
+        dependencies = CLIRuntimeDependencies()
     }
 
-    public static func run(arguments: [String]) -> ZMeterCLIOutput {
+    public init(
+        cache: SnapshotCache = .shared,
+        defaults: UserDefaults = ZMeterDefaults.shared,
+        now: @escaping () -> Date = Date.init,
+        dependencies: CLIRuntimeDependencies
+    ) {
+        self.cache = cache
+        self.defaults = defaults
+        self.now = now
+        let loader = LiveDataLoader(service: dependencies.tokscaleService, cache: cache, defaults: defaults)
+        fetchUsageLive = { try loader.loadUsageAndQuota(now: $0) }
+        fetchQuotaLive = { try loader.loadQuotaOnly(now: $0) }
+        self.dependencies = dependencies
+    }
+
+    public static func run(
+        arguments: [String],
+        stdinProvider: (() -> String?)? = nil
+    ) -> ZMeterCLIOutput {
         do {
             let options = try ZMeterCLIOptions.parse(arguments)
             let cache = options.cacheURL.map { SnapshotCache(cacheURL: $0) } ?? .shared
             let defaults = try ZMeterDefaults.resolveUserDefaults(forDomain: options.defaultsDomain)
-            let runner = ZMeterCLIRunner(cache: cache, defaults: defaults)
+            let runner = ZMeterCLIRunner(
+                cache: cache,
+                defaults: defaults,
+                dependencies: CLIRuntimeDependencies(readStdin: stdinProvider)
+            )
             return runner.execute(options)
         } catch {
             return ZMeterCLIOutput(
@@ -725,14 +749,16 @@ public struct ZMeterCLIRunner {
             return runQuota(options: options, settings: settings, now: currentDate)
         case .cost:
             return runCost(options: options, now: currentDate)
-        case .configPreferencesExport:
-            return runConfigPreferencesExport(options: options)
-        case .configPreferencesImport:
-            return runConfigPreferencesImport(options: options)
+        case .diagnose:
+            return runDiagnose(options: options, now: currentDate)
+        default:
+            return executeConfigCommand(options)
         }
     }
+}
 
-    private func runConfigPreferencesExport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
+extension ZMeterCLIRunner {
+    func runConfigPreferencesExport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
         do {
             let targetDefaults = try options.defaultsDomain.map {
                 try ZMeterDefaults.resolveUserDefaults(forDomain: $0)
@@ -771,7 +797,7 @@ public struct ZMeterCLIRunner {
         return ZMeterCLIOutput(exitCode: 0, stdout: json)
     }
 
-    private func runConfigPreferencesImport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
+    func runConfigPreferencesImport(options: ZMeterCLIOptions) -> ZMeterCLIOutput {
         guard let fileURL = options.fileURL else {
             return errorOutput(ZMeterCLIParseError.missingRequiredOption("--file"))
         }
@@ -930,20 +956,9 @@ public struct ZMeterCLIRunner {
 
 extension ZMeterCLIRunner {
     func errorOutput(_ error: Error) -> ZMeterCLIOutput {
-        let rawMessage: String = switch error {
-        case let tokError as TokscaleError:
-            tokError.localizedDescription(chinese: false)
-        case let prefError as PortablePreferencesError:
-            prefError.localizedDescription(chinese: false)
-        case let quotaFailure as QuotaFetchFailure:
-            (quotaFailure.underlying as? TokscaleError)?.localizedDescription(chinese: false)
-                ?? quotaFailure.localizedDescription
-        default:
-            error.localizedDescription
-        }
-        return ZMeterCLIOutput(
+        ZMeterCLIOutput(
             exitCode: 1,
-            stderr: "Error: \(ZMeterLogger.redact(rawMessage))"
+            stderr: "Error: \(ZMeterLogger.redact(describeCLIError(error)))"
         )
     }
 }

@@ -69,20 +69,34 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
 
       - name: Verify SwiftLint baseline format
         shell: bash
         run: scripts/check-swiftlint-baseline-format.sh
 
       - name: Enforce SwiftLint baseline ratchet
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
           BASE_BASELINE="$(mktemp)"
           trap 'rm -f "${BASE_BASELINE}"' EXIT
-          git show "origin/${GITHUB_BASE_REF}:.swiftlint-baseline.json" > "${BASE_BASELINE}"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
+            git show "origin/${GITHUB_BASE_REF}:.swiftlint-baseline.json" > "${BASE_BASELINE}"
+          else
+            if ! git rev-parse --verify --quiet HEAD~1 >/dev/null 2>&1; then
+              echo "::notice::Skipping SwiftLint baseline ratchet on push: HEAD~1 does not exist."
+              exit 0
+            fi
+            if ! git cat-file -e "HEAD~1:.swiftlint-baseline.json" 2>/dev/null; then
+              echo "::notice::Skipping SwiftLint baseline ratchet on push: HEAD~1:.swiftlint-baseline.json does not exist."
+              exit 0
+            fi
+            git show "HEAD~1:.swiftlint-baseline.json" > "${BASE_BASELINE}"
+          fi
           python3 scripts/check-swiftlint-baseline-ratchet.py "${BASE_BASELINE}" ".swiftlint-baseline.json"
 
       - name: Run SwiftLint (strict)

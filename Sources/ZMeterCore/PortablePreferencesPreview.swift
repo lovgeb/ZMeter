@@ -105,7 +105,8 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
     ) -> Int {
         let diffs = [
             current.alertsEnabled != incoming.alertsEnabled,
-            current.lowThresholdPercent != incoming.lowThresholdPercent,
+            current.alertThresholds != incoming.alertThresholds,
+            current.paceAlertsEnabled != incoming.paceAlertsEnabled,
             current.notifyOnReset != incoming.notifyOnReset
         ]
         return diffs.filter(\.self).count

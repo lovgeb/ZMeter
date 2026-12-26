@@ -1,113 +1,5 @@
 import Foundation
 
-/// Quota window tracked by local burndown snapshot history.
-public enum QuotaHistoryWindow: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
-    case session
-    case weekly
-
-    public var defaultDuration: TimeInterval {
-        switch self {
-        case .session:
-            QuotaWindowDuration.session
-        case .weekly:
-            QuotaWindowDuration.weekly
-        }
-    }
-
-    private static let sessionLabels = ["Session", "5h", "5-hour", "5 hour"]
-    private static let weeklyLabels = ["Weekly", "7d", "7-day", "Week"]
-
-    public static func from(metricLabel: String) -> QuotaHistoryWindow? {
-        let trimmed = metricLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sessionLabels.contains(where: { trimmed.caseInsensitiveCompare($0) == .orderedSame }) {
-            return .session
-        }
-        if weeklyLabels.contains(where: { trimmed.caseInsensitiveCompare($0) == .orderedSame }) {
-            return .weekly
-        }
-        return nil
-    }
-}
-
-/// Single timestamped remaining-quota observation for a provider window.
-public struct QuotaHistorySample: Codable, Equatable, Sendable {
-    public let capturedAt: Date
-    public let remainingPercent: Double
-    public let resetsAt: Date?
-    public let windowDuration: TimeInterval?
-
-    private enum CodingKeys: String, CodingKey {
-        case capturedAt, remainingPercent, resetsAt, windowDuration
-    }
-
-    public init(
-        capturedAt: Date,
-        remainingPercent: Double,
-        resetsAt: Date?,
-        windowDuration: TimeInterval?
-    ) {
-        self.capturedAt = capturedAt
-        self.remainingPercent = SafeNumerics.clampedPercent(remainingPercent) ?? 0
-        self.resetsAt = resetsAt
-        self.windowDuration = QuotaWindowDuration.sanitized(windowDuration)
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        capturedAt = try container.decode(Date.self, forKey: .capturedAt)
-        let rawPercent = try container.decode(Double.self, forKey: .remainingPercent)
-        remainingPercent = SafeNumerics.clampedPercent(rawPercent) ?? 0
-        resetsAt = try container.decodeIfPresent(Date.self, forKey: .resetsAt)
-        windowDuration = try QuotaWindowDuration.sanitized(
-            container.decodeIfPresent(TimeInterval.self, forKey: .windowDuration)
-        )
-    }
-}
-
-/// Samples belonging to a single uninterrupted reset cycle for one provider window.
-public struct QuotaHistoryCycle: Codable, Equatable, Sendable {
-    public var startedAt: Date
-    public var resetsAt: Date?
-    public var windowDuration: TimeInterval?
-    public var samples: [QuotaHistorySample]
-    public var lastCapturedAt: Date
-
-    public init(
-        startedAt: Date,
-        resetsAt: Date?,
-        windowDuration: TimeInterval?,
-        samples: [QuotaHistorySample],
-        lastCapturedAt: Date
-    ) {
-        self.startedAt = startedAt
-        self.resetsAt = resetsAt
-        self.windowDuration = QuotaWindowDuration.sanitized(windowDuration)
-        self.samples = samples
-        self.lastCapturedAt = lastCapturedAt
-    }
-
-    public mutating func prune(maxSamples: Int) {
-        let cap = max(1, maxSamples)
-        if samples.count > cap {
-            samples.removeFirst(samples.count - cap)
-        }
-    }
-}
-
-/// Active and previous cycle series retained for a single provider window.
-public struct QuotaWindowSeries: Codable, Equatable, Sendable {
-    public var activeCycle: QuotaHistoryCycle?
-    public var previousCycle: QuotaHistoryCycle?
-
-    public init(activeCycle: QuotaHistoryCycle? = nil, previousCycle: QuotaHistoryCycle? = nil) {
-        self.activeCycle = activeCycle
-        self.previousCycle = previousCycle
-    }
-
-    public var lastCapturedAt: Date? { activeCycle?.lastCapturedAt }
-    public var activeSamples: [QuotaHistorySample] { activeCycle?.samples ?? [] }
-}
-
 /// Versioned zero-PII JSON snapshot storing bounded quota history per provider window.
 public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
@@ -165,6 +57,12 @@ public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
         return remainingPercent - previousSample.remainingPercent >= QuotaHistoryStore.resetJumpThreshold
     }
 
+    private enum ObservationChange {
+        case unchanged
+        case duplicateTimestampOnly
+        case structural
+    }
+
     /// Appends timestamped samples for each active `session` and `weekly` window.
     /// Returns `true` when any cycle or capture timestamp changed.
     @discardableResult
@@ -174,23 +72,52 @@ public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
         maxSamplesPerCycle: Int = QuotaHistoryStore.defaultMaxSamplesPerCycle,
         deduplicationInterval: TimeInterval = QuotaHistoryStore.defaultDeduplicationInterval
     ) -> Bool {
-        var didMutate = false
+        recordDetailed(
+            quotas: quotas,
+            at: now,
+            maxSamplesPerCycle: maxSamplesPerCycle,
+            deduplicationInterval: deduplicationInterval
+        ).didMutate
+    }
+
+    /// Appends timestamped samples for each active `session` and `weekly` window and
+    /// classifies whether any structural change (new sample, new cycle, or reset transition)
+    /// occurred versus timestamp-only duplicate refreshes.
+    public mutating func recordDetailed(
+        quotas: [ProviderQuota],
+        at now: Date = Date(),
+        maxSamplesPerCycle: Int = QuotaHistoryStore.defaultMaxSamplesPerCycle,
+        deduplicationInterval: TimeInterval = QuotaHistoryStore.defaultDeduplicationInterval
+    ) -> QuotaHistoryRecordOutcome {
+        var hasStructuralChange = false
+        var capturedAtBySeriesKey: [String: Date] = [:]
         for quota in quotas {
             let key = quota.canonicalKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty else { continue }
             for observation in Self.observations(for: quota, key: key, at: now) {
-                let changed = recordObservation(
+                let storageKey = Self.seriesKey(providerKey: observation.providerKey, window: observation.window)
+                switch recordObservation(
                     observation,
                     maxSamplesPerCycle: maxSamplesPerCycle,
                     deduplicationInterval: deduplicationInterval
-                )
-                didMutate = didMutate || changed
+                ) {
+                case .unchanged:
+                    break
+                case .duplicateTimestampOnly:
+                    capturedAtBySeriesKey[storageKey] = observation.capturedAt
+                case .structural:
+                    hasStructuralChange = true
+                    capturedAtBySeriesKey[storageKey] = observation.capturedAt
+                }
             }
         }
-        if didMutate {
+        if hasStructuralChange || !capturedAtBySeriesKey.isEmpty {
             updatedAt = now
         }
-        return didMutate
+        return QuotaHistoryRecordOutcome(
+            hasStructuralChange: hasStructuralChange,
+            capturedAtBySeriesKey: capturedAtBySeriesKey
+        )
     }
 
     private static func observations(
@@ -228,7 +155,7 @@ public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
         _ obs: WindowObservation,
         maxSamplesPerCycle: Int,
         deduplicationInterval: TimeInterval
-    ) -> Bool {
+    ) -> ObservationChange {
         let storageKey = Self.seriesKey(providerKey: obs.providerKey, window: obs.window)
         let newSample = QuotaHistorySample(
             capturedAt: obs.capturedAt,
@@ -240,7 +167,7 @@ public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
         guard var active = windowSeries.activeCycle, let lastSample = active.samples.last else {
             windowSeries.activeCycle = Self.makeCycle(from: obs, sample: newSample)
             series[storageKey] = windowSeries
-            return true
+            return .structural
         }
         if Self.isResetTransition(
             previousSample: lastSample,
@@ -252,16 +179,16 @@ public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
             windowSeries.previousCycle = active
             windowSeries.activeCycle = Self.makeCycle(from: obs, sample: newSample)
             series[storageKey] = windowSeries
-            return true
+            return .structural
         }
-        guard obs.capturedAt >= lastSample.capturedAt else { return false }
+        guard obs.capturedAt >= lastSample.capturedAt else { return .unchanged }
 
         if Self.isDuplicate(obs, of: lastSample, within: deduplicationInterval) {
-            guard obs.capturedAt > active.lastCapturedAt else { return false }
+            guard obs.capturedAt > active.lastCapturedAt else { return .unchanged }
             active.lastCapturedAt = obs.capturedAt
             windowSeries.activeCycle = active
             series[storageKey] = windowSeries
-            return true
+            return .duplicateTimestampOnly
         }
 
         active.samples.append(newSample)
@@ -271,7 +198,7 @@ public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
         active.prune(maxSamples: maxSamplesPerCycle)
         windowSeries.activeCycle = active
         series[storageKey] = windowSeries
-        return true
+        return .structural
     }
 
     private static func makeCycle(from obs: WindowObservation, sample: QuotaHistorySample) -> QuotaHistoryCycle {
@@ -330,9 +257,22 @@ public final class QuotaHistoryStore: @unchecked Sendable {
 
     public let historyURL: URL
     private let writeQueue = DispatchQueue(label: "zmeter.quota.history", qos: .utility)
+    private let stateLock = NSLock()
+    private var pendingSnapshot: QuotaHistorySnapshot?
+    private var writeScheduled = false
+    private let writeObserver: (@Sendable (QuotaHistorySnapshot) -> Void)?
 
     public init(historyURL: URL = QuotaHistoryStore.defaultHistoryURL) {
         self.historyURL = historyURL
+        writeObserver = nil
+    }
+
+    init(
+        historyURL: URL = QuotaHistoryStore.defaultHistoryURL,
+        writeObserver: (@Sendable (QuotaHistorySnapshot) -> Void)?
+    ) {
+        self.historyURL = historyURL
+        self.writeObserver = writeObserver
     }
 
     public static func makeEncoder() -> JSONEncoder {
@@ -371,6 +311,7 @@ public final class QuotaHistoryStore: @unchecked Sendable {
     }
 
     public func write(_ snapshot: QuotaHistorySnapshot) throws {
+        writeObserver?(snapshot)
         try JSONFilePersistence.writeAtomically(
             snapshot,
             to: historyURL,
@@ -379,15 +320,47 @@ public final class QuotaHistoryStore: @unchecked Sendable {
     }
 
     public func writeAsync(_ snapshot: QuotaHistorySnapshot) {
-        JSONFilePersistence.writeAsync(
-            snapshot,
-            to: historyURL,
-            on: writeQueue,
-            failureMessagePrefix: "Failed to persist quota history",
-            logCategory: "quota-history"
-        )
+        let shouldSchedule = stateLock.withLock { () -> Bool in
+            pendingSnapshot = snapshot
+            if writeScheduled {
+                return false
+            }
+            writeScheduled = true
+            return true
+        }
+        guard shouldSchedule else { return }
+        writeQueue.async { [self] in
+            drainPendingWrites()
+        }
     }
 
-    /// Waits for any queued background writes to finish (used by unit tests).
-    public func flush() { writeQueue.sync {} }
+    private func drainPendingWrites() {
+        while true {
+            let nextSnapshot = stateLock.withLock { () -> QuotaHistorySnapshot? in
+                guard let pending = pendingSnapshot else {
+                    writeScheduled = false
+                    return nil
+                }
+                pendingSnapshot = nil
+                return pending
+            }
+            guard let snapshot = nextSnapshot else { return }
+            do {
+                try write(snapshot)
+            } catch {
+                ZMeterLogger.shared.warning(
+                    "Failed to persist quota history: \(error.localizedDescription)",
+                    category: "quota-history",
+                    stage: "write"
+                )
+            }
+        }
+    }
+
+    /// Waits for any queued background writes to finish (used by unit tests and shutdown paths).
+    public func flush() {
+        writeQueue.sync {
+            drainPendingWrites()
+        }
+    }
 }

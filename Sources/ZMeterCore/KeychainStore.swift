@@ -45,9 +45,21 @@ public final class KeychainStore: APIKeyStoring {
 
     /// Deterministically maps a local extension secret descriptor to its scoped Keychain
     /// account under `com.zmeter.menubar.provider-keys`.
+    /// Uses `:` as a delimiter forbidden in sanitized components to prevent collisions.
     public static func extensionSecretAccount(extensionID: String, secretID: String) -> String {
         let extComponent = sanitizeAccountComponent(extensionID)
         let secretComponent = sanitizeAccountComponent(secretID)
+        return "ext:\(extComponent):\(secretComponent)"
+    }
+
+    /// Returns the legacy dot-delimited Keychain account (`ext.<ext>.<secret>`) for read-only
+    /// migration when neither sanitized component contains `.`, avoiding ambiguous collisions.
+    public static func legacyExtensionSecretAccount(extensionID: String, secretID: String) -> String? {
+        let extComponent = sanitizeAccountComponent(extensionID)
+        let secretComponent = sanitizeAccountComponent(secretID)
+        guard !extComponent.contains("."), !secretComponent.contains(".") else {
+            return nil
+        }
         return "ext.\(extComponent).\(secretComponent)"
     }
 

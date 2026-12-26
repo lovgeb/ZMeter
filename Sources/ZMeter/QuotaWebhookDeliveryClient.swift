@@ -20,6 +20,68 @@ enum QuotaWebhookDeliveryResult: Equatable, Sendable {
     }
 }
 
+private final class HeaderOnlyWebhookTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+    private var hasResumed = false
+
+    init(continuation: CheckedContinuation<(Data, URLResponse), Error>) {
+        self.continuation = continuation
+    }
+
+    private func finish(_ result: Result<(Data, URLResponse), Error>) {
+        lock.lock()
+        guard !hasResumed else {
+            lock.unlock()
+            return
+        }
+        hasResumed = true
+        let activeContinuation = continuation
+        continuation = nil
+        lock.unlock()
+        activeContinuation?.resume(with: result)
+    }
+
+    func failCancelled() {
+        finish(.failure(CancellationError()))
+    }
+
+    func urlSession(
+        _: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest _: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+        task.cancel()
+        finish(.success((Data(), response)))
+    }
+
+    func urlSession(
+        _: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        completionHandler(.cancel)
+        dataTask.cancel()
+        finish(.success((Data(), response)))
+    }
+
+    func urlSession(
+        _: URLSession,
+        task _: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        if let error {
+            finish(.failure(error))
+        } else {
+            finish(.failure(URLError(.badServerResponse)))
+        }
+    }
+}
+
 /// Asynchronous HTTP POST client for delivering quota alerts to Slack and JSON webhooks.
 /// Runs with bounded request timeouts and never logs or surfaces webhook URLs in errors.
 final class QuotaWebhookDeliveryClient: Sendable {
@@ -40,7 +102,16 @@ final class QuotaWebhookDeliveryClient: Sendable {
         self.clock = clock
         let resolvedSession = session ?? Self.makeDefaultSession(timeout: timeout)
         requestHandler = { request in
-            try await resolvedSession.data(for: request)
+            let task = resolvedSession.dataTask(with: request)
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let delegate = HeaderOnlyWebhookTaskDelegate(continuation: continuation)
+                    task.delegate = delegate
+                    task.resume()
+                }
+            } onCancel: {
+                task.cancel()
+            }
         }
     }
 

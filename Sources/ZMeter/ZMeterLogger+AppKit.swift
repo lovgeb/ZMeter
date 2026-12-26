@@ -14,12 +14,15 @@ extension ZMeterLogger {
         quotaHealth: QuotaHealthState,
         lastSuccessfulQuotaFetch: Date?,
         errorMessage: String?
-    ) -> String {
-        let bundle = exportDiagnosticBundle(
-            quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            errorMessage: errorMessage
-        )
+    ) async -> String {
+        let logger = self
+        let bundle = await Task.detached(priority: .userInitiated) {
+            logger.exportDiagnosticBundle(
+                quotaHealth: quotaHealth,
+                lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+                errorMessage: errorMessage
+            )
+        }.value
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(bundle, forType: .string)
