@@ -11125,11 +11125,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(legacy.lowThresholdPercent, 15)
         XCTAssertTrue(legacy.notifyOnReset)
 
-        // Invalid threshold in persisted JSON sanitizes back to 15%
+        // Out-of-range threshold in persisted JSON sanitizes back to 15%
         let invalidThresholdJSON = """
         {
           "alertsEnabled": true,
-          "lowThresholdPercent": 42,
+          "lowThresholdPercent": 105,
           "notifyOnReset": false
         }
         """

@@ -1082,7 +1082,8 @@ struct QuotaSettingsView: View {
             .hoverRowHighlight()
             .accessibilityElement(children: .combine)
 
-            alertsThresholdRow(settings: settings, isActive: alertsControlsActive)
+            QuotaAlertThresholdsRow(settings: settings, isActive: alertsControlsActive)
+            QuotaPaceAlertRow(isActive: alertsControlsActive)
             alertsResetRow(settings: settings, isActive: alertsControlsActive)
             alertsAuthExpiredRow(settings: settings)
             alertsPermissionRow(status: store.notificationAuthStatus)
@@ -1090,38 +1091,6 @@ struct QuotaSettingsView: View {
                 CredentialStatusNoticeView(notice: notice)
             }
             QuotaWebhookSettingsSection(settings: settings)
-        }
-    }
-
-    private func alertsThresholdRow(settings: QuotaDisplaySettings, isActive: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Low threshold"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(isActive ? .primary : .secondary)
-                Spacer(minLength: 6)
-                HStack(spacing: 4) {
-                    ForEach(QuotaDisplaySettings.thresholdPresets, id: \.self) { percent in
-                        let selected = settings.lowThresholdPercent == percent
-                        Button {
-                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                                store.setQuotaAlertThreshold(percent)
-                            }
-                        } label: {
-                            Text("\(percent)%")
-                                .font((selected ? ZType.microSemibold : ZType.microMedium).monospacedDigit())
-                        }
-                        .buttonStyle(FilterPillButtonStyle(isSelected: selected))
-                    }
-                }
-                .disabled(!isActive)
-                .opacity(isActive ? 1.0 : 0.45)
-            }
-
-            Text(L("Triggers when remaining quota drops to or below this level"))
-                .font(ZType.micro)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

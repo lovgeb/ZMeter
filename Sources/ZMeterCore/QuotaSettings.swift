@@ -298,6 +298,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let defaultActiveQuotaCount = 2
     public static let thresholdPresets = [25, 15, 10]
     public static let defaultLowThresholdPercent = 15
+    public static let minAlertThresholdPercent = 1
+    public static let maxAlertThresholdPercent = 99
+    public static let maxAlertThresholds = 5
+    public static let defaultAlertThresholds = [defaultLowThresholdPercent]
     public static let keepAwakeCooldownPresets = [5, 15, 30]
     public static let defaultKeepAwakeCooldownMinutes = 15
 
@@ -312,8 +316,19 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var hiddenProviderKeys: [String] = []
     public var hasCustomized: Bool = false
     public var alertsEnabled: Bool = false
-    public var lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent
+    public var alertThresholds: [Int] = QuotaDisplaySettings.defaultAlertThresholds
+    public var paceAlertsEnabled: Bool = false
     public var notifyOnReset: Bool = true
+
+    public var lowThresholdPercent: Int {
+        get {
+            alertThresholds.first ?? Self.defaultLowThresholdPercent
+        }
+        set {
+            alertThresholds = [Self.sanitizeThreshold(newValue)]
+        }
+    }
+
     public var notifyOnAuthExpired: Bool = true
     public var refreshInterval: RefreshInterval = .auto
     public var notchHUDEnabled: Bool = false
@@ -342,6 +357,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hasCustomized: Bool = false,
         alertsEnabled: Bool = false,
         lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
+        alertThresholds: [Int]? = nil,
+        paceAlertsEnabled: Bool = false,
         notifyOnReset: Bool = true,
         notifyOnAuthExpired: Bool = true,
         refreshInterval: RefreshInterval = .auto,
@@ -375,7 +392,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         self.hasCustomized = hasCustomized
         self.alertsEnabled = alertsEnabled
-        self.lowThresholdPercent = Self.sanitizeThreshold(lowThresholdPercent)
+        if let alertThresholds {
+            self.alertThresholds = Self.sanitizeThresholds(alertThresholds)
+        } else {
+            self.alertThresholds = [Self.sanitizeThreshold(lowThresholdPercent)]
+        }
+        self.paceAlertsEnabled = paceAlertsEnabled
         self.notifyOnReset = notifyOnReset
         self.notifyOnAuthExpired = notifyOnAuthExpired
         self.refreshInterval = refreshInterval
@@ -406,6 +428,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case hasCustomized
         case alertsEnabled
         case lowThresholdPercent
+        case alertThresholds
+        case paceAlertsEnabled
         case notifyOnReset
         case notifyOnAuthExpired
         case refreshInterval
@@ -453,11 +477,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         hasCustomized = try container.decodeIfPresent(Bool.self, forKey: .hasCustomized) ?? false
         alertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertsEnabled) ?? false
-        let rawThreshold = try container.decodeIfPresent(
-            Int.self,
-            forKey: .lowThresholdPercent
-        ) ?? Self.defaultLowThresholdPercent
-        lowThresholdPercent = Self.sanitizeThreshold(rawThreshold)
+        alertThresholds = try Self.decodeAlertThresholds(from: container)
+        paceAlertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .paceAlertsEnabled) ?? false
         notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
         notifyOnAuthExpired = try container.decodeIfPresent(Bool.self, forKey: .notifyOnAuthExpired) ?? true
         refreshInterval = try container.decodeIfPresent(
@@ -534,10 +555,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         try container.encode(cleanedHidden, forKey: .hiddenProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
-        try container.encode(alertsEnabled, forKey: .alertsEnabled)
-        try container.encode(Self.sanitizeThreshold(lowThresholdPercent), forKey: .lowThresholdPercent)
-        try container.encode(notifyOnReset, forKey: .notifyOnReset)
-        try container.encode(notifyOnAuthExpired, forKey: .notifyOnAuthExpired)
+        try encodeAlertSettings(to: &container)
         try container.encode(refreshInterval, forKey: .refreshInterval)
         try container.encode(notchHUDEnabled, forKey: .notchHUDEnabled)
         try container.encode(notchHUDDisplayTarget != .builtInNotch, forKey: .notchHUDShowOnExternalDisplays)
@@ -856,7 +874,48 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     }
 
     public mutating func setLowThresholdPercent(_ percent: Int) {
-        lowThresholdPercent = Self.sanitizeThreshold(percent)
+        alertThresholds = [Self.sanitizeThreshold(percent)]
+    }
+
+    public mutating func setAlertThresholds(_ thresholds: [Int]) {
+        alertThresholds = Self.sanitizeThresholds(thresholds)
+    }
+
+    @discardableResult
+    public mutating func toggleAlertThreshold(_ percent: Int) -> Bool {
+        guard (Self.minAlertThresholdPercent ... Self.maxAlertThresholdPercent).contains(percent) else {
+            return false
+        }
+        var current = Self.sanitizeThresholds(alertThresholds)
+        if let index = current.firstIndex(of: percent) {
+            current.remove(at: index)
+            alertThresholds = current
+            return true
+        }
+        guard current.count < Self.maxAlertThresholds else { return false }
+        current.append(percent)
+        alertThresholds = Self.sanitizeThresholds(current)
+        return true
+    }
+
+    @discardableResult
+    public mutating func addAlertThreshold(_ percent: Int) -> Bool {
+        guard (Self.minAlertThresholdPercent ... Self.maxAlertThresholdPercent).contains(percent) else {
+            return false
+        }
+        var current = Self.sanitizeThresholds(alertThresholds)
+        guard !current.contains(percent), current.count < Self.maxAlertThresholds else { return false }
+        current.append(percent)
+        alertThresholds = Self.sanitizeThresholds(current)
+        return true
+    }
+
+    public mutating func removeAlertThreshold(_ percent: Int) {
+        alertThresholds = Self.sanitizeThresholds(alertThresholds).filter { $0 != percent }
+    }
+
+    public mutating func setPaceAlertsEnabled(_ enabled: Bool) {
+        paceAlertsEnabled = enabled
     }
 
     public mutating func setNotifyOnReset(_ enabled: Bool) {
@@ -946,7 +1005,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             hiddenProviderKeys: hiddenProviderKeys,
             hasCustomized: hasCustomized,
             alertsEnabled: alertsEnabled,
-            lowThresholdPercent: lowThresholdPercent,
+            alertThresholds: alertThresholds,
+            paceAlertsEnabled: paceAlertsEnabled,
             notifyOnReset: notifyOnReset,
             notifyOnAuthExpired: notifyOnAuthExpired,
             refreshInterval: refreshInterval,
@@ -984,7 +1044,42 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     }
 
     public static func sanitizeThreshold(_ value: Int) -> Int {
-        thresholdPresets.contains(value) ? value : defaultLowThresholdPercent
+        (minAlertThresholdPercent ... maxAlertThresholdPercent).contains(value)
+            ? value
+            : defaultLowThresholdPercent
+    }
+
+    public static func sanitizeThresholds(_ values: [Int]) -> [Int] {
+        let valid = values.filter { (minAlertThresholdPercent ... maxAlertThresholdPercent).contains($0) }
+        return Array(Set(valid).sorted(by: >).prefix(maxAlertThresholds))
+    }
+
+    private func encodeAlertSettings(
+        to container: inout KeyedEncodingContainer<CodingKeys>
+    ) throws {
+        try container.encode(alertsEnabled, forKey: .alertsEnabled)
+        let cleanedThresholds = Self.sanitizeThresholds(alertThresholds)
+        try container.encode(cleanedThresholds, forKey: .alertThresholds)
+        try container.encode(
+            cleanedThresholds.first ?? Self.defaultLowThresholdPercent,
+            forKey: .lowThresholdPercent
+        )
+        try container.encode(paceAlertsEnabled, forKey: .paceAlertsEnabled)
+        try container.encode(notifyOnReset, forKey: .notifyOnReset)
+        try container.encode(notifyOnAuthExpired, forKey: .notifyOnAuthExpired)
+    }
+
+    private static func decodeAlertThresholds(
+        from container: KeyedDecodingContainer<CodingKeys>
+    ) throws -> [Int] {
+        if let rawThresholds = try container.decodeIfPresent([Int].self, forKey: .alertThresholds) {
+            return sanitizeThresholds(rawThresholds)
+        }
+        let rawThreshold = try container.decodeIfPresent(
+            Int.self,
+            forKey: .lowThresholdPercent
+        ) ?? defaultLowThresholdPercent
+        return [sanitizeThreshold(rawThreshold)]
     }
 
     public static func sanitizeKeepAwakeCooldown(_ value: Int) -> Int {

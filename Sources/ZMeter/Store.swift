@@ -1822,7 +1822,8 @@ final class Store: ObservableObject {
     func sendTestQuotaNotification() {
         testNotificationNotice = nil
         notificationManager.sendTestNotification(
-            thresholdPercent: quotaSettings.lowThresholdPercent
+            thresholds: quotaSettings.alertThresholds,
+            paceAlertsEnabled: quotaSettings.paceAlertsEnabled
         ) { [weak self] errorMessage in
             guard let self else { return }
             if let errorMessage, !errorMessage.isEmpty {
