@@ -158,3 +158,208 @@ final class ZMeterLoggerSecurityTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: sentinelURL, encoding: .utf8), sentinel)
     }
 }
+
+extension ZMeterLoggerSecurityTests {
+    private func splitTailLines(from data: Data, maxLines: Int) -> [String] {
+        guard let content = String(bytes: data, encoding: .utf8) else { return [] }
+        return content.split(whereSeparator: \.isNewline).suffix(maxLines).map(String.init)
+    }
+
+    func testTailReadParityAcrossEdgeCases() throws {
+        struct TailCase {
+            let content: String
+            let maxLines: Int
+            let chunkSize: Int
+        }
+
+        let rootDir = try makeTempDir()
+        let logURL = rootDir.appending(component: "edge-cases.log", directoryHint: .notDirectory)
+
+        let cases: [TailCase] = [
+            TailCase(content: "", maxLines: 10, chunkSize: 16),
+            TailCase(content: "\n\n\r\n\n", maxLines: 5, chunkSize: 8),
+            TailCase(content: "alpha\nbeta\ngamma", maxLines: 2, chunkSize: 7),
+            TailCase(content: "one\n\n\ntwo\n\nthree\n\n", maxLines: 2, chunkSize: 6),
+            TailCase(content: "short\n" + String(repeating: "x", count: 300) + "\nlast\n", maxLines: 2, chunkSize: 64),
+            TailCase(
+                content: (0 ..< 40).map { "line-\($0)-payload" }.joined(separator: "\n") + "\n",
+                maxLines: 5,
+                chunkSize: 48
+            )
+        ]
+
+        for testCase in cases {
+            try Data(testCase.content.utf8).write(to: logURL)
+            let fullData = try XCTUnwrap(ZMeterLogFileSecurity.readSecureRegularFile(at: logURL))
+            let tailData = try XCTUnwrap(
+                ZMeterLogFileSecurity.readSecureTailOfRegularFile(
+                    at: logURL,
+                    maxLines: testCase.maxLines,
+                    chunkSize: testCase.chunkSize
+                )
+            )
+            XCTAssertEqual(
+                splitTailLines(from: tailData, maxLines: testCase.maxLines),
+                splitTailLines(from: fullData, maxLines: testCase.maxLines)
+            )
+        }
+    }
+
+    func testTailReadRejectsSymlinksAndBrokenSymlinks() throws {
+        let rootDir = try makeTempDir()
+        let logDir = rootDir.appending(component: "tail-sec", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+
+        let targetURL = rootDir.appending(component: "secret.log")
+        try "secret-line\n".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let symlinkFile = logDir.appending(component: "zmeter.log")
+        try FileManager.default.createSymbolicLink(at: symlinkFile, withDestinationURL: targetURL)
+        XCTAssertNil(ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: symlinkFile, maxLines: 5))
+
+        let brokenSymlink = logDir.appending(component: "broken.log")
+        let missingTarget = rootDir.appending(component: "does-not-exist.log")
+        try FileManager.default.createSymbolicLink(at: brokenSymlink, withDestinationURL: missingTarget)
+        XCTAssertNil(ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: brokenSymlink, maxLines: 5))
+
+        let symlinkDir = rootDir.appending(component: "symlink-dir", directoryHint: .isDirectory)
+        try FileManager.default.createSymbolicLink(at: symlinkDir, withDestinationURL: rootDir)
+        let logViaSymlinkDir = symlinkDir.appending(component: "secret.log")
+        XCTAssertNil(ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: logViaSymlinkDir, maxLines: 5))
+    }
+
+    func testTailReadHandlesMultibyteUTF8AcrossChunkBoundaries() throws {
+        let rootDir = try makeTempDir()
+        let logURL = rootDir.appending(component: "utf8.log", directoryHint: .notDirectory)
+        let expectedAll = (0 ..< 25).map { idx in
+            "entry-\(idx) 🚀 中文日志测试 🎉 café-\(idx)"
+        }
+        try (expectedAll.joined(separator: "\n") + "\n").write(to: logURL, atomically: true, encoding: .utf8)
+        let expectedTail = Array(expectedAll.suffix(6))
+
+        for chunkSize in 7 ... 31 {
+            let tailData = try XCTUnwrap(
+                ZMeterLogFileSecurity.readSecureTailOfRegularFile(
+                    at: logURL,
+                    maxLines: 6,
+                    chunkSize: chunkSize
+                )
+            )
+            XCTAssertNotNil(String(bytes: tailData, encoding: .utf8), "Invalid UTF-8 for chunkSize=\(chunkSize)")
+            XCTAssertEqual(splitTailLines(from: tailData, maxLines: 6), expectedTail)
+        }
+    }
+
+    func testRecentLinesBatchRedactionMatchesSingleLineRedact() throws {
+        let rootDir = try makeTempDir()
+        let logURL = rootDir.appending(component: "redact.log", directoryHint: .notDirectory)
+        let homePath = "/Users/testuser"
+        let secretKey = "ZMeterLoggerSecurityTests.batchSecret"
+        let secretValue = "batch-secret-token-9876"
+        ZMeterLogger.registerSensitiveValue(secretValue, forKey: secretKey)
+        defer { ZMeterLogger.registerSensitiveValue(nil, forKey: secretKey) }
+
+        var rawLines: [String] = []
+        for idx in 0 ..< 95 {
+            rawLines.append("line-\(idx) ok")
+        }
+        rawLines.append("secret=\(secretValue) path=\(homePath)/file")
+        rawLines.append("Authorization: Bearer super-secret-bearer-token")
+        rawLines.append("OPENAI_API_KEY=sk-1234567890abcdef123456")
+        try (rawLines.joined(separator: "\n") + "\n").write(to: logURL, atomically: true, encoding: .utf8)
+
+        let logger = ZMeterLogger(logURL: logURL, homePath: homePath)
+        let actual = logger.recentLines(maxLines: 10)
+        let expected = rawLines.suffix(10).map { ZMeterLogger.redact($0, homePath: homePath) }
+
+        XCTAssertEqual(actual, expected)
+        let joined = actual.joined(separator: "\n")
+        XCTAssertFalse(joined.contains(secretValue))
+        XCTAssertFalse(joined.contains("super-secret-bearer-token"))
+        XCTAssertFalse(joined.contains("sk-1234567890abcdef123456"))
+        XCTAssertFalse(joined.contains("/Users/testuser"))
+    }
+
+    func testConcurrentWriteJSONLAndRecentLines() throws {
+        let rootDir = try makeTempDir()
+        let logURL = rootDir.appending(component: "concurrent.log", directoryHint: .notDirectory)
+        let logger = ZMeterLogger(logURL: logURL, maxFileSizeBytes: 2 * 1024 * 1024, maxRotatedFiles: 2)
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "ZMeterLoggerSecurityTests.concurrent", attributes: .concurrent)
+
+        for worker in 0 ..< 4 {
+            group.enter()
+            queue.async {
+                for step in 0 ..< 25 {
+                    logger.info("worker-\(worker)-step-\(step)", category: "concurrency")
+                }
+                group.leave()
+            }
+        }
+        for _ in 0 ..< 4 {
+            group.enter()
+            queue.async {
+                for _ in 0 ..< 15 {
+                    let lines = logger.recentLines(maxLines: 10)
+                    XCTAssertLessThanOrEqual(lines.count, 10)
+                }
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 10), .success)
+
+        let finalLines = logger.recentLines(maxLines: 20)
+        XCTAssertEqual(finalLines.count, 20)
+        for line in finalLines {
+            XCTAssertNotNil(try? JSONDecoder().decode(ZMeterLogger.LogEntry.self, from: Data(line.utf8)))
+        }
+    }
+
+    @MainActor
+    func testAsyncDiagnosticExportProducesRedactedBundle() async throws {
+        let rootDir = try makeTempDir()
+        let logURL = rootDir.appending(component: "async-export.log", directoryHint: .notDirectory)
+        let logger = ZMeterLogger(logURL: logURL, homePath: "/Users/alice")
+        logger.info("startup ok", category: "diagnostics")
+        logger.error("Bearer secret-async-token-12345 at /Users/alice/app", category: "diagnostics")
+
+        let health = QuotaHealthState(sources: [], isStale: false, isDismissed: false)
+        let bundle = await Task.detached(priority: .userInitiated) {
+            logger.exportDiagnosticBundle(
+                quotaHealth: health,
+                lastSuccessfulQuotaFetch: nil,
+                errorMessage: "Failed at /Users/alice/.config",
+                maxLogLines: 5
+            )
+        }.value
+
+        XCTAssertTrue(bundle.contains("\"type\":\"diagnostics_header\""))
+        XCTAssertTrue(bundle.contains("startup ok"))
+        XCTAssertFalse(bundle.contains("secret-async-token-12345"))
+        XCTAssertFalse(bundle.contains("/Users/alice"))
+    }
+
+    func testRecentLinesTwoMiBLogReadsBoundedTail() throws {
+        let rootDir = try makeTempDir()
+        let logURL = rootDir.appending(component: "two-mib.log", directoryHint: .notDirectory)
+        let padding = String(repeating: "a", count: 160)
+        let lineCount = 10000
+        var content = ""
+        content.reserveCapacity(lineCount * 210)
+        for idx in 0 ..< lineCount {
+            content.append("{\"index\":\(idx),\"msg\":\"\(padding)\"}\n")
+        }
+        let fileData = Data(content.utf8)
+        XCTAssertGreaterThan(fileData.count, 1_800_000)
+        try fileData.write(to: logURL)
+
+        let tailData = try XCTUnwrap(ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: logURL, maxLines: 80))
+        XCTAssertLessThan(tailData.count, fileData.count / 10)
+
+        let logger = ZMeterLogger(logURL: logURL)
+        let recent = logger.recentLines(maxLines: 80)
+        XCTAssertEqual(recent.count, 80)
+        XCTAssertTrue(recent.first?.contains("\"index\":\(lineCount - 80)") == true)
+        XCTAssertTrue(recent.last?.contains("\"index\":\(lineCount - 1)") == true)
+    }
+}

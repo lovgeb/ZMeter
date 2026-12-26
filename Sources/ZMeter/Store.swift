@@ -1507,12 +1507,17 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func copyDiagnostics() -> String {
-        ZMeterLogger.shared.copyDiagnosticsToPasteboard(
-            quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            errorMessage: errorMessage
-        )
+    func copyDiagnostics() -> Task<String, Never> {
+        let health = quotaHealth
+        let lastFetch = lastSuccessfulQuotaFetch
+        let currentError = errorMessage
+        return Task { @MainActor in
+            await ZMeterLogger.shared.copyDiagnosticsToPasteboard(
+                quotaHealth: health,
+                lastSuccessfulQuotaFetch: lastFetch,
+                errorMessage: currentError
+            )
+        }
     }
 
     func openTroubleshootingGuide() {
