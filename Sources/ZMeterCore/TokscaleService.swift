@@ -1161,10 +1161,6 @@ public final class TokscaleService {
         return APIKeyState(source: resolved.source)
     }
 
-    public func currentAPIKeySource() -> APIKeySource {
-        currentAPIKeySource(forProvider: "z.ai")
-    }
-
     public func hasKeychainAPIKey(forProvider providerKey: String) -> Bool {
         let account = KeychainStore.providerAccount(for: providerKey)
         return keychain.readKey(account: account) != nil

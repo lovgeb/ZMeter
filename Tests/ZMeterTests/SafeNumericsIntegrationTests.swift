@@ -150,7 +150,7 @@ final class SafeNumericsIntegrationTests: XCTestCase {
         )
         let snapshot = SnapshotBuilder.build(from: graph, now: now)
         XCTAssertEqual(snapshot.today.tokens, Int.max)
-        XCTAssertEqual(snapshot.period(.day).cacheWriteTokens, Int.max)
+        XCTAssertEqual(SafeNumerics.sumSaturating(snapshot.period(.day).modelTotals.map(\.cacheWrite)), Int.max)
     }
 
     func testMonthlyAndYearlyBuildersSaturate() throws {
