@@ -43,6 +43,42 @@ extension SankeyDiagramView {
         }
     }
 
+    @ViewBuilder
+    var inlineAgentReadoutsLayer: some View {
+        let readouts = SankeyFlowReadout.inlineAgentReadouts(for: activeTarget, layout: layout)
+        if !readouts.isEmpty {
+            let pillFill = colorScheme == .dark
+                ? Color.black.opacity(0.66)
+                : Color.white.opacity(0.88)
+            let pillStroke = Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10)
+            ForEach(readouts) { readout in
+                Text(readout.text)
+                    .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.94 : 0.88))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1.5)
+                    .background {
+                        Capsule()
+                            .fill(pillFill)
+                            .overlay {
+                                Capsule().strokeBorder(pillStroke, lineWidth: 0.5)
+                            }
+                    }
+                    .frame(
+                        width: max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 10),
+                        alignment: .leading
+                    )
+                    .position(
+                        x: layout.ribbonZoneMinX + 5 + max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 10) * 0.5,
+                        y: readout.centerY
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     func modelNodeContent(
         geom: SankeyNodeGeometry,
         isHighlighted: Bool,
@@ -53,6 +89,11 @@ extension SankeyDiagramView {
         let isEmphasized = isDirectlyFocused || isPinned
         let totalWidth = geom.labelRect.maxX - geom.barRect.minX
         let hitHeight = max(geom.barRect.height, 24)
+        let flowReadout = SankeyFlowReadout.modelSubtitleReadout(
+            for: node.id,
+            activeTarget: activeTarget,
+            graph: layout.graph
+        )
         return HStack(alignment: .center, spacing: SankeyLayoutMetrics.default.labelToBarGap) {
             nodeBar(
                 color: modelColor(for: node),
@@ -65,7 +106,8 @@ extension SankeyDiagramView {
                     node: node,
                     barHeight: geom.barRect.height,
                     isPinned: isPinned,
-                    isActive: isEmphasized || (activeTarget != nil && isHighlighted)
+                    isActive: isEmphasized || (activeTarget != nil && isHighlighted),
+                    flowReadout: flowReadout
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -87,11 +129,27 @@ extension SankeyDiagramView {
         node: SankeyNode,
         barHeight: CGFloat,
         isPinned: Bool,
-        isActive: Bool
+        isActive: Bool,
+        flowReadout: String?
     ) -> some View {
         let split = SankeyModelLabel.forNode(node)
         let titleFont = isActive ? ZType.microSemibold : ZType.microMedium
-        if let subtitle = split.subtitle, barHeight >= 21 {
+        if let flowReadout, barHeight >= 21 {
+            VStack(alignment: .leading, spacing: 0.5) {
+                Text(split.primary)
+                    .font(titleFont)
+                    .foregroundStyle(isPinned ? Color.accentColor : Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(flowReadout)
+                    .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.accentColor.opacity(colorScheme == .dark ? 0.95 : 0.92))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let subtitle = split.subtitle, barHeight >= 21 {
             VStack(alignment: .leading, spacing: 0.5) {
                 Text(split.primary)
                     .font(titleFont)

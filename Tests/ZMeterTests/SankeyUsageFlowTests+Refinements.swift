@@ -154,6 +154,98 @@ extension SankeyUsageFlowTests {
             ""
         )
     }
+
+    func testFocusedAgentAndFlowModelSubtitleReadouts() {
+        let period = makePeriod(modelsByAgent: [
+            "claude": [
+                makeSegment("claude-sonnet-4-20250514", tokens: 680_000),
+                makeSegment("o3-mini", tokens: 320_000)
+            ],
+            "codex": [makeSegment("gpt-5", tokens: 500_000)]
+        ])
+        let graph = SankeyGraphBuilder.build(period: period, options: SankeyGraphBuildOptions(chinese: false))
+        let readout: (String, SankeyInteractionTarget?) -> String? = {
+            SankeyFlowReadout.modelSubtitleReadout(for: $0, activeTarget: $1, graph: graph)
+        }
+
+        XCTAssertNil(readout("claude-sonnet-4-20250514", nil))
+        XCTAssertEqual(readout("claude-sonnet-4-20250514", .agent("claude")), "\(Fmt.tokens(680_000)) · 68%")
+        XCTAssertEqual(readout("o3-mini", .agent("claude")), "\(Fmt.tokens(320_000)) · 32%")
+        XCTAssertNil(readout("gpt-5", .agent("claude")))
+        XCTAssertEqual(readout("o3-mini", .flow(agentID: "claude", modelID: "o3-mini")), "\(Fmt.tokens(320_000)) · 32%")
+        XCTAssertNil(readout("claude-sonnet-4-20250514", .flow(agentID: "claude", modelID: "o3-mini")))
+        XCTAssertNil(readout("o3-mini", .model("o3-mini")))
+    }
+
+    func testFocusedModelInlineAgentReadoutsAndCollisionGuard() {
+        let period = makePeriod(modelsByAgent: [
+            "claude": [makeSegment("claude-sonnet-4-20250514", tokens: 750_000)],
+            "cursor": [makeSegment("claude-sonnet-4-20250514", tokens: 250_000)],
+            "gemini": [makeSegment("gemini-2.5-pro", tokens: 400_000)]
+        ])
+        let graph = SankeyGraphBuilder.build(period: period, options: SankeyGraphBuildOptions(chinese: false))
+        let tightMetrics = SankeyLayoutMetrics(nodeGap: 2, minNodeHeight: 10, minCanvasHeight: 80)
+        let layout = SankeyLayout.compute(graph: graph, width: 316, metrics: tightMetrics)
+
+        let readouts = SankeyFlowReadout.inlineAgentReadouts(
+            for: .model("claude-sonnet-4-20250514"),
+            layout: layout,
+            minVerticalSpacing: 16
+        )
+        XCTAssertEqual(readouts.count, 2)
+        XCTAssertEqual(readouts.map(\.agentID), ["claude", "cursor"])
+        XCTAssertEqual(readouts[0].text, "\(Fmt.tokens(750_000)) · 75%")
+        XCTAssertEqual(readouts[1].text, "\(Fmt.tokens(250_000)) · 25%")
+        XCTAssertGreaterThanOrEqual(readouts[1].centerY - readouts[0].centerY, 16)
+        XCTAssertTrue(SankeyFlowReadout.inlineAgentReadouts(for: .agent("claude"), layout: layout).isEmpty)
+    }
+
+    func testCounterpartBreakdownSortingConservationAndOverflowCapping() {
+        let period = makePeriod(modelsByAgent: [
+            "claude": [
+                makeSegment("m1", tokens: 100_000),
+                makeSegment("m2", tokens: 500_000),
+                makeSegment("m3", tokens: 300_000),
+                makeSegment("m4", tokens: 200_000),
+                makeSegment("m5", tokens: 50000),
+                makeSegment("m6", tokens: 25000)
+            ],
+            "codex": [makeSegment("m2", tokens: 250_000)]
+        ])
+        let graph = SankeyGraphBuilder.build(period: period, options: SankeyGraphBuildOptions(chinese: false))
+
+        let agentRows = SankeyFlowReadout.counterpartBreakdown(
+            for: .agent("claude"),
+            in: graph,
+            maxRows: 5,
+            chinese: false
+        )
+        XCTAssertEqual(agentRows.count, 5)
+        XCTAssertEqual(agentRows.prefix(4).map(\.label), ["m2", "m3", "m4", "m1"])
+        XCTAssertEqual(agentRows.prefix(4).map(\.tokens), [500_000, 300_000, 200_000, 100_000])
+        XCTAssertEqual(agentRows.last?.kind, .overflow(count: 2))
+        XCTAssertEqual(agentRows.last?.label, "+2 other")
+        XCTAssertEqual(agentRows.last?.tokens, 75000)
+        XCTAssertNil(agentRows.last?.flow)
+        XCTAssertEqual(agentRows.reduce(0) { $0 + $1.tokens }, 1_175_000)
+
+        let zhRows = SankeyFlowReadout.counterpartBreakdown(for: .agent("claude"), in: graph, maxRows: 5, chinese: true)
+        XCTAssertEqual(zhRows.last?.label, "+2 其他")
+        XCTAssertTrue(SankeyFlowReadout.counterpartBreakdown(for: .agent("codex"), in: graph, chinese: false).isEmpty)
+
+        let modelRows = SankeyFlowReadout.counterpartBreakdown(for: .model("m2"), in: graph, chinese: false)
+        XCTAssertEqual(modelRows.map(\.tokens), [500_000, 250_000])
+        XCTAssertEqual(modelRows.reduce(0) { $0 + $1.tokens }, 750_000)
+        XCTAssertEqual(SankeyFlowReadout.formatShare(modelRows[0].share), "67%")
+        XCTAssertEqual(SankeyFlowReadout.formatShare(modelRows[1].share), "33%")
+        XCTAssertTrue(
+            SankeyFlowReadout.counterpartBreakdown(
+                for: .flow(agentID: "claude", modelID: "m2"),
+                in: graph,
+                chinese: false
+            ).isEmpty
+        )
+    }
 }
 
 extension SankeySelectionAndCacheTests {
@@ -194,5 +286,30 @@ extension SankeySelectionAndCacheTests {
         selectedAgent = state.tapFlow(flow, currentSelectedAgentID: selectedAgent)
         XCTAssertNil(selectedAgent)
         XCTAssertNil(state.pinned)
+    }
+
+    func testPinnedNodeTargetIgnoresHoverAndStaysStableOnRowHover() {
+        let period = makePeriod(modelsByAgent: [
+            "claude": [makeSegment("sonnet", tokens: 600), makeSegment("haiku", tokens: 200)],
+            "codex": [makeSegment("gpt-5", tokens: 400)]
+        ])
+        let graph = SankeyGraphBuilder.build(period: period, options: SankeyGraphBuildOptions(chinese: false))
+        var state = SankeySelectionState()
+
+        // Pure hover -> no pinnedNodeTarget (zero hover jitter)
+        state.hover(.agent("claude"))
+        XCTAssertNil(state.pinnedNodeTarget(in: graph, selectedAgentID: nil))
+
+        // Selected agent + hovering a flow row -> pinnedNodeTarget stays .agent("claude")
+        state.hover(.flow(agentID: "claude", modelID: "sonnet"))
+        XCTAssertEqual(state.pinnedNodeTarget(in: graph, selectedAgentID: "claude"), .agent("claude"))
+
+        // Pinned flow -> nil (collapses counterpart breakdown)
+        state.pinned = .flow(agentID: "claude", modelID: "sonnet")
+        XCTAssertNil(state.pinnedNodeTarget(in: graph, selectedAgentID: nil))
+
+        // Pinned model -> .model("sonnet")
+        state.pinned = .model("sonnet")
+        XCTAssertEqual(state.pinnedNodeTarget(in: graph, selectedAgentID: nil), .model("sonnet"))
     }
 }

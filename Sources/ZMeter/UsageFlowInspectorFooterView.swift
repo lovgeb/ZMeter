@@ -1,21 +1,33 @@
 import SwiftUI
 import ZMeterCore
 
-/// Fixed-height (44pt) inspector footer for `UsageFlowCardView`, showing either
-/// idle period summary metrics or the active node/flow token breakdown.
+/// Inspector footer for `UsageFlowCardView`, showing a fixed-height (44pt) summary
+/// during idle/hover states and smoothly revealing a compact counterpart breakdown list
+/// when an Agent or Model with `>= 2` connected counterparts is selected/pinned.
 struct UsageFlowInspectorFooterView: View {
     let snapshot: UsageSnapshot
     let period: PeriodSnapshot
     let graph: SankeyGraph
     let modelColors: [String: Color]
     let activeTarget: SankeyInteractionTarget?
+    let pinnedNodeTarget: SankeyInteractionTarget?
     let isPinned: Bool
     let chinese: Bool
+    let onHoverFlow: (SankeyFlow) -> Void
+    let onEndHoverFlow: (SankeyFlow) -> Void
+    let onTapFlow: (SankeyFlow) -> Void
     let onUnpin: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let counterpartRows = SankeyFlowReadout.counterpartBreakdown(
+            for: pinnedNodeTarget,
+            in: graph,
+            chinese: chinese
+        )
+
         VStack(spacing: 6) {
             CardHairline()
             Group {
@@ -26,7 +38,21 @@ struct UsageFlowInspectorFooterView: View {
                 }
             }
             .frame(height: 44, alignment: .center)
+
+            if !counterpartRows.isEmpty {
+                CardHairline()
+                UsageFlowCounterpartBreakdownView(
+                    rows: counterpartRows,
+                    modelColors: modelColors,
+                    activeTarget: activeTarget,
+                    onHoverFlow: onHoverFlow,
+                    onEndHoverFlow: onEndHoverFlow,
+                    onTapFlow: onTapFlow
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: pinnedNodeTarget)
     }
 
     private struct ActiveFooterPayload {

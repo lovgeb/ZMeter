@@ -26,6 +26,7 @@ struct SankeyDiagramView: View {
         ZStack(alignment: .topLeading) {
             ribbonCanvasLayer
             ribbonAccessibilityLayer
+            inlineAgentReadoutsLayer
             agentNodesLayer
             modelNodesLayer
         }

@@ -52,6 +52,10 @@ struct UsageFlowCardView: View {
             displayed: activeTarget,
             selectedAgentID: activeAgent
         )
+        let pinnedNodeTarget = selection.pinnedNodeTarget(
+            in: memoized.graph,
+            selectedAgentID: activeAgent
+        )
 
         VStack(alignment: .leading, spacing: 9) {
             headerRow(graph: memoized.graph)
@@ -91,8 +95,16 @@ struct UsageFlowCardView: View {
                     graph: memoized.graph,
                     modelColors: memoized.modelColors,
                     activeTarget: activeTarget,
+                    pinnedNodeTarget: pinnedNodeTarget,
                     isPinned: showingPinned,
                     chinese: chinese,
+                    onHoverFlow: { flow in
+                        selection.hover(.flow(agentID: flow.agentID, modelID: flow.modelID))
+                    },
+                    onEndHoverFlow: { flow in
+                        selection.endHover(.flow(agentID: flow.agentID, modelID: flow.modelID))
+                    },
+                    onTapFlow: { handleTapFlow($0, activeAgent: activeAgent) },
                     onUnpin: { handleClearFocus(activeAgent: activeAgent) }
                 )
             }
@@ -214,41 +226,5 @@ struct UsageFlowCardView: View {
             periodSubLabelView
                 .help(periodSubLabelTooltip)
         }
-    }
-
-    private func columnHeadersRow(
-        graph: SankeyGraph,
-        activeTarget: SankeyInteractionTarget?,
-        isPinned: Bool
-    ) -> some View {
-        let focusSummary = inlineFocusSummary(graph: graph, activeTarget: activeTarget)
-        return HStack(alignment: .center, spacing: 6) {
-            Text(L("Agents", chinese: chinese))
-                .font(ZType.microMedium)
-                .foregroundStyle(Color.secondary.opacity(0.82))
-                .fixedSize()
-            Spacer(minLength: 4)
-            if let focusSummary {
-                HStack(spacing: 3) {
-                    if isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 7.5, weight: .semibold))
-                    }
-                    Text(focusSummary)
-                        .font(ZType.microMedium.monospacedDigit())
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .foregroundStyle(isPinned ? Color.accentColor : Color.secondary)
-                .transition(.opacity)
-            }
-            Spacer(minLength: 4)
-            Text(L("Models", chinese: chinese))
-                .font(ZType.microMedium)
-                .foregroundStyle(Color.secondary.opacity(0.82))
-                .fixedSize()
-        }
-        .frame(height: 14)
-        .padding(.bottom, -4)
     }
 }

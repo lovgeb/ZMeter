@@ -47,6 +47,26 @@ struct SankeySelectionState: Equatable {
         return false
     }
 
+    /// Returns the persistently pinned/selected node (`.agent` or `.model`) so the
+    /// counterpart breakdown list only opens on explicit click/pin and never jitters on hover.
+    func pinnedNodeTarget(
+        in graph: SankeyGraph,
+        selectedAgentID: String?
+    ) -> SankeyInteractionTarget? {
+        if let pinned, isValid(pinned, in: graph) {
+            switch pinned {
+            case .agent, .model:
+                return pinned
+            case .flow:
+                return nil
+            }
+        }
+        if let selectedAgentID, graph.agent(id: selectedAgentID) != nil {
+            return .agent(selectedAgentID)
+        }
+        return nil
+    }
+
     func isValid(_ target: SankeyInteractionTarget, in graph: SankeyGraph) -> Bool {
         switch target {
         case let .agent(agentID):
