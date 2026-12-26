@@ -127,6 +127,24 @@ public final class ClaudeCodeHookServer: @unchecked Sendable {
         expectedPort: Int,
         onPayload: PayloadHandler
     ) -> LocalHTTPResponse {
+        if let validationError = validateRequest(request, expectedPort: expectedPort) {
+            return validationError
+        }
+        guard let payload = ClaudeCodeHookPayload.parse(jsonData: request.body, headers: request.headers) else {
+            return LocalHTTPResponse.error(
+                statusCode: 400,
+                reasonPhrase: "Bad Request",
+                message: "Invalid Claude Code hook JSON payload."
+            )
+        }
+        onPayload(payload)
+        return LocalHTTPResponse.json(body: Data("{\"ok\":true}".utf8))
+    }
+
+    private static func validateRequest(
+        _ request: LocalHTTPRequest,
+        expectedPort: Int
+    ) -> LocalHTTPResponse? {
         guard LocalHTTPHostValidator.isAllowedHost(
             request.header("host"),
             expectedPort: expectedPort,
@@ -169,15 +187,7 @@ public final class ClaudeCodeHookServer: @unchecked Sendable {
                 message: "Payload exceeds maximum size of \(maxPayloadBytes) bytes."
             )
         }
-        guard let payload = ClaudeCodeHookPayload.parse(jsonData: request.body, headers: request.headers) else {
-            return LocalHTTPResponse.error(
-                statusCode: 400,
-                reasonPhrase: "Bad Request",
-                message: "Invalid Claude Code hook JSON payload."
-            )
-        }
-        onPayload(payload)
-        return LocalHTTPResponse.json(body: Data("{\"ok\":true}".utf8))
+        return nil
     }
 
     static func isJSONContentType(_ rawHeader: String?) -> Bool {
@@ -305,7 +315,7 @@ private extension ClaudeCodeHookServer {
                     message: "HTTP request timed out."
                 )
             }
-            Self.applyReceiveTimeout(remaining, to: clientFD)
+            Self.applySocketTimeout(remaining, option: SO_RCVTIMEO, to: clientFD)
 
             let received = Darwin.recv(clientFD, &chunk, chunk.count, 0)
             if received < 0 {
@@ -352,10 +362,6 @@ private extension ClaudeCodeHookServer {
         let microseconds = Int32((clamped - Double(wholeSeconds)) * 1_000_000)
         var timeout = timeval(tv_sec: wholeSeconds, tv_usec: microseconds)
         _ = Darwin.setsockopt(socketFD, SOL_SOCKET, option, &timeout, socklen_t(MemoryLayout<timeval>.size))
-    }
-
-    private static func applyReceiveTimeout(_ seconds: TimeInterval, to socketFD: Int32) {
-        applySocketTimeout(seconds, option: SO_RCVTIMEO, to: socketFD)
     }
 
     private static func sendResponse(_ response: LocalHTTPResponse, to socketFD: Int32) {

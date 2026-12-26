@@ -85,17 +85,15 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
             tmuxPane: "%3",
             pid: 999
         )
-        manager.deliverSessionEvent(
-            ClaudeCodeSessionNotificationEvent(
-                sessionID: "sess-click",
-                kind: .needsInput,
-                projectName: "api-server",
-                summary: "Approve running database migration?",
-                terminal: terminal,
-                timestamp: Date()
-            ),
-            chinese: false
+        let event = ClaudeCodeSessionNotificationEvent(
+            sessionID: "sess-click",
+            kind: .needsInput,
+            projectName: "api-server",
+            summary: "Approve running database migration?",
+            terminal: terminal,
+            timestamp: Date()
         )
+        manager.deliverSessionEvent(event, chinese: false)
 
         let sessionRequest = try XCTUnwrap(enqueuedRequests.first)
         XCTAssertEqual(sessionRequest.identifier, "zmeter.session.sess-click.needsInput")
@@ -107,13 +105,12 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
         XCTAssertEqual(focusedTerminals, [terminal])
         XCTAssertEqual(quotaClicks, 0)
 
-        let quotaEvent = QuotaAlertEvent(
+        manager.deliver(QuotaAlertEvent(
             providerKey: "claude",
             providerName: "Claude",
             window: .session,
             kind: .low(remainingPercent: 10, thresholdPercent: 15, resetsAt: nil)
-        )
-        manager.deliver(quotaEvent)
+        ))
         XCTAssertEqual(enqueuedRequests.count, 2)
         manager.handleNotificationUserInfo(enqueuedRequests[1].content.userInfo)
         XCTAssertEqual(quotaClicks, 1)
