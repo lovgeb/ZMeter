@@ -4055,7 +4055,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 35
+        "line": 39
       },
       "reason": "Function name 'L(_:)' should start with a lowercase character",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -4070,7 +4070,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 35
+        "line": 39
       },
       "reason": "Variable name 'en' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -4085,7 +4085,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 39
+        "line": 43
       },
       "reason": "Function name 'L(_:chinese:)' should start with a lowercase character",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -4100,7 +4100,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 39
+        "line": 43
       },
       "reason": "Variable name 'en' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -4115,7 +4115,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 388
+        "line": 392
       },
       "reason": "Line should be 120 characters or less; currently it has 125 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -4130,9 +4130,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 750
+        "line": 754
       },
-      "reason": "File should contain 400 lines or less: currently contains 750",
+      "reason": "File should contain 400 lines or less: currently contains 754",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
