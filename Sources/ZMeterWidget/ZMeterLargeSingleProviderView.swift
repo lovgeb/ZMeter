@@ -13,10 +13,6 @@ struct ZMeterLargeSingleProviderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
 
-    private var isFullColor: Bool {
-        renderingMode == .fullColor
-    }
-
     var body: some View {
         let quota = item.quota
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now)
@@ -57,6 +53,7 @@ struct ZMeterLargeSingleProviderView: View {
     }
 
     private func heroSection(quota: ProviderQuota, dominantTier: QuotaPaceTier?) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let singleMode = StatusBarQuotaMode(
             items: [item],
             placeholderStyle: item.style,
@@ -98,6 +95,7 @@ struct ZMeterLargeSingleProviderView: View {
     }
 
     private func paceBadge(for tier: QuotaPaceTier) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let color = paceColor(for: tier)
         let textColor: Color = isFullColor ? color : .primary
         let fillColor: Color = isFullColor
@@ -125,6 +123,7 @@ struct ZMeterLargeSingleProviderView: View {
         pace: QuotaPaceAssessment?,
         isWeekly: Bool
     ) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.065 : 0.045) : 0.10
         let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
         let percentText = QuotaOrientationFormatter.labeledPercent(
@@ -177,7 +176,7 @@ struct ZMeterLargeSingleProviderView: View {
 
     private func progressBar(fraction: Double, fillColor: Color) -> some View {
         let clamped = min(max(fraction, 0), 1)
-        let trackOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.10 : 0.08) : 0.18
+        let trackOpacity: Double = renderingMode.isFullColor ? (colorScheme == .dark ? 0.10 : 0.08) : 0.18
         return GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule()
@@ -194,6 +193,7 @@ struct ZMeterLargeSingleProviderView: View {
     }
 
     private func tokenBreakdownStrip(totals: WidgetTokenTotals) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.065 : 0.045) : 0.10
         let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
         let dividerOpacity: Double = isFullColor ? 0.12 : 0.28
@@ -271,7 +271,7 @@ private extension ZMeterLargeSingleProviderView {
         pace: QuotaPaceAssessment?,
         isWeekly: Bool
     ) -> Color {
-        guard isFullColor else { return .primary }
+        guard renderingMode.isFullColor else { return .primary }
         let tone = QuotaBarPair.fillTone(
             remainingPercent: remainingPercent,
             pace: pace,

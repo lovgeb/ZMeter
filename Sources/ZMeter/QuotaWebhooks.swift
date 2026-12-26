@@ -143,6 +143,15 @@ enum QuotaWebhookPayloadBuilder {
                 message: summary
             )
 
+        case let .pace(remainingPercent, _, _, resetsAt):
+            return paceJSONPayload(
+                event: event,
+                remainingPercent: remainingPercent,
+                resetsAt: resetsAt,
+                timestamp: timestamp,
+                summary: summary
+            )
+
         case let .reset(remainingPercent, resetsAt):
             let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
             return JSONWebhookPayload(
@@ -160,18 +169,12 @@ enum QuotaWebhookPayloadBuilder {
             )
 
         case let .authExpired(source, reauthCommand):
-            return JSONWebhookPayload(
-                source: "zmeter",
-                type: "auth_expired",
-                providerKey: source.rawValue,
-                providerName: source.displayName(chinese: chinese),
-                window: nil,
-                remainingPercent: nil,
-                thresholdPercent: nil,
-                resetsAt: nil,
+            return authExpiredJSONPayload(
+                source: source,
                 reauthCommand: reauthCommand,
                 timestamp: timestamp,
-                message: summary
+                summary: summary,
+                chinese: chinese
             )
         }
     }
@@ -253,7 +256,9 @@ enum QuotaWebhookPayloadBuilder {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return encoder
     }
+}
 
+extension QuotaWebhookPayloadBuilder {
     private static func summaryText(
         for event: QuotaAlertEvent,
         chinese: Bool,
@@ -278,20 +283,26 @@ enum QuotaWebhookPayloadBuilder {
                 ? "\(base) · \(stamp) \(L("resets", chinese: true))"
                 : "\(base) · \(L("Resets at", chinese: false)) \(stamp)"
 
-        case let .reset(remainingPercent, resetsAt):
-            let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
-            let base = chinese
-                ? "[ZMeter] \(event.providerName) \(windowLabel)配额已重置：剩余 \(pct)%"
-                : "[ZMeter] \(event.providerName) \(windowLabel) quota reset: \(pct)% left"
-            if let resetsAt {
-                let stamp = QuotaNotificationContentBuilder.formatResetStamp(
-                    resetsAt,
+        case let .pace(remainingPercent, projectedDepletionDate, shortfallBeforeReset, _):
+            return paceSummaryText(
+                PaceSummaryContext(
+                    event: event,
+                    remainingPercent: remainingPercent,
+                    projectedDepletionDate: projectedDepletionDate,
+                    shortfallBeforeReset: shortfallBeforeReset,
                     chinese: chinese,
                     calendar: calendar
                 )
-                return "\(base) · \(L("Next reset", chinese: chinese)) \(stamp)"
-            }
-            return "\(base) · \(L("Quota is available again", chinese: chinese))"
+            )
+
+        case let .reset(remainingPercent, resetsAt):
+            return resetSummaryText(
+                event: event,
+                remainingPercent: remainingPercent,
+                resetsAt: resetsAt,
+                chinese: chinese,
+                calendar: calendar
+            )
 
         case let .authExpired(source, reauthCommand):
             let sourceName = source.displayName(chinese: chinese)
@@ -305,5 +316,84 @@ enum QuotaWebhookPayloadBuilder {
             }
             return "\(base) · \(L("Sign in again in Providers & Keys", chinese: chinese))"
         }
+    }
+
+    private static func authExpiredJSONPayload(
+        source: QuotaSource,
+        reauthCommand: String?,
+        timestamp: String,
+        summary: String,
+        chinese: Bool
+    ) -> JSONWebhookPayload {
+        JSONWebhookPayload(
+            source: "zmeter",
+            type: "auth_expired",
+            providerKey: source.rawValue,
+            providerName: source.displayName(chinese: chinese),
+            window: nil,
+            remainingPercent: nil,
+            thresholdPercent: nil,
+            resetsAt: nil,
+            reauthCommand: reauthCommand,
+            timestamp: timestamp,
+            message: summary
+        )
+    }
+
+    private static func resetSummaryText(
+        event: QuotaAlertEvent,
+        remainingPercent: Double,
+        resetsAt: Date?,
+        chinese: Bool,
+        calendar: Calendar
+    ) -> String {
+        let windowLabel = event.window.localizedLabel(chinese: chinese)
+        let pct = SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0
+        let base = chinese
+            ? "[ZMeter] \(event.providerName) \(windowLabel)配额已重置：剩余 \(pct)%"
+            : "[ZMeter] \(event.providerName) \(windowLabel) quota reset: \(pct)% left"
+        if let resetsAt {
+            let stamp = QuotaNotificationContentBuilder.formatResetStamp(
+                resetsAt,
+                chinese: chinese,
+                calendar: calendar
+            )
+            return "\(base) · \(L("Next reset", chinese: chinese)) \(stamp)"
+        }
+        return "\(base) · \(L("Quota is available again", chinese: chinese))"
+    }
+
+    private static func paceJSONPayload(
+        event: QuotaAlertEvent, remainingPercent: Double, resetsAt: Date?, timestamp: String, summary: String
+    ) -> JSONWebhookPayload {
+        JSONWebhookPayload(
+            source: "zmeter", type: "pace", providerKey: event.providerKey, providerName: event.providerName,
+            window: event.window.rawValue, remainingPercent: SafeNumerics.clampedRoundedPercent(remainingPercent) ?? 0,
+            thresholdPercent: nil, resetsAt: resetsAt.map(iso8601Timestamp), reauthCommand: nil,
+            timestamp: timestamp, message: summary
+        )
+    }
+
+    private struct PaceSummaryContext {
+        let event: QuotaAlertEvent
+        let remainingPercent: Double
+        let projectedDepletionDate: Date
+        let shortfallBeforeReset: TimeInterval
+        let chinese: Bool
+        let calendar: Calendar
+    }
+
+    private static func paceSummaryText(_ ctx: PaceSummaryContext) -> String {
+        let window = ctx.event.window.localizedLabel(chinese: ctx.chinese)
+        let pct = SafeNumerics.clampedRoundedPercent(ctx.remainingPercent) ?? 0
+        let stamp = QuotaNotificationContentBuilder.formatResetStamp(
+            ctx.projectedDepletionDate, chinese: ctx.chinese, calendar: ctx.calendar
+        )
+        let shortfall = QuotaPaceFormatter.compactDuration(ctx.shortfallBeforeReset)
+        if ctx.chinese {
+            return "[ZMeter] \(ctx.event.providerName) \(window)消耗过快：剩余 \(pct)% · 预计 \(stamp) 用尽（早于重置 \(shortfall)）"
+        }
+        let head = "[ZMeter] \(ctx.event.providerName) \(window) pace warning: \(pct)% left"
+        return "\(head) · runs out around \(stamp) (\(shortfall) before reset)"
     }
 }

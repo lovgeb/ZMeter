@@ -131,7 +131,13 @@ final class Store: ObservableObject {
     }
 
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
-    @Published private(set) var quotaHistory: QuotaHistorySnapshot
+    @Published private(set) var quotaHistory: QuotaHistorySnapshot {
+        didSet {
+            if localAPIServer != nil {
+                syncLocalAPIState()
+            }
+        }
+    }
 
     @Published var quotaSettings: QuotaDisplaySettings {
         didSet {
@@ -256,9 +262,12 @@ final class Store: ObservableObject {
     @Published var webhookConfiguredIDs: Set<UUID> = []
     @Published var webhookDeliveryStatuses: [UUID: WebhookDeliveryStatus] = [:]
     @Published var testingWebhookIDs: Set<UUID> = []
+    @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 
     let statusBarState = StatusBarState()
     let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
+    let localAPIStateBox = LocalAPIStateBox()
+    var localAPIServer: LoopbackHTTPServer?
 
     func periodSubscriptionSummary(
         for period: PeriodSnapshot,
@@ -309,7 +318,7 @@ final class Store: ObservableObject {
         if limitingQuotaSelection != nextLimiting {
             limitingQuotaSelection = nextLimiting
         }
-        return statusBarState.update(
+        let updated = statusBarState.update(
             snapshot: snapshot,
             quotas: quotas,
             quotaSettings: quotaSettings,
@@ -320,6 +329,10 @@ final class Store: ObservableObject {
             statusBarNow: _statusBarNow,
             resolvedMode: resolvedMode
         )
+        if localAPIServer != nil {
+            syncLocalAPIState()
+        }
+        return updated
     }
 
     /// Dynamic default ranking context derived from configured subscriptions
@@ -405,6 +418,9 @@ final class Store: ObservableObject {
     let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let quotaHistoryStore: QuotaHistoryStore
+    /// In-memory latest capture timestamps per series key for duplicate polls that do
+    /// not trigger `@Published quotaHistory` invalidation or disk writes.
+    private var latestQuotaCaptureTimestamps: [String: Date] = [:]
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let snapshotBuilder: SnapshotBuildHandler
     private let widgetSnapshotStore: WidgetSnapshotStore
@@ -424,6 +440,7 @@ final class Store: ObservableObject {
     private var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
+    var localAPIServerStatusGeneration: UInt64 = 0
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
     private var installedScanInflight = false
@@ -573,6 +590,7 @@ final class Store: ObservableObject {
     }
 
     deinit {
+        localAPIServer?.stopSynchronously()
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
         providerStatusTask?.cancel()
@@ -1508,12 +1526,17 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func copyDiagnostics() -> String {
-        ZMeterLogger.shared.copyDiagnosticsToPasteboard(
-            quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            errorMessage: errorMessage
-        )
+    func copyDiagnostics() -> Task<String, Never> {
+        let health = quotaHealth
+        let lastFetch = lastSuccessfulQuotaFetch
+        let currentError = errorMessage
+        return Task { @MainActor in
+            await ZMeterLogger.shared.copyDiagnosticsToPasteboard(
+                quotaHealth: health,
+                lastSuccessfulQuotaFetch: lastFetch,
+                errorMessage: currentError
+            )
+        }
     }
 
     func openTroubleshootingGuide() {
@@ -1815,7 +1838,8 @@ final class Store: ObservableObject {
     func sendTestQuotaNotification() {
         testNotificationNotice = nil
         notificationManager.sendTestNotification(
-            thresholdPercent: quotaSettings.lowThresholdPercent
+            thresholds: quotaSettings.alertThresholds,
+            paceAlertsEnabled: quotaSettings.paceAlertsEnabled
         ) { [weak self] errorMessage in
             guard let self else { return }
             if let errorMessage, !errorMessage.isEmpty {
@@ -3108,13 +3132,30 @@ final class Store: ObservableObject {
     }
 
     func quotaHistorySeries(providerKey: String, window: QuotaHistoryWindow) -> QuotaWindowSeries? {
-        quotaHistory.series(for: providerKey, window: window)
+        guard var series = quotaHistory.series(for: providerKey, window: window) else { return nil }
+        let key = QuotaHistorySnapshot.seriesKey(providerKey: providerKey, window: window)
+        guard let latestCapturedAt = latestQuotaCaptureTimestamps[key], var active = series.activeCycle else {
+            return series
+        }
+        if latestCapturedAt > active.lastCapturedAt {
+            active.lastCapturedAt = latestCapturedAt
+            series.activeCycle = active
+        }
+        return series
     }
 
-    private func recordQuotaHistory(for fetchedQuotas: [ProviderQuota], at now: Date) {
-        if quotaHistory.record(quotas: fetchedQuotas, at: now) {
-            quotaHistoryStore.writeAsync(quotaHistory)
+    func recordQuotaHistory(for fetchedQuotas: [ProviderQuota], at now: Date) {
+        var nextHistory = quotaHistory
+        let outcome = nextHistory.recordDetailed(quotas: fetchedQuotas, at: now)
+        for (seriesKey, capturedAt) in outcome.capturedAtBySeriesKey {
+            if let existing = latestQuotaCaptureTimestamps[seriesKey], existing >= capturedAt {
+                continue
+            }
+            latestQuotaCaptureTimestamps[seriesKey] = capturedAt
         }
+        guard outcome.hasStructuralChange else { return }
+        quotaHistory = nextHistory
+        quotaHistoryStore.writeAsync(nextHistory)
     }
 
     func evaluateAndDeliverAlerts(sourceHealth: [SourceHealth] = [], now: Date = Date()) {

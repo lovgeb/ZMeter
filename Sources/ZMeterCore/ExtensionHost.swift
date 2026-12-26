@@ -5,7 +5,7 @@ public final class LocalExtensionHost {
     public static let maxTimeoutSeconds: TimeInterval = 15
     public static let defaultTimeoutSeconds: TimeInterval = 10
     public static let maxManifestBytes = 64 * 1024
-    public static let disabledExtensionsDefaultsKey = "disabledExtensionIDs.v1"
+    public static let enabledExtensionsDefaultsKey = "enabledExtensionIDs.v1"
 
     public static var defaultExtensionsDirectoryURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -27,7 +27,7 @@ public final class LocalExtensionHost {
         self.extensionsDirectoryURL = extensionsDirectoryURL ?? Self.defaultExtensionsDirectoryURL
         self.userDefaults = userDefaults
         self.isExecutableFile = isExecutableFile
-        readManifestData = { BoundedFileReader.readData(at: $0, maxBytes: $1) }
+        readManifestData = { BoundedFileReader.readData(at: $0, maxBytes: $1, followSymlinks: false) }
     }
 
     init(
@@ -43,18 +43,18 @@ public final class LocalExtensionHost {
     }
 
     public func isExtensionEnabled(_ extensionID: String) -> Bool {
-        !disabledExtensionIDs().contains(extensionID)
+        enabledExtensionIDs().contains(extensionID)
     }
 
     public func setExtensionEnabled(_ enabled: Bool, extensionID: String) {
-        var disabled = disabledExtensionIDs()
+        var enabledIDs = enabledExtensionIDs()
         if enabled {
-            disabled.remove(extensionID)
+            enabledIDs.insert(extensionID)
         } else {
-            disabled.insert(extensionID)
+            enabledIDs.remove(extensionID)
         }
-        userDefaults.set(disabled.sorted(), forKey: Self.disabledExtensionsDefaultsKey)
-        updateCachedDisabledIDs(disabled)
+        userDefaults.set(enabledIDs.sorted(), forKey: Self.enabledExtensionsDefaultsKey)
+        updateCachedEnabledIDs(enabledIDs)
     }
 
     public func invalidateCache() {
@@ -64,18 +64,18 @@ public final class LocalExtensionHost {
     }
 
     public func discoverExtensions(forceRefresh: Bool = false) -> [DiscoveredExtension] {
-        let disabled = disabledExtensionIDs()
+        let enabled = enabledExtensionIDs()
         let cached = snapshotCachedDiscovery()
         let currentFingerprint = computeDiscoveryFingerprint(
-            disabled: disabled,
+            enabled: enabled,
             cachedExtensions: cached?.extensions
         )
         if !forceRefresh, let cached, cached.fingerprint == currentFingerprint {
             return cached.extensions
         }
-        let discovered = scanExtensions(disabled: disabled)
+        let discovered = scanExtensions(enabled: enabled)
         let updatedFingerprint = computeDiscoveryFingerprint(
-            disabled: disabled,
+            enabled: enabled,
             cachedExtensions: discovered
         )
         storeCachedDiscovery(CachedDiscovery(fingerprint: updatedFingerprint, extensions: discovered))
@@ -91,6 +91,14 @@ public final class LocalExtensionHost {
         }
         guard Self.isValidExtensionID(manifest.id) else {
             throw ExtensionValidationError.invalidIdentifier(manifest.id)
+        }
+        guard !Self.isSymbolicLink(at: directoryURL) else {
+            throw ExtensionValidationError.executableEscapesDirectory
+        }
+        let directoryName = directoryURL.lastPathComponent
+        let canonicalDirectoryName = directoryURL.resolvingSymlinksInPath().standardizedFileURL.lastPathComponent
+        guard manifest.id == directoryName, manifest.id == canonicalDirectoryName else {
+            throw ExtensionValidationError.directoryNameMismatch(expected: directoryName, actual: manifest.id)
         }
         guard !manifest.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ExtensionValidationError.emptyName
@@ -112,6 +120,13 @@ public final class LocalExtensionHost {
         if let stored = keychain.readKey(account: account), !stored.isEmpty {
             ZMeterLogger.registerSensitiveValue(stored, forKey: account)
             return (stored, .keychain)
+        }
+        if let legacyAccount = KeychainStore.legacyExtensionSecretAccount(
+            extensionID: extensionID,
+            secretID: secret.id
+        ), let legacyStored = keychain.readKey(account: legacyAccount), !legacyStored.isEmpty {
+            ZMeterLogger.registerSensitiveValue(legacyStored, forKey: legacyAccount)
+            return (legacyStored, .keychain)
         }
         let envVar = secret.resolvedEnvVar
         if let rawEnv = environment[envVar] {
@@ -164,19 +179,28 @@ public final class LocalExtensionHost {
         throw TokscaleError.invalidOutput
     }
 
-    private func disabledExtensionIDs() -> Set<String> {
-        Set(userDefaults.stringArray(forKey: Self.disabledExtensionsDefaultsKey) ?? [])
+    private func enabledExtensionIDs() -> Set<String> {
+        Set(userDefaults.stringArray(forKey: Self.enabledExtensionsDefaultsKey) ?? [])
     }
 
     func loadExtension(
         in directoryURL: URL,
         manifestURL: URL,
-        disabled: Set<String>
+        enabled: Set<String>
     ) -> DiscoveredExtension {
         let folderID = directoryURL.lastPathComponent
+        guard let dirPath = canonicalExtensionDirectoryPath(for: directoryURL) else {
+            let errText = ZMeterLogger.redact(ExtensionValidationError.executableEscapesDirectory.localizedDescription)
+            return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText)
+        }
+        let resolvedManifestPath = manifestURL.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+        guard !Self.isSymbolicLink(at: manifestURL), resolvedManifestPath.hasPrefix(dirPath + "/") else {
+            let errText = ZMeterLogger.redact(ExtensionValidationError.manifestEscapesDirectory.localizedDescription)
+            return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText)
+        }
         guard let data = readManifestData(manifestURL, Self.maxManifestBytes) else {
             let errText = ZMeterLogger.redact(ExtensionValidationError.manifestTooLarge.localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText, disabled: disabled)
+            return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText)
         }
         do {
             let manifest = try JSONDecoder().decode(ExtensionManifest.self, from: data)
@@ -188,23 +212,22 @@ public final class LocalExtensionHost {
                 executablePath: resolved.executablePath,
                 arguments: resolved.arguments,
                 validationError: nil,
-                isEnabled: !disabled.contains(manifest.id)
+                isEnabled: enabled.contains(manifest.id)
             )
         } catch let validationError as ExtensionValidationError {
             let redacted = ZMeterLogger.redact(validationError.localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: redacted, disabled: disabled)
+            return invalidExtension(id: folderID, directoryURL: directoryURL, error: redacted)
         } catch {
             let detail = ZMeterLogger.redact(error.localizedDescription)
             let message = ZMeterLogger.redact(ExtensionValidationError.malformedManifest(detail).localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: message, disabled: disabled)
+            return invalidExtension(id: folderID, directoryURL: directoryURL, error: message)
         }
     }
 
     private func invalidExtension(
         id: String,
         directoryURL: URL,
-        error: String,
-        disabled: Set<String>
+        error: String
     ) -> DiscoveredExtension {
         DiscoveredExtension(
             id: id,
@@ -213,120 +236,7 @@ public final class LocalExtensionHost {
             executablePath: nil,
             arguments: [],
             validationError: error,
-            isEnabled: !disabled.contains(id)
+            isEnabled: false
         )
-    }
-
-    private func validateSecrets(_ secrets: [ExtensionSecretDescriptor]) throws {
-        var seenIDs = Set<String>()
-        for secret in secrets {
-            guard Self.isValidSecretID(secret.id) else {
-                throw ExtensionValidationError.invalidSecretDescriptor(secret.id)
-            }
-            guard seenIDs.insert(secret.id).inserted else {
-                throw ExtensionValidationError.duplicateSecretID(secret.id)
-            }
-            let envVar = secret.resolvedEnvVar
-            guard Self.isValidExtensionEnvVar(envVar) else {
-                throw ExtensionValidationError.invalidSecretEnvVar(envVar)
-            }
-        }
-    }
-
-    private func resolveExecutable(
-        command: [String],
-        in directoryURL: URL
-    ) throws -> (executablePath: String, arguments: [String]) {
-        let rawExecutable = command.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !rawExecutable.isEmpty else {
-            throw ExtensionValidationError.emptyCommand
-        }
-        if rawExecutable.hasPrefix("/") || rawExecutable.hasPrefix("~") {
-            throw ExtensionValidationError.executableEscapesDirectory
-        }
-        let resolvedDir = directoryURL.resolvingSymlinksInPath().standardizedFileURL
-        let candidateURL = resolvedDir.appending(path: rawExecutable).resolvingSymlinksInPath().standardizedFileURL
-        let dirPath = Self.normalizedDirectoryPath(resolvedDir.path(percentEncoded: false))
-        let execPath = candidateURL.path(percentEncoded: false)
-        guard execPath.hasPrefix(dirPath + "/") else {
-            throw ExtensionValidationError.executableEscapesDirectory
-        }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: execPath, isDirectory: &isDirectory), !isDirectory.boolValue else {
-            throw ExtensionValidationError.executableNotFound
-        }
-        guard isExecutableFile(execPath) else {
-            throw ExtensionValidationError.executableNotRunnable
-        }
-        return (execPath, Array(command.dropFirst()))
-    }
-}
-
-private extension LocalExtensionHost {
-    static func normalizedDirectoryPath(_ path: String) -> String {
-        var normalized = path
-        while normalized.count > 1, normalized.hasSuffix("/") {
-            normalized.removeLast()
-        }
-        return normalized
-    }
-
-    static func isValidExtensionID(_ value: String) -> Bool {
-        let bytes = value.utf8
-        guard !bytes.isEmpty, bytes.count <= 64, let first = bytes.first,
-              isLowerASCIIAlphaNum(first) else { return false }
-        return bytes.dropFirst().allSatisfy {
-            isLowerASCIIAlphaNum($0) || $0 == 0x2D || $0 == 0x2E || $0 == 0x5F
-        }
-    }
-
-    static func isValidSecretID(_ value: String) -> Bool {
-        let bytes = value.utf8
-        guard !bytes.isEmpty, bytes.count <= 64, let first = bytes.first, isASCIIAlphaNum(first) else { return false }
-        return bytes.dropFirst().allSatisfy {
-            isASCIIAlphaNum($0) || $0 == 0x2D || $0 == 0x2E || $0 == 0x5F
-        }
-    }
-
-    static func isValidExtensionEnvVar(_ value: String) -> Bool {
-        guard value.hasPrefix("ZMETER_"), value.count > 7, value.count <= 80 else { return false }
-        return value.utf8.allSatisfy { byte in
-            (0x30 ... 0x39).contains(byte) || (0x41 ... 0x5A).contains(byte) || byte == 0x5F
-        }
-    }
-
-    static func isLowerASCIIAlphaNum(_ byte: UInt8) -> Bool {
-        (0x30 ... 0x39).contains(byte) || (0x61 ... 0x7A).contains(byte)
-    }
-
-    static func isASCIIAlphaNum(_ byte: UInt8) -> Bool {
-        (0x30 ... 0x39).contains(byte) || (0x41 ... 0x5A).contains(byte) || (0x61 ... 0x7A).contains(byte)
-    }
-
-    static func makeQuotaDecoder() -> JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { dateDecoder in
-            let container = try dateDecoder.singleValueContainer()
-            if let text = try? container.decode(String.self) {
-                if let parsed = QuotaParser.parseDate(text) {
-                    return parsed
-                }
-                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid date string")
-            }
-            if let numeric = try? container.decode(Double.self), numeric.isFinite {
-                return Date(timeIntervalSinceReferenceDate: numeric)
-            }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported date value")
-        }
-        return decoder
-    }
-
-    static func trimmingLeadingJSONNoise(_ data: Data) -> Data {
-        let candidates = [
-            data.firstIndex(of: UInt8(ascii: "{")),
-            data.firstIndex(of: UInt8(ascii: "["))
-        ].compactMap { $0 }
-        guard let start = candidates.min() else { return data }
-        return Data(data[start...])
     }
 }

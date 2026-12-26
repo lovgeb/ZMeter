@@ -3,3 +3,4 @@
 *.xcodeproj
 .swiftpm
 .mimosa/
+.video_agent/

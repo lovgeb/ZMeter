@@ -80,6 +80,12 @@ public struct ProviderServiceStatus: Codable, Equatable, Identifiable, Sendable 
         summary.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Compares semantic status fields while ignoring `checkedAt`.
+    public func isSemanticallyEqual(to other: ProviderServiceStatus) -> Bool {
+        providerKey == other.providerKey && severity == other.severity && incidentID == other.incidentID
+            && summary == other.summary && statusPageURL == other.statusPageURL
+    }
+
     public enum IncidentFormatStyle: Sendable {
         case tooltip, accessibility
     }
@@ -231,7 +237,7 @@ public enum ProviderStatusParser {
 
         let rawDescription = status.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let summary = rawDescription.isEmpty ? severity.label(chinese: false) : rawDescription
-        let resolvedURL = resolvedHTTPSURL(from: envelope.page?.url) ?? endpoint.statusPageURL
+        let resolvedURL = resolvedHTTPSURL(from: envelope.page?.url, endpoint: endpoint) ?? endpoint.statusPageURL
         let incidentID: String? = severity.isIncident
             ? statuspageIncidentID(page: envelope.page, indicator: rawIndicator, summary: summary)
             : nil
@@ -282,7 +288,7 @@ public enum ProviderStatusParser {
         let updateText = incident.mostRecentUpdate?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let summary = !desc.isEmpty ? desc : (!updateText.isEmpty ? updateText : severity.label(chinese: false))
         let incidentID = nonEmpty(incident.id) ?? summary
-        let pageURL = resolvedGoogleIncidentURL(uri: incident.uri, base: endpoint.statusPageURL)
+        let pageURL = resolvedGoogleIncidentURL(uri: incident.uri, endpoint: endpoint)
 
         return ProviderServiceStatus(
             providerKey: endpoint.providerKey,
@@ -371,18 +377,22 @@ public enum ProviderStatusParser {
         return lhsStamp < rhsStamp
     }
 
-    private static func resolvedHTTPSURL(from raw: String?) -> URL? {
-        guard let raw = nonEmpty(raw), let url = URL(string: raw), url.scheme?.lowercased() == "https",
-              url.host != nil else { return nil }
+    private static func resolvedHTTPSURL(from raw: String?, endpoint: ProviderStatusEndpoint) -> URL? {
+        guard let raw = nonEmpty(raw),
+              let url = URL(string: raw),
+              endpoint.isAllowedStatusPageURL(url) else { return nil }
         return url
     }
 
-    private static func resolvedGoogleIncidentURL(uri: String?, base: URL) -> URL {
+    private static func resolvedGoogleIncidentURL(uri: String?, endpoint: ProviderStatusEndpoint) -> URL {
+        let base = endpoint.statusPageURL
         guard let uri = nonEmpty(uri) else { return base }
-        if let direct = resolvedHTTPSURL(from: uri) { return direct }
+        if uri.hasPrefix("//") { return base }
+        if let direct = resolvedHTTPSURL(from: uri, endpoint: endpoint) { return direct }
         let trimmed = uri.hasPrefix("/") ? String(uri.dropFirst()) : uri
-        guard let resolved = URL(string: trimmed, relativeTo: base)?.absoluteURL else { return base }
-        return resolved.scheme?.lowercased() == "https" ? resolved : base
+        guard let resolved = URL(string: trimmed, relativeTo: base)?.absoluteURL,
+              endpoint.isAllowedStatusPageURL(resolved) else { return base }
+        return resolved
     }
 
     private static func nonEmpty(_ value: String?) -> String? {

@@ -8,12 +8,7 @@ struct ZMeterLargeWidgetView: View {
     let now: Date
     let selectedProviderKey: String?
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
-
-    private var isFullColor: Bool {
-        renderingMode == .fullColor
-    }
 
     var body: some View {
         let isStale = snapshot.isStale(now: now)
@@ -23,9 +18,6 @@ struct ZMeterLargeWidgetView: View {
         let isCompactLayout = slice.items.count > 5 || slice.overflowCount > 0
         let rowSpacing: CGFloat = isCompactLayout ? 5 : 8
         let verticalPadding: CGFloat = isCompactLayout ? 5 : 7
-        let placeholderStyle = isFullColor
-            ? snapshot.displaySettings.defaultProviderStyle
-            : snapshot.displaySettings.defaultProviderStyle.desktopMonochromeVariant
 
         VStack(alignment: .leading, spacing: 10) {
             ZMeterWidgetHeaderView(
@@ -41,10 +33,14 @@ struct ZMeterLargeWidgetView: View {
                     isCompact: false
                 )
             } else if slice.items.isEmpty {
-                emptyQuotaState(
-                    placeholderStyle: placeholderStyle,
+                ZMeterEmptyQuotaStateView(
+                    placeholderStyle: snapshot.displaySettings.defaultProviderStyle,
                     isStale: isStale,
-                    orientation: orientation
+                    orientation: orientation,
+                    now: now,
+                    gaugeScale: 1.25,
+                    gaugeFrameSize: 26,
+                    fontSize: 12.5
                 )
             } else if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
                 ZMeterLargeSingleProviderView(
@@ -80,42 +76,13 @@ struct ZMeterLargeWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func emptyQuotaState(
-        placeholderStyle: StatusBarProviderStyle,
-        isStale: Bool,
-        orientation: StatusBarQuotaOrientation
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 0)
-            HStack(spacing: 10) {
-                StatusBarQuotaGauge(
-                    mode: StatusBarQuotaMode(
-                        items: [],
-                        placeholderStyle: placeholderStyle,
-                        quotaOrientation: orientation
-                    ),
-                    isStale: isFullColor ? isStale : false,
-                    showsStaleBadge: false,
-                    quotaOrientation: orientation,
-                    now: now
-                )
-                .zmeterWidgetAccentable()
-                .scaleEffect(1.25)
-                .frame(width: 26, height: 26)
-                Text(L("No active quota providers"))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
     private func largeProviderRow(
         item: StatusBarQuotaItem,
         isStale: Bool,
         orientation: StatusBarQuotaOrientation,
         verticalPadding: CGFloat
     ) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let singleMode = StatusBarQuotaMode(
             items: [item],
             placeholderStyle: item.style,
@@ -123,8 +90,6 @@ struct ZMeterLargeWidgetView: View {
         ).adaptedForWidgetRendering(isFullColor: isFullColor)
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
-        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.06 : 0.04) : 0.10
-        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
 
         return HStack(alignment: .center, spacing: 10) {
             StatusBarQuotaGauge(
@@ -138,7 +103,14 @@ struct ZMeterLargeWidgetView: View {
             .scaleEffect(1.3)
             .frame(width: 26, height: 26)
 
-            largeProviderIdentity(quota: quota)
+            ZMeterProviderIdentityView(
+                title: quota.provider,
+                plan: quota.plan,
+                spacing: 1.5,
+                providerFontSize: 12,
+                planFontSize: 10,
+                minWidth: 84
+            )
 
             Spacer(minLength: 6)
 
@@ -154,30 +126,7 @@ struct ZMeterLargeWidgetView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, verticalPadding)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(fillOpacity))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
-        }
-    }
-
-    private func largeProviderIdentity(quota: ProviderQuota) -> some View {
-        VStack(alignment: .leading, spacing: 1.5) {
-            Text(quota.provider)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            if !quota.plan.isEmpty {
-                Text(quota.plan)
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(minWidth: 84, alignment: .leading)
+        .zmeterWidgetCardChrome(cornerRadius: 10)
     }
 
     private func quotaMetricsStack(
@@ -217,10 +166,6 @@ struct ZMeterWidgetHeaderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
 
-    private var isFullColor: Bool {
-        renderingMode == .fullColor
-    }
-
     var body: some View {
         let isStale = snapshot.isStale(now: now)
         HStack(alignment: .center, spacing: 6) {
@@ -251,7 +196,7 @@ struct ZMeterWidgetHeaderView: View {
                 ZMeterWidgetStaleBadge(
                     snapshot: snapshot,
                     now: now,
-                    isFullColor: isFullColor,
+                    isFullColor: renderingMode.isFullColor,
                     colorScheme: colorScheme
                 )
             }
@@ -263,6 +208,7 @@ struct ZMeterWidgetHeaderView: View {
     }
 
     private func tokenPill(title: String, value: String) -> some View {
+        let isFullColor = renderingMode.isFullColor
         let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.10 : 0.06) : 0.12
         let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.10 : 0.08) : 0.30
         return HStack(spacing: 3) {
@@ -288,10 +234,6 @@ struct ZMeterWidgetHeaderView: View {
 struct ZMeterWidgetRefreshButton: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
-
-    private var isFullColor: Bool {
-        renderingMode == .fullColor
-    }
 
     var body: some View {
         #if canImport(AppIntents)
@@ -320,7 +262,8 @@ struct ZMeterWidgetRefreshButton: View {
     }
 
     private var refreshIcon: some View {
-        Image(systemName: "arrow.clockwise")
+        let isFullColor = renderingMode.isFullColor
+        return Image(systemName: "arrow.clockwise")
             .font(.system(size: 10.5, weight: .semibold))
             .foregroundStyle(isFullColor ? .secondary : .primary)
             .frame(width: 22, height: 22)

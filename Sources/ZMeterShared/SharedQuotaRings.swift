@@ -53,22 +53,6 @@ import Foundation
                 self.innerLineWidth = innerLineWidth
                 self.segmentGap = segmentGap
             }
-
-            public func outerInnerEdgeRadius(diameter: CGFloat) -> CGFloat {
-                diameter / 2 - outerInset - outerLineWidth / 2
-            }
-
-            public func innerOuterEdgeRadius(diameter: CGFloat) -> CGFloat {
-                diameter / 2 - innerInset + innerLineWidth / 2
-            }
-
-            public func hollowCenterRadius(diameter: CGFloat) -> CGFloat {
-                diameter / 2 - innerInset - innerLineWidth / 2
-            }
-
-            public func interRingGap(diameter: CGFloat) -> CGFloat {
-                outerInnerEdgeRadius(diameter: diameter) - innerOuterEdgeRadius(diameter: diameter)
-            }
         }
 
         public static let dayCount = 7

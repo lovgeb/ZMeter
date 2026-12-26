@@ -134,7 +134,7 @@ final class PortablePreferencesTests: XCTestCase {
             "todayCardProviderKeys": ["gemini", "minimax"],
             "hiddenProviderKeys": ["GEMINI", "gemini"],
             "hasCustomized": true, "alertsEnabled": true,
-            "lowThresholdPercent": 99, "notifyOnReset": true,
+            "lowThresholdPercent": 150, "notifyOnReset": true,
             "refreshInterval": "fifteenMinutes"
           },
           "subscriptions": {

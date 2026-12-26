@@ -40,6 +40,25 @@ public final class ReadOnlySQLite {
         case prepareFailed(code: Int32)
         case stepFailed(code: Int32)
         case copyFailed
+
+        /// Returns `true` only for lock, contention, and WAL-access SQLite
+        /// result codes where retrying on a scratch copy can resolve the
+        /// failure. Deterministic errors (`SQLITE_ERROR`, `SQLITE_CORRUPT`,
+        /// `SQLITE_NOTADB`, `SQLITE_PERM`, `.notFound`, `.closed`,
+        /// `.copyFailed`) return `false`.
+        public var shouldRetryWithScratchCopy: Bool {
+            switch self {
+            case let .openFailed(code), let .prepareFailed(code), let .stepFailed(code):
+                switch code & 0xFF {
+                case SQLITE_BUSY, SQLITE_LOCKED, SQLITE_PROTOCOL, SQLITE_IOERR, SQLITE_READONLY, SQLITE_CANTOPEN:
+                    true
+                default:
+                    false
+                }
+            case .notFound, .closed, .copyFailed:
+                false
+            }
+        }
     }
 
     public static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -89,9 +108,10 @@ public final class ReadOnlySQLite {
     }
 
     /// Opens `path` read-only directly first; if opening fails or `body` throws
-    /// a `SQLiteError` (for instance due to WAL shared-memory locking), copies
-    /// the database plus `-wal` / `-shm` sidecars to a temporary directory and
-    /// retries once. Valid empty query results return immediately without copying.
+    /// a retryable `SQLiteError` (lock, contention, or WAL-access errors),
+    /// copies the database plus `-wal` / `-shm` sidecars to a temporary
+    /// directory and retries once. Valid empty query results and deterministic
+    /// SQLite errors return or throw immediately without copying.
     public static func withDatabase<T>(
         at path: String,
         tempPrefix: String,
@@ -107,7 +127,7 @@ public final class ReadOnlySQLite {
             let db = ReadOnlySQLite(handle, path: path, logger: logger)
             defer { db.close() }
             return try body(db)
-        } catch is SQLiteError {
+        } catch let error as SQLiteError where error.shouldRetryWithScratchCopy {
             // Fall through to WAL-safe scratch copy retry.
         }
 

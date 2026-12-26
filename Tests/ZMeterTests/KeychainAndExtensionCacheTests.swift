@@ -189,17 +189,23 @@ final class LocalExtensionHostCacheTests: XCTestCase {
             userDefaults: defaults,
             readManifestData: { url, maxBytes in
                 manifestReads += 1
-                return BoundedFileReader.readData(at: url, maxBytes: maxBytes)
+                return BoundedFileReader.readData(at: url, maxBytes: maxBytes, followSymlinks: false)
             }
         )
 
         let first = host.discoverExtensions()
         XCTAssertEqual(first.first?.manifest?.name, "Demo v1")
-        XCTAssertEqual(first.first?.isEnabled, true)
+        XCTAssertEqual(first.first?.isEnabled, false)
         XCTAssertEqual(manifestReads, 1)
 
         let second = host.discoverExtensions()
         XCTAssertEqual(second.first?.manifest?.name, "Demo v1")
+        XCTAssertEqual(second.first?.isEnabled, false)
+        XCTAssertEqual(manifestReads, 1)
+
+        host.setExtensionEnabled(true, extensionID: "demo-ext")
+        let enabled = host.discoverExtensions()
+        XCTAssertEqual(enabled.first?.isEnabled, true)
         XCTAssertEqual(manifestReads, 1)
 
         host.setExtensionEnabled(false, extensionID: "demo-ext")
@@ -214,6 +220,40 @@ final class LocalExtensionHostCacheTests: XCTestCase {
         let edited = host.discoverExtensions()
         XCTAssertEqual(edited.first?.manifest?.name, "Demo v2 Updated")
         XCTAssertEqual(manifestReads, 3)
+    }
+
+    func testDiscoverExtensionsInvalidatesCacheWhenManifestBecomesSymlink() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appending(component: "zmeter-ext-symlink-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let extDir = rootDir.appending(component: "demo-ext", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: extDir, withIntermediateDirectories: true)
+        let scriptURL = extDir.appending(component: "probe.sh")
+        try "#!/bin/sh\necho '[]'\n".write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: scriptURL.path(percentEncoded: false)
+        )
+        let manifestURL = extDir.appending(component: "manifest.json")
+        try makeManifestJSON(name: "Demo v1").write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        let suiteName = "ZMeterExtSymlink.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let host = LocalExtensionHost(extensionsDirectoryURL: rootDir, userDefaults: defaults)
+        XCTAssertEqual(host.discoverExtensions().first?.isValid, true)
+
+        let externalManifest = rootDir.appending(component: "outside-manifest.json")
+        try makeManifestJSON(name: "Symlinked").write(to: externalManifest, atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: manifestURL)
+        try FileManager.default.createSymbolicLink(at: manifestURL, withDestinationURL: externalManifest)
+
+        let symlinked = host.discoverExtensions()
+        XCTAssertEqual(symlinked.first?.isValid, false)
+        XCTAssertEqual(symlinked.first?.isEnabled, false)
     }
 
     func testFetchQuotaReducesRepeatedKeychainLookupsToZeroOnSecondPoll() throws {
@@ -240,11 +280,12 @@ final class LocalExtensionHostCacheTests: XCTestCase {
             keychain: keychain,
             defaults: defaults
         )
+        service.setExtensionEnabled(true, extensionID: "ext-two-secrets")
 
         let firstPoll = expectation(description: "first quota poll completes")
         service.fetchQuota { _ in firstPoll.fulfill() }
         wait(for: [firstPoll], timeout: 5)
-        XCTAssertEqual(mock.readCount(), 11)
+        XCTAssertEqual(mock.readCount(), 13)
 
         mock.resetReadCount()
         let secondPoll = expectation(description: "second quota poll completes")
