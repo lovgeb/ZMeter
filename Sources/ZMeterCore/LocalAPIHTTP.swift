@@ -284,7 +284,7 @@ public enum LocalHTTPParser {
             let value = line[line.index(after: colonIndex)...]
                 .trimmingCharacters(in: .whitespaces)
             if let existing = headers[name] {
-                if name == "host" || name == "origin" {
+                if name == "host" || name == "origin" || name == "content-type" {
                     return nil
                 }
                 if name == "content-length", existing != value {
@@ -331,7 +331,11 @@ public enum LocalHTTPParser {
 public enum LocalHTTPHostValidator {
     private static let allowedHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
 
-    public static func isAllowedHost(_ rawHost: String?, expectedPort: Int? = nil) -> Bool {
+    public static func isAllowedHost(
+        _ rawHost: String?,
+        expectedPort: Int? = nil,
+        requirePort: Bool = false
+    ) -> Bool {
         guard let rawHost else { return false }
         let trimmed = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty, let (host, portString) = splitHostAndPort(trimmed) else {
@@ -341,7 +345,7 @@ public enum LocalHTTPHostValidator {
         if let portString {
             return isValidPort(portString, expectedPort: expectedPort)
         }
-        return true
+        return !requirePort
     }
 
     private static func splitHostAndPort(_ trimmed: String) -> (String, String?)? {

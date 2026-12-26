@@ -71,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.notificationManager.onNotificationClick = { [weak self] in
             self?.openPopoverFromNotification()
         }
+        store.notificationManager.onSessionNotificationClick = { [weak self] context in
+            self?.store.focusTerminal(context)
+        }
         store.notificationManager.registerDelegate()
         store.onOpenSubscriptionLedger = { [weak self] year in
             self?.openSubscriptionLedgerWindow(year: year)
@@ -118,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func applicationWillTerminate(_: Notification) {
+        store.stopClaudeCodeHookServer()
         store.stopLocalAPIServer()
         store.releaseKeepAwake()
         hotkeyManager.unregister()

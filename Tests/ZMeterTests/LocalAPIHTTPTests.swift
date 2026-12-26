@@ -93,6 +93,8 @@ final class LocalAPIHTTPTests: XCTestCase {
 
     func testHostAndOriginValidationRejectsDNSRebinding() {
         XCTAssertTrue(LocalHTTPHostValidator.isAllowedHost("127.0.0.1", expectedPort: 19849))
+        XCTAssertFalse(LocalHTTPHostValidator.isAllowedHost("127.0.0.1", expectedPort: 19849, requirePort: true))
+        XCTAssertTrue(LocalHTTPHostValidator.isAllowedHost("127.0.0.1:19849", expectedPort: 19849, requirePort: true))
         XCTAssertTrue(LocalHTTPHostValidator.isAllowedHost("127.0.0.1:19849", expectedPort: 19849))
         XCTAssertTrue(LocalHTTPHostValidator.isAllowedHost("localhost:19849", expectedPort: 19849))
         XCTAssertTrue(LocalHTTPHostValidator.isAllowedHost("[::1]:19849", expectedPort: 19849))
@@ -132,6 +134,23 @@ final class LocalAPIHTTPTests: XCTestCase {
             XCTAssertEqual(response.statusCode, 400)
         } else {
             XCTFail("Expected 400 for duplicate Host headers")
+        }
+
+        let dupContentTypeRaw = Data(
+            [
+                "POST /hook HTTP/1.1",
+                "Host: 127.0.0.1:19848",
+                "Content-Type: text/plain",
+                "Content-Type: application/json",
+                "Content-Length: 2",
+                "",
+                "{}"
+            ].joined(separator: "\r\n").utf8
+        )
+        if case let .failed(response) = LocalHTTPParser.parseIncremental(dupContentTypeRaw) {
+            XCTAssertEqual(response.statusCode, 400)
+        } else {
+            XCTFail("Expected 400 for duplicate Content-Type headers")
         }
     }
 

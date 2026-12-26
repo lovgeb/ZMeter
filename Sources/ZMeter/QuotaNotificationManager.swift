@@ -6,7 +6,7 @@ import ZMeterCore
 /// Manages macOS `UNUserNotificationCenter` authorization, delegate registration,
 /// and delivery of quota alert banners.
 @MainActor
-final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate {
+final class QuotaNotificationManager: NSObject {
     typealias AuthStatusFetcher = (@escaping @Sendable (QuotaNotificationAuthStatus) -> Void) -> Void
     typealias AuthRequester = @Sendable (@escaping @Sendable (Bool, Error?) -> Void) -> Void
     typealias RequestEnqueuer = (UNNotificationRequest, @escaping @Sendable (Error?) -> Void) -> Void
@@ -15,7 +15,9 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
     private(set) var authStatus: QuotaNotificationAuthStatus
     var onAuthStatusChange: ((QuotaNotificationAuthStatus) -> Void)?
     var onNotificationClick: (() -> Void)?
+    var onSessionNotificationClick: ((TerminalContext) -> Void)?
     var onDeliverEvent: ((QuotaAlertEvent) -> Void)?
+    var onDeliverSessionEvent: ((ClaudeCodeSessionNotificationEvent) -> Void)?
     var onRequestAuthorization: (() -> Void)?
 
     private var isDelegateInstalled = false
@@ -197,10 +199,11 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         }
     }
 
-    private func postNotification(
+    func postNotification(
         identifier: String,
         title: String,
         body: String,
+        userInfo: [AnyHashable: Any] = [:],
         completion: (@MainActor @Sendable (Error?) -> Void)? = nil
     ) {
         guard isAppBundle() else { return }
@@ -208,6 +211,9 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         content.title = title
         content.body = body
         content.sound = .default
+        if !userInfo.isEmpty {
+            content.userInfo = userInfo
+        }
 
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         let logger = logger
@@ -254,9 +260,9 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
             .notDetermined
         }
     }
+}
 
-    // MARK: - UNUserNotificationCenterDelegate
-
+extension QuotaNotificationManager: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _: UNUserNotificationCenter,
         willPresent _: UNNotification,
@@ -267,11 +273,16 @@ final class QuotaNotificationManager: NSObject, UNUserNotificationCenterDelegate
 
     nonisolated func userNotificationCenter(
         _: UNUserNotificationCenter,
-        didReceive _: UNNotificationResponse,
+        didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        let terminalContext = Self.sessionTerminalContext(from: response.notification.request.content.userInfo)
         Task { @MainActor [weak self] in
-            self?.onNotificationClick?()
+            if let terminalContext {
+                self?.onSessionNotificationClick?(terminalContext)
+            } else {
+                self?.onNotificationClick?()
+            }
         }
         completionHandler()
     }
