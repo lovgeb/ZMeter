@@ -3155,9 +3155,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/CLIFormatting.swift",
-        "line": 960
+        "line": 975
       },
-      "reason": "File should contain 400 lines or less: currently contains 960",
+      "reason": "File should contain 400 lines or less: currently contains 975",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
