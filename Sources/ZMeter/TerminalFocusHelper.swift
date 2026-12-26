@@ -159,7 +159,7 @@ extension TerminalFocusHelper {
         let trimmed = rawTmux.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
         let socket = trimmed.split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
-        guard socket.hasPrefix("/") else { return nil }
+        guard socket.hasPrefix("/"), !socket.hasSuffix("/") else { return nil }
         let rawComponents = socket.split(separator: "/")
         guard !rawComponents.contains(".."), !rawComponents.contains(".") else { return nil }
 
@@ -167,7 +167,9 @@ extension TerminalFocusHelper {
         let fileName = standardizedURL.lastPathComponent
         guard !fileName.isEmpty, fileName != "/", fileName != ".", fileName != ".." else { return nil }
 
-        let parentPath = standardizedURL.deletingLastPathComponent().path(percentEncoded: false)
+        let parentPath = normalizeDirectoryPath(
+            standardizedURL.deletingLastPathComponent().path(percentEncoded: false)
+        )
         let allowedParents = allowedTmuxDirectories(environment: environment, uid: uid)
         guard allowedParents.contains(parentPath) else { return nil }
 
@@ -192,11 +194,19 @@ extension TerminalFocusHelper {
         {
             let base = URL(filePath: rawTmpDir).standardizedFileURL
             let candidate = base.appending(component: dirName, directoryHint: .isDirectory)
-            allowed.insert(candidate.path(percentEncoded: false))
+            allowed.insert(normalizeDirectoryPath(candidate.path(percentEncoded: false)))
             let resolved = candidate.resolvingSymlinksInPath().path(percentEncoded: false)
-            allowed.insert(resolved)
+            allowed.insert(normalizeDirectoryPath(resolved))
         }
         return allowed
+    }
+
+    private static func normalizeDirectoryPath(_ path: String) -> String {
+        var result = path
+        while result.count > 1, result.hasSuffix("/") {
+            result.removeLast()
+        }
+        return result
     }
 
     static func isOwnedUnixSocket(path: String, uid: uid_t) -> Bool {

@@ -280,7 +280,11 @@ private extension ClaudeCodeHookServer {
                 continue
             }
             clientQueue.async { [weak self] in
-                self?.handleClient(clientFD: clientFD, expectedPort: Int(port))
+                guard let self else {
+                    Darwin.close(clientFD)
+                    return
+                }
+                handleClient(clientFD: clientFD, expectedPort: Int(port))
             }
         }
     }
@@ -288,9 +292,7 @@ private extension ClaudeCodeHookServer {
     private func handleClient(clientFD: Int32, expectedPort: Int) {
         defer {
             Darwin.close(clientFD)
-            lock.withLock {
-                activeConnectionCount = max(0, activeConnectionCount - 1)
-            }
+            lock.withLock { activeConnectionCount = max(0, activeConnectionCount - 1) }
         }
 
         var noSigPipe: Int32 = 1

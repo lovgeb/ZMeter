@@ -172,37 +172,22 @@ final class ClaudeCodeHooksIntegrationTests: XCTestCase {
     }
 
     func testTerminalFocusHelperValidatesTmuxSocketPaths() throws {
-        XCTAssertNil(
+        let resolve: (String, [String: String]) -> String? = { raw, env in
             TerminalFocusHelper.tmuxSocketPath(
-                from: "/etc/passwd,1,0",
-                environment: [:],
+                from: raw,
+                environment: env,
                 uid: 501,
                 socketValidator: { _, _ in true }
             )
-        )
-        XCTAssertNil(
-            TerminalFocusHelper.tmuxSocketPath(
-                from: "/tmp/tmux-0/default,1,0",
-                environment: [:],
-                uid: 501,
-                socketValidator: { _, _ in true }
-            )
-        )
-        XCTAssertNil(
-            TerminalFocusHelper.tmuxSocketPath(
-                from: "/tmp/tmux-501/../other/default,1,0",
-                environment: [:],
-                uid: 501,
-                socketValidator: { _, _ in true }
-            )
-        )
+        }
+        XCTAssertNil(resolve("/etc/passwd,1,0", [:]))
+        XCTAssertNil(resolve("/tmp/tmux-0/default,1,0", [:]))
+        XCTAssertNil(resolve("/tmp/tmux-501/../other/default,1,0", [:]))
+        XCTAssertNil(resolve("/tmp/tmux-501/default/,1,0", [:]))
+        XCTAssertEqual(resolve("/tmp/tmux-501/default,1,0", [:]), "/tmp/tmux-501/default")
+        XCTAssertEqual(resolve("/private/tmp/tmux-501/default,1,0", [:]), "/private/tmp/tmux-501/default")
         XCTAssertEqual(
-            TerminalFocusHelper.tmuxSocketPath(
-                from: "/var/folders/custom/tmux-501/default,1,0",
-                environment: ["TMUX_TMPDIR": "/var/folders/custom"],
-                uid: 501,
-                socketValidator: { _, _ in true }
-            ),
+            resolve("/var/folders/custom/tmux-501/default,1,0", ["TMUX_TMPDIR": "/var/folders/custom"]),
             "/var/folders/custom/tmux-501/default"
         )
 
