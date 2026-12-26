@@ -176,16 +176,11 @@ public final class SnapshotCache: @unchecked Sendable {
     }
 
     public static func makeEncoder() -> JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
+        JSONFilePersistence.makeISO8601Encoder()
     }
 
     public static func makeDecoder() -> JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
+        JSONFilePersistence.makeISO8601Decoder()
     }
 
     public func read(maxBytes: Int = SnapshotCache.maxCacheBytes) -> CachedSnapshot? {
@@ -196,26 +191,20 @@ public final class SnapshotCache: @unchecked Sendable {
     }
 
     public func write(_ snapshot: CachedSnapshot) throws {
-        let fileManager = FileManager.default
-        let directory = cacheURL.deletingLastPathComponent()
-        if !fileManager.fileExists(atPath: directory.path(percentEncoded: false)) {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        let data = try Self.makeEncoder().encode(snapshot)
-        try data.write(to: cacheURL, options: .atomic)
+        try JSONFilePersistence.writeAtomically(
+            snapshot,
+            to: cacheURL,
+            encoder: Self.makeEncoder()
+        )
     }
 
     public func writeAsync(_ snapshot: CachedSnapshot) {
-        writeQueue.async { [self] in
-            do {
-                try write(snapshot)
-            } catch {
-                ZMeterLogger.shared.warning(
-                    "Failed to persist snapshot cache: \(error.localizedDescription)",
-                    category: "cache",
-                    stage: "write"
-                )
-            }
-        }
+        JSONFilePersistence.writeAsync(
+            snapshot,
+            to: cacheURL,
+            on: writeQueue,
+            failureMessagePrefix: "Failed to persist snapshot cache",
+            logCategory: "cache"
+        )
     }
 }

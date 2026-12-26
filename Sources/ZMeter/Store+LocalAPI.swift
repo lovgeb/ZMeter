@@ -77,8 +77,8 @@ extension Store {
         let generation = localAPIServerStatusGeneration
         let server = LoopbackHTTPServer(stateBox: localAPIStateBox) { [weak self] status in
             Task { @MainActor [weak self] in
-                guard let self, self.localAPIServerStatusGeneration == generation else { return }
-                self.localAPIServerStatus = status
+                guard let self, localAPIServerStatusGeneration == generation else { return }
+                localAPIServerStatus = status
             }
         }
         localAPIServer = server
