@@ -80,6 +80,21 @@ public struct ProviderStatusEndpoint: Equatable, Sendable {
         guard !key.isEmpty else { return nil }
         return supportedEndpoints[key]
     }
+
+    public func isAllowedStatusPageURL(_ candidate: URL) -> Bool {
+        guard candidate.scheme?.lowercased() == "https",
+              candidate.user == nil,
+              candidate.password == nil,
+              let expectedHost = statusPageURL.host?.lowercased(), !expectedHost.isEmpty,
+              let candidateHost = candidate.host?.lowercased(), !candidateHost.isEmpty,
+              candidateHost == expectedHost,
+              (candidate.port ?? 443) == (statusPageURL.port ?? 443) else { return false }
+        return true
+    }
+
+    public func validatedStatusPageURL(_ candidate: URL) -> URL {
+        isAllowedStatusPageURL(candidate) ? candidate : statusPageURL
+    }
 }
 
 /// Minimal HTTP response model used by `ProviderStatusTransport` for deterministic testing.
@@ -97,27 +112,6 @@ public struct ProviderStatusHTTPResponse: Sendable {
 
 public protocol ProviderStatusTransport: Sendable {
     func fetch(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse
-}
-
-public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
-    private let session: URLSession
-
-    public init(session: URLSession = .shared) {
-        self.session = session
-    }
-
-    public func fetch(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse {
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw ProviderStatusParseError.invalidPayload
-        }
-        let etag = httpResponse.value(forHTTPHeaderField: "ETag")
-        return ProviderStatusHTTPResponse(
-            statusCode: httpResponse.statusCode,
-            etag: etag,
-            body: data
-        )
-    }
 }
 
 /// Background poller for official provider status feeds using conditional HTTP ETags.

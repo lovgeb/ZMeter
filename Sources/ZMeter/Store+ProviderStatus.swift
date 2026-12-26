@@ -66,9 +66,14 @@ extension Store {
         )
     }
 
+    static func resolvedStatusPageURL(for status: ProviderServiceStatus) -> URL? {
+        guard let endpoint = ProviderStatusEndpoint.endpoint(for: status.providerKey) else { return nil }
+        return endpoint.validatedStatusPageURL(status.statusPageURL)
+    }
+
     func openProviderStatusPage(for status: ProviderServiceStatus) {
-        guard status.statusPageURL.scheme?.lowercased() == "https" else { return }
-        NSWorkspace.shared.open(status.statusPageURL)
+        guard let url = Self.resolvedStatusPageURL(for: status) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// Polls upstream provider status feeds on an independent TTL without blocking
