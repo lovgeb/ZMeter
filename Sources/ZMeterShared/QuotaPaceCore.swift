@@ -1,4 +1,5 @@
 import Foundation
+import ZMeterCore
 
 /// Pace classification for an active quota window based on window-average burn rate.
 public enum QuotaPaceTier: String, Equatable, Sendable {
@@ -30,6 +31,8 @@ public struct QuotaPaceAssessment: Equatable, Sendable {
     public let shortfallBeforeReset: TimeInterval?
     public let isExhausted: Bool
     public let lastsUntilReset: Bool
+    public let usesWorkSchedule: Bool
+    public let isOutsideWorkingHours: Bool
 
     public init(
         elapsedFraction: Double,
@@ -43,7 +46,9 @@ public struct QuotaPaceAssessment: Equatable, Sendable {
         projectedDepletionDate: Date?,
         shortfallBeforeReset: TimeInterval?,
         isExhausted: Bool,
-        lastsUntilReset: Bool
+        lastsUntilReset: Bool,
+        usesWorkSchedule: Bool = false,
+        isOutsideWorkingHours: Bool = false
     ) {
         self.elapsedFraction = elapsedFraction
         self.remainingTimeFraction = remainingTimeFraction
@@ -57,6 +62,8 @@ public struct QuotaPaceAssessment: Equatable, Sendable {
         self.shortfallBeforeReset = shortfallBeforeReset
         self.isExhausted = isExhausted
         self.lastsUntilReset = lastsUntilReset
+        self.usesWorkSchedule = usesWorkSchedule
+        self.isOutsideWorkingHours = isOutsideWorkingHours
     }
 
     public var hasElapsedMarker: Bool {
@@ -65,6 +72,23 @@ public struct QuotaPaceAssessment: Equatable, Sendable {
 
     public var hasProjection: Bool {
         tier != nil
+    }
+}
+
+/// Input parameters describing a single quota window for pace evaluation.
+public struct QuotaPaceWindow: Equatable, Sendable {
+    public let remainingPercent: Double?
+    public let resetsAt: Date?
+    public let windowDuration: TimeInterval?
+
+    public init(
+        remainingPercent: Double?,
+        resetsAt: Date?,
+        windowDuration: TimeInterval?
+    ) {
+        self.remainingPercent = remainingPercent
+        self.resetsAt = resetsAt
+        self.windowDuration = windowDuration
     }
 }
 
@@ -79,39 +103,73 @@ public enum QuotaPaceCalculator {
         remainingPercent: Double?,
         resetsAt: Date?,
         windowDuration: TimeInterval?,
-        now: Date = Date()
+        now: Date = Date(),
+        schedule: QuotaPaceSchedule? = nil
     ) -> QuotaPaceAssessment? {
-        guard let remainingPercent, remainingPercent.isFinite, let resetsAt, let windowDuration,
-              windowDuration.isFinite,
+        evaluate(
+            window: QuotaPaceWindow(
+                remainingPercent: remainingPercent,
+                resetsAt: resetsAt,
+                windowDuration: windowDuration
+            ),
+            now: now,
+            schedule: schedule,
+            calendar: .current
+        )
+    }
+
+    public static func evaluate(
+        window: QuotaPaceWindow,
+        now: Date = Date(),
+        schedule: QuotaPaceSchedule? = nil,
+        calendar: Calendar = .current
+    ) -> QuotaPaceAssessment? {
+        guard let remainingPercent = window.remainingPercent, remainingPercent.isFinite,
+              let resetsAt = window.resetsAt,
+              let windowDuration = window.windowDuration, windowDuration.isFinite,
               windowDuration > 0 else { return nil }
 
         let timeUntilReset = resetsAt.timeIntervalSince(now)
         guard timeUntilReset > 0 else { return nil }
 
-        let elapsed = max(0, min(windowDuration, windowDuration - timeUntilReset))
-        let elapsedFraction = min(max(elapsed / windowDuration, 0), 1)
         let remainingFraction = min(max(remainingPercent / 100.0, 0), 1)
         let usedFraction = 1.0 - remainingFraction
         let isExhausted = remainingFraction <= 1e-6
 
+        if let schedule, schedule.applies(toWindowDuration: windowDuration) {
+            let windowStart = resetsAt.addingTimeInterval(-windowDuration)
+            let totalWork = QuotaPaceScheduleMath.workingSeconds(
+                from: windowStart, to: resetsAt, schedule: schedule, calendar: calendar
+            )
+            if totalWork > 0 {
+                return evaluateScheduled(ScheduleProjectionInput(
+                    windowStart: windowStart,
+                    resetsAt: resetsAt,
+                    totalWorkSeconds: totalWork,
+                    remainingFraction: remainingFraction,
+                    usedFraction: usedFraction,
+                    timeUntilReset: timeUntilReset,
+                    isExhausted: isExhausted,
+                    now: now,
+                    schedule: schedule,
+                    calendar: calendar
+                ))
+            }
+        }
+
+        let elapsed = max(0, min(windowDuration, windowDuration - timeUntilReset))
+        let elapsedFraction = min(max(elapsed / windowDuration, 0), 1)
         guard elapsedFraction >= minElapsedFraction, usedFraction > 1e-6 else {
-            return QuotaPaceAssessment(
+            return unprojectedAssessment(
                 elapsedFraction: elapsedFraction,
-                remainingTimeFraction: 1.0 - elapsedFraction,
                 remainingFraction: remainingFraction,
                 usedFraction: usedFraction,
                 timeUntilReset: timeUntilReset,
-                paceRatio: nil,
-                tier: nil,
-                projectedDepletionInterval: nil,
-                projectedDepletionDate: nil,
-                shortfallBeforeReset: nil,
-                isExhausted: isExhausted,
-                lastsUntilReset: false
+                isExhausted: isExhausted
             )
         }
 
-        let input = ProjectionInput(
+        return computeProjection(ProjectionInput(
             elapsed: elapsed,
             elapsedFraction: elapsedFraction,
             remainingFraction: remainingFraction,
@@ -119,8 +177,30 @@ public enum QuotaPaceCalculator {
             timeUntilReset: timeUntilReset,
             isExhausted: isExhausted,
             now: now
+        ))
+    }
+
+    private static func unprojectedAssessment(
+        elapsedFraction: Double,
+        remainingFraction: Double,
+        usedFraction: Double,
+        timeUntilReset: TimeInterval,
+        isExhausted: Bool
+    ) -> QuotaPaceAssessment {
+        QuotaPaceAssessment(
+            elapsedFraction: elapsedFraction,
+            remainingTimeFraction: 1.0 - elapsedFraction,
+            remainingFraction: remainingFraction,
+            usedFraction: usedFraction,
+            timeUntilReset: timeUntilReset,
+            paceRatio: nil,
+            tier: nil,
+            projectedDepletionInterval: nil,
+            projectedDepletionDate: nil,
+            shortfallBeforeReset: nil,
+            isExhausted: isExhausted,
+            lastsUntilReset: false
         )
-        return computeProjection(input)
     }
 
     private struct ProjectionInput {
@@ -166,35 +246,69 @@ public enum QuotaPaceCalculator {
         )
     }
 
-    public static func evaluate(metric: QuotaMetricItem, now: Date = Date()) -> QuotaPaceAssessment? {
+    public static func evaluate(
+        metric: QuotaMetricItem,
+        now: Date = Date(),
+        schedule: QuotaPaceSchedule? = nil,
+        calendar: Calendar = .current
+    ) -> QuotaPaceAssessment? {
         evaluate(
-            remainingPercent: metric.remainingPercent,
-            resetsAt: metric.resetsAt,
-            windowDuration: metric.windowDuration,
-            now: now
+            window: QuotaPaceWindow(
+                remainingPercent: metric.remainingPercent,
+                resetsAt: metric.resetsAt,
+                windowDuration: metric.windowDuration
+            ),
+            now: now,
+            schedule: schedule,
+            calendar: calendar
         )
     }
 
-    public static func evaluateSession(for quota: ProviderQuota, now: Date = Date()) -> QuotaPaceAssessment? {
+    public static func evaluateSession(
+        for quota: ProviderQuota,
+        now: Date = Date(),
+        schedule: QuotaPaceSchedule? = nil,
+        calendar: Calendar = .current
+    ) -> QuotaPaceAssessment? {
         evaluate(
-            remainingPercent: quota.sessionRemainingPercent,
-            resetsAt: quota.sessionResetsAt,
-            windowDuration: quota.sessionWindowDuration,
-            now: now
+            window: QuotaPaceWindow(
+                remainingPercent: quota.sessionRemainingPercent,
+                resetsAt: quota.sessionResetsAt,
+                windowDuration: quota.sessionWindowDuration
+            ),
+            now: now,
+            schedule: schedule,
+            calendar: calendar
         )
     }
 
-    public static func evaluateWeekly(for quota: ProviderQuota, now: Date = Date()) -> QuotaPaceAssessment? {
+    public static func evaluateWeekly(
+        for quota: ProviderQuota,
+        now: Date = Date(),
+        schedule: QuotaPaceSchedule? = nil,
+        calendar: Calendar = .current
+    ) -> QuotaPaceAssessment? {
         evaluate(
-            remainingPercent: quota.weeklyRemainingPercent,
-            resetsAt: quota.weeklyResetsAt,
-            windowDuration: quota.weeklyWindowDuration,
-            now: now
+            window: QuotaPaceWindow(
+                remainingPercent: quota.weeklyRemainingPercent,
+                resetsAt: quota.weeklyResetsAt,
+                windowDuration: quota.weeklyWindowDuration
+            ),
+            now: now,
+            schedule: schedule,
+            calendar: calendar
         )
     }
 
-    public static func dominantTier(for quota: ProviderQuota, now: Date = Date()) -> QuotaPaceTier? {
-        let tiers = quota.metrics.compactMap { evaluate(metric: $0, now: now)?.tier }
+    public static func dominantTier(
+        for quota: ProviderQuota,
+        now: Date = Date(),
+        schedule: QuotaPaceSchedule? = nil,
+        calendar: Calendar = .current
+    ) -> QuotaPaceTier? {
+        let tiers = quota.metrics.compactMap {
+            evaluate(metric: $0, now: now, schedule: schedule, calendar: calendar)?.tier
+        }
         return tiers.max { $0.urgencyRank < $1.urgencyRank }
     }
 }

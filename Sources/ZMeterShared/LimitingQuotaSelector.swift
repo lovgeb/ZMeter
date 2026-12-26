@@ -79,7 +79,8 @@ public enum LimitingQuotaSelector {
         from quotas: [ProviderQuota],
         hiddenProviderKeys: [String] = [],
         previous: LimitingQuotaSelection? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        paceSchedule: QuotaPaceSchedule? = nil
     ) -> LimitingQuotaSelection? {
         let hiddenSet = Set(
             hiddenProviderKeys
@@ -87,7 +88,7 @@ public enum LimitingQuotaSelector {
                 .filter { !$0.isEmpty }
         )
         let eligible = uniqueEligibleWindowQuotas(from: quotas, hiddenSet: hiddenSet)
-        let candidates = eligible.flatMap { buildCandidates(for: $0, now: now) }
+        let candidates = eligible.flatMap { buildCandidates(for: $0, now: now, paceSchedule: paceSchedule) }
         guard let challenger = candidates.min(by: isHigherPriority) else {
             return nil
         }
@@ -120,7 +121,8 @@ public enum LimitingQuotaSelector {
 
     private static func buildCandidates(
         for quota: ProviderQuota,
-        now: Date
+        now: Date,
+        paceSchedule: QuotaPaceSchedule?
     ) -> [LimitingQuotaSelection] {
         var result: [LimitingQuotaSelection] = []
         if let session = makeCandidate(
@@ -128,7 +130,7 @@ public enum LimitingQuotaSelector {
             window: .session,
             remainingPercent: quota.sessionRemainingPercent,
             resetsAt: quota.sessionResetsAt,
-            assessment: QuotaPaceCalculator.evaluateSession(for: quota, now: now)
+            assessment: QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
         ) {
             result.append(session)
         }
@@ -137,7 +139,7 @@ public enum LimitingQuotaSelector {
             window: .weekly,
             remainingPercent: quota.weeklyRemainingPercent,
             resetsAt: quota.weeklyResetsAt,
-            assessment: QuotaPaceCalculator.evaluateWeekly(for: quota, now: now)
+            assessment: QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
         ) {
             result.append(weekly)
         }

@@ -309,9 +309,17 @@ extension StatusBarQuotaMode {
     func adaptedForWidgetRendering(isFullColor: Bool) -> StatusBarQuotaMode {
         guard !isFullColor else { return self }
         return StatusBarQuotaMode(
-            items: items.map { StatusBarQuotaItem(quota: $0.quota, style: $0.style.desktopMonochromeVariant) },
+            items: items.map {
+                StatusBarQuotaItem(
+                    quota: $0.quota,
+                    style: $0.style.desktopMonochromeVariant,
+                    limitingWindow: $0.limitingWindow
+                )
+            },
             placeholderStyle: placeholderStyle.desktopMonochromeVariant,
-            quotaOrientation: quotaOrientation
+            quotaOrientation: quotaOrientation,
+            paceSchedule: paceSchedule,
+            limitingSelection: limitingSelection
         )
     }
 }
