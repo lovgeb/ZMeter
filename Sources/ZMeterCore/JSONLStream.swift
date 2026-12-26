@@ -5,9 +5,16 @@ import Foundation
 /// files only scan newly written bytes.
 public enum JSONLStream {
     public static let defaultMaxLineBytes = 4 * 1024 * 1024
+    public static let defaultMaxTotalBytes: UInt64 = 512 * 1024 * 1024
 
     public enum StreamError: Error, Equatable {
         case unexpectedEOF
+        case invalidFileURL
+        case openFailed(errno: Int32)
+        case statFailed(errno: Int32)
+        case symlinkDisallowed
+        case nonRegularFile
+        case maxTotalBytesExceeded(limit: UInt64)
     }
 
     static let newline = UInt8(ascii: "\n")
@@ -20,17 +27,19 @@ public enum JSONLStream {
     /// Unterminated trailing bytes within `maxLineBytes` at EOF only advance
     /// the returned offset when `handle` returns `true` (so an incomplete line
     /// flushed mid-write is retried on the next refresh).
-    /// Throws on file open, seek, or read failures so callers never mistake
-    /// I/O errors for EOF.
+    /// Throws on file open, regular-file validation, total-byte cap, seek, or
+    /// read failures so callers never mistake I/O errors for EOF.
     @discardableResult
     public static func forEachLine(
         in file: URL,
         fromOffset startOffset: UInt64 = 0,
         chunkSize: Int = 64 * 1024,
         maxLineBytes: Int = defaultMaxLineBytes,
+        maxTotalBytes: UInt64? = defaultMaxTotalBytes,
+        followSymlinks: Bool = true,
         handle: (Data) -> Bool
     ) throws -> UInt64 {
-        let fileHandle = try FileHandle(forReadingFrom: file)
+        let fileHandle = try openRegularFileHandle(at: file, followSymlinks: followSymlinks)
         defer { try? fileHandle.close() }
 
         if startOffset > 0 {
@@ -43,14 +52,24 @@ public enum JSONLStream {
             chunkSize: effectiveChunkSize,
             maxLineBytes: max(0, maxLineBytes)
         )
+        var totalBytesRead: UInt64 = 0
 
         while true {
             var reachedEOF = false
             try autoreleasepool {
-                guard let chunk = try fileHandle.read(upToCount: effectiveChunkSize), !chunk.isEmpty else {
+                let readCount = nextForwardReadCount(
+                    chunkSize: effectiveChunkSize,
+                    totalBytesRead: totalBytesRead,
+                    maxTotalBytes: maxTotalBytes
+                )
+                guard let chunk = try fileHandle.read(upToCount: readCount), !chunk.isEmpty else {
                     reachedEOF = true
                     return
                 }
+                if let limit = maxTotalBytes, totalBytesRead >= limit {
+                    throw StreamError.maxTotalBytesExceeded(limit: limit)
+                }
+                totalBytesRead += UInt64(chunk.count)
                 state.consume(chunk: chunk, handle: handle)
             }
             if reachedEOF { break }
@@ -64,14 +83,17 @@ public enum JSONLStream {
     /// the whole file in memory). Lines whose content exceeds `maxLineBytes`
     /// are skipped in bounded memory without invoking `handle`. Stops
     /// immediately when `handle` returns `true`.
-    /// Throws on file open, seek, or read failures instead of silently returning.
+    /// Throws on file open, regular-file validation, total-byte cap, seek, or
+    /// read failures instead of silently returning.
     public static func forEachLineReversed(
         in file: URL,
         chunkSize: Int = 64 * 1024,
         maxLineBytes: Int = defaultMaxLineBytes,
+        maxTotalBytes: UInt64? = defaultMaxTotalBytes,
+        followSymlinks: Bool = true,
         handle: (Data) -> Bool
     ) throws {
-        let fileHandle = try FileHandle(forReadingFrom: file)
+        let fileHandle = try openRegularFileHandle(at: file, followSymlinks: followSymlinks)
         defer { try? fileHandle.close() }
 
         let fileSize = try fileHandle.seekToEnd()
@@ -79,10 +101,16 @@ public enum JSONLStream {
 
         let effectiveChunkSize = max(1, chunkSize)
         var remaining = fileSize
+        var totalBytesRead: UInt64 = 0
         var state = ReverseScanState(maxLineBytes: max(0, maxLineBytes))
 
         while remaining > 0, !state.stopped {
-            let readSize = Int(min(UInt64(effectiveChunkSize), remaining))
+            let readSize = try nextReverseReadSize(
+                chunkSize: effectiveChunkSize,
+                remaining: remaining,
+                totalBytesRead: totalBytesRead,
+                maxTotalBytes: maxTotalBytes
+            )
             remaining -= UInt64(readSize)
 
             try autoreleasepool {
@@ -90,9 +118,37 @@ public enum JSONLStream {
                 guard let chunk = try fileHandle.read(upToCount: readSize), !chunk.isEmpty else {
                     throw StreamError.unexpectedEOF
                 }
+                totalBytesRead += UInt64(chunk.count)
                 state.consume(chunk: chunk, isStartOfFile: remaining == 0, handle: handle)
             }
         }
+    }
+
+    private static func nextForwardReadCount(
+        chunkSize: Int,
+        totalBytesRead: UInt64,
+        maxTotalBytes: UInt64?
+    ) -> Int {
+        guard let limit = maxTotalBytes else { return chunkSize }
+        if totalBytesRead >= limit {
+            return 1
+        }
+        return Int(min(UInt64(chunkSize), limit - totalBytesRead))
+    }
+
+    private static func nextReverseReadSize(
+        chunkSize: Int,
+        remaining: UInt64,
+        totalBytesRead: UInt64,
+        maxTotalBytes: UInt64?
+    ) throws -> Int {
+        guard let limit = maxTotalBytes else {
+            return Int(min(UInt64(chunkSize), remaining))
+        }
+        guard totalBytesRead < limit else {
+            throw StreamError.maxTotalBytesExceeded(limit: limit)
+        }
+        return Int(min(UInt64(chunkSize), min(remaining, limit - totalBytesRead)))
     }
 }
 
