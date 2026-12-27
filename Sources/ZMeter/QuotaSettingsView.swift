@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import ZMeterCore
 
-/// Tabbed settings content rendered inside the detached Settings macOS window.
+/// Tabbed settings content rendered inside the popover Settings view.
 /// Organizes General, Menu Bar, and Providers
 /// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {

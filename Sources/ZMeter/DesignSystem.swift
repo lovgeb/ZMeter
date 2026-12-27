@@ -6,8 +6,6 @@ enum ZMetrics {
     static let popoverWidth: CGFloat = 420
     static let ledgerWindowMinWidth: CGFloat = 720
     static let ledgerWindowMinHeight: CGFloat = 520
-    static let settingsWindowMinWidth: CGFloat = 540
-    static let settingsWindowMinHeight: CGFloat = 460
     static let contentPadding: CGFloat = 14
     static let cardPadding: CGFloat = 12
     static let cardRadius: CGFloat = 13

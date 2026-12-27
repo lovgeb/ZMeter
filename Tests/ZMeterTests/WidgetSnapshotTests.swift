@@ -474,20 +474,22 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         XCTAssertEqual(runner.currentGraphCount(), 1)
         XCTAssertFalse(delegate.popover.isShown)
 
-        // Settings route opens the dedicated settings window and forwards parsed tab.
+        // Settings route opens embedded settings inside the popover, activates app, and forwards parsed tab.
         let settingsMenuBarURL = try XCTUnwrap(URL(string: "zmeter://settings/menu-bar"))
         XCTAssertTrue(delegate.handleDeepLink(settingsMenuBarURL))
-        XCTAssertTrue(delegate.settingsWindowController.window?.isVisible == true)
-        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .menuBar)
+        XCTAssertTrue(delegate.store.isShowingSettings)
+        XCTAssertEqual(delegate.store.selectedSettingsTab, .menuBar)
         let settingsProvidersURL = try XCTUnwrap(URL(string: "zmeter://settings?tab=providers"))
         XCTAssertTrue(delegate.handleDeepLink(settingsProvidersURL))
-        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .providers)
-        delegate.settingsWindowController.close()
+        XCTAssertTrue(delegate.store.isShowingSettings)
+        XCTAssertEqual(delegate.store.selectedSettingsTab, .providers)
+        XCTAssertEqual(activationCount, 2)
 
-        // Dashboard route activates app and opens popover.
+        // Dashboard route activates app, returns from settings to dashboard, and opens popover.
         let dashboardURL = try XCTUnwrap(URL(string: "zmeter://dashboard"))
         XCTAssertTrue(delegate.handleDeepLink(dashboardURL))
-        XCTAssertEqual(activationCount, 1)
+        XCTAssertFalse(delegate.store.isShowingSettings)
+        XCTAssertEqual(activationCount, 3)
 
         // Subscriptions route activates app and forwards explicit or default year.
         var openedYears: [Int] = []
@@ -496,7 +498,7 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         let subsDefaultURL = try XCTUnwrap(URL(string: "zmeter://ledger"))
         XCTAssertTrue(delegate.handleDeepLink(subsYearURL))
         XCTAssertTrue(delegate.handleDeepLink(subsDefaultURL))
-        XCTAssertEqual(activationCount, 3)
+        XCTAssertEqual(activationCount, 5)
         XCTAssertEqual(openedYears.first, 2026)
         XCTAssertEqual(openedYears.count, 2)
     }

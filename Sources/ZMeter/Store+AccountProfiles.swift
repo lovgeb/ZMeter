@@ -192,21 +192,22 @@ extension Store {
     }
 
     func chooseAccountProfileDirectory(initialPath: String? = nil) -> String? {
-        let panel = NSOpenPanel()
-        panel.title = L("Choose Account Config Folder")
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.showsHiddenFiles = true
-        let fileManager = FileManager.default
-        if let initialPath, !initialPath.isEmpty, fileManager.fileExists(atPath: initialPath) {
-            panel.directoryURL = URL(filePath: initialPath, directoryHint: .isDirectory)
-        } else {
-            panel.directoryURL = fileManager.homeDirectoryForCurrentUser
+        ModalPanelCoordinator.runModal {
+            let panel = NSOpenPanel()
+            panel.title = L("Choose Account Config Folder")
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.showsHiddenFiles = true
+            let fileManager = FileManager.default
+            if let initialPath, !initialPath.isEmpty, fileManager.fileExists(atPath: initialPath) {
+                panel.directoryURL = URL(filePath: initialPath, directoryHint: .isDirectory)
+            } else {
+                panel.directoryURL = fileManager.homeDirectoryForCurrentUser
+            }
+            guard panel.runModal() == .OK, let url = panel.url else { return nil }
+            return url.path(percentEncoded: false)
         }
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return url.path(percentEncoded: false)
     }
 
     func chooseDirectoryForAccountProfile(id: String) {

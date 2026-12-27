@@ -251,6 +251,9 @@ final class Store: ObservableObject {
     @Published private(set) var keepAwakeStatus: KeepAwakeStatus = .inactive
     @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
     @Published var isRecordingGlobalHotkey = false
+    @Published var isShowingSettings = false
+    @Published var selectedSettingsTab: SettingsTab = .general
+    @Published var settingsAPIKeyInput = ""
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 
     let statusBarState = StatusBarState()
@@ -389,7 +392,23 @@ final class Store: ObservableObject {
     }
 
     func openSettings(tab: SettingsTab? = nil) {
+        if let tab {
+            selectedSettingsTab = tab
+        }
+        isShowingSettings = true
         onOpenSettings?(tab)
+    }
+
+    func closeSettings() {
+        isShowingSettings = false
+    }
+
+    func toggleSettings() {
+        if isShowingSettings {
+            closeSettings()
+        } else {
+            openSettings()
+        }
     }
 
     let service: TokscaleService

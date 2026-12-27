@@ -22,7 +22,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private var debugHosting: NSHostingController<AnyView>?
     private var popoverHosting: NSHostingController<AnyView>?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
-    private(set) lazy var settingsWindowController = SettingsWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
     private var popoverKeyMonitor: Any?
@@ -70,8 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.onOpenSubscriptionLedger = { [weak self] year in
             self?.openSubscriptionLedgerWindow(year: year)
         }
-        store.onOpenSettings = { [weak self] tab in
-            self?.openSettingsWindow(tab: tab)
+        store.onOpenSettings = { [weak self] _ in
+            self?.presentInteractivePopover()
         }
         installMainMenu()
         setupGlobalHotkey()
@@ -90,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
 
         if ProcessInfo.processInfo.environment["ZMETER_SETTINGS"] == "1" {
-            openSettingsWindow()
+            openSettings()
         }
 
         if ProcessInfo.processInfo.environment["ZMETER_POPOVER"] == "1" {
@@ -122,7 +121,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         removePopoverKeyMonitor()
         popoverAnchorWindow?.orderOut(nil)
         ledgerWindowController.close()
-        settingsWindowController.close()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         widgetRefreshObserver?.invalidate()
@@ -193,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        openSettingsWindow()
+        openSettings()
         return false
     }
 
@@ -217,11 +215,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
         switch route {
         case .dashboard:
+            store.closeSettings()
             presentInteractivePopover()
         case let .refresh(silent):
             handleRefreshDeepLink(silent: silent)
         case let .settings(tab):
-            openSettingsWindow(tab: tab.map(SettingsTab.init))
+            openSettings(tab: tab.map(SettingsTab.init))
         case let .subscriptions(year):
             activateApp()
             store.openSubscriptionLedger(year: year)
@@ -868,7 +867,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         case .refresh:
             refreshNow()
         case .settings:
-            openQuotaSettings()
+            if popover.isShown, store.isShowingSettings {
+                store.closeSettings()
+            } else {
+                openQuotaSettings()
+            }
         case .openTUI:
             openTUI()
         case .openLogs:
@@ -1178,7 +1181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     @objc func openQuotaSettings() {
-        openSettingsWindow()
+        openSettings()
     }
 
     @objc private func selectKeepAwakeMode(_ sender: NSMenuItem) {
@@ -1196,13 +1199,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     @objc private func openKeepAwakeSettings() {
-        openSettingsWindow(tab: .general)
+        openSettings(tab: .general)
     }
 
     @objc private func toggleLogin() {
         store.toggleLaunchAtLogin()
         if store.launchAtLoginState.needsUserAttention {
-            openSettingsWindow(tab: .general)
+            openSettings(tab: .general)
         }
     }
 
@@ -1237,10 +1240,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         ledgerWindowController.show(year: year)
     }
 
-    func openSettingsWindow(tab: SettingsTab? = nil) {
-        if popover.isShown {
-            popover.performClose(nil)
+    func openSettings(tab: SettingsTab? = nil) {
+        if let tab {
+            store.selectedSettingsTab = tab
         }
-        settingsWindowController.show(tab: tab)
+        store.isShowingSettings = true
+        presentInteractivePopover()
     }
 }
