@@ -274,17 +274,17 @@
             let generalState = SettingsWindowState(selectedTab: .general)
             render(
                 QuotaSettingsView(selectedTab: generalState.selectedTab)
-                    .padding(18)
+                    .padding(ZMetrics.contentPadding)
                     .environmentObject(settingsStore)
-                    .frame(width: 600),
+                    .frame(width: ZMetrics.popoverWidth),
                 appearance: .aqua,
                 to: dir.appending(component: "settings_general_light.png")
             )
             render(
                 QuotaSettingsView(selectedTab: generalState.selectedTab)
-                    .padding(18)
+                    .padding(ZMetrics.contentPadding)
                     .environmentObject(settingsStore)
-                    .frame(width: 600),
+                    .frame(width: ZMetrics.popoverWidth),
                 appearance: .darkAqua,
                 to: dir.appending(component: "settings_general_dark.png")
             )
@@ -292,17 +292,17 @@
             let providersState = SettingsWindowState(selectedTab: .providers)
             render(
                 QuotaSettingsView(selectedTab: providersState.selectedTab)
-                    .padding(18)
+                    .padding(ZMetrics.contentPadding)
                     .environmentObject(settingsStore)
-                    .frame(width: 600),
+                    .frame(width: ZMetrics.popoverWidth),
                 appearance: .aqua,
                 to: dir.appending(component: "settings_providers_light.png")
             )
             render(
                 QuotaSettingsView(selectedTab: providersState.selectedTab)
-                    .padding(18)
+                    .padding(ZMetrics.contentPadding)
                     .environmentObject(settingsStore)
-                    .frame(width: 600),
+                    .frame(width: ZMetrics.popoverWidth),
                 appearance: .darkAqua,
                 to: dir.appending(component: "settings_providers_dark.png")
             )
@@ -310,17 +310,17 @@
             let menuBarContentState = SettingsWindowState(selectedTab: .menuBar)
             render(
                 QuotaSettingsView(selectedTab: menuBarContentState.selectedTab)
-                    .padding(18)
+                    .padding(ZMetrics.contentPadding)
                     .environmentObject(settingsStore)
-                    .frame(width: 600),
+                    .frame(width: ZMetrics.popoverWidth),
                 appearance: .aqua,
                 to: dir.appending(component: "settings_menubar_light.png")
             )
             render(
                 QuotaSettingsView(selectedTab: menuBarContentState.selectedTab)
-                    .padding(18)
+                    .padding(ZMetrics.contentPadding)
                     .environmentObject(settingsStore)
-                    .frame(width: 600),
+                    .frame(width: ZMetrics.popoverWidth),
                 appearance: .darkAqua,
                 to: dir.appending(component: "settings_menubar_dark.png")
             )

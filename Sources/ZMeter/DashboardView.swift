@@ -72,23 +72,39 @@ struct DashboardView: View {
         let activePeriod = activePeriodSnapshot
         let periodSummary = store.periodSubscriptionSummary(for: activePeriod)
         let pinnedHeaderHeight: CGFloat = headerHeight > 0 ? ceil(headerHeight + 0.5) : 0
-        let pinnedFooterHeight: CGFloat = footerHeight > 0 ? ceil(footerHeight + 0.5) : 0
+        let pinnedFooterHeight: CGFloat = (!store.isShowingSettings && footerHeight > 0)
+            ? ceil(footerHeight + 0.5)
+            : 0
         let pinnedHeight = pinnedHeaderHeight + pinnedFooterHeight
 
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                if !extraQuotas.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(extraQuotas) { other in
-                            otherQuotaRow(other)
+            Group {
+                if store.isShowingSettings {
+                    SettingsNavigationHeader(
+                        selectedTab: $store.selectedSettingsTab,
+                        isRecordingShortcut: store.isRecordingGlobalHotkey,
+                        onBack: {
+                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                                store.closeSettings()
+                            }
                         }
+                    )
+                } else {
+                    VStack(spacing: 0) {
+                        if !extraQuotas.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(extraQuotas) { other in
+                                    otherQuotaRow(other)
+                                }
+                            }
+                            .padding(.horizontal, ZMetrics.contentPadding)
+                            .padding(.top, 10)
+                            .padding(.bottom, 8)
+                            CardHairline()
+                        }
+                        topPeriodNavigator(period: activePeriod, extraTopEmpty: extraQuotas.isEmpty)
                     }
-                    .padding(.horizontal, ZMetrics.contentPadding)
-                    .padding(.top, 10)
-                    .padding(.bottom, 8)
-                    CardHairline()
                 }
-                topPeriodNavigator(period: activePeriod, extraTopEmpty: extraQuotas.isEmpty)
             }
             .background {
                 GeometryReader { geo in
@@ -97,7 +113,7 @@ struct DashboardView: View {
             }
             CardHairline()
 
-            if isSnapshot, unclipped {
+            if isSnapshot, unclipped, !store.isShowingSettings {
                 scrollableBody(period: activePeriod, periodSummary: periodSummary)
             } else {
                 ScrollViewReader { scrollProxy in
@@ -106,12 +122,34 @@ struct DashboardView: View {
                             Color.clear
                                 .frame(height: 0)
                                 .id("dashboard-top")
-                            scrollableBody(period: activePeriod, periodSummary: periodSummary)
+                            if store.isShowingSettings {
+                                QuotaSettingsView(
+                                    selectedTab: store.selectedSettingsTab,
+                                    apiKeyInputBinding: $store.settingsAPIKeyInput
+                                )
+                                .padding(.horizontal, ZMetrics.contentPadding)
+                                .padding(.top, 10)
+                                .padding(.bottom, 14)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                                .onAppear {
+                                    store.refreshLaunchAtLoginStatus()
+                                }
+                            } else {
+                                scrollableBody(period: activePeriod, periodSummary: periodSummary)
+                            }
                         }
                         .background {
                             GeometryReader { geo in
                                 Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
                             }
+                        }
+                    }
+                    .onChange(of: store.isShowingSettings) { _ in
+                        scrollProxy.scrollTo("dashboard-top", anchor: .top)
+                    }
+                    .onChange(of: store.selectedSettingsTab) { _ in
+                        if store.isShowingSettings {
+                            scrollProxy.scrollTo("dashboard-top", anchor: .top)
                         }
                     }
                     .onChange(of: scrollToAgentTrigger) { _ in
@@ -127,31 +165,33 @@ struct DashboardView: View {
                 }
             }
 
-            CardHairline()
-            BottomDockBarView(
-                activePeriod: activePeriod,
-                periodSummary: periodSummary,
-                selectedPeriod: selectedPeriod,
-                periodOffset: periodOffset,
-                selectedModelAgent: selectedModelAgent,
-                overrideLiveAgents: overrideLiveAgents,
-                onFocusAgentFromLive: { agentID, target in
-                    focusAgentFromLive(agentID, target: target)
-                },
-                onScrollToSubscriptions: {
-                    scrollToSubscriptionsTrigger += 1
+            if !store.isShowingSettings {
+                CardHairline()
+                BottomDockBarView(
+                    activePeriod: activePeriod,
+                    periodSummary: periodSummary,
+                    selectedPeriod: selectedPeriod,
+                    periodOffset: periodOffset,
+                    selectedModelAgent: selectedModelAgent,
+                    overrideLiveAgents: overrideLiveAgents,
+                    onFocusAgentFromLive: { agentID, target in
+                        focusAgentFromLive(agentID, target: target)
+                    },
+                    onScrollToSubscriptions: {
+                        scrollToSubscriptionsTrigger += 1
+                    }
+                )
+                .background {
+                    GeometryReader { geo in
+                        Color.clear.preference(key: FooterHeightKey.self, value: geo.size.height)
+                    }
                 }
-            )
-            .background {
-                GeometryReader { geo in
-                    Color.clear.preference(key: FooterHeightKey.self, value: geo.size.height)
-                }
+                .zIndex(10)
             }
-            .zIndex(10)
         }
         .frame(width: ZMetrics.popoverWidth)
         .frame(
-            height: (isSnapshot && unclipped)
+            height: (isSnapshot && unclipped && !store.isShowingSettings)
                 ? nil
                 : (min(max(scrollContentHeight, ZMetrics.minScrollHeight), ZMetrics.maxScrollHeight) + pinnedHeight)
         )
@@ -179,11 +219,18 @@ struct DashboardView: View {
 
     private func handleEscapeCommand() {
         guard !store.isRecordingGlobalHotkey, !KeyboardShortcutGuard.isTextInputActive() else { return }
-        store.dismissPopover()
+        if store.isShowingSettings {
+            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                store.closeSettings()
+            }
+        } else {
+            store.dismissPopover()
+        }
     }
 
     private func selectPeriodFromShortcut(_ period: TimePeriod) {
-        guard !store.isRecordingGlobalHotkey, !KeyboardShortcutGuard.isTextInputActive() else { return }
+        guard !store.isShowingSettings, !store.isRecordingGlobalHotkey,
+              !KeyboardShortcutGuard.isTextInputActive() else { return }
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
             selectedPeriod = period
             periodOffset = 0

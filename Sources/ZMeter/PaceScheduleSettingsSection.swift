@@ -104,6 +104,8 @@ struct PaceScheduleSettingsSection: View {
             Text(title)
                 .font(ZType.microMedium.monospacedDigit())
                 .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(fill, in: Capsule())
@@ -161,19 +163,21 @@ struct PaceScheduleSettingsSection: View {
 
     private func workHoursRow(schedule: QuotaPaceSchedule) -> some View {
         HStack(alignment: .center, spacing: 6) {
-            Text(L("Work hours"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Work hours"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Text(L("Local time"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             Spacer(minLength: 6)
             startTimePicker(schedule: schedule)
             Text(L("to"))
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)
             endTimePicker(schedule: schedule)
-            Text(L("Local time"))
-                .font(ZType.micro)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
         }
         .hoverRowHighlight()
     }
@@ -270,7 +274,7 @@ extension PaceScheduleSettingsSection {
         let fill = Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035)
         let stroke = Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09)
 
-        return HStack(alignment: .center, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
                 Text(prefersChinese ? "Claude · 周配额" : "Claude · Weekly")
                     .font(ZType.microMedium)
@@ -290,17 +294,15 @@ extension PaceScheduleSettingsSection {
                     .padding(.vertical, 2)
                     .background(badgeTone.opacity(colorScheme == .dark ? 0.18 : 0.12), in: Capsule())
                 }
+                Spacer(minLength: 0)
             }
-            .fixedSize()
-
-            Spacer(minLength: 4)
 
             Text(preview.detailText)
                 .font(ZType.micro.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))

@@ -236,6 +236,7 @@ private let zhMap: [String: String] = [
     "SETTINGS": "设置",
     "Settings": "设置",
     "Settings…": "设置…",
+    "Back": "返回",
     "POPOVER HEADER": "弹窗顶部栏",
     "Menu bar": "状态栏",
     "Popover header": "弹窗顶部栏",

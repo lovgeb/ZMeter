@@ -100,9 +100,11 @@ final class PopoverCoordinationTests: XCTestCase {
 
         XCTAssertNil(try delegate.handlePopoverKeyEvent(makeKeyEvent(characters: "r", modifiers: [.command])))
 
-        XCTAssertNil(delegate.settingsWindowController.window)
+        XCTAssertFalse(delegate.store.isShowingSettings)
         XCTAssertNil(try delegate.handlePopoverKeyEvent(makeKeyEvent(characters: ",", modifiers: [.command])))
-        XCTAssertNotNil(delegate.settingsWindowController.window)
+        XCTAssertTrue(delegate.store.isShowingSettings)
+        XCTAssertNil(try delegate.handlePopoverKeyEvent(makeKeyEvent(characters: ",", modifiers: [.command])))
+        XCTAssertFalse(delegate.store.isShowingSettings)
 
         if delegate.popover.isShown {
             delegate.popover.performClose(nil)
@@ -271,7 +273,6 @@ final class PopoverCoordinationTests: XCTestCase {
     @MainActor
     private func cleanup(_ delegate: AppDelegate) {
         delegate.popover.performClose(nil)
-        delegate.settingsWindowController.close()
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         if let item = delegate.statusItem {
             NSStatusBar.system.removeStatusItem(item)
