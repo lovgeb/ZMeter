@@ -121,7 +121,7 @@ final class TreemapItemCache: ObservableObject {
                 label: seg.model,
                 tokens: seg.tokens,
                 color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                iconClientID: ModelColor.iconClientID(for: seg.model),
+                iconClientID: nil,
                 detail: DashboardView.modelClientDetail(
                     clients: period.modelClients[seg.model] ?? [],
                     chinese: chinese
@@ -157,7 +157,7 @@ final class TreemapItemCache: ObservableObject {
                 label: seg.model,
                 tokens: seg.tokens,
                 color: modelColors[seg.model] ?? ModelColor.color(for: seg.model),
-                iconClientID: ModelColor.iconClientID(for: seg.model),
+                iconClientID: nil,
                 detail: detail,
                 tooltip: DashboardView.modelTileTooltip(
                     seg,

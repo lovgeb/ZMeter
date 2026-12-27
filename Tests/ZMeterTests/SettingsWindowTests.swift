@@ -41,6 +41,13 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertTrue(firstWindow.styleMask.contains(.closable))
         XCTAssertGreaterThanOrEqual(firstWindow.minSize.width, ZMetrics.settingsWindowMinWidth)
         XCTAssertGreaterThanOrEqual(firstWindow.minSize.height, ZMetrics.settingsWindowMinHeight)
+        XCTAssertGreaterThanOrEqual(firstWindow.contentLayoutRect.width, ZMetrics.settingsWindowMinWidth)
+        XCTAssertGreaterThanOrEqual(firstWindow.contentLayoutRect.height, ZMetrics.settingsWindowMinHeight)
+        XCTAssertEqual(firstWindow.toolbarStyle, .preference)
+        XCTAssertEqual(firstWindow.title, SettingsTab.providers.title())
+        XCTAssertEqual(firstWindow.toolbar?.selectedItemIdentifier, .init(SettingsTab.providers.rawValue))
+        XCTAssertEqual(firstWindow.standardWindowButton(.miniaturizeButton)?.isEnabled, false)
+        XCTAssertEqual(firstWindow.standardWindowButton(.zoomButton)?.isEnabled, false)
         XCTAssertEqual(controller.state.selectedTab, .providers)
 
         controller.state.apiKeyInput = "sk-in-progress-key"
@@ -50,13 +57,15 @@ final class SettingsWindowTests: XCTestCase {
         store.setRefreshInterval(.fiveMinutes)
         XCTAssertEqual(controller.state.apiKeyInput, "sk-in-progress-key")
 
-        controller.show(tab: .alerts)
+        controller.show(tab: .menuBar)
         XCTAssertTrue(controller.window === firstWindow, "Settings window should be reused across close/reopen")
-        XCTAssertEqual(controller.state.selectedTab, .alerts)
+        XCTAssertEqual(controller.state.selectedTab, .menuBar)
+        XCTAssertEqual(firstWindow.title, SettingsTab.menuBar.title())
+        XCTAssertEqual(firstWindow.toolbar?.selectedItemIdentifier, .init(SettingsTab.menuBar.rawValue))
         XCTAssertEqual(controller.state.apiKeyInput, "sk-in-progress-key")
 
         controller.show()
-        XCTAssertEqual(controller.state.selectedTab, .alerts, "Reopening without explicit tab preserves active tab")
+        XCTAssertEqual(controller.state.selectedTab, .menuBar, "Reopening without explicit tab preserves active tab")
         controller.close()
     }
 
@@ -72,10 +81,8 @@ final class SettingsWindowTests: XCTestCase {
         store.openSettings(tab: .general)
         store.openSettings(tab: .menuBar)
         store.openSettings(tab: .providers)
-        store.openSettings(tab: .alerts)
-        store.openSettings(tab: .cli)
 
-        XCTAssertEqual(receivedTabs, [nil, .general, .menuBar, .providers, .alerts, .cli])
+        XCTAssertEqual(receivedTabs, [nil, .general, .menuBar, .providers])
     }
 
     @MainActor
@@ -284,10 +291,10 @@ final class SettingsWindowUXAndTeardownTests: XCTestCase {
         XCTAssertEqual(controller.state.selectedTab, .providers)
         XCTAssertEqual(controller.state.apiKeyInput, "sk-keep-me")
 
-        controller.show(tab: .cli)
+        controller.show(tab: .general)
         XCTAssertTrue(controller.window === firstWindow)
         XCTAssertTrue(controller.isRootViewAttached)
-        XCTAssertEqual(controller.state.selectedTab, .cli)
+        XCTAssertEqual(controller.state.selectedTab, .general)
         firstWindow.contentViewController?.view.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertGreaterThan(renderCount, rendersAfterClose)
@@ -304,15 +311,17 @@ final class SettingsWindowUXAndTeardownTests: XCTestCase {
     }
 
     func testSettingsTabsAndShortcuts() {
-        XCTAssertEqual(SettingsTab.allCases, [.general, .menuBar, .providers, .alerts, .cli])
+        XCTAssertEqual(SettingsTab.allCases, [.general, .menuBar, .providers])
         let keys = SettingsTab.allCases.map(\.shortcutKey)
-        XCTAssertEqual(keys, ["1", "2", "3", "4", "5"])
+        XCTAssertEqual(keys, ["1", "2", "3"])
 
         let newKeys = [
             "Menu Bar",
             "Providers",
-            "Alerts",
-            "CLI",
+            "Add Provider",
+            "DETECTED LOCALLY",
+            "ADDED & CUSTOM",
+            "Custom provider…",
             "Default style",
             "Used for new providers and empty widgets",
             "Use Default (%@)",

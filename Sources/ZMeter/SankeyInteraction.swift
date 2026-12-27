@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import ZMeterCore
@@ -139,6 +140,22 @@ struct SankeySelectionState: Equatable {
     mutating func clear() {
         hovered = nil
         pinned = nil
+    }
+
+    /// Returns true when `active` is either `pinned` itself or a direct child flow of `pinned`,
+    /// so the footer knows whether the pinned counterpart breakdown matches the hovered target.
+    static func isTarget(_ active: SankeyInteractionTarget?, relatedToPinned pinned: SankeyInteractionTarget?) -> Bool {
+        guard let pinned else { return true }
+        guard let active else { return false }
+        if active == pinned { return true }
+        switch (pinned, active) {
+        case let (.agent(pinnedAgentID), .flow(flowAgentID, _)):
+            return pinnedAgentID == flowAgentID
+        case let (.model(pinnedModelID), .flow(_, flowModelID)):
+            return pinnedModelID == flowModelID
+        default:
+            return false
+        }
     }
 
     static func isAgentDirectlyFocused(_ agentID: String, activeTarget: SankeyInteractionTarget?) -> Bool {
@@ -321,7 +338,9 @@ final class SankeyFlowCache: ObservableObject {
             isAgentInstalled: request.isAgentInstalled
         )
         let graph = SankeyGraphBuilder.build(period: request.period, options: options)
-        let layout = SankeyLayout.compute(graph: graph, width: request.width)
+        var metrics = SankeyLayoutMetrics.default
+        metrics.rightLabelWidth = Self.adaptiveRightLabelWidth(for: graph)
+        let layout = SankeyLayout.compute(graph: graph, width: request.width, metrics: metrics)
         let rankedModelIDs = graph.models
             .filter { !$0.isTail }
             .sorted { $0.tokens > $1.tokens }
@@ -332,5 +351,29 @@ final class SankeyFlowCache: ObservableObject {
         cachedKey = key
         cachedResult = result
         return result
+    }
+
+    /// Computes a tight right-label column width tailored to the visible model labels
+    /// in `graph`, eliminating excess dead space on the right while preventing hover jitter
+    /// because it depends only on the static two-line labels (never on transient hover state).
+    static func adaptiveRightLabelWidth(
+        for graph: SankeyGraph,
+        minWidth: CGFloat = 56,
+        maxWidth: CGFloat = 104
+    ) -> CGFloat {
+        guard !graph.models.isEmpty else { return SankeyLayoutMetrics.default.rightLabelWidth }
+        let primaryFont = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        let subtitleFont = NSFont.systemFont(ofSize: 8.5, weight: .regular)
+        var widest: CGFloat = 0
+        for node in graph.models {
+            let split = SankeyModelLabel.forNode(node)
+            let primaryWidth = (split.primary as NSString).size(withAttributes: [.font: primaryFont]).width
+            widest = max(widest, primaryWidth)
+            if let subtitle = split.subtitle {
+                let subtitleWidth = (subtitle as NSString).size(withAttributes: [.font: subtitleFont]).width
+                widest = max(widest, subtitleWidth)
+            }
+        }
+        return min(maxWidth, max(minWidth, ceil(widest) + 2))
     }
 }

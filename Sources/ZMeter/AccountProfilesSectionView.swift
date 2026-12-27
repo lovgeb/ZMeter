@@ -16,9 +16,9 @@ struct AccountProfilesSectionView: View {
     @State private var newAPIKey = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            headerRow
-
+        SettingsGroupCard(L("ACCOUNT PROFILES")) {
+            addProfileButton
+        } content: {
             if isAdding {
                 addProfileForm
             }
@@ -29,8 +29,9 @@ struct AccountProfilesSectionView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                VStack(spacing: 6) {
-                    ForEach(store.accountProfiles) { profile in
+                VStack(spacing: 4) {
+                    ForEach(Array(store.accountProfiles.enumerated()), id: \.element.id) { index, profile in
+                        if index > 0 { CardHairline() }
                         AccountProfileRowView(profile: profile)
                     }
                 }
@@ -38,39 +39,32 @@ struct AccountProfilesSectionView: View {
         }
     }
 
-    private var headerRow: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text(L("ACCOUNT PROFILES"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Button {
-                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                    if isAdding {
-                        resetAddForm()
-                    } else {
-                        isAdding = true
-                    }
+    private var addProfileButton: some View {
+        Button {
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                if isAdding {
+                    resetAddForm()
+                } else {
+                    isAdding = true
                 }
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: isAdding ? "xmark" : "plus")
-                        .font(.system(size: 8.5, weight: .semibold))
-                    Text(isAdding ? L("Cancel") : L("Add Profile"))
-                        .font(ZType.microSemibold)
-                }
-                .foregroundStyle(Color.accentColor)
             }
-            .buttonStyle(
-                HoverPillButtonStyle(
-                    horizontalPadding: 7,
-                    verticalPadding: 2.5,
-                    cornerRadius: 999,
-                    baseOpacity: 0.10
-                )
-            )
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: isAdding ? "xmark" : "plus")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(isAdding ? L("Cancel") : L("Add Profile"))
+                    .font(ZType.microSemibold)
+            }
+            .foregroundStyle(isAdding ? Color.secondary : Color.primary)
         }
-        .frame(height: 18)
+        .buttonStyle(
+            HoverPillButtonStyle(
+                horizontalPadding: 7,
+                verticalPadding: 2.5,
+                cornerRadius: 999,
+                baseOpacity: isAdding ? 0.08 : 0.10
+            )
+        )
     }
 
     private var addProfileForm: some View {

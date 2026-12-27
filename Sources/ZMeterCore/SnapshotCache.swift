@@ -1,8 +1,6 @@
 import Foundation
 
-/// Shared `UserDefaults` domain so the headless `zmeter` CLI reads the exact
-/// same preferences (`QuotaDisplaySettings`, subscriptions, CLI binary paths)
-/// as `ZMeter.app` (`com.zmeter.menubar`).
+/// Shared `UserDefaults` domain for `ZMeter.app` (`com.zmeter.menubar`).
 public enum ZMeterDefaultsError: LocalizedError, Equatable {
     case invalidDomain(String)
 
@@ -56,7 +54,7 @@ public enum ZMeterDefaults {
 }
 
 /// Zero-PII atomic snapshot persisted to `~/Library/Caches/ZMeter/snapshot.json`
-/// by `ZMeter.app` and `zmeter --fresh`, and read in milliseconds by `zmeter statusline`.
+/// by `ZMeter.app`.
 public struct CachedSnapshot: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
 

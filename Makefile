@@ -1,5 +1,4 @@
 APP_NAME := ZMeter
-CLI_NAME := zmeter
 WIDGET_NAME := ZMeterWidget
 CONFIG ?= release
 XCODE_CONFIG ?= Release
@@ -13,10 +12,9 @@ APP := .build/$(APP_NAME).app
 XCODE_DERIVED := .build/xcode
 ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
-CLI_INSTALL_DIR ?= /usr/local/bin
 BASE_REF ?=
 
-.PHONY: all build test check-version bundle install-cli xcodeproj bundle-widget dist checksum run clean lint lint-baseline lint-baseline-check lint-baseline-ratchet format format-check install-hooks
+.PHONY: all build test check-version bundle xcodeproj bundle-widget dist checksum run clean lint lint-baseline lint-baseline-check lint-baseline-ratchet format format-check install-hooks
 
 all: bundle
 
@@ -122,33 +120,18 @@ bundle: xcodeproj
 			build; \
 		mkdir -p .build; \
 		cp -R "$(XCODE_DERIVED)/Build/Products/$(XCODE_CONFIG)/$(APP_NAME).app" "$(APP)"; \
-		codesign $(CODESIGN_ADHOC_FLAGS) --sign "-" "$(APP)/Contents/Helpers/$(CLI_NAME)"; \
 		codesign $(CODESIGN_ADHOC_FLAGS) --entitlements "$(WIDGET_ADHOC_ENTITLEMENTS)" --sign "-" "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex"; \
 		codesign $(CODESIGN_ADHOC_FLAGS) --entitlements "$(BUNDLE_ENTITLEMENTS)" --sign "-" "$(APP)"; \
 	fi; \
 	test -x "$(APP)/Contents/MacOS/$(APP_NAME)" || { echo "Missing executable $(APP)/Contents/MacOS/$(APP_NAME)" >&2; exit 1; }; \
-	test -x "$(APP)/Contents/Helpers/$(CLI_NAME)" || { echo "Missing bundled CLI $(APP)/Contents/Helpers/$(CLI_NAME)" >&2; exit 1; }; \
 	test -d "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" || { echo "Missing WidgetKit extension $(APP)/Contents/PlugIns/$(WIDGET_NAME).appex" >&2; exit 1; }; \
 	codesign --verify --deep --strict "$(APP)"; \
-	for target in "$(APP)" "$(APP)/Contents/Helpers/$(CLI_NAME)" "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex"; do \
+	for target in "$(APP)" "$(APP)/Contents/PlugIns/$(WIDGET_NAME).appex"; do \
 		codesign -dv --verbose=4 "$$target" 2>&1 | grep -iq "flags=.*runtime" || { \
 			echo "Error: Hardened Runtime flag missing on $$target" >&2; exit 1; \
 		}; \
 	done; \
-	echo "Bundled at $(APP) (mode=$$MODE, includes $(CLI_NAME) CLI and $(WIDGET_NAME).appex)"
-
-install-cli: bundle
-	@set -e; \
-	SRC="$(CURDIR)/$(APP)/Contents/Helpers/$(CLI_NAME)"; \
-	TARGET_DIR="$(CLI_INSTALL_DIR)"; \
-	if [ ! -d "$$TARGET_DIR" ]; then \
-		mkdir -p "$$TARGET_DIR" 2>/dev/null || TARGET_DIR="$(HOME)/.local/bin"; \
-	elif [ ! -w "$$TARGET_DIR" ]; then \
-		TARGET_DIR="$(HOME)/.local/bin"; \
-	fi; \
-	mkdir -p "$$TARGET_DIR"; \
-	ln -sfn "$$SRC" "$$TARGET_DIR/$(CLI_NAME)"; \
-	echo "Installed $(CLI_NAME) symlink at $$TARGET_DIR/$(CLI_NAME) -> $$SRC"
+	echo "Bundled at $(APP) (mode=$$MODE, includes $(WIDGET_NAME).appex)"
 
 bundle-widget:
 	$(MAKE) bundle SIGNING_MODE=signed

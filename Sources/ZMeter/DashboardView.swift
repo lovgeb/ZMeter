@@ -2987,7 +2987,9 @@ private struct TreemapHoverHeaderRow: View {
     var body: some View {
         let pctText = TreemapGrid.sharePercentText(for: tile.share)
         HStack(alignment: .center, spacing: 5) {
-            TreemapHoverIconView(item: tile.item)
+            if tile.item.isTail || tile.item.iconClientID != nil {
+                TreemapHoverIconView(item: tile.item)
+            }
             Text(tile.item.label)
                 .font(ZType.microSemibold)
                 .foregroundStyle(.primary)
@@ -3038,26 +3040,7 @@ private struct TreemapHoverIconView: View {
             .frame(width: 13, height: 13)
         } else if let iconID = item.iconClientID {
             AgentIconView(clientID: iconID, size: 13, ringColor: ring)
-        } else {
-            ZStack {
-                Circle()
-                    .fill(item.color)
-                Image(systemName: "sparkles")
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundStyle(hoverBadgeGlyphColor(for: item.color))
-                Circle()
-                    .strokeBorder(ring, lineWidth: 0.5)
-            }
-            .frame(width: 13, height: 13)
         }
-    }
-
-    private func hoverBadgeGlyphColor(for color: Color) -> Color {
-        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return .white }
-        let lum = 0.299 * Double(rgb.redComponent)
-            + 0.587 * Double(rgb.greenComponent)
-            + 0.114 * Double(rgb.blueComponent)
-        return lum > 0.60 ? Color.black.opacity(0.84) : .white
     }
 }
 

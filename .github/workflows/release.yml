@@ -166,7 +166,6 @@ jobs:
         run: |
           set -euo pipefail
           test -x .build/ZMeter.app/Contents/MacOS/ZMeter
-          test -x .build/ZMeter.app/Contents/Helpers/zmeter
           test -d .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex
           test -x .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex/Contents/MacOS/ZMeterWidget
           test -f .build/ZMeter.app/Contents/Info.plist
@@ -177,7 +176,6 @@ jobs:
 
           for target in \
             .build/ZMeter.app \
-            .build/ZMeter.app/Contents/Helpers/zmeter \
             .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex; do
             CODESIGN_INFO="$(codesign -dv --verbose=4 "$target" 2>&1)"
             if ! grep -iq "flags=.*runtime" <<< "$CODESIGN_INFO"; then

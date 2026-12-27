@@ -194,51 +194,6 @@ final class PromptCacheMetricsTests: XCTestCase {
 }
 
 final class PromptCacheFormattingTests: XCTestCase {
-    func testCLIUsageTextAndJSONIncludeCacheMetricsAndHideWhenEmpty() throws {
-        let richToday = Bucket(
-            tokens: 14_400_000,
-            messages: 50,
-            input: 1_200_000,
-            output: 1_000_000,
-            cacheRead: 11_000_000,
-            cacheWrite: 1_200_000,
-            estimatedCostUSD: 23.70,
-            pricedTokens: 14_400_000,
-            estimatedCacheSavingsUSD: 42.10,
-            pricedCacheTokens: 11_000_000
-        )
-        let richSnapshot = CachedSnapshot(
-            generatedAt: PromptCacheTestFixtures.midday,
-            activeDays: 1,
-            today: richToday,
-            week: richToday,
-            month: richToday,
-            all: richToday
-        )
-
-        let usageText = CLIFormatter.formatUsageText(richSnapshot, stale: false, ageSeconds: 5)
-        XCTAssertTrue(usageText.contains("cacheW 1.2M"))
-        XCTAssertTrue(usageText.contains("Cache: 82% hit (11.0M read · 1.2M written) · Saved $42.10 (64%)"))
-
-        let usageJSON = try CLIFormatter.formatUsageJSON(richSnapshot, stale: false, ageSeconds: 5)
-        let jsonObject = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(usageJSON.utf8)) as? [String: Any])
-        let todayDict = try XCTUnwrap(jsonObject["today"] as? [String: Any])
-        XCTAssertEqual(todayDict["cacheWrite"] as? Int, 1_200_000)
-        XCTAssertEqual(try XCTUnwrap(todayDict["cacheHitRate"] as? Double), 11.0 / 13.4, accuracy: 1e-6)
-        XCTAssertEqual(try XCTUnwrap(todayDict["estimatedCacheSavingsUSD"] as? Double), 42.10, accuracy: 1e-6)
-        XCTAssertEqual(todayDict["hasPartialCacheSavingsCoverage"] as? Bool, false)
-
-        let emptySnapshot = CachedSnapshot(
-            generatedAt: PromptCacheTestFixtures.midday,
-            activeDays: 1,
-            today: Bucket(tokens: 1000, messages: 2, input: 600, output: 400, cacheRead: 0)
-        )
-        let emptyText = CLIFormatter.formatUsageText(emptySnapshot, stale: false, ageSeconds: 5)
-        XCTAssertFalse(emptyText.contains("Cache:"))
-        XCTAssertFalse(emptyText.contains("NaN"))
-        XCTAssertFalse(emptyText.contains("$0.00"))
-    }
-
     func testCacheEfficiencyStripFormattingEnglishChineseAndEmpty() {
         let summary = PromptCacheSummary(
             cacheRead: 12_100_000,

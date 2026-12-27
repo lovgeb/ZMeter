@@ -29,13 +29,14 @@ extension UsageFlowCardView {
                     if isPinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 7.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
                     }
                     Text(focusSummary)
                         .font(ZType.microMedium.monospacedDigit())
+                        .foregroundStyle(isPinned ? Color.primary.opacity(0.88) : Color.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .foregroundStyle(isPinned ? Color.accentColor : Color.secondary)
                 .transition(.opacity)
             }
             Spacer(minLength: 4)
@@ -56,17 +57,15 @@ extension UsageFlowCardView {
         switch activeTarget {
         case let .agent(agentID):
             guard let node = graph.agent(id: agentID) else { return nil }
-            let share = DashboardView.shareText(node.tokens, of: graph.totalTokens)
-            return "\(node.shortLabel) · \(Fmt.tokens(node.tokens)) (\(share))"
+            return node.label
         case let .model(modelID):
             guard let node = graph.model(id: modelID) else { return nil }
-            let share = DashboardView.shareText(node.tokens, of: graph.totalTokens)
-            let split = SankeyModelLabel.forNode(node)
-            return "\(split.primary) · \(Fmt.tokens(node.tokens)) (\(share))"
+            return node.label
         case let .flow(agentID, modelID):
-            guard let flow = graph.flow(agentID: agentID, modelID: modelID) else { return nil }
-            let share = DashboardView.shareText(flow.tokens, of: graph.totalTokens)
-            return "\(Fmt.tokens(flow.tokens)) · \(share)"
+            guard graph.flow(agentID: agentID, modelID: modelID) != nil else { return nil }
+            let agentTitle = graph.agent(id: agentID)?.shortLabel ?? AgentStyle.shortName(for: agentID)
+            let modelTitle = graph.model(id: modelID)?.label ?? modelID
+            return "\(agentTitle) → \(modelTitle)"
         }
     }
 

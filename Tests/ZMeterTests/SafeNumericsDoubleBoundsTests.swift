@@ -109,10 +109,6 @@ final class SafeNumericsDoubleBoundsTests: XCTestCase {
         XCTAssertNil(quota.weeklyWindowDuration)
         XCTAssertEqual(quota.metrics.first?.remainingPercent, 100)
         XCTAssertNil(quota.metrics.first?.windowDuration)
-
-        let statusline = CLIFormatter.formatStatusline(decoded, now: baseNow)
-        XCTAssertTrue(statusline.contains("5h 100%"))
-        XCTAssertTrue(statusline.contains("7d 0%"))
     }
 
     func testWidgetSnapshotDecodingAndSharedPercentFormatterHandleExtremeValues() throws {
@@ -143,95 +139,6 @@ final class SafeNumericsDoubleBoundsTests: XCTestCase {
         XCTAssertEqual(SharedPercentFormatter.roundedPercent(-.infinity), "—")
         XCTAssertEqual(SharedPercentFormatter.roundedPercent(76.5), "77%")
         XCTAssertEqual(SharedPercentFormatter.roundedPercent(54.0), "54%")
-    }
-
-    func testCLIFormatterHandlesExtremePercentsAndAges() {
-        let extremeQuota = ProviderQuota(
-            provider: "Claude",
-            canonicalKey: "claude",
-            plan: "Max",
-            sessionRemainingPercent: 1e30,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: -1e30,
-            weeklyResetsAt: nil,
-            metrics: [QuotaMetricItem(label: "5h", remainingPercent: 1e30, remainingLabel: nil, resetsAt: nil)]
-        )
-        let metricOnlyQuota = ProviderQuota(
-            provider: "Copilot",
-            canonicalKey: "copilot",
-            plan: "Pro",
-            sessionRemainingPercent: nil,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: nil,
-            weeklyResetsAt: nil,
-            metrics: [
-                QuotaMetricItem(label: "High", remainingPercent: 1e30, remainingLabel: nil, resetsAt: nil),
-                QuotaMetricItem(label: "Low", remainingPercent: -1e30, remainingLabel: nil, resetsAt: nil),
-                QuotaMetricItem(label: "NaN", remainingPercent: .nan, remainingLabel: "fallback", resetsAt: nil),
-                QuotaMetricItem(label: "Inf", remainingPercent: .infinity, remainingLabel: nil, resetsAt: nil)
-            ]
-        )
-        let snapshot = CachedSnapshot(
-            generatedAt: Date(timeIntervalSince1970: -1e25),
-            isQuotaStale: true,
-            quotas: [extremeQuota, metricOnlyQuota],
-            statusBarProviderKeys: ["claude"]
-        )
-
-        let statusline = CLIFormatter.formatStatusline(snapshot, now: baseNow)
-        XCTAssertTrue(statusline.contains("5h 100%"))
-        XCTAssertTrue(statusline.contains("7d 0%"))
-        XCTAssertTrue(statusline.contains("stale"))
-
-        let quotaText = CLIFormatter.formatQuotaText(snapshot, stale: true, ageSeconds: Int.max)
-        XCTAssertTrue(quotaText.contains("High 100%"))
-        XCTAssertTrue(quotaText.contains("Low 0%"))
-        XCTAssertTrue(quotaText.contains("NaN fallback"))
-        XCTAssertFalse(quotaText.contains("Inf"))
-    }
-
-    func testCLIRunnerHandlesExtremeSnapshotAges() throws {
-        let now = baseNow
-        let extremeQuota = ProviderQuota(
-            provider: "Claude",
-            canonicalKey: "claude",
-            plan: "Max",
-            sessionRemainingPercent: 1e30,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: -1e30,
-            weeklyResetsAt: nil,
-            metrics: []
-        )
-        let snapshot = CachedSnapshot(
-            generatedAt: Date(timeIntervalSince1970: -1e25),
-            isQuotaStale: true,
-            quotas: [extremeQuota],
-            statusBarProviderKeys: ["claude"]
-        )
-
-        let suiteName = "com.zmeter.tests.safenumerics.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
-
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "ZMeterSafeNumericsCLI-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-
-        let runner = ZMeterCLIRunner(
-            cache: SnapshotCache(cacheURL: dir.appending(component: "snapshot.json")),
-            defaults: defaults,
-            now: { now },
-            fetchUsageLive: { _ in snapshot },
-            fetchQuotaLive: { _ in snapshot }
-        )
-        let usageOutput = runner.execute(ZMeterCLIOptions(command: .usage, format: .text, fresh: true))
-        XCTAssertEqual(usageOutput.exitCode, 0)
-        XCTAssertTrue(usageOutput.stdout.contains("5h 100% left"))
-
-        let quotaOutput = runner.execute(ZMeterCLIOptions(command: .quota, format: .text, fresh: true))
-        XCTAssertEqual(quotaOutput.exitCode, 0)
-        XCTAssertTrue(quotaOutput.stdout.contains("7d 0% left"))
     }
 
     func testStaleAndActivityAgeFormattersHandleExtremeDates() {

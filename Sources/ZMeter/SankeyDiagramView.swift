@@ -27,6 +27,7 @@ struct SankeyDiagramView: View {
             ribbonCanvasLayer
             ribbonAccessibilityLayer
             inlineAgentReadoutsLayer
+            inlineModelReadoutsLayer
             agentNodesLayer
             modelNodesLayer
         }
@@ -93,7 +94,6 @@ struct SankeyDiagramView: View {
             )
             Color.clear
                 .frame(width: 16, height: 12)
-                .position(ribbon.midPoint)
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(descriptor.label)
@@ -103,6 +103,7 @@ struct SankeyDiagramView: View {
                 .accessibilityAction {
                     onTapFlow(flow)
                 }
+                .offset(x: ribbon.midPoint.x - 8, y: ribbon.midPoint.y - 6)
         }
     }
 
@@ -154,30 +155,29 @@ struct SankeyDiagramView: View {
                     .frame(width: geom.labelRect.width, height: hitHeight, alignment: .center)
                 nodeBar(
                     color: agentColor(for: node),
-                    border: agentBarBorder(for: node, isSelected: isSelected, isFocused: isDirectlyFocused),
-                    height: geom.barRect.height
+                    border: agentBarBorder(for: node),
+                    height: geom.barRect.height,
+                    roundedSide: .leading
                 )
             }
             .frame(width: totalWidth, height: hitHeight, alignment: .trailing)
             .background {
                 if isEmphasized {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(focusHaloColor(base: agentColor(for: node), isPinned: isSelected))
-                        .padding(.horizontal, -2)
+                    focusHaloView(base: agentColor(for: node), isPinned: isSelected, roundedSide: .leading)
                 }
             }
             .opacity(isHighlighted ? 1.0 : dimmedNodeOpacity)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .position(x: geom.labelRect.minX + totalWidth * 0.5, y: geom.barRect.midY)
+        .frame(width: totalWidth, height: hitHeight)
+        .contentShape(Rectangle())
         .onHover { handleNodeHover(.agent(node.id), inside: $0) }
-        .help(agentTooltip(node))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(descriptor.label)
         .accessibilityValue(descriptor.value)
         .accessibilityHint(descriptor.hint)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+        .offset(x: geom.labelRect.minX, y: geom.barRect.midY - hitHeight * 0.5)
     }
 
     private func modelNodeButton(_ geom: SankeyNodeGeometry) -> some View {
@@ -190,6 +190,7 @@ struct SankeyDiagramView: View {
         let isDirectlyFocused = SankeySelectionState.isModelDirectlyFocused(node.id, activeTarget: activeTarget)
         let isPinned = pinnedTarget == .model(node.id)
         let totalWidth = geom.labelRect.maxX - geom.barRect.minX
+        let hitHeight = max(geom.barRect.height, 24)
         let descriptor = SankeyAccessibility.modelDescriptor(
             node: node,
             totalTokens: layout.graph.totalTokens,
@@ -208,14 +209,15 @@ struct SankeyDiagramView: View {
             )
         }
         .buttonStyle(.plain)
-        .position(x: geom.barRect.minX + totalWidth * 0.5, y: geom.barRect.midY)
+        .frame(width: totalWidth, height: hitHeight)
+        .contentShape(Rectangle())
         .onHover { handleNodeHover(.model(node.id), inside: $0) }
-        .help(modelTooltip(node))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(descriptor.label)
         .accessibilityValue(descriptor.value)
         .accessibilityHint(descriptor.hint)
         .accessibilityAddTraits(isPinned ? [.isButton, .isSelected] : [.isButton])
+        .offset(x: geom.barRect.minX, y: geom.barRect.midY - hitHeight * 0.5)
     }
 
     private func drawRibbon(_ ribbon: SankeyRibbonGeometry, in context: inout GraphicsContext) {
@@ -235,12 +237,11 @@ struct SankeyDiagramView: View {
         let bezierShape = ribbonPath(for: ribbon)
         context.fill(bezierShape, with: shading)
 
-        if isDirect || (contrast == .increased && isHighlighted) {
-            let strokeOpacity = contrast == .increased ? 0.65 : 0.38
+        if contrast == .increased, isHighlighted {
             context.stroke(
                 bezierShape,
-                with: .color(Color.primary.opacity(strokeOpacity)),
-                lineWidth: contrast == .increased ? 1.0 : 0.6
+                with: .color(Color.primary.opacity(0.65)),
+                lineWidth: 1.0
             )
         }
     }

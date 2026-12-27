@@ -9,12 +9,48 @@ struct LocalExtensionsSectionView: View {
     @State private var extensionInputs: [String: String] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L("LOCAL EXTENSIONS"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-                .padding(.top, 2)
+        SettingsGroupCard(L("LOCAL EXTENSIONS")) {
+            HStack(spacing: 5) {
+                Button {
+                    store.reloadExtensions()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(
+                    HoverPillButtonStyle(
+                        horizontalPadding: 5,
+                        verticalPadding: 2.5,
+                        cornerRadius: 999,
+                        baseOpacity: 0.07
+                    )
+                )
+                .help(L("Reload local extensions"))
 
+                Button {
+                    store.openExtensionsFolder()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 9.5, weight: .medium))
+                        Text(L("Extensions"))
+                            .font(ZType.microMedium)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.primary)
+                }
+                .buttonStyle(
+                    HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 2.5,
+                        cornerRadius: 999,
+                        baseOpacity: 0.08
+                    )
+                )
+                .help(L("Open Extensions Folder"))
+            }
+        } content: {
             if store.discoveredExtensions.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("No local extensions found"))
@@ -27,15 +63,17 @@ struct LocalExtensionsSectionView: View {
                 }
                 .padding(.vertical, 2)
             } else {
-                ForEach(store.discoveredExtensions) { ext in
-                    extensionCard(for: ext)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(store.discoveredExtensions.enumerated()), id: \.element.id) { index, ext in
+                        if index > 0 { CardHairline() }
+                        extensionCard(for: ext)
+                    }
                 }
             }
         }
     }
 
     private func extensionCard(for ext: DiscoveredExtension) -> some View {
-        let cardShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let health = store.extensionHealth(for: ext.id)
 
         return VStack(alignment: .leading, spacing: 6) {
@@ -60,12 +98,7 @@ struct LocalExtensionsSectionView: View {
                 CredentialStatusNoticeView(notice: notice)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03), in: cardShape)
-        .overlay {
-            cardShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
-        }
+        .padding(.vertical, 2)
     }
 
     private func extensionHeaderRow(for ext: DiscoveredExtension, health: SourceHealth?) -> some View {

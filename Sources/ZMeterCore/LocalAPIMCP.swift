@@ -68,7 +68,7 @@ public enum LocalAPIMCPHandler {
             ],
             "serverInfo": [
                 "name": "zmeter",
-                "version": ZMeterCLIRunner.cliVersion
+                "version": ZMeterAppInfo.version
             ]
         ]
         return jsonRPCResult(id: id, result: result)

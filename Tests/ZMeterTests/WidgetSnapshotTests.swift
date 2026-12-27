@@ -158,7 +158,7 @@ final class WidgetSnapshotTests: XCTestCase {
         let refreshURL = try XCTUnwrap(WidgetDeepLink.refreshURL)
         let silentRefreshURL = try XCTUnwrap(WidgetDeepLink.silentRefreshURL)
         let settingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL)
-        let alertsSettingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL(tab: .alerts))
+        let providersSettingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL(tab: .providers))
         let subsURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL())
         let subsYearURL = try XCTUnwrap(WidgetDeepLink.subscriptionsURL(year: 2026))
 
@@ -166,7 +166,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(refreshURL.absoluteString, "zmeter://refresh")
         XCTAssertEqual(silentRefreshURL.absoluteString, "zmeter://refresh")
         XCTAssertEqual(settingsURL.absoluteString, "zmeter://settings")
-        XCTAssertEqual(alertsSettingsURL.absoluteString, "zmeter://settings/alerts")
+        XCTAssertEqual(providersSettingsURL.absoluteString, "zmeter://settings/providers")
         XCTAssertEqual(subsURL.absoluteString, "zmeter://subscriptions")
         XCTAssertEqual(subsYearURL.absoluteString, "zmeter://subscriptions?year=2026")
 
@@ -174,7 +174,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(WidgetDeepLink.parse(refreshURL), .refresh(silent: true))
         XCTAssertEqual(WidgetDeepLink.parse(silentRefreshURL), .refresh(silent: true))
         XCTAssertEqual(WidgetDeepLink.parse(settingsURL), .settings(tab: nil))
-        XCTAssertEqual(WidgetDeepLink.parse(alertsSettingsURL), .settings(tab: .alerts))
+        XCTAssertEqual(WidgetDeepLink.parse(providersSettingsURL), .settings(tab: .providers))
         XCTAssertEqual(WidgetDeepLink.parse(subsURL), .subscriptions(year: nil))
         XCTAssertEqual(WidgetDeepLink.parse(subsYearURL), .subscriptions(year: 2026))
 
@@ -190,8 +190,6 @@ final class WidgetSnapshotTests: XCTestCase {
             ("zmeter://refresh?silent", .refresh(silent: true)),
             ("zmeter://preferences?foo=bar", .settings(tab: nil)),
             ("zmeter://SETTINGS", .settings(tab: nil)),
-            ("zmeter://settings/alerts", .settings(tab: .alerts)),
-            ("zmeter://settings/cli", .settings(tab: .cli)),
             ("zmeter://settings/menubar", .settings(tab: .menuBar)),
             ("zmeter://settings/menu-bar", .settings(tab: .menuBar)),
             ("zmeter://settings?tab=providers", .settings(tab: .providers)),
@@ -295,7 +293,7 @@ extension WidgetSnapshotTests {
             ("zmeter://settings?tab=unknown", .invalidSettingsTab("unknown")),
             ("zmeter://dashboard/extra", .unexpectedPath("extra")),
             ("zmeter://refresh/extra", .unexpectedPath("extra")),
-            ("zmeter://settings/alerts/extra", .unexpectedPath("alerts/extra")),
+            ("zmeter://settings/providers/extra", .unexpectedPath("providers/extra")),
             ("zmeter://subscriptions/abc", .unexpectedPath("abc"))
         ]
         for (raw, expectedError) in errorCases {
@@ -477,10 +475,10 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         XCTAssertFalse(delegate.popover.isShown)
 
         // Settings route opens the dedicated settings window and forwards parsed tab.
-        let settingsAlertsURL = try XCTUnwrap(URL(string: "zmeter://settings/alerts"))
-        XCTAssertTrue(delegate.handleDeepLink(settingsAlertsURL))
+        let settingsMenuBarURL = try XCTUnwrap(URL(string: "zmeter://settings/menu-bar"))
+        XCTAssertTrue(delegate.handleDeepLink(settingsMenuBarURL))
         XCTAssertTrue(delegate.settingsWindowController.window?.isVisible == true)
-        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .alerts)
+        XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .menuBar)
         let settingsProvidersURL = try XCTUnwrap(URL(string: "zmeter://settings?tab=providers"))
         XCTAssertTrue(delegate.handleDeepLink(settingsProvidersURL))
         XCTAssertEqual(delegate.settingsWindowController.state.selectedTab, .providers)

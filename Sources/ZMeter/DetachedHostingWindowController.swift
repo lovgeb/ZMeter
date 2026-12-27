@@ -12,6 +12,7 @@ final class DetachedHostingWindowController: NSObject, NSWindowDelegate {
         let minSize: NSSize
         let initialSize: NSSize
         let detachesRootViewOnClose: Bool
+        var usesContentMinSize: Bool = false
         var makeWindow: (@MainActor (NSRect, NSWindow.StyleMask) -> NSWindow)?
         var onBeforePresent: (@MainActor () -> Void)?
         var onDidBecomeKey: (@MainActor () -> Void)?
@@ -19,6 +20,7 @@ final class DetachedHostingWindowController: NSObject, NSWindowDelegate {
     }
 
     private let configuration: Configuration
+    var configureWindow: (@MainActor (NSWindow) -> Void)?
     private(set) var window: NSWindow?
     private var hostingController: NSHostingController<AnyView>?
     private(set) var isRootViewAttached = false
@@ -81,12 +83,24 @@ final class DetachedHostingWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         newWindow.title = configuration.title()
-        newWindow.minSize = configuration.minSize
+        if configuration.usesContentMinSize {
+            newWindow.contentMinSize = configuration.minSize
+        } else {
+            newWindow.minSize = configuration.minSize
+        }
         newWindow.isReleasedWhenClosed = false
         newWindow.delegate = self
 
         let hosting = NSHostingController(rootView: configuration.makeRootView())
+        if configuration.usesContentMinSize {
+            hosting.sizingOptions = [.minSize]
+        }
         newWindow.contentViewController = hosting
+        configureWindow?(newWindow)
+        if configuration.usesContentMinSize {
+            newWindow.contentMinSize = configuration.minSize
+            newWindow.setContentSize(configuration.initialSize)
+        }
         newWindow.center()
 
         hostingController = hosting

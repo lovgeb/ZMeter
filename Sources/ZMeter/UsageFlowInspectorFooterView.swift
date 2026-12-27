@@ -40,72 +40,27 @@ struct UsageFlowInspectorFooterView: View {
             .frame(height: 44, alignment: .center)
 
             if !counterpartRows.isEmpty {
+                let isPreviewingOther = !SankeySelectionState.isTarget(
+                    activeTarget,
+                    relatedToPinned: pinnedNodeTarget
+                )
+                let pinnedLabel = pinnedNodeLabel(for: pinnedNodeTarget)
                 CardHairline()
                 UsageFlowCounterpartBreakdownView(
                     rows: counterpartRows,
                     modelColors: modelColors,
                     activeTarget: activeTarget,
+                    pinnedContextLabel: isPreviewingOther ? pinnedLabel : nil,
+                    chinese: chinese,
                     onHoverFlow: onHoverFlow,
                     onEndHoverFlow: onEndHoverFlow,
-                    onTapFlow: onTapFlow
+                    onTapFlow: onTapFlow,
+                    onUnpin: onUnpin
                 )
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: pinnedNodeTarget)
-    }
-
-    private struct ActiveFooterPayload {
-        let title: String
-        let iconClientID: String?
-        let isTail: Bool
-        let dotColor: Color
-        let tokens: Int
-        let shareText: String
-        let breakdown: SankeyTokenBreakdown
-    }
-
-    private func activeFooterPayload(for target: SankeyInteractionTarget) -> ActiveFooterPayload? {
-        switch target {
-        case let .agent(agentID):
-            guard let node = graph.agent(id: agentID) else { return nil }
-            return ActiveFooterPayload(
-                title: node.label,
-                iconClientID: node.isTail ? nil : node.id,
-                isTail: node.isTail,
-                dotColor: node.isTail ? .secondary : AgentStyle.color(for: node.id),
-                tokens: node.tokens,
-                shareText: DashboardView.shareText(node.tokens, of: graph.totalTokens),
-                breakdown: node.breakdown
-            )
-        case let .model(modelID):
-            guard let node = graph.model(id: modelID) else { return nil }
-            return ActiveFooterPayload(
-                title: node.label,
-                iconClientID: node.isTail ? nil : ModelColor.iconClientID(for: node.id),
-                isTail: node.isTail,
-                dotColor: node.isTail ? .secondary : (modelColors[node.id] ?? ModelColor.color(for: node.id)),
-                tokens: node.tokens,
-                shareText: DashboardView.shareText(node.tokens, of: graph.totalTokens),
-                breakdown: node.breakdown
-            )
-        case let .flow(agentID, modelID):
-            guard let flow = graph.flow(agentID: agentID, modelID: modelID) else { return nil }
-            let agentNode = graph.agent(id: agentID)
-            let modelNode = graph.model(id: modelID)
-            let agentTitle = agentNode?.shortLabel ?? AgentStyle.shortName(for: agentID)
-            let modelTitle = modelNode?.label ?? modelID
-            let isTailAgent = agentNode?.isTail ?? false
-            return ActiveFooterPayload(
-                title: "\(agentTitle) → \(modelTitle)",
-                iconClientID: isTailAgent ? nil : agentID,
-                isTail: isTailAgent,
-                dotColor: isTailAgent ? .secondary : AgentStyle.color(for: agentID),
-                tokens: flow.tokens,
-                shareText: DashboardView.shareText(flow.tokens, of: graph.totalTokens),
-                breakdown: flow.breakdown
-            )
-        }
     }
 
     private func activeInspectorView(payload: ActiveFooterPayload) -> some View {
@@ -154,7 +109,9 @@ struct UsageFlowInspectorFooterView: View {
 
     private func activeHeaderRow(payload: ActiveFooterPayload) -> some View {
         HStack(alignment: .center, spacing: 5) {
-            inspectorBadge(payload: payload)
+            if payload.showsBadge {
+                inspectorBadge(payload: payload)
+            }
             Text(payload.title)
                 .font(ZType.microSemibold)
                 .foregroundStyle(.primary)
@@ -168,13 +125,11 @@ struct UsageFlowInspectorFooterView: View {
                 .fixedSize()
             Text(payload.shareText)
                 .font(ZType.microMedium.monospacedDigit())
-                .foregroundStyle(isPinned ? Color.accentColor : .secondary)
+                .foregroundStyle(isPinned ? Color.primary.opacity(0.82) : .secondary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .background(
-                    isPinned
-                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.11)
-                        : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07),
+                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07),
                     in: Capsule()
                 )
                 .fixedSize()
@@ -259,6 +214,77 @@ struct UsageFlowInspectorFooterView: View {
                 .foregroundStyle(Color.primary.opacity(0.86))
                 .lineLimit(1)
                 .truncationMode(.tail)
+        }
+    }
+}
+
+private extension UsageFlowInspectorFooterView {
+    struct ActiveFooterPayload {
+        let title: String
+        let iconClientID: String?
+        let isTail: Bool
+        let showsBadge: Bool
+        let dotColor: Color
+        let tokens: Int
+        let shareText: String
+        let breakdown: SankeyTokenBreakdown
+    }
+
+    func pinnedNodeLabel(for target: SankeyInteractionTarget?) -> String? {
+        guard let target else { return nil }
+        switch target {
+        case let .agent(agentID):
+            return graph.agent(id: agentID)?.label ?? AgentStyle.displayName(for: agentID)
+        case let .model(modelID):
+            return graph.model(id: modelID)?.label ?? modelID
+        case .flow:
+            return nil
+        }
+    }
+
+    func activeFooterPayload(for target: SankeyInteractionTarget) -> ActiveFooterPayload? {
+        switch target {
+        case let .agent(agentID):
+            guard let node = graph.agent(id: agentID) else { return nil }
+            return ActiveFooterPayload(
+                title: node.label,
+                iconClientID: node.isTail ? nil : node.id,
+                isTail: node.isTail,
+                showsBadge: true,
+                dotColor: node.isTail ? .secondary : AgentStyle.color(for: node.id),
+                tokens: node.tokens,
+                shareText: DashboardView.shareText(node.tokens, of: graph.totalTokens),
+                breakdown: node.breakdown
+            )
+        case let .model(modelID):
+            guard let node = graph.model(id: modelID) else { return nil }
+            return ActiveFooterPayload(
+                title: node.label,
+                iconClientID: nil,
+                isTail: node.isTail,
+                showsBadge: node.isTail,
+                dotColor: node.isTail ? .secondary : (modelColors[node.id] ?? ModelColor.color(for: node.id)),
+                tokens: node.tokens,
+                shareText: DashboardView.shareText(node.tokens, of: graph.totalTokens),
+                breakdown: node.breakdown
+            )
+        case let .flow(agentID, modelID):
+            guard let flow = graph.flow(agentID: agentID, modelID: modelID) else { return nil }
+            let agentNode = graph.agent(id: agentID)
+            let modelNode = graph.model(id: modelID)
+            let agentTitle = agentNode?.shortLabel ?? AgentStyle.shortName(for: agentID)
+            let modelTitle = modelNode?.label ?? modelID
+            let isTailAgent = agentNode?.isTail ?? false
+            return ActiveFooterPayload(
+                title: "\(agentTitle) → \(modelTitle)",
+                iconClientID: isTailAgent ? nil : agentID,
+                isTail: isTailAgent,
+                showsBadge: true,
+                dotColor: isTailAgent ? .secondary : AgentStyle.color(for: agentID),
+                tokens: flow.tokens,
+                shareText: DashboardView.shareText(flow.tokens, of: graph.totalTokens),
+                breakdown: flow.breakdown
+            )
         }
     }
 }

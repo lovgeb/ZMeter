@@ -312,4 +312,73 @@ extension SankeySelectionAndCacheTests {
         state.pinned = .model("sonnet")
         XCTAssertEqual(state.pinnedNodeTarget(in: graph, selectedAgentID: nil), .model("sonnet"))
     }
+
+    func testPinnedRelationCheckAndTailRowMerging() {
+        XCTAssertTrue(SankeySelectionState.isTarget(.agent("claude"), relatedToPinned: .agent("claude")))
+        XCTAssertTrue(
+            SankeySelectionState.isTarget(.flow(agentID: "claude", modelID: "m1"), relatedToPinned: .agent("claude"))
+        )
+        XCTAssertFalse(SankeySelectionState.isTarget(.agent("codex"), relatedToPinned: .agent("claude")))
+        XCTAssertFalse(SankeySelectionState.isTarget(.model("m1"), relatedToPinned: .agent("claude")))
+        XCTAssertTrue(
+            SankeySelectionState.isTarget(.flow(agentID: "codex", modelID: "m1"), relatedToPinned: .model("m1"))
+        )
+        XCTAssertFalse(
+            SankeySelectionState.isTarget(.flow(agentID: "codex", modelID: "m2"), relatedToPinned: .model("m1"))
+        )
+
+        // Real models must sort before the synthetic tail bucket, and tailCount merges into overflow.
+        let period = makePeriod(modelsByAgent: [
+            "claude": [
+                makeSegment("m-top1", tokens: 500),
+                makeSegment("m-top2", tokens: 400),
+                makeSegment("m-top3", tokens: 300),
+                makeSegment("m-top4", tokens: 200),
+                makeSegment("m-top5", tokens: 100),
+                makeSegment("m-tail1", tokens: 90),
+                makeSegment("m-tail2", tokens: 80),
+                makeSegment("m-tail3", tokens: 70),
+                makeSegment("m-tail4", tokens: 60),
+                makeSegment("m-tail5", tokens: 50)
+            ]
+        ])
+        let graph = SankeyGraphBuilder.build(
+            period: period,
+            options: SankeyGraphBuildOptions(maxModels: 7, chinese: true)
+        )
+        let rows = SankeyFlowReadout.counterpartBreakdown(
+            for: .agent("claude"),
+            in: graph,
+            maxRows: 5,
+            chinese: true
+        )
+        XCTAssertEqual(rows.count, 5)
+        XCTAssertEqual(rows.prefix(4).map(\.label), ["m-top1", "m-top2", "m-top3", "m-top4"])
+        // m-top5 (1) + m-tail1 (1) + synthetic other bucket (tailCount 4) = 6 total hidden models
+        XCTAssertEqual(rows.last?.kind, .overflow(count: 6))
+        XCTAssertEqual(rows.last?.label, "+6 其他")
+        XCTAssertEqual(rows.reduce(0) { $0 + $1.tokens }, 1850)
+    }
+
+    func testInlineAgentReadoutsAnchorToRibbonMidpoint() throws {
+        let period = makePeriod(modelsByAgent: [
+            "claude": [
+                makeSegment("m-other", tokens: 900),
+                makeSegment("m-target", tokens: 100)
+            ],
+            "codex": [makeSegment("m-target", tokens: 300)]
+        ])
+        let graph = SankeyGraphBuilder.build(period: period, options: SankeyGraphBuildOptions(chinese: false))
+        let layout = SankeyLayout.compute(graph: graph, width: 316)
+        let readouts = SankeyFlowReadout.inlineAgentReadouts(for: .model("m-target"), layout: layout)
+        let claudeReadout = try XCTUnwrap(readouts.first { $0.agentID == "claude" })
+        let claudeRibbon = try XCTUnwrap(layout.ribbons
+            .first { $0.flow.agentID == "claude" && $0.flow.modelID == "m-target" })
+        let claudeBar = try XCTUnwrap(layout.agentNodes.first { $0.node.id == "claude" }?.barRect)
+        let rawY = (claudeRibbon.sourceTopY + claudeRibbon.sourceBottomY) * 0.5
+        let expectedY = claudeBar.height >= 14
+            ? min(max(rawY, claudeBar.minY + 7), claudeBar.maxY - 7)
+            : claudeBar.midY
+        XCTAssertEqual(claudeReadout.centerY, expectedY, accuracy: 0.5)
+    }
 }

@@ -10,6 +10,18 @@ struct SankeyInlineAgentReadout: Identifiable, Equatable {
     let text: String
     let centerY: CGFloat
     let flow: SankeyFlow
+    var share: Double { flow.shareOfModel }
+}
+
+/// Inline readout rendered inside the center ribbon zone beside a connected right Model bar
+/// when a left-column Agent node or single Flow is focused.
+struct SankeyInlineModelReadout: Identifiable, Equatable {
+    var id: String { modelID }
+    let modelID: String
+    let text: String
+    let centerY: CGFloat
+    let flow: SankeyFlow
+    var share: Double { flow.shareOfAgent }
 }
 
 /// A single row in the pinned node's counterpart breakdown list inside `UsageFlowInspectorFooterView`.
@@ -75,7 +87,7 @@ enum SankeyFlowReadout {
     static func inlineAgentReadouts(
         for activeTarget: SankeyInteractionTarget?,
         layout: SankeyLayoutResult,
-        minVerticalSpacing: CGFloat = 16,
+        minVerticalSpacing: CGFloat = 15,
         verticalPadding: CGFloat = 8
     ) -> [SankeyInlineAgentReadout] {
         guard case let .model(modelID) = activeTarget else { return [] }
@@ -86,10 +98,18 @@ enum SankeyFlowReadout {
                 continue
             }
             let text = formatFlowReadout(tokens: flow.tokens, share: flow.shareOfModel)
+            let ribbonAnchorY = layout.ribbons
+                .first { $0.flow.id == flow.id }
+                .map { ($0.sourceTopY + $0.sourceBottomY) * 0.5 }
+            let rawY = ribbonAnchorY ?? geom.barRect.midY
+            let pillHalfInset: CGFloat = 7
+            let clampedY: CGFloat = geom.barRect.height >= pillHalfInset * 2
+                ? min(max(rawY, geom.barRect.minY + pillHalfInset), geom.barRect.maxY - pillHalfInset)
+                : geom.barRect.midY
             rawItems.append(RawInlineReadout(
                 agentID: geom.node.id,
                 text: text,
-                desiredY: geom.barRect.midY,
+                desiredY: clampedY,
                 flow: flow
             ))
         }
@@ -142,6 +162,9 @@ enum SankeyFlowReadout {
         let flows = graph.flows
             .filter { $0.agentID == agentID && $0.tokens > 0 }
             .sorted { lhs, rhs in
+                let lhsTail = graph.model(id: lhs.modelID)?.isTail ?? false
+                let rhsTail = graph.model(id: rhs.modelID)?.isTail ?? false
+                if lhsTail != rhsTail { return !lhsTail }
                 if lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
                 return lhs.modelID < rhs.modelID
             }
@@ -152,7 +175,10 @@ enum SankeyFlowReadout {
             chinese: chinese
         ) { flow in
             let modelNode = graph.model(id: flow.modelID)
-            return SankeyCounterpartRow(
+            let weight = (modelNode?.isTail == true && (modelNode?.tailCount ?? 0) > 0)
+                ? (modelNode?.tailCount ?? 1)
+                : 1
+            let row = SankeyCounterpartRow(
                 id: flow.id,
                 kind: .model(id: flow.modelID, isTail: modelNode?.isTail ?? false),
                 label: modelNode?.label ?? flow.modelID,
@@ -160,6 +186,7 @@ enum SankeyFlowReadout {
                 share: flow.shareOfAgent,
                 flow: flow
             )
+            return (row, weight)
         }
     }
 
@@ -173,6 +200,9 @@ enum SankeyFlowReadout {
         let flows = graph.flows
             .filter { $0.modelID == modelID && $0.tokens > 0 }
             .sorted { lhs, rhs in
+                let lhsTail = graph.agent(id: lhs.agentID)?.isTail ?? false
+                let rhsTail = graph.agent(id: rhs.agentID)?.isTail ?? false
+                if lhsTail != rhsTail { return !lhsTail }
                 if lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
                 return lhs.agentID < rhs.agentID
             }
@@ -183,7 +213,10 @@ enum SankeyFlowReadout {
             chinese: chinese
         ) { flow in
             let agentNode = graph.agent(id: flow.agentID)
-            return SankeyCounterpartRow(
+            let weight = (agentNode?.isTail == true && (agentNode?.tailCount ?? 0) > 0)
+                ? (agentNode?.tailCount ?? 1)
+                : 1
+            let row = SankeyCounterpartRow(
                 id: flow.id,
                 kind: .agent(id: flow.agentID, isTail: agentNode?.isTail ?? false),
                 label: agentNode?.label ?? AgentNaming.displayName(for: flow.agentID),
@@ -191,6 +224,7 @@ enum SankeyFlowReadout {
                 share: flow.shareOfModel,
                 flow: flow
             )
+            return (row, weight)
         }
     }
 
@@ -199,23 +233,24 @@ enum SankeyFlowReadout {
         totalTokens: Int,
         maxRows: Int,
         chinese: Bool,
-        makeRow: (SankeyFlow) -> SankeyCounterpartRow
+        makeEntry: (SankeyFlow) -> (row: SankeyCounterpartRow, tailWeight: Int)
     ) -> [SankeyCounterpartRow] {
         guard flows.count >= 2 else { return [] }
         let safeMax = max(2, maxRows)
         if flows.count <= safeMax {
-            return flows.map(makeRow)
+            return flows.map { makeEntry($0).row }
         }
 
         let visibleCount = safeMax - 1
-        var rows = flows.prefix(visibleCount).map(makeRow)
+        var rows = flows.prefix(visibleCount).map { makeEntry($0).row }
         let overflowFlows = flows.dropFirst(visibleCount)
         let overflowTokens = overflowFlows.reduce(0) { $0 + $1.tokens }
+        let overflowCount = overflowFlows.reduce(0) { $0 + makeEntry($1).tailWeight }
         let overflowShare = totalTokens > 0 ? Double(overflowTokens) / Double(totalTokens) : 0
-        let overflowLabel = chinese ? "+\(overflowFlows.count) 其他" : "+\(overflowFlows.count) other"
+        let overflowLabel = chinese ? "+\(overflowCount) 其他" : "+\(overflowCount) other"
         rows.append(SankeyCounterpartRow(
             id: "__sankey_counterpart_overflow__",
-            kind: .overflow(count: overflowFlows.count),
+            kind: .overflow(count: overflowCount),
             label: overflowLabel,
             tokens: overflowTokens,
             share: overflowShare,
@@ -254,5 +289,77 @@ enum SankeyFlowReadout {
         }
 
         return positions
+    }
+}
+
+extension SankeyFlowReadout {
+    private struct RawInlineModelReadout {
+        let modelID: String
+        let text: String
+        let desiredY: CGFloat
+        let flow: SankeyFlow
+    }
+
+    /// Computes non-overlapping `<tokens> · <shareOfAgent>` inline readouts positioned beside each
+    /// connected right Model bar when a left-column Agent node or single Flow is focused.
+    static func inlineModelReadouts(
+        for activeTarget: SankeyInteractionTarget?,
+        layout: SankeyLayoutResult,
+        minVerticalSpacing: CGFloat = 15,
+        verticalPadding: CGFloat = 8
+    ) -> [SankeyInlineModelReadout] {
+        guard let activeTarget else { return [] }
+        let matchedAgentID: String
+        let restrictedModelID: String?
+        switch activeTarget {
+        case let .agent(agentID):
+            matchedAgentID = agentID
+            restrictedModelID = nil
+        case let .flow(agentID, modelID):
+            matchedAgentID = agentID
+            restrictedModelID = modelID
+        case .model:
+            return []
+        }
+
+        var rawItems: [RawInlineModelReadout] = []
+        for geom in layout.modelNodes {
+            if let restrictedModelID, geom.node.id != restrictedModelID { continue }
+            guard let flow = layout.graph.flow(agentID: matchedAgentID, modelID: geom.node.id) else {
+                continue
+            }
+            let text = formatFlowReadout(tokens: flow.tokens, share: flow.shareOfAgent)
+            let ribbonAnchorY = layout.ribbons
+                .first { $0.flow.id == flow.id }
+                .map { ($0.targetTopY + $0.targetBottomY) * 0.5 }
+            let rawY = ribbonAnchorY ?? geom.barRect.midY
+            let pillHalfInset: CGFloat = 7
+            let clampedY: CGFloat = geom.barRect.height >= pillHalfInset * 2
+                ? min(max(rawY, geom.barRect.minY + pillHalfInset), geom.barRect.maxY - pillHalfInset)
+                : geom.barRect.midY
+            rawItems.append(RawInlineModelReadout(
+                modelID: geom.node.id,
+                text: text,
+                desiredY: clampedY,
+                flow: flow
+            ))
+        }
+        guard !rawItems.isEmpty else { return [] }
+
+        let adjustedY = resolveVerticalCollisions(
+            desiredY: rawItems.map(\.desiredY),
+            minSpacing: minVerticalSpacing,
+            minY: verticalPadding,
+            maxY: max(verticalPadding, layout.height - verticalPadding)
+        )
+
+        return zip(rawItems, adjustedY).map { item, centerY in
+            SankeyInlineModelReadout(
+                modelID: item.modelID,
+                text: item.text,
+                centerY: centerY,
+                flow: item.flow
+            )
+        }
     }
 }

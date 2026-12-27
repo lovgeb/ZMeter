@@ -22,7 +22,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private var debugHosting: NSHostingController<AnyView>?
     private var popoverHosting: NSHostingController<AnyView>?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
-    private(set) var notchHUDController: NotchHUDController?
     private(set) lazy var settingsWindowController = SettingsWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
@@ -68,13 +67,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func applicationDidFinishLaunching(_: Notification) {
         store.onUpdate = { [weak self] in self?.updateTitle() }
-        store.notificationManager.onNotificationClick = { [weak self] in
-            self?.openPopoverFromNotification()
-        }
-        store.notificationManager.onSessionNotificationClick = { [weak self] context in
-            self?.store.focusTerminal(context)
-        }
-        store.notificationManager.registerDelegate()
         store.onOpenSubscriptionLedger = { [weak self] year in
             self?.openSubscriptionLedgerWindow(year: year)
         }
@@ -85,7 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         setupGlobalHotkey()
         setupStatusItem()
         setupPopover()
-        setupNotchHUD()
         widgetRefreshObserver = WidgetRefreshObserver { [weak self] in
             self?.handleWidgetRefreshSignal()
         }
@@ -121,7 +112,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func applicationWillTerminate(_: Notification) {
-        store.stopClaudeCodeHookServer()
         store.stopLocalAPIServer()
         store.releaseKeepAwake()
         hotkeyManager.unregister()
@@ -131,8 +121,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         removeOutsideClickMonitor()
         removePopoverKeyMonitor()
         popoverAnchorWindow?.orderOut(nil)
-        notchHUDController?.tearDown()
-        notchHUDController = nil
         ledgerWindowController.close()
         settingsWindowController.close()
         appearanceObservation?.invalidate()
@@ -196,19 +184,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         )
         windowItem.submenu = windowMenu
         return windowItem
-    }
-
-    func setupNotchHUD() {
-        guard notchHUDController == nil else { return }
-        notchHUDController = NotchHUDController(
-            store: store,
-            onOpenPopover: { [weak self] in
-                self?.presentInteractivePopover()
-            },
-            onOpenSettings: { [weak self] in
-                self?.openSettingsWindow(tab: .menuBar)
-            }
-        )
     }
 
     func application(_: NSApplication, open urls: [URL]) {
@@ -441,13 +416,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         presentPopover(relativeTo: button)
     }
 
-    private func openPopoverFromNotification() {
-        NSApp.activate(ignoringOtherApps: true)
-        if !popover.isShown {
-            showPopover()
-        }
-    }
-
     /// Anchors `NSPopover` to a dedicated transparent window pinned at the
     /// status-item button's screen frame so resizing `statusItem.length`
     /// while the popover is open never repositions the popover.
@@ -625,15 +593,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         )
     }
 
-    static func cliMenuTitle(
-        installPath: String?,
-        chinese: Bool = prefersChinese
-    ) -> String {
-        installPath != nil
-            ? L("Reinstall CLI", chinese: chinese)
-            : L("Install CLI", chinese: chinese)
-    }
-
     func setupMainMenu() {
         installMainMenu()
     }
@@ -671,15 +630,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
         menu.addItem(makeMenuItem(for: .openTUI))
 
-        let installCLIItem = NSMenuItem(
-            title: Self.cliMenuTitle(installPath: store.cliInstallPath),
-            action: #selector(installCLI),
-            keyEquivalent: ""
-        )
-        installCLIItem.target = self
-        installCLIItem.isEnabled = true
-        menu.addItem(installCLIItem)
-
         menu.addItem(.separator())
         menu.addItem(makeMenuItem(for: .openLogs))
 
@@ -709,7 +659,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private func showContextMenu() {
         if popover.isShown { popover.performClose(nil) }
         store.refreshLaunchAtLoginStatus()
-        store.refreshCLIInstallPath()
         let menu = makeContextMenu()
         statusMenu = menu
         if let button = statusItem?.button {
@@ -823,7 +772,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         syncPopoverAnimationBehavior()
         store.isPopoverOpen = true
         store.refreshLaunchAtLoginStatus()
-        store.refreshNotificationAuthorizationStatus()
         store.performPopoverRefreshIfAllowed(.willShow)
         installOutsideClickDismiss()
         installPopoverKeyMonitor()
@@ -1263,45 +1211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             onOpenTUI()
         } else {
             store.openTUI()
-        }
-    }
-
-    @objc private func installCLI() {
-        let result = store.installCLI()
-        withModalPanelSuspended {
-            let alert = NSAlert()
-            var copySnippet: String?
-            switch result {
-            case let .success(installed):
-                alert.alertStyle = .informational
-                alert.messageText = L("CLI Installation")
-                let quickStartLine = "\(L("Quick start")): \(CLIInstaller.quickStartCommand)"
-                if store.cliNeedsPathSetup {
-                    let snippet = CLIInstaller.pathExportSnippet()
-                    copySnippet = snippet
-                    let guidance = String(
-                        format: L("CLI installed at %@. Add %@ to PATH to run zmeter from Terminal."),
-                        installed.destinationPath,
-                        "~/.local/bin"
-                    )
-                    alert.informativeText = "\(guidance)\n\n\(snippet)\n\n\(quickStartLine)"
-                } else {
-                    let installedLine = String(format: L("CLI installed at %@"), installed.destinationPath)
-                    alert.informativeText = "\(installedLine)\n\n\(quickStartLine)"
-                }
-            case let .failure(error):
-                alert.alertStyle = .warning
-                alert.messageText = L("CLI Installation Failed")
-                alert.informativeText = error.localizedDescription
-            }
-            alert.addButton(withTitle: L("Done"))
-            if copySnippet != nil {
-                alert.addButton(withTitle: L("Copy PATH Command"))
-            }
-            let response = alert.runModal()
-            if response == .alertSecondButtonReturn, let copySnippet {
-                store.copyToPasteboard(copySnippet)
-            }
         }
     }
 

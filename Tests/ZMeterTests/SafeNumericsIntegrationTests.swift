@@ -270,14 +270,5 @@ final class SafeNumericsFormatterTests: XCTestCase {
         XCTAssertTrue(otherTooltip.contains("5h 100%"))
         XCTAssertTrue(otherTooltip.contains("Neg 0%"))
         XCTAssertTrue(otherTooltip.contains("Normal 74%"))
-
-        let lowEvent = QuotaAlertEvent(
-            providerKey: "claude",
-            providerName: "Claude",
-            window: .session,
-            kind: .low(remainingPercent: .nan, thresholdPercent: 20, resetsAt: nil)
-        )
-        let alertContent = QuotaNotificationContentBuilder.content(for: lowEvent, chinese: false)
-        XCTAssertTrue(alertContent.title.contains("0% left"))
     }
 }

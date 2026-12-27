@@ -7,12 +7,11 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
     public let fileName: String
     public let bundle: PortablePreferencesBundle
     public let displayChangeCount: Int
-    public let alertChangeCount: Int
     public let currentSubscriptionCount: Int
     public let incomingSubscriptionCount: Int
 
     public var totalSettingChangeCount: Int {
-        displayChangeCount + alertChangeCount
+        displayChangeCount
     }
 
     public var clearsExistingSubscriptions: Bool {
@@ -33,7 +32,6 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
         let current = currentSettings.sanitized
         let incoming = sanitizedBundle.quotaSettings
         displayChangeCount = Self.countDisplayChanges(from: current, to: incoming)
-        alertChangeCount = Self.countAlertChanges(from: current, to: incoming)
 
         let sanitizedCurrentSubs = SubscriptionPersistence.sanitize(currentSubscriptions)
         currentSubscriptionCount = sanitizedCurrentSubs.values.reduce(0) { $0 + $1.count }
@@ -43,12 +41,12 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
     public func settingsChangeSummary(chinese: Bool = prefersChinese) -> String {
         switch totalSettingChangeCount {
         case 0:
-            L("Menu bar & alerts: no changes", chinese: chinese)
+            L("Display settings: no changes", chinese: chinese)
         case 1:
-            L("Menu bar & alerts: 1 setting changed", chinese: chinese)
+            L("Display settings: 1 setting changed", chinese: chinese)
         default:
             String(
-                format: L("Menu bar & alerts: %d settings changed", chinese: chinese),
+                format: L("Display settings: %d settings changed", chinese: chinese),
                 totalSettingChangeCount
             )
         }
@@ -94,20 +92,9 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
             current.todayCardProviderKeys != incoming.todayCardProviderKeys,
             current.hiddenProviderKeys != incoming.hiddenProviderKeys,
             current.hasCustomized != incoming.hasCustomized,
-            current.refreshInterval != incoming.refreshInterval
-        ]
-        return diffs.filter(\.self).count
-    }
-
-    private static func countAlertChanges(
-        from current: QuotaDisplaySettings,
-        to incoming: QuotaDisplaySettings
-    ) -> Int {
-        let diffs = [
-            current.alertsEnabled != incoming.alertsEnabled,
-            current.alertThresholds != incoming.alertThresholds,
-            current.paceAlertsEnabled != incoming.paceAlertsEnabled,
-            current.notifyOnReset != incoming.notifyOnReset
+            current.refreshInterval != incoming.refreshInterval,
+            current.addedProviderKeys != incoming.addedProviderKeys,
+            current.customProviders != incoming.customProviders
         ]
         return diffs.filter(\.self).count
     }

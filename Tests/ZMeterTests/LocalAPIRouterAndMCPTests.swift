@@ -109,7 +109,7 @@ final class LocalAPIRouterAndMCPTests: XCTestCase {
             now: Self.anchorDate
         )
         XCTAssertEqual(quotaResp.statusCode, 200)
-        let quotaPayload = try decoder.decode(CLIQuotaPayload.self, from: quotaResp.body)
+        let quotaPayload = try decoder.decode(LocalAPIQuotaPayload.self, from: quotaResp.body)
         XCTAssertEqual(quotaPayload.quotas.count, 1)
         XCTAssertEqual(quotaPayload.quotas.first?.provider, "Claude")
 
@@ -120,7 +120,7 @@ final class LocalAPIRouterAndMCPTests: XCTestCase {
             now: Self.anchorDate
         )
         XCTAssertEqual(usageResp.statusCode, 200)
-        let usagePayload = try decoder.decode(CLIUsagePayload.self, from: usageResp.body)
+        let usagePayload = try decoder.decode(LocalAPIUsagePayload.self, from: usageResp.body)
         XCTAssertEqual(usagePayload.today.input, 1000)
         XCTAssertEqual(usagePayload.activeDays, 5)
 
