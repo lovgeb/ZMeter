@@ -1,13 +1,75 @@
 import SwiftUI
 import ZMeterCore
 
+/// Vertical Sankey node bar with rounded outer corners and crisp square ribbon-facing
+/// corners so cubic Bézier ribbons fuse seamlessly into the bar with zero step or seam.
+struct SankeyBarShape: InsettableShape {
+    enum RoundedSide {
+        case leading
+        case trailing
+    }
+
+    let roundedSide: RoundedSide
+    let cornerRadius: CGFloat
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> SankeyBarShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let insetRect = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        let radius = max(0, min(cornerRadius - insetAmount, min(insetRect.width, insetRect.height * 0.5)))
+        var path = Path()
+        switch roundedSide {
+        case .leading:
+            path.move(to: CGPoint(x: insetRect.maxX, y: insetRect.minY))
+            path.addLine(to: CGPoint(x: insetRect.minX + radius, y: insetRect.minY))
+            path.addQuadCurve(
+                to: CGPoint(x: insetRect.minX, y: insetRect.minY + radius),
+                control: CGPoint(x: insetRect.minX, y: insetRect.minY)
+            )
+            path.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.maxY - radius))
+            path.addQuadCurve(
+                to: CGPoint(x: insetRect.minX + radius, y: insetRect.maxY),
+                control: CGPoint(x: insetRect.minX, y: insetRect.maxY)
+            )
+            path.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY))
+        case .trailing:
+            path.move(to: CGPoint(x: insetRect.minX, y: insetRect.minY))
+            path.addLine(to: CGPoint(x: insetRect.maxX - radius, y: insetRect.minY))
+            path.addQuadCurve(
+                to: CGPoint(x: insetRect.maxX, y: insetRect.minY + radius),
+                control: CGPoint(x: insetRect.maxX, y: insetRect.minY)
+            )
+            path.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY - radius))
+            path.addQuadCurve(
+                to: CGPoint(x: insetRect.maxX - radius, y: insetRect.maxY),
+                control: CGPoint(x: insetRect.maxX, y: insetRect.maxY)
+            )
+            path.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.maxY))
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
 extension SankeyDiagramView {
-    func nodeBar(color: Color, border: Color, height: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+    func nodeBar(
+        color: Color,
+        border: Color,
+        height: CGFloat,
+        roundedSide: SankeyBarShape.RoundedSide
+    ) -> some View {
+        let shape = SankeyBarShape(roundedSide: roundedSide, cornerRadius: 2.5)
         return shape
             .fill(color)
             .overlay {
-                shape.strokeBorder(border, lineWidth: contrast == .increased ? 1.0 : 0.6)
+                if border != .clear {
+                    shape.strokeBorder(border, lineWidth: contrast == .increased ? 1.0 : 0.6)
+                }
             }
             .frame(width: SankeyLayoutMetrics.default.nodeBarWidth, height: height)
     }
@@ -47,36 +109,72 @@ extension SankeyDiagramView {
     var inlineAgentReadoutsLayer: some View {
         let readouts = SankeyFlowReadout.inlineAgentReadouts(for: activeTarget, layout: layout)
         if !readouts.isEmpty {
-            let pillFill = colorScheme == .dark
-                ? Color.black.opacity(0.66)
-                : Color.white.opacity(0.88)
-            let pillStroke = Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10)
+            let readoutZoneWidth = max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 12)
             ForEach(readouts) { readout in
-                Text(readout.text)
-                    .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.94 : 0.88))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 4.5)
-                    .padding(.vertical, 1.5)
-                    .background {
-                        Capsule()
-                            .fill(pillFill)
-                            .overlay {
-                                Capsule().strokeBorder(pillStroke, lineWidth: 0.5)
-                            }
-                    }
-                    .frame(
-                        width: max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 10),
-                        alignment: .leading
-                    )
-                    .position(
-                        x: layout.ribbonZoneMinX + 5 + max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 10) * 0.5,
-                        y: readout.centerY
-                    )
-                    .allowsHitTesting(false)
+                inlineReadoutPill(
+                    text: readout.text,
+                    share: readout.share,
+                    zoneWidth: readoutZoneWidth,
+                    alignment: .leading,
+                    centerY: readout.centerY
+                )
             }
         }
+    }
+
+    @ViewBuilder
+    var inlineModelReadoutsLayer: some View {
+        let readouts = SankeyFlowReadout.inlineModelReadouts(for: activeTarget, layout: layout)
+        if !readouts.isEmpty {
+            let readoutZoneWidth = max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 12)
+            ForEach(readouts) { readout in
+                inlineReadoutPill(
+                    text: readout.text,
+                    share: readout.share,
+                    zoneWidth: readoutZoneWidth,
+                    alignment: .trailing,
+                    centerY: readout.centerY
+                )
+            }
+        }
+    }
+
+    private func inlineReadoutPill(
+        text: String,
+        share: Double,
+        zoneWidth: CGFloat,
+        alignment: Alignment,
+        centerY: CGFloat
+    ) -> some View {
+        let pillFill = colorScheme == .dark
+            ? Color(red: 0.11, green: 0.12, blue: 0.14).opacity(0.84)
+            : Color.white.opacity(0.90)
+        let pillStroke = colorScheme == .dark
+            ? Color.white.opacity(0.12)
+            : Color.black.opacity(0.08)
+        let shadowOpacity: Double = colorScheme == .dark ? 0.28 : 0.08
+        let textOpacity: Double = share < 0.01 ? 0.72 : (colorScheme == .dark ? 0.94 : 0.88)
+        return Text(text)
+            .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+            .foregroundStyle(Color.primary.opacity(textOpacity))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background {
+                Capsule()
+                    .fill(pillFill)
+                    .overlay {
+                        Capsule().strokeBorder(pillStroke, lineWidth: 0.5)
+                    }
+                    .shadow(color: Color.black.opacity(shadowOpacity), radius: 2.5, y: 1)
+            }
+            .frame(width: zoneWidth, alignment: alignment)
+            .position(
+                x: layout.ribbonZoneMinX + 6 + zoneWidth * 0.5,
+                y: centerY
+            )
+            .allowsHitTesting(false)
     }
 
     func modelNodeContent(
@@ -89,35 +187,26 @@ extension SankeyDiagramView {
         let isEmphasized = isDirectlyFocused || isPinned
         let totalWidth = geom.labelRect.maxX - geom.barRect.minX
         let hitHeight = max(geom.barRect.height, 24)
-        let flowReadout = SankeyFlowReadout.modelSubtitleReadout(
-            for: node.id,
-            activeTarget: activeTarget,
-            graph: layout.graph
-        )
         return HStack(alignment: .center, spacing: SankeyLayoutMetrics.default.labelToBarGap) {
             nodeBar(
                 color: modelColor(for: node),
-                border: modelBarBorder(isPinned: isPinned, isFocused: isDirectlyFocused),
-                height: geom.barRect.height
+                border: modelBarBorder(),
+                height: geom.barRect.height,
+                roundedSide: .trailing
             )
-            HStack(alignment: .center, spacing: 4) {
-                modelLeadingBadge(for: node)
-                modelLabelView(
-                    node: node,
-                    barHeight: geom.barRect.height,
-                    isPinned: isPinned,
-                    isActive: isEmphasized || (activeTarget != nil && isHighlighted),
-                    flowReadout: flowReadout
-                )
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            modelLabelView(
+                node: node,
+                barHeight: geom.barRect.height,
+                isPinned: isPinned,
+                isActive: isEmphasized || (activeTarget != nil && isHighlighted)
+            )
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(width: totalWidth, height: hitHeight, alignment: .leading)
         .background {
             if isEmphasized {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(focusHaloColor(base: modelColor(for: node), isPinned: isPinned))
-                    .padding(.horizontal, -2)
+                focusHaloView(base: modelColor(for: node), isPinned: isPinned, roundedSide: .trailing)
+                    .padding(.trailing, -4)
             }
         }
         .opacity(isHighlighted ? 1.0 : dimmedNodeOpacity)
@@ -129,89 +218,71 @@ extension SankeyDiagramView {
         node: SankeyNode,
         barHeight: CGFloat,
         isPinned: Bool,
-        isActive: Bool,
-        flowReadout: String?
+        isActive: Bool
     ) -> some View {
         let split = SankeyModelLabel.forNode(node)
         let titleFont = isActive ? ZType.microSemibold : ZType.microMedium
-        if let flowReadout, barHeight >= 21 {
-            VStack(alignment: .leading, spacing: 0.5) {
+        if let subtitle = split.subtitle, barHeight >= 21 {
+            VStack(alignment: .trailing, spacing: 1) {
                 Text(split.primary)
                     .font(titleFont)
-                    .foregroundStyle(isPinned ? Color.accentColor : Color.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text(flowReadout)
-                    .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Color.accentColor.opacity(colorScheme == .dark ? 0.95 : 0.92))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else if let subtitle = split.subtitle, barHeight >= 21 {
-            VStack(alignment: .leading, spacing: 0.5) {
-                Text(split.primary)
-                    .font(titleFont)
-                    .foregroundStyle(isPinned ? Color.accentColor : Color.primary)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(subtitle)
                     .font(.system(size: 8.5, weight: .regular))
-                    .foregroundStyle(isPinned ? Color.accentColor.opacity(0.82) : Color.secondary)
+                    .foregroundStyle(isPinned ? Color.primary.opacity(0.72) : Color.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .multilineTextAlignment(.trailing)
         } else {
             Text(node.label)
                 .font(titleFont)
-                .foregroundStyle(isPinned ? Color.accentColor : Color.primary)
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.86)
+                .allowsTightening(true)
                 .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.trailing)
         }
     }
 
-    func focusHaloColor(base: Color, isPinned: Bool) -> Color {
-        if isPinned {
-            return Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.10)
-        }
-        return base.opacity(colorScheme == .dark ? 0.14 : 0.09)
-    }
-
-    @ViewBuilder
-    func modelLeadingBadge(for node: SankeyNode) -> some View {
-        if node.isTail {
-            Circle()
-                .fill(Color.secondary.opacity(colorScheme == .dark ? 0.45 : 0.35))
-                .frame(width: 5, height: 5)
-        } else if let iconID = ModelColor.iconClientID(for: node.id) {
-            let ring = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
-            AgentIconView(clientID: iconID, size: 10, ringColor: ring)
-        } else {
-            Circle()
-                .fill(modelColor(for: node))
-                .frame(width: 5, height: 5)
-        }
+    func focusHaloView(
+        base: Color,
+        isPinned: Bool,
+        roundedSide: SankeyBarShape.RoundedSide
+    ) -> some View {
+        let shape = SankeyBarShape(roundedSide: roundedSide, cornerRadius: 7)
+        let fillColor = isPinned
+            ? Color.accentColor.opacity(colorScheme == .dark ? 0.13 : 0.08)
+            : base.opacity(colorScheme == .dark ? 0.11 : 0.07)
+        return shape
+            .fill(fillColor)
+            .padding(.vertical, -1.5)
     }
 
     func ribbonPath(for ribbon: SankeyRibbonGeometry) -> Path {
+        let tuck: CGFloat = 0.75
         let ctrl1X = ribbon.startX + ribbon.controlOffsetX
         let ctrl2X = ribbon.endX - ribbon.controlOffsetX
         var bezier = Path()
-        bezier.move(to: CGPoint(x: ribbon.startX, y: ribbon.sourceTopY))
+        bezier.move(to: CGPoint(x: ribbon.startX - tuck, y: ribbon.sourceTopY))
+        bezier.addLine(to: CGPoint(x: ribbon.startX, y: ribbon.sourceTopY))
         bezier.addCurve(
             to: CGPoint(x: ribbon.endX, y: ribbon.targetTopY),
             control1: CGPoint(x: ctrl1X, y: ribbon.sourceTopY),
             control2: CGPoint(x: ctrl2X, y: ribbon.targetTopY)
         )
+        bezier.addLine(to: CGPoint(x: ribbon.endX + tuck, y: ribbon.targetTopY))
+        bezier.addLine(to: CGPoint(x: ribbon.endX + tuck, y: ribbon.targetBottomY))
         bezier.addLine(to: CGPoint(x: ribbon.endX, y: ribbon.targetBottomY))
         bezier.addCurve(
             to: CGPoint(x: ribbon.startX, y: ribbon.sourceBottomY),
             control1: CGPoint(x: ctrl2X, y: ribbon.targetBottomY),
             control2: CGPoint(x: ctrl1X, y: ribbon.sourceBottomY)
         )
+        bezier.addLine(to: CGPoint(x: ribbon.startX - tuck, y: ribbon.sourceBottomY))
         bezier.closeSubpath()
         return bezier
     }
@@ -219,18 +290,18 @@ extension SankeyDiagramView {
     func ribbonOpacity(isHighlighted: Bool, isDirect: Bool) -> Double {
         if activeTarget == nil {
             if contrast == .increased { return colorScheme == .dark ? 0.62 : 0.58 }
-            return colorScheme == .dark ? 0.46 : 0.40
+            return colorScheme == .dark ? 0.48 : 0.40
         }
         if isHighlighted {
             if contrast == .increased { return 0.94 }
-            if isDirect { return colorScheme == .dark ? 0.90 : 0.86 }
-            return colorScheme == .dark ? 0.82 : 0.78
+            if isDirect { return colorScheme == .dark ? 0.96 : 0.94 }
+            return colorScheme == .dark ? 0.88 : 0.84
         }
-        return contrast == .increased ? 0.13 : (colorScheme == .dark ? 0.08 : 0.07)
+        return contrast == .increased ? 0.13 : (colorScheme == .dark ? 0.06 : 0.055)
     }
 
     var dimmedNodeOpacity: Double {
-        contrast == .increased ? 0.42 : 0.28
+        contrast == .increased ? 0.42 : 0.26
     }
 
     func agentColor(for node: SankeyNode) -> Color {
@@ -259,56 +330,14 @@ extension SankeyDiagramView {
             : Color(red: 0.52, green: 0.56, blue: 0.63)
     }
 
-    func agentBarBorder(for node: SankeyNode, isSelected: Bool, isFocused: Bool) -> Color {
-        if isSelected { return Color.accentColor }
-        if isFocused { return Color.primary.opacity(colorScheme == .dark ? 0.55 : 0.42) }
+    func agentBarBorder(for node: SankeyNode) -> Color {
         if contrast == .increased { return Color.primary.opacity(0.45) }
-        if node.isTail { return Color.primary.opacity(0.14) }
+        if node.isTail { return .clear }
         return AgentStyle.swatchBorder(for: node.id, colorScheme: colorScheme)
     }
 
-    func modelBarBorder(isPinned: Bool, isFocused: Bool) -> Color {
-        if isPinned { return Color.accentColor }
-        if isFocused { return Color.primary.opacity(colorScheme == .dark ? 0.55 : 0.42) }
+    func modelBarBorder() -> Color {
         if contrast == .increased { return Color.primary.opacity(0.45) }
         return .clear
-    }
-
-    func agentTooltip(_ node: SankeyNode) -> String {
-        let share = DashboardView.shareText(node.tokens, of: layout.graph.totalTokens)
-        let modelCount = node.connectedIDs.count
-        let modelUnit = chinese ? "个模型" : (modelCount == 1 ? "model" : "models")
-        let header = "\(node.label) · \(share) · \(modelCount) \(modelUnit)"
-        let breakdown = DashboardView.formatTokenBreakdownTooltip(
-            total: node.tokens,
-            input: node.breakdown.input,
-            output: node.breakdown.output,
-            cacheRead: node.breakdown.cacheRead,
-            cacheWrite: node.breakdown.cacheWrite,
-            reasoning: node.breakdown.reasoning,
-            chinese: chinese
-        )
-        return "\(header)\n\(breakdown)"
-    }
-
-    func modelTooltip(_ node: SankeyNode) -> String {
-        let share = DashboardView.shareText(node.tokens, of: layout.graph.totalTokens)
-        let agentNames = node.connectedIDs.prefix(4).map {
-            layout.graph.agent(id: $0)?.label ?? AgentStyle.displayName(for: $0)
-        }
-        var lines = ["\(node.label) · \(share)"]
-        if !agentNames.isEmpty {
-            lines.append(agentNames.joined(separator: " · "))
-        }
-        lines.append(DashboardView.formatTokenBreakdownTooltip(
-            total: node.tokens,
-            input: node.breakdown.input,
-            output: node.breakdown.output,
-            cacheRead: node.breakdown.cacheRead,
-            cacheWrite: node.breakdown.cacheWrite,
-            reasoning: node.breakdown.reasoning,
-            chinese: chinese
-        ))
-        return lines.joined(separator: "\n")
     }
 }

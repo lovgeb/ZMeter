@@ -3,7 +3,7 @@ import SwiftUI
 import ZMeterCore
 
 enum ZMetrics {
-    static let popoverWidth: CGFloat = 368
+    static let popoverWidth: CGFloat = 420
     static let ledgerWindowMinWidth: CGFloat = 720
     static let ledgerWindowMinHeight: CGFloat = 520
     static let settingsWindowMinWidth: CGFloat = 540

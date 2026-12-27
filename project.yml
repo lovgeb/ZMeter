@@ -41,18 +41,6 @@ targets:
         PRODUCT_MODULE_NAME: ZMeterShared
         DEFINES_MODULE: YES
 
-  ZMeterCLI:
-    type: tool
-    platform: macOS
-    sources:
-      - path: Sources/ZMeterCLI
-    dependencies:
-      - target: ZMeterCore
-    settings:
-      base:
-        PRODUCT_NAME: zmeter
-        SKIP_INSTALL: YES
-
   ZMeterWidget:
     type: app-extension
     platform: macOS
@@ -86,12 +74,6 @@ targets:
     dependencies:
       - target: ZMeterCore
       - target: ZMeterShared
-      - target: ZMeterCLI
-        link: false
-        codeSign: true
-        copy:
-          destination: wrapper
-          subpath: Contents/Helpers
       - target: ZMeterWidget
         embed: true
         codeSign: true
@@ -99,7 +81,6 @@ targets:
       - sdk: AppKit.framework
       - sdk: SwiftUI.framework
       - sdk: ServiceManagement.framework
-      - sdk: UserNotifications.framework
       - sdk: Network.framework
     settings:
       base:
@@ -131,7 +112,6 @@ schemes:
     build:
       targets:
         ZMeter: all
-        ZMeterCLI: all
         ZMeterWidget: all
         ZMeterTests: [test]
     test:

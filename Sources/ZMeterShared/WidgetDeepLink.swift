@@ -7,8 +7,6 @@ public enum WidgetDeepLink: Equatable, Sendable {
         case general
         case menuBar
         case providers
-        case alerts
-        case cli
 
         public var pathSegment: String {
             switch self {
@@ -18,10 +16,6 @@ public enum WidgetDeepLink: Equatable, Sendable {
                 "menu-bar"
             case .providers:
                 "providers"
-            case .alerts:
-                "alerts"
-            case .cli:
-                "cli"
             }
         }
 
@@ -34,10 +28,6 @@ public enum WidgetDeepLink: Equatable, Sendable {
                 return .menuBar
             case "providers", "provider", "keys", "key":
                 return .providers
-            case "alerts", "alert", "notifications":
-                return .alerts
-            case "cli", "statusline", "hooks", "agents":
-                return .cli
             default:
                 return nil
             }

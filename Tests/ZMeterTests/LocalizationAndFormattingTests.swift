@@ -208,12 +208,6 @@ final class LocalizationAndFormattingTests: XCTestCase {
             futureGB
         )
         XCTAssertEqual(
-            QuotaNotificationContentBuilder.formatResetStamp(
-                futureDay, chinese: false, calendar: calendar, locale: enGB, now: now
-            ),
-            futureGB
-        )
-        XCTAssertEqual(
             ExportCardStyle.formattedStamp(from: futureDay, calendar: calendar, locale: zhCN, chinese: true),
             expectedTemplateFormat(futureDay, template: "yMMMdjm", locale: zhCN)
         )

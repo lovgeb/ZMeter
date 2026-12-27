@@ -15,7 +15,6 @@ public final class KeychainStore: APIKeyStoring {
     public static let shared = KeychainStore()
     public static let defaultService = "com.zmeter.menubar.provider-keys"
     public static let glmAccount = "z.ai-glm-api-key"
-    public static let webhookAccountPrefix = "webhook-url."
     public static let itemAccessibility: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     public static let defaultCacheTTL: TimeInterval = 900
 
@@ -182,8 +181,8 @@ public final class KeychainStore: APIKeyStoring {
         return deleted
     }
 
-    private func isCacheable(account: String) -> Bool {
-        cacheTTL > 0 && !account.hasPrefix(Self.webhookAccountPrefix)
+    private func isCacheable(account _: String) -> Bool {
+        cacheTTL > 0
     }
 
     private func currentGenerationLocked(for account: String) -> CacheGeneration {
@@ -320,10 +319,6 @@ public extension KeychainStore {
         let trimmed = profileID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return glmAccount }
         return "\(glmAccount).\(trimmed)"
-    }
-
-    static func webhookURLAccount(for id: UUID) -> String {
-        "\(webhookAccountPrefix)\(id.uuidString.lowercased())"
     }
 
     /// Deterministically maps a canonical or raw provider key to its Keychain account

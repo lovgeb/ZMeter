@@ -37,12 +37,9 @@ struct AccountProfileRowView: View {
                 profileNoticeView(notice)
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 6)
-        .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.03),
-            in: shape
-        )
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .hoverRowHighlight()
     }
 
     private var profileIdentity: some View {

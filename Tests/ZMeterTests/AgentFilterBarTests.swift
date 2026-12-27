@@ -115,13 +115,16 @@ final class AgentFilterBarTests: XCTestCase {
             "opencode",
             "zcode"
         ])
-        let baseline = AgentFilterLayout.partition(agentTotals: segments, activeAgent: nil)
-        let visibleSelection = baseline.visible[baseline.visible.count - 1].model
-        let kept = AgentFilterLayout.partition(agentTotals: segments, activeAgent: visibleSelection)
+        let part: (String?) -> AgentFilterLayout.Partition = {
+            AgentFilterLayout.partition(agentTotals: segments, activeAgent: $0, availableWidth: 316)
+        }
+        let baseline = part(nil)
+        let kept = part(baseline.visible[baseline.visible.count - 1].model)
         XCTAssertEqual(kept.visible.map(\.model), baseline.visible.map(\.model))
 
+        XCTAssertFalse(baseline.overflow.isEmpty)
         let overflowSelection = baseline.overflow[0].model
-        let promoted = AgentFilterLayout.partition(agentTotals: segments, activeAgent: overflowSelection)
+        let promoted = part(overflowSelection)
         XCTAssertEqual(promoted.visible.first?.model, overflowSelection)
         XCTAssertFalse(promoted.overflow.contains { $0.model == overflowSelection })
     }
@@ -277,7 +280,8 @@ final class AgentFilterPreviewTests: XCTestCase {
     func testOverflowPromotionKeepsExpandedLabelWithinBudgetAcrossAppearances() {
         _ = NSApplication.shared
         let segments = AgentFilterBarTests.makeSegments([
-            "antigravity", "deveco", "antigravity-cli", "omp", "claude", "codex", "opencode", "zcode"
+            "antigravity", "deveco", "antigravity-cli", "omp", "claude", "codex",
+            "opencode", "zcode", "cursor", "trae", "gemini"
         ])
         let period = AgentFilterBarTests.makePeriod(with: segments)
         let baseline = AgentFilterLayout.partition(agentTotals: segments, activeAgent: nil)
@@ -325,7 +329,7 @@ final class AgentFilterPreviewTests: XCTestCase {
             accuracy: 0.5
         )
         XCTAssertEqual(
-            AgentFilterLayout.floatingPreviewOffsetX(anchorMidX: 300, pillWidth: pill, containerWidth: width),
+            AgentFilterLayout.floatingPreviewOffsetX(anchorMidX: width - 16, pillWidth: pill, containerWidth: width),
             width - pill,
             accuracy: 0.5
         )

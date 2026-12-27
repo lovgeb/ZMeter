@@ -36,8 +36,7 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
             quotaSettings: QuotaDisplaySettings(
                 statusBarStyle: .rings,
                 ringStyle: .monochrome,
-                alertsEnabled: false,
-                lowThresholdPercent: 25
+                refreshInterval: .thirtyMinutes
             ),
             subscriptions: [:]
         )
@@ -55,7 +54,6 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
         XCTAssertEqual(store.stagedPortablePreferencesImport, preview)
         XCTAssertEqual(preview.fileName, "empty-subs.json")
         XCTAssertGreaterThan(preview.displayChangeCount, 0)
-        XCTAssertGreaterThan(preview.alertChangeCount, 0)
         XCTAssertEqual(preview.currentSubscriptionCount, 2)
         XCTAssertEqual(preview.incomingSubscriptionCount, 0)
         XCTAssertTrue(preview.clearsExistingSubscriptions)
@@ -85,8 +83,7 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
         let incoming = PortablePreferencesBundle(
             quotaSettings: QuotaDisplaySettings(
                 statusBarStyle: .rings,
-                readoutMode: .iconOnly,
-                alertsEnabled: false
+                readoutMode: .iconOnly
             ),
             subscriptions: [:]
         )
@@ -158,7 +155,6 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
         store.setStatusBarQuotaOrientation(.remaining)
         XCTAssertEqual(store.quotaSettings.quotaOrientation, .remaining)
         XCTAssertEqual(store.quotaSettings.readoutMode, cliBundle.quotaSettings.readoutMode)
-        XCTAssertEqual(store.quotaSettings.alertsEnabled, cliBundle.quotaSettings.alertsEnabled)
         XCTAssertEqual(QuotaDisplayPersistence.load(from: defaults).readoutMode, cliBundle.quotaSettings.readoutMode)
         XCTAssertEqual(SubscriptionPersistence.load(from: defaults), cliBundle.subscriptions)
     }

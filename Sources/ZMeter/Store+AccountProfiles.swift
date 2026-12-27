@@ -120,7 +120,6 @@ extension Store {
 
         if paused {
             quotas.removeAll { $0.accountKey == profile.accountKey }
-            alertEvaluator.clearAccount(profile.accountKey)
             profileStatusNotices.removeValue(forKey: id)
         } else {
             maybeFetchQuota(force: true)
@@ -144,7 +143,6 @@ extension Store {
         applyQuotaSettings(nextSettings)
 
         quotas.removeAll { $0.accountKey == removed.accountKey }
-        alertEvaluator.clearAccount(removed.accountKey)
         profileStatusNotices.removeValue(forKey: id)
         persistSnapshotCache()
         syncWidgetSnapshot()
@@ -169,7 +167,6 @@ extension Store {
                             let newKeys = Set(matched.map(\.accountKey))
                             let remaining = self.quotas.filter { !newKeys.contains($0.accountKey) }
                             self.quotas = QuotaParser.merge(tokscale: matched + remaining, omp: [])
-                            self.evaluateAndDeliverAlerts(now: self.now())
                         }
                         self.profileStatusNotices[id] = QuotaStatusNotice(
                             kind: .success,

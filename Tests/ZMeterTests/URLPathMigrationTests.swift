@@ -52,37 +52,4 @@ final class URLPathMigrationTests: XCTestCase {
         let entries = try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))
         XCTAssertEqual(entries, ["widget snapshot.json"])
     }
-
-    func testCLIInstallerHandlesPathsWithSpaces() throws {
-        let dir = try makeTempDir()
-        let source = dir.appending(path: "My App/Contents/Helpers/zmeter")
-        try FileManager.default.createDirectory(
-            at: source.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try Data("#!/bin/sh\necho ok\n".utf8).write(to: source)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o755],
-            ofItemAtPath: source.path(percentEncoded: false)
-        )
-
-        let primaryDir = dir.appending(component: "bin dir", directoryHint: .isDirectory)
-        let fallbackDir = dir.appending(component: "fallback dir", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: primaryDir, withIntermediateDirectories: true)
-
-        let result = try CLIInstaller.install(
-            sourceURL: source,
-            primaryDir: primaryDir,
-            fallbackDir: fallbackDir
-        )
-        XCTAssertFalse(result.usedFallbackDirectory)
-        XCTAssertEqual(
-            result.destinationPath,
-            primaryDir.appending(component: "zmeter", directoryHint: .notDirectory).path(percentEncoded: false)
-        )
-        XCTAssertEqual(
-            try FileManager.default.destinationOfSymbolicLink(atPath: result.destinationPath),
-            source.standardizedFileURL.path(percentEncoded: false)
-        )
-    }
 }

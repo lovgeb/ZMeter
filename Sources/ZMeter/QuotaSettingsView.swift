@@ -3,7 +3,7 @@ import SwiftUI
 import ZMeterCore
 
 /// Tabbed settings content rendered inside the detached Settings macOS window.
-/// Organizes General, Menu Bar, Providers, Alerts, and CLI
+/// Organizes General, Menu Bar, and Providers
 /// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {
     @EnvironmentObject var store: Store
@@ -12,29 +12,11 @@ struct QuotaSettingsView: View {
 
     var selectedTab: SettingsTab = .menuBar
     var apiKeyInputBinding: Binding<String>?
-    var screenDescriptorsProvider: @MainActor () -> [NotchScreenDescriptor] = {
-        NSScreen.screens.map(NotchScreenDescriptor.init(screen:))
-    }
 
     @State private var localApiKeyInput = ""
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
-    @State private var screenRefreshToken = 0
-
-    struct NotchHUDSettingsAvailability: Equatable {
-        let hasPhysicalNotch: Bool
-        let isHUDEnabled: Bool
-        let displayTarget: NotchHUDDisplayTarget
-
-        var isHiddenOnNonNotchedMac: Bool {
-            isHUDEnabled && !hasPhysicalNotch && displayTarget == .builtInNotch
-        }
-
-        var isPreviewActive: Bool {
-            isHUDEnabled && !isHiddenOnNonNotchedMac
-        }
-    }
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
@@ -58,7 +40,7 @@ struct QuotaSettingsView: View {
 
     var body: some View {
         let settings = store.quotaSettings
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 16) {
             switch selectedTab {
             case .general:
                 generalTabContent
@@ -66,70 +48,52 @@ struct QuotaSettingsView: View {
                 menuBarTabContent
             case .providers:
                 providersTabContent
-            case .alerts:
-                alertsTabContent
-            case .cli:
-                cliTabContent
             }
         }
-        .cardSurface(.elevated)
         .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
             if isEmpty {
                 showHiddenProviders = false
             }
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-        ) { _ in
-            screenRefreshToken += 1
         }
     }
 
     private var generalTabContent: some View {
         let settings = store.quotaSettings
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
-        return VStack(alignment: .leading, spacing: 10) {
-            launchAtLoginSection()
-            GlobalHotkeyRecorderRow()
-            refreshCadenceSection()
-            providerStatusChecksSection()
-            CardHairline()
+        return VStack(alignment: .leading, spacing: 16) {
+            SettingsGroupCard(L("General").uppercased()) {
+                launchAtLoginSection()
+                CardHairline()
+                GlobalHotkeyRecorderRow()
+                CardHairline()
+                refreshCadenceSection()
+                CardHairline()
+                providerStatusChecksSection()
+            }
             PaceScheduleSettingsSection()
-            CardHairline()
             KeepAwakeSettingsSection()
-            CardHairline()
+            LocalAPISettingsSection()
             portablePreferencesSection()
-            CardHairline()
             diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)
+                .padding(.horizontal, 4)
         }
     }
 
     private var providersTabContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 16) {
             providersAndKeysSection()
-            CardHairline()
             AccountProfilesSectionView()
-            CardHairline()
-            Text(L("Keys are stored securely in macOS Keychain."))
-                .font(ZType.micro)
-                .foregroundStyle(Color.secondary.opacity(0.82))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var alertsTabContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            alertsSection(settings: store.quotaSettings)
-            CardHairline()
-            AgentSessionHooksSection(settings: store.quotaSettings)
-        }
-    }
-
-    private var cliTabContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            commandLineSection()
-            CardHairline()
-            LocalAPISettingsSection()
+            LocalExtensionsSectionView()
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(Color.secondary.opacity(0.75))
+                Text(L("Keys are stored securely in macOS Keychain."))
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4)
         }
     }
 
@@ -221,7 +185,6 @@ struct QuotaSettingsView: View {
             )
         }
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
-        let previewNow = store.statusBarNow
         let preview = Self.previewQuotaMode(
             shownStatusBar: shownStatusBar,
             hasAnyDetectedWindowQuota: hasAnyDetectedWindowQuota,
@@ -232,30 +195,25 @@ struct QuotaSettingsView: View {
         let previewMode = preview.mode
         let previewTokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "123.5K"
 
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(L("MENU BAR"))
-                        .font(ZType.microSemibold)
+        return VStack(alignment: .leading, spacing: 16) {
+            SettingsGroupCard(L("MENU BAR")) {
+                if settings.statusBarSourceMode == .autoLimiting {
+                    autoLimitingHeaderBadge(colorScheme: colorScheme)
+                } else {
+                    Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
+                        .font(ZType.microMedium.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    if settings.statusBarSourceMode == .autoLimiting {
-                        autoLimitingHeaderBadge(colorScheme: colorScheme)
-                    } else {
-                        Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
-                            .font(ZType.microMedium.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(
-                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
-                                in: Capsule()
-                            )
-                    }
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                            in: Capsule()
+                        )
                 }
-                .frame(height: 18)
-
+            } content: {
                 menuBarSourceRow(reduceMotion: reduceMotion)
+
+                CardHairline()
 
                 HStack(alignment: .center, spacing: 8) {
                     Text(L("Quota"))
@@ -288,7 +246,9 @@ struct QuotaSettingsView: View {
                     )
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
+                CardHairline()
+
+                VStack(alignment: .leading, spacing: 6) {
                     Text(L("Readout"))
                         .font(ZType.rowTitle)
                         .foregroundStyle(.primary)
@@ -303,7 +263,11 @@ struct QuotaSettingsView: View {
                     )
                 }
 
+                CardHairline()
+
                 defaultStyleRow(settings: settings)
+
+                CardHairline()
 
                 if settings.statusBarSourceMode == .autoLimiting {
                     autoLimitingContent(
@@ -329,8 +293,12 @@ struct QuotaSettingsView: View {
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 2)
                     } else {
+                        let visibleRows = selectedCandidates + visibleUnselectedCandidates
                         VStack(spacing: 4) {
-                            ForEach(selectedCandidates + visibleUnselectedCandidates) { item in
+                            ForEach(Array(visibleRows.enumerated()), id: \.element.id) { index, item in
+                                if index > 0 {
+                                    CardHairline()
+                                }
                                 menuBarRow(
                                     item: item,
                                     settings: settings,
@@ -340,6 +308,7 @@ struct QuotaSettingsView: View {
                                 )
                             }
                             if overflowUnselectedCount > 0 {
+                                CardHairline()
                                 menuBarOverflowButton(
                                     count: overflowUnselectedCount,
                                     atCapacity: atMenuBarCapacity
@@ -349,8 +318,6 @@ struct QuotaSettingsView: View {
                     }
                 }
             }
-
-            CardHairline()
 
             topBarSection(
                 enabledSupplementary: enabledSupplementary,
@@ -364,9 +331,6 @@ struct QuotaSettingsView: View {
                     detectedByKey: detectedByKey
                 )
             }
-            CardHairline()
-
-            notchHUDSection(settings: settings)
         }
         .onChange(of: availableSupplementary.isEmpty) { isEmpty in
             if isEmpty {
@@ -482,13 +446,13 @@ struct QuotaSettingsView: View {
                         Text(L("Open Logs"))
                             .font(ZType.microSemibold)
                     }
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.primary)
                 }
                 .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 5,
-                    verticalPadding: 2,
-                    cornerRadius: 4,
-                    baseOpacity: 0.06
+                    horizontalPadding: 6,
+                    verticalPadding: 2.5,
+                    cornerRadius: 5,
+                    baseOpacity: 0.08
                 ))
             }
             if store.quotaHealth.hasFailure {
@@ -510,25 +474,15 @@ struct QuotaSettingsView: View {
         }
     }
 
-    private func commandLineSection() -> some View {
-        StatuslineBuilderSection()
-    }
-
     private func portablePreferencesSection() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(L("PORTABLE PREFERENCES"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Text(L("Versioned JSON"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-            }
-
+        SettingsGroupCard(L("PORTABLE PREFERENCES")) {
+            Text(L("Versioned JSON"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+        } content: {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("Display, alerts & subscriptions"))
+                    Text(L("Display & subscriptions"))
                         .font(ZType.rowTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -683,12 +637,12 @@ struct QuotaSettingsView: View {
             } label: {
                 Text(L("Export…"))
                     .font(ZType.microSemibold)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.primary)
             }
             .buttonStyle(
                 HoverPillButtonStyle(
-                    horizontalPadding: 8,
-                    verticalPadding: 3,
+                    horizontalPadding: 9,
+                    verticalPadding: 3.5,
                     cornerRadius: 999,
                     baseOpacity: 0.10
                 )
@@ -699,12 +653,12 @@ struct QuotaSettingsView: View {
             } label: {
                 Text(L("Import…"))
                     .font(ZType.microSemibold)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.primary)
             }
             .buttonStyle(
                 HoverPillButtonStyle(
-                    horizontalPadding: 8,
-                    verticalPadding: 3,
+                    horizontalPadding: 9,
+                    verticalPadding: 3.5,
                     cornerRadius: 999,
                     baseOpacity: 0.10
                 )
@@ -938,282 +892,6 @@ struct QuotaSettingsView: View {
                 baseOpacity: baseOpacity
             )
         )
-    }
-
-    private func notchHUDSection(settings: QuotaDisplaySettings) -> some View {
-        _ = screenRefreshToken
-        let availability = NotchHUDSettingsAvailability(
-            hasPhysicalNotch: NotchGeometry.hasPhysicalNotch(in: screenDescriptorsProvider()),
-            isHUDEnabled: settings.notchHUDEnabled,
-            displayTarget: settings.notchHUDDisplayTarget
-        )
-        let previewSnapshot = NotchHUDSnapshot.build(
-            liveAgents: store.liveAgents,
-            statusBarQuotas: store.statusBarQuotas,
-            activeQuotas: store.activeQuotas,
-            settings: settings,
-            quotaHealth: store.quotaHealth
-        )
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(L("NOTCH HUD"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                NotchHUDSettingsPreview(
-                    snapshot: previewSnapshot,
-                    isEnabled: availability.isPreviewActive
-                )
-            }
-
-            notchHUDToggleRow(
-                title: L("Notch Live Activity"),
-                isEnabled: true,
-                isOn: Binding(
-                    get: { store.quotaSettings.notchHUDEnabled },
-                    set: { store.setNotchHUDEnabled($0) }
-                )
-            )
-
-            notchHUDDisplayTargetRow(settings: settings)
-
-            if availability.isHiddenOnNonNotchedMac {
-                notchHUDNonNotchedNotice()
-            }
-
-            notchHUDToggleRow(
-                title: L("Auto-hide when idle"),
-                isEnabled: settings.notchHUDEnabled,
-                isOn: Binding(
-                    get: { store.quotaSettings.notchHUDAutoHideWhenIdle },
-                    set: { store.setNotchHUDAutoHideWhenIdle($0) }
-                )
-            )
-        }
-        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: availability.isHiddenOnNonNotchedMac)
-    }
-
-    private func notchHUDDisplayTargetRow(settings: QuotaDisplaySettings) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(L("Display target"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(settings.notchHUDEnabled ? .primary : .secondary)
-            CapsuleSegmentedPicker(
-                options: NotchHUDDisplayTarget.allCases,
-                title: { $0.shortTitle },
-                selection: Binding(
-                    get: { store.quotaSettings.notchHUDDisplayTarget },
-                    set: { store.setNotchHUDDisplayTarget($0) }
-                ),
-                expandEqually: true
-            )
-            .disabled(!settings.notchHUDEnabled)
-            .opacity(settings.notchHUDEnabled ? 1.0 : 0.45)
-        }
-    }
-
-    private func notchHUDNonNotchedNotice() -> some View {
-        let warningColor = ZColor.warning(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 5) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(warningColor)
-                    .padding(.top, 1)
-                Text(L("No physical notch detected. Switch to Primary display to show the virtual HUD."))
-                    .font(ZType.micro)
-                    .foregroundStyle(warningColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(alignment: .center, spacing: 6) {
-                launchAtLoginActionButton(title: L("Show on primary display")) {
-                    performMicroAction {
-                        store.setNotchHUDDisplayTarget(.primaryDisplay)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay { shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
-    }
-
-    private func notchHUDToggleRow(title: String, isEnabled: Bool, isOn: Binding<Bool>) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(title)
-                .font(ZType.rowTitle)
-                .foregroundStyle(isEnabled ? .primary : .secondary)
-            Spacer(minLength: 6)
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(ZSwitchStyle())
-                .fixedSize()
-                .disabled(!isEnabled)
-                .opacity(isEnabled ? 1.0 : 0.45)
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
-    }
-
-    private func alertsSection(settings: QuotaDisplaySettings) -> some View {
-        let alertsControlsActive = settings.alertsEnabled
-            || settings.webhookDestinations.contains(where: \.isEnabled)
-        return VStack(alignment: .leading, spacing: 7) {
-            Text(L("ALERTS"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("Desktop notifications"))
-                        .font(ZType.rowTitle)
-                        .foregroundStyle(.primary)
-                    Text(L("macOS banners only. Active webhooks still fire."))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 6)
-                Toggle("", isOn: Binding(
-                    get: { store.quotaSettings.alertsEnabled },
-                    set: { store.setQuotaAlertsEnabled($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(ZSwitchStyle())
-                .fixedSize()
-            }
-            .hoverRowHighlight()
-            .accessibilityElement(children: .combine)
-
-            QuotaAlertThresholdsRow(settings: settings, isActive: alertsControlsActive)
-            QuotaPaceAlertRow(isActive: alertsControlsActive)
-            alertsResetRow(settings: settings, isActive: alertsControlsActive)
-            alertsAuthExpiredRow(settings: settings)
-            alertsPermissionRow(status: store.notificationAuthStatus)
-            if let notice = store.testNotificationNotice {
-                CredentialStatusNoticeView(notice: notice)
-            }
-            QuotaWebhookSettingsSection(settings: settings)
-        }
-    }
-
-    private func alertsResetRow(settings _: QuotaDisplaySettings, isActive: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(L("Notify on reset"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(isActive ? .primary : .secondary)
-            Spacer(minLength: 6)
-            Toggle("", isOn: Binding(
-                get: { store.quotaSettings.notifyOnReset },
-                set: { store.setQuotaAlertNotifyOnReset($0) }
-            ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-            .disabled(!isActive)
-            .opacity(isActive ? 1.0 : 0.45)
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
-    }
-
-    private func alertsAuthExpiredRow(settings: QuotaDisplaySettings) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Notify on expired credentials"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(settings.alertsEnabled ? .primary : .secondary)
-                Spacer(minLength: 6)
-                Toggle("", isOn: Binding(
-                    get: { store.quotaSettings.notifyOnAuthExpired },
-                    set: { store.setQuotaAlertNotifyOnAuthExpired($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(ZSwitchStyle())
-                .fixedSize()
-                .disabled(!settings.alertsEnabled)
-                .opacity(settings.alertsEnabled ? 1.0 : 0.45)
-            }
-
-            Text(L("Alert once via macOS notification and webhooks when a login expires"))
-                .font(ZType.micro)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
-    }
-
-    private func alertsPermissionRow(status: QuotaNotificationAuthStatus) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            alertPermissionLabel(status: status)
-            Spacer(minLength: 6)
-            if status == .denied {
-                Button {
-                    store.openNotificationSettings()
-                } label: {
-                    Text(L("Open System Settings"))
-                        .font(ZType.microMedium)
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10)
-                )
-            } else {
-                Button {
-                    store.sendTestQuotaNotification()
-                } label: {
-                    Text(L("Send test"))
-                        .font(ZType.microMedium)
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.10)
-                )
-                .disabled(status == .unavailable)
-                .opacity(status == .unavailable ? 0.45 : 1.0)
-            }
-        }
-        .padding(.top, 1)
-    }
-
-    private func alertPermissionLabel(status: QuotaNotificationAuthStatus) -> some View {
-        let iconName: String
-        let iconColor: Color
-        let message: String
-
-        switch status {
-        case .authorized:
-            iconName = "checkmark.circle.fill"
-            iconColor = ZColor.positive(for: colorScheme)
-            message = L("Notifications allowed")
-        case .denied:
-            iconName = "exclamationmark.triangle.fill"
-            iconColor = ZColor.warning(for: colorScheme)
-            message = L("Notifications blocked")
-        case .notDetermined:
-            iconName = "bell"
-            iconColor = .secondary
-            message = L("Permission requested on enable")
-        case .unavailable:
-            iconName = "bell.slash"
-            iconColor = .secondary
-            message = L("Notifications require app bundle")
-        }
-
-        return HStack(alignment: .center, spacing: 4) {
-            Image(systemName: iconName)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(iconColor)
-            Text(message)
-                .font(ZType.micro)
-                .foregroundStyle(status == .denied ? ZColor.warning(for: colorScheme) : .secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
     }
 
     private enum EffectiveLegendState: Equatable {
@@ -1663,7 +1341,9 @@ struct QuotaSettingsView: View {
         index: Int,
         selectedCount: Int
     ) -> some View {
-        HStack(spacing: 2) {
+        let upDisabled = index == 0
+        let downDisabled = index == selectedCount - 1
+        return HStack(spacing: 2) {
             Button {
                 let move = { store.moveStatusBarProvider(item.key, offset: -1) }
                 if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
@@ -1674,12 +1354,18 @@ struct QuotaSettingsView: View {
             } label: {
                 Image(systemName: "chevron.up")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(index == 0 ? Color.secondary.opacity(0.3) : Color.secondary)
+                    .foregroundStyle(upDisabled ? Color.secondary.opacity(colorScheme == .dark ? 0.38 : 0.32) : Color
+                        .secondary)
             }
             .buttonStyle(
-                HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04)
+                HoverPillButtonStyle(
+                    horizontalPadding: 4,
+                    verticalPadding: 3,
+                    cornerRadius: 4,
+                    baseOpacity: upDisabled ? 0.02 : 0.06
+                )
             )
-            .disabled(index == 0)
+            .disabled(upDisabled)
             .accessibleIconButton(Self.reorderActionLabel(providerName: item.displayName, direction: .moveUp))
 
             Button {
@@ -1692,36 +1378,41 @@ struct QuotaSettingsView: View {
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(index == selectedCount - 1 ? Color.secondary.opacity(0.3) : Color.secondary)
+                    .foregroundStyle(downDisabled ? Color.secondary.opacity(colorScheme == .dark ? 0.38 : 0.32) : Color
+                        .secondary)
             }
             .buttonStyle(
-                HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.04)
+                HoverPillButtonStyle(
+                    horizontalPadding: 4,
+                    verticalPadding: 3,
+                    cornerRadius: 4,
+                    baseOpacity: downDisabled ? 0.02 : 0.06
+                )
             )
-            .disabled(index == selectedCount - 1)
+            .disabled(downDisabled)
             .accessibleIconButton(Self.reorderActionLabel(providerName: item.displayName, direction: .moveDown))
         }
     }
 
+    @ViewBuilder
     private func topBarSection(
         enabledSupplementary: [ProviderQuota],
         availableSupplementary: [ProviderQuota],
         hasMenuBarQuotas: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if enabledSupplementary.isEmpty, availableSupplementary.isEmpty {
-                topBarEmptyHeader(hasMenuBarQuotas: hasMenuBarQuotas)
-            } else if enabledSupplementary.isEmpty {
-                topBarCollapsedOnlySection(
-                    availableSupplementary: availableSupplementary,
-                    hasMenuBarQuotas: hasMenuBarQuotas
-                )
-            } else {
-                topBarActiveSection(
-                    enabledSupplementary: enabledSupplementary,
-                    availableSupplementary: availableSupplementary,
-                    hasMenuBarQuotas: hasMenuBarQuotas
-                )
-            }
+        if enabledSupplementary.isEmpty, availableSupplementary.isEmpty {
+            topBarEmptyHeader(hasMenuBarQuotas: hasMenuBarQuotas)
+        } else if enabledSupplementary.isEmpty {
+            topBarCollapsedOnlySection(
+                availableSupplementary: availableSupplementary,
+                hasMenuBarQuotas: hasMenuBarQuotas
+            )
+        } else {
+            topBarActiveSection(
+                enabledSupplementary: enabledSupplementary,
+                availableSupplementary: availableSupplementary,
+                hasMenuBarQuotas: hasMenuBarQuotas
+            )
         }
     }
 
@@ -1729,6 +1420,7 @@ struct QuotaSettingsView: View {
         HStack(alignment: .center, spacing: 6) {
             Text(L("POPOVER HEADER"))
                 .font(ZType.microSemibold)
+                .tracking(ZType.sectionTracking)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)
             Text(Self.topBarSummaryLabel(
@@ -1740,6 +1432,7 @@ struct QuotaSettingsView: View {
             .foregroundStyle(Color.secondary.opacity(0.85))
             .lineLimit(1)
         }
+        .padding(.horizontal, 4)
         .frame(height: 18)
     }
 
@@ -1755,34 +1448,28 @@ struct QuotaSettingsView: View {
                 availableCount: availableSupplementary.count,
                 hasMenuBarQuotas: hasMenuBarQuotas
             )
-        Button {
-            performMicroAction {
-                showAvailableTopBarProviders.toggle()
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(showAvailableTopBarProviders ? 90 : 0))
-                Text(L("POPOVER HEADER"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                topBarCountBadge(badgeTitle)
-            }
-            .frame(height: 18)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverRowHighlight()
-
         if showAvailableTopBarProviders {
-            VStack(spacing: 4) {
-                ForEach(availableSupplementary) { quota in
-                    todayCardRow(quota: quota, isOptedIn: false)
+            SettingsGroupCard(L("POPOVER HEADER")) {
+                topBarToggleMoreButton(title: badgeTitle)
+            } content: {
+                VStack(spacing: 4) {
+                    ForEach(Array(availableSupplementary.enumerated()), id: \.element.id) { index, quota in
+                        if index > 0 { CardHairline() }
+                        todayCardRow(quota: quota, isOptedIn: false)
+                    }
                 }
             }
+        } else {
+            HStack(alignment: .center, spacing: 6) {
+                Text(L("POPOVER HEADER"))
+                    .font(ZType.microSemibold)
+                    .tracking(ZType.sectionTracking)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                topBarToggleMoreButton(title: badgeTitle)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 18)
         }
     }
 
@@ -1797,30 +1484,27 @@ struct QuotaSettingsView: View {
             availableCount: availableSupplementary.count,
             hasMenuBarQuotas: hasMenuBarQuotas
         )
-        HStack(alignment: .center, spacing: 6) {
-            Text(L("POPOVER HEADER"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
+        SettingsGroupCard(L("POPOVER HEADER")) {
             if !availableSupplementary.isEmpty {
                 topBarToggleMoreButton(title: showAvailableTopBarProviders ? L("Collapse") : summaryTitle)
             } else {
                 topBarCountBadge(summaryTitle)
             }
-        }
-        .frame(height: 18)
-
-        VStack(spacing: 4) {
-            ForEach(enabledSupplementary) { quota in
-                todayCardRow(quota: quota, isOptedIn: true)
-            }
-        }
-
-        if showAvailableTopBarProviders, !availableSupplementary.isEmpty {
-            CardHairline()
+        } content: {
             VStack(spacing: 4) {
-                ForEach(availableSupplementary) { quota in
-                    todayCardRow(quota: quota, isOptedIn: false)
+                ForEach(Array(enabledSupplementary.enumerated()), id: \.element.id) { index, quota in
+                    if index > 0 { CardHairline() }
+                    todayCardRow(quota: quota, isOptedIn: true)
+                }
+            }
+
+            if showAvailableTopBarProviders, !availableSupplementary.isEmpty {
+                CardHairline()
+                VStack(spacing: 4) {
+                    ForEach(Array(availableSupplementary.enumerated()), id: \.element.id) { index, quota in
+                        if index > 0 { CardHairline() }
+                        todayCardRow(quota: quota, isOptedIn: false)
+                    }
                 }
             }
         }
@@ -1867,7 +1551,7 @@ struct QuotaSettingsView: View {
         items: [HiddenProviderItem],
         detectedByKey: [String: ProviderQuota]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 6) {
                 Button {
                     performMicroAction {
@@ -1894,14 +1578,16 @@ struct QuotaSettingsView: View {
                     restoreAllHiddenProvidersButton(items: items, detectedByKey: detectedByKey)
                 }
             }
-            .hoverRowHighlight()
+            .padding(.horizontal, 4)
 
             if showHiddenProviders {
-                VStack(spacing: 3) {
-                    ForEach(items) { item in
+                VStack(spacing: 4) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { CardHairline() }
                         hiddenProviderRow(item: item, detectedByKey: detectedByKey)
                     }
                 }
+                .cardSurface(.quiet, verticalPadding: 9)
             }
         }
     }

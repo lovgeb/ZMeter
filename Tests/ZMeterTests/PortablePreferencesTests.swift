@@ -23,9 +23,6 @@ final class PortablePreferencesTests: XCTestCase {
             todayCardProviderKeys: ["glm"],
             hiddenProviderKeys: ["gemini"],
             hasCustomized: true,
-            alertsEnabled: true,
-            lowThresholdPercent: 10,
-            notifyOnReset: false,
             refreshInterval: .fiveMinutes
         )
         let subID1 = UUID(uuidString: "11111111-1111-1111-1111-111111111111") ?? UUID()
@@ -153,7 +150,6 @@ final class PortablePreferencesTests: XCTestCase {
         XCTAssertEqual(imported.quotaSettings.statusBarProviderKeys, ["claude", "codex", "glm"])
         XCTAssertEqual(imported.quotaSettings.todayCardProviderKeys, ["minimax"])
         XCTAssertEqual(imported.quotaSettings.providerStyles, ["claude": .monochromeBars])
-        XCTAssertEqual(imported.quotaSettings.lowThresholdPercent, QuotaDisplaySettings.defaultLowThresholdPercent)
         XCTAssertEqual(imported.subscriptions.keys.sorted(), ["claude"])
         XCTAssertEqual(imported.subscriptions["claude"]?.count, 1)
         XCTAssertEqual(imported.subscriptions["claude"]?.first?.id, dupID)

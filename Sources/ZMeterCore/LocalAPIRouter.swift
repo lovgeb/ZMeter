@@ -85,7 +85,7 @@ public enum LocalAPIRouter {
         let status = state.quotaHealth.isDegraded ? "degraded" : "ok"
         return LocalAPIHealthPayload(
             status: status,
-            version: ZMeterCLIRunner.cliVersion,
+            version: ZMeterAppInfo.version,
             generatedAt: state.cachedSnapshot.generatedAt,
             quotaUpdatedAt: state.cachedSnapshot.quotaUpdatedAt,
             isQuotaStale: state.quotaHealth.isStale || state.cachedSnapshot.isQuotaStale,
@@ -99,12 +99,12 @@ public enum LocalAPIRouter {
         state: LocalAPIStateSnapshot,
         provider: String? = nil,
         now: Date = Date()
-    ) -> CLIQuotaPayload {
+    ) -> LocalAPIQuotaPayload {
         let snapshot = state.cachedSnapshot
         let settings = state.quotaSettings
         let context = state.quotaDefaultContext
         let ordered = prioritizedQuotas(from: snapshot, settings: settings, context: context)
-        let activeKeys = CLIFormatter.orderedActiveQuotas(
+        let activeKeys = orderedActiveQuotas(
             from: snapshot,
             settings: settings,
             context: context
@@ -121,8 +121,8 @@ public enum LocalAPIRouter {
         }
 
         let age = max(0, Int(snapshot.ageSeconds(relativeTo: now)))
-        let isStale = snapshot.isStale(maxAge: ZMeterCLIOptions.defaultQueryMaxAge, now: now)
-        return CLIQuotaPayload(
+        let isStale = snapshot.isStale(maxAge: ZMeterAppInfo.defaultQueryMaxAge, now: now)
+        return LocalAPIQuotaPayload(
             schemaVersion: snapshot.schemaVersion,
             generatedAt: snapshot.generatedAt,
             quotaUpdatedAt: snapshot.quotaUpdatedAt,
@@ -137,19 +137,19 @@ public enum LocalAPIRouter {
     public static func buildUsagePayload(
         state: LocalAPIStateSnapshot,
         now: Date = Date()
-    ) -> CLIUsagePayload {
+    ) -> LocalAPIUsagePayload {
         let snapshot = state.cachedSnapshot
         let settings = state.quotaSettings
         let context = state.quotaDefaultContext
         let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings, context: context)
-        let activeKeys = CLIFormatter.orderedActiveQuotas(
+        let activeKeys = orderedActiveQuotas(
             from: snapshot,
             settings: settings,
             context: context
         ).map(\.canonicalKey)
         let age = max(0, Int(snapshot.ageSeconds(relativeTo: now)))
-        let isStale = snapshot.isStale(maxAge: ZMeterCLIOptions.defaultQueryMaxAge, now: now)
-        return CLIUsagePayload(
+        let isStale = snapshot.isStale(maxAge: ZMeterAppInfo.defaultQueryMaxAge, now: now)
+        return LocalAPIUsagePayload(
             schemaVersion: snapshot.schemaVersion,
             generatedAt: snapshot.generatedAt,
             quotaUpdatedAt: snapshot.quotaUpdatedAt,
@@ -210,7 +210,7 @@ public enum LocalAPIRouter {
         settings: QuotaDisplaySettings,
         context: QuotaDefaultContext
     ) -> [ProviderQuota] {
-        let active = CLIFormatter.orderedActiveQuotas(
+        let active = orderedActiveQuotas(
             from: snapshot,
             settings: settings,
             context: context
@@ -220,5 +220,24 @@ public enum LocalAPIRouter {
             !activeKeys.contains($0.accountKey) && !settings.isProviderHidden($0.accountKey)
         }
         return active + remaining
+    }
+
+    static func orderedActiveQuotas(
+        from snapshot: CachedSnapshot,
+        settings: QuotaDisplaySettings,
+        context: QuotaDefaultContext
+    ) -> [ProviderQuota] {
+        let resolved = settings.resolvedStatusBarQuotas(from: snapshot.quotas, context: context)
+        if settings.hasCustomized || snapshot.statusBarProviderKeys.isEmpty {
+            return resolved
+        }
+        let byKey = Dictionary(
+            snapshot.quotas
+                .filter { $0.hasWindowQuota && !settings.isProviderHidden($0.accountKey) }
+                .map { ($0.accountKey, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let cachedOrder = snapshot.statusBarProviderKeys.compactMap { byKey[$0] }
+        return cachedOrder.isEmpty ? resolved : cachedOrder
     }
 }

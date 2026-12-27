@@ -92,6 +92,72 @@
                     previewHoveredTimeModel: topTimeModel
                 ).environmentObject(store)
                 render(hoverLight, appearance: .aqua, to: dir.appending(component: "dashboard_time_hover_light.png"))
+
+                if let topAgent {
+                    let crossHoverDark = DashboardView(
+                        unclipped: true,
+                        isSnapshot: true,
+                        initialPeriod: .month,
+                        initialSelectedAgent: topAgent,
+                        previewHoveredTimeModel: topTimeModel
+                    ).environmentObject(store)
+                    render(
+                        crossHoverDark,
+                        appearance: .darkAqua,
+                        to: dir.appending(component: "usageflow_pinned_hover_other_dark.png")
+                    )
+
+                    let crossHoverLight = DashboardView(
+                        unclipped: true,
+                        isSnapshot: true,
+                        initialPeriod: .month,
+                        initialSelectedAgent: topAgent,
+                        previewHoveredTimeModel: topTimeModel
+                    ).environmentObject(store)
+                    render(
+                        crossHoverLight,
+                        appearance: .aqua,
+                        to: dir.appending(component: "usageflow_pinned_hover_other_light.png")
+                    )
+                }
+            }
+
+            // 3b2. Direct single-flow ribbon hover preview (Dark & Light)
+            let monthPeriod = snapshot.period(.month)
+            let flowGraph = SankeyGraphBuilder.build(
+                period: monthPeriod,
+                options: SankeyGraphBuildOptions(
+                    chinese: true,
+                    isAgentInstalled: { store.isAgentInstalled($0) }
+                )
+            )
+            if let topFlow = flowGraph.flows.max(by: { $0.tokens < $1.tokens }) {
+                let innerWidth = ZMetrics.popoverWidth - ZMetrics.contentPadding * 2 - ZMetrics.cardPadding * 2
+                var flowMetrics = SankeyLayoutMetrics.default
+                flowMetrics.rightLabelWidth = SankeyFlowCache.adaptiveRightLabelWidth(for: flowGraph)
+                let flowLayout = SankeyLayout.compute(graph: flowGraph, width: innerWidth, metrics: flowMetrics)
+                let flowColors = ModelColor.assign(
+                    flowGraph.models.filter { !$0.isTail }.sorted { $0.tokens > $1.tokens }.map(\.id)
+                )
+                let flowView = SankeyDiagramView(
+                    layout: flowLayout,
+                    modelColors: flowColors,
+                    activeTarget: .flow(agentID: topFlow.agentID, modelID: topFlow.modelID),
+                    pinnedTarget: nil,
+                    selectedAgentID: nil,
+                    chinese: true,
+                    onHover: { _ in },
+                    onEndHover: { _ in },
+                    onTapAgent: { _ in },
+                    onTapModel: { _ in },
+                    onTapFlow: { _ in },
+                    onTapBackground: {}
+                )
+                .padding(ZMetrics.cardPadding)
+                .cardSurface()
+                .padding(ZMetrics.contentPadding)
+                render(flowView, appearance: .darkAqua, to: dir.appending(component: "usageflow_flow_hover_dark.png"))
+                render(flowView, appearance: .aqua, to: dir.appending(component: "usageflow_flow_hover_light.png"))
             }
 
             // 3c. Historical period navigation & Year view
@@ -204,6 +270,60 @@
             let settingsLight = SettingsWindowView(state: settingsState)
                 .environmentObject(settingsStore)
             render(settingsLight, appearance: .aqua, to: dir.appending(component: "dashboard_settings_light.png"))
+
+            let generalState = SettingsWindowState(selectedTab: .general)
+            render(
+                QuotaSettingsView(selectedTab: generalState.selectedTab)
+                    .padding(18)
+                    .environmentObject(settingsStore)
+                    .frame(width: 600),
+                appearance: .aqua,
+                to: dir.appending(component: "settings_general_light.png")
+            )
+            render(
+                QuotaSettingsView(selectedTab: generalState.selectedTab)
+                    .padding(18)
+                    .environmentObject(settingsStore)
+                    .frame(width: 600),
+                appearance: .darkAqua,
+                to: dir.appending(component: "settings_general_dark.png")
+            )
+
+            let providersState = SettingsWindowState(selectedTab: .providers)
+            render(
+                QuotaSettingsView(selectedTab: providersState.selectedTab)
+                    .padding(18)
+                    .environmentObject(settingsStore)
+                    .frame(width: 600),
+                appearance: .aqua,
+                to: dir.appending(component: "settings_providers_light.png")
+            )
+            render(
+                QuotaSettingsView(selectedTab: providersState.selectedTab)
+                    .padding(18)
+                    .environmentObject(settingsStore)
+                    .frame(width: 600),
+                appearance: .darkAqua,
+                to: dir.appending(component: "settings_providers_dark.png")
+            )
+
+            let menuBarContentState = SettingsWindowState(selectedTab: .menuBar)
+            render(
+                QuotaSettingsView(selectedTab: menuBarContentState.selectedTab)
+                    .padding(18)
+                    .environmentObject(settingsStore)
+                    .frame(width: 600),
+                appearance: .aqua,
+                to: dir.appending(component: "settings_menubar_light.png")
+            )
+            render(
+                QuotaSettingsView(selectedTab: menuBarContentState.selectedTab)
+                    .padding(18)
+                    .environmentObject(settingsStore)
+                    .frame(width: 600),
+                appearance: .darkAqua,
+                to: dir.appending(component: "settings_menubar_dark.png")
+            )
 
             let mixedSettingsStore = makeSampleSettingsStore(from: store)
             mixedSettingsStore.quotaSettings = QuotaDisplaySettings(

@@ -191,102 +191,24 @@ public struct QuotaDefaultContext: Equatable, Sendable {
     }
 }
 
-/// Output payload format for a configured quota alert webhook destination.
-public enum WebhookDestinationFormat: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
-    case slack
-    case json
+/// User-defined provider entry persisted in `QuotaDisplaySettings` (credentials live strictly in Keychain).
+public struct CustomProviderEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: String { key }
+    public let key: String
+    public var displayName: String
 
-    public var id: String { rawValue }
-
-    public func displayTitle(chinese _: Bool = prefersChinese) -> String {
-        switch self {
-        case .slack: "Slack"
-        case .json: "JSON"
-        }
-    }
-}
-
-/// Non-secret metadata for a webhook alert destination persisted in `QuotaDisplaySettings`.
-/// The destination URL is stored exclusively in macOS Keychain under `keychainAccount`.
-public struct WebhookDestination: Codable, Identifiable, Equatable, Hashable, Sendable {
-    public let id: UUID
-    public var label: String
-    public var format: WebhookDestinationFormat
-    public var isEnabled: Bool
-    /// Optional canonical provider key filter. `nil` matches all active providers.
-    public var providerKey: String?
-
-    public init(
-        id: UUID = UUID(),
-        label: String = "",
-        format: WebhookDestinationFormat = .slack,
-        isEnabled: Bool = true,
-        providerKey: String? = nil
-    ) {
-        self.id = id
-        self.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.format = format
-        self.isEnabled = isEnabled
-        self.providerKey = Self.normalizeProviderKey(providerKey)
+    public init(key: String, displayName: String) {
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedKey = ProviderCatalog.normalizeProviderKey(key)
+        self.key = normalizedKey.isEmpty ? ProviderCatalog.slugKey(for: trimmedName, existingKeys: []) : normalizedKey
+        self.displayName = trimmedName.isEmpty ? self.key : trimmedName
     }
 
-    public var keychainAccount: String {
-        KeychainStore.webhookURLAccount(for: id)
-    }
-
-    public var sanitized: WebhookDestination {
-        WebhookDestination(
-            id: id,
-            label: label,
-            format: format,
-            isEnabled: isEnabled,
-            providerKey: providerKey
-        )
-    }
-
-    public func matches(providerKey rawProviderKey: String) -> Bool {
-        guard let filterKey = Self.normalizeProviderKey(providerKey) else {
-            return true
-        }
-        return QuotaParser.canonicalKey(for: rawProviderKey) == filterKey
-    }
-
-    public func displayTitle(chinese: Bool = prefersChinese) -> String {
-        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            return trimmed
-        }
-        return format.displayTitle(chinese: chinese)
-    }
-
-    private static func normalizeProviderKey(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let canonical = QuotaParser.canonicalKey(for: raw)
-        return canonical.isEmpty ? nil : canonical
-    }
-}
-
-/// Explicit display targeting for the Notch Live Activity HUD.
-public enum NotchHUDDisplayTarget: String, Codable, CaseIterable, Equatable, Hashable, Identifiable, Sendable {
-    case builtInNotch
-    case primaryDisplay
-    case activeDisplay
-
-    public var id: String { rawValue }
-
-    public var shortTitle: String {
-        shortTitle(chinese: prefersChinese)
-    }
-
-    public func shortTitle(chinese: Bool) -> String {
-        switch self {
-        case .builtInNotch:
-            L("Built-in notch", chinese: chinese)
-        case .primaryDisplay:
-            L("Primary display", chinese: chinese)
-        case .activeDisplay:
-            L("Active display", chinese: chinese)
-        }
+    public var sanitized: CustomProviderEntry? {
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedKey = ProviderCatalog.normalizeProviderKey(key)
+        guard !normalizedKey.isEmpty, !trimmedName.isEmpty else { return nil }
+        return CustomProviderEntry(key: normalizedKey, displayName: trimmedName)
     }
 }
 
@@ -296,17 +218,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let maxStatusBarProviders = 3
     public static let minStatusBarProviders = 1
     public static let defaultActiveQuotaCount = 2
-    public static let thresholdPresets = [25, 15, 10]
-    public static let defaultLowThresholdPercent = 15
-    public static let minAlertThresholdPercent = 1
-    public static let maxAlertThresholdPercent = 99
-    public static let maxAlertThresholds = 5
-    public static let defaultAlertThresholds = [defaultLowThresholdPercent]
     public static let keepAwakeCooldownPresets = [5, 15, 30]
     public static let defaultKeepAwakeCooldownMinutes = 15
-    public static let defaultClaudeHooksPort = 19848
-    public static let minClaudeHooksPort = 1024
-    public static let maxClaudeHooksPort = 65535
     public static let defaultLocalAPIPort = 19849
     public static let minLocalAPIPort = 1024
     public static let maxLocalAPIPort = 65535
@@ -321,40 +234,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var todayCardProviderKeys: [String] = []
     public var hiddenProviderKeys: [String] = []
     public var hasCustomized: Bool = false
-    public var alertsEnabled: Bool = false
-    public var alertThresholds: [Int] = QuotaDisplaySettings.defaultAlertThresholds
-    public var paceAlertsEnabled: Bool = false
-    public var notifyOnReset: Bool = true
-
-    public var lowThresholdPercent: Int {
-        get {
-            alertThresholds.first ?? Self.defaultLowThresholdPercent
-        }
-        set {
-            alertThresholds = [Self.sanitizeThreshold(newValue)]
-        }
-    }
-
-    public var notifyOnAuthExpired: Bool = true
     public var refreshInterval: RefreshInterval = .auto
-    public var notchHUDEnabled: Bool = false
-    public var notchHUDShowOnExternalDisplays: Bool = false
-    public var notchHUDDisplayTarget: NotchHUDDisplayTarget = .builtInNotch
-    public var notchHUDAutoHideWhenIdle: Bool = false
     public var keepAwakeMode: KeepAwakeMode = .off
     public var keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes
     public var keepAwakePreventDisplaySleep: Bool = false
     public var globalHotkey: GlobalHotkey? = .defaultToggle
     public var providerStatusChecksEnabled: Bool = true
-    public var webhookDestinations: [WebhookDestination] = []
-    public var claudeHooksEnabled: Bool = false
-    public var claudeHooksPort: Int = QuotaDisplaySettings.defaultClaudeHooksPort
-    public var notifyOnSessionNeedsInput: Bool = true
-    public var notifyOnSessionFinished: Bool = true
-    public var notifyOnSessionFailed: Bool = true
     public var paceSchedule: QuotaPaceSchedule = .default
     public var localAPIEnabled: Bool = false
     public var localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
+    public var addedProviderKeys: [String] = []
+    public var customProviders: [CustomProviderEntry] = []
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -369,31 +259,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         todayCardProviderKeys: [String] = [],
         hiddenProviderKeys: [String] = [],
         hasCustomized: Bool = false,
-        alertsEnabled: Bool = false,
-        lowThresholdPercent: Int = QuotaDisplaySettings.defaultLowThresholdPercent,
-        alertThresholds: [Int]? = nil,
-        paceAlertsEnabled: Bool = false,
-        notifyOnReset: Bool = true,
-        notifyOnAuthExpired: Bool = true,
         refreshInterval: RefreshInterval = .auto,
-        notchHUDEnabled: Bool = false,
-        notchHUDShowOnExternalDisplays: Bool = false,
-        notchHUDDisplayTarget: NotchHUDDisplayTarget? = nil,
-        notchHUDAutoHideWhenIdle: Bool = false,
         keepAwakeMode: KeepAwakeMode = .off,
         keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes,
         keepAwakePreventDisplaySleep: Bool = false,
         globalHotkey: GlobalHotkey? = .defaultToggle,
         providerStatusChecksEnabled: Bool = true,
-        webhookDestinations: [WebhookDestination] = [],
-        claudeHooksEnabled: Bool = false,
-        claudeHooksPort: Int = QuotaDisplaySettings.defaultClaudeHooksPort,
-        notifyOnSessionNeedsInput: Bool = true,
-        notifyOnSessionFinished: Bool = true,
-        notifyOnSessionFailed: Bool = true,
         paceSchedule: QuotaPaceSchedule = .default,
         localAPIEnabled: Bool = false,
-        localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
+        localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort,
+        addedProviderKeys: [String] = [],
+        customProviders: [CustomProviderEntry] = []
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
@@ -413,36 +289,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             limit: nil
         )
         self.hasCustomized = hasCustomized
-        self.alertsEnabled = alertsEnabled
-        if let alertThresholds {
-            self.alertThresholds = Self.sanitizeThresholds(alertThresholds)
-        } else {
-            self.alertThresholds = [Self.sanitizeThreshold(lowThresholdPercent)]
-        }
-        self.paceAlertsEnabled = paceAlertsEnabled
-        self.notifyOnReset = notifyOnReset
-        self.notifyOnAuthExpired = notifyOnAuthExpired
         self.refreshInterval = refreshInterval
-        self.notchHUDEnabled = notchHUDEnabled
-        let resolvedNotchTarget = notchHUDDisplayTarget
-            ?? (notchHUDShowOnExternalDisplays ? .primaryDisplay : .builtInNotch)
-        self.notchHUDDisplayTarget = resolvedNotchTarget
-        self.notchHUDShowOnExternalDisplays = resolvedNotchTarget != .builtInNotch
-        self.notchHUDAutoHideWhenIdle = notchHUDAutoHideWhenIdle
         self.keepAwakeMode = keepAwakeMode
         self.keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes)
         self.keepAwakePreventDisplaySleep = keepAwakePreventDisplaySleep
         self.globalHotkey = globalHotkey?.sanitized
         self.providerStatusChecksEnabled = providerStatusChecksEnabled
-        self.webhookDestinations = Self.sanitizeWebhookDestinations(webhookDestinations)
-        self.claudeHooksEnabled = claudeHooksEnabled
-        self.claudeHooksPort = Self.sanitizeClaudeHooksPort(claudeHooksPort)
-        self.notifyOnSessionNeedsInput = notifyOnSessionNeedsInput
-        self.notifyOnSessionFinished = notifyOnSessionFinished
-        self.notifyOnSessionFailed = notifyOnSessionFailed
         self.paceSchedule = paceSchedule.sanitized
         self.localAPIEnabled = localAPIEnabled
         self.localAPIPort = Self.sanitizeLocalAPIPort(localAPIPort)
+        self.addedProviderKeys = Self.sanitizeProviderKeys(addedProviderKeys)
+        self.customProviders = Self.sanitizeCustomProviders(customProviders)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -456,31 +313,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case todayCardProviderKeys
         case hiddenProviderKeys
         case hasCustomized
-        case alertsEnabled
-        case lowThresholdPercent
-        case alertThresholds
-        case paceAlertsEnabled
-        case notifyOnReset
-        case notifyOnAuthExpired
         case refreshInterval
-        case notchHUDEnabled
-        case notchHUDShowOnExternalDisplays
-        case notchHUDDisplayTarget
-        case notchHUDAutoHideWhenIdle
         case keepAwakeMode
         case keepAwakeCooldownMinutes
         case keepAwakePreventDisplaySleep
         case globalHotkey
         case providerStatusChecksEnabled
-        case webhookDestinations
-        case claudeHooksEnabled
-        case claudeHooksPort
-        case notifyOnSessionNeedsInput
-        case notifyOnSessionFinished
-        case notifyOnSessionFailed
         case paceSchedule
         case localAPIEnabled
         case localAPIPort
+        case addedProviderKeys
+        case customProviders
     }
 
     public init(from decoder: Decoder) throws {
@@ -514,30 +357,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             limit: nil
         )
         hasCustomized = try container.decodeIfPresent(Bool.self, forKey: .hasCustomized) ?? false
-        alertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertsEnabled) ?? false
-        alertThresholds = try Self.decodeAlertThresholds(from: container)
-        paceAlertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .paceAlertsEnabled) ?? false
-        notifyOnReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnReset) ?? true
-        notifyOnAuthExpired = try container.decodeIfPresent(Bool.self, forKey: .notifyOnAuthExpired) ?? true
         refreshInterval = try container.decodeIfPresent(
             RefreshInterval.self,
             forKey: .refreshInterval
         ) ?? .auto
-        notchHUDEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchHUDEnabled) ?? false
-        let legacyExternal = try container.decodeIfPresent(
-            Bool.self,
-            forKey: .notchHUDShowOnExternalDisplays
-        ) ?? false
-        let decodedTarget = try container.decodeIfPresent(
-            NotchHUDDisplayTarget.self,
-            forKey: .notchHUDDisplayTarget
-        ) ?? (legacyExternal ? .primaryDisplay : .builtInNotch)
-        notchHUDDisplayTarget = decodedTarget
-        notchHUDShowOnExternalDisplays = decodedTarget != .builtInNotch
-        notchHUDAutoHideWhenIdle = try container.decodeIfPresent(
-            Bool.self,
-            forKey: .notchHUDAutoHideWhenIdle
-        ) ?? false
         keepAwakeMode = try container.decodeIfPresent(
             KeepAwakeMode.self,
             forKey: .keepAwakeMode
@@ -560,18 +383,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             Bool.self,
             forKey: .providerStatusChecksEnabled
         ) ?? true
-        let rawWebhooks = try container.decodeIfPresent(
-            [WebhookDestination].self,
-            forKey: .webhookDestinations
-        ) ?? []
-        webhookDestinations = Self.sanitizeWebhookDestinations(rawWebhooks)
-        claudeHooksEnabled = try container.decodeIfPresent(Bool.self, forKey: .claudeHooksEnabled) ?? false
-        claudeHooksPort = try Self.sanitizeClaudeHooksPort(
-            container.decodeIfPresent(Int.self, forKey: .claudeHooksPort) ?? Self.defaultClaudeHooksPort
-        )
-        notifyOnSessionNeedsInput = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionNeedsInput) ?? true
-        notifyOnSessionFinished = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFinished) ?? true
-        notifyOnSessionFailed = try container.decodeIfPresent(Bool.self, forKey: .notifyOnSessionFailed) ?? true
         paceSchedule = try container.decodeIfPresent(
             QuotaPaceSchedule.self,
             forKey: .paceSchedule
@@ -582,6 +393,13 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .localAPIPort
         ) ?? Self.defaultLocalAPIPort
         localAPIPort = Self.sanitizeLocalAPIPort(rawLocalAPIPort)
+        let rawAddedProviders = try container.decodeIfPresent([String].self, forKey: .addedProviderKeys) ?? []
+        addedProviderKeys = Self.sanitizeProviderKeys(rawAddedProviders)
+        let rawCustomProviders = try container.decodeIfPresent(
+            [CustomProviderEntry].self,
+            forKey: .customProviders
+        ) ?? []
+        customProviders = Self.sanitizeCustomProviders(rawCustomProviders)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -610,12 +428,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         try container.encode(cleanedHidden, forKey: .hiddenProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
-        try encodeAlertSettings(to: &container)
         try container.encode(refreshInterval, forKey: .refreshInterval)
-        try container.encode(notchHUDEnabled, forKey: .notchHUDEnabled)
-        try container.encode(notchHUDDisplayTarget != .builtInNotch, forKey: .notchHUDShowOnExternalDisplays)
-        try container.encode(notchHUDDisplayTarget, forKey: .notchHUDDisplayTarget)
-        try container.encode(notchHUDAutoHideWhenIdle, forKey: .notchHUDAutoHideWhenIdle)
         try container.encode(keepAwakeMode, forKey: .keepAwakeMode)
         try container.encode(
             Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes),
@@ -624,22 +437,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
         try container.encode(globalHotkey?.sanitized, forKey: .globalHotkey)
         try container.encode(providerStatusChecksEnabled, forKey: .providerStatusChecksEnabled)
-        try container.encode(
-            Self.sanitizeWebhookDestinations(webhookDestinations),
-            forKey: .webhookDestinations
-        )
-        try encodeClaudeHooks(to: &container)
         try container.encode(paceSchedule.sanitized, forKey: .paceSchedule)
         try container.encode(localAPIEnabled, forKey: .localAPIEnabled)
         try container.encode(Self.sanitizeLocalAPIPort(localAPIPort), forKey: .localAPIPort)
-    }
-
-    private func encodeClaudeHooks(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
-        try container.encode(claudeHooksEnabled, forKey: .claudeHooksEnabled)
-        try container.encode(Self.sanitizeClaudeHooksPort(claudeHooksPort), forKey: .claudeHooksPort)
-        try container.encode(notifyOnSessionNeedsInput, forKey: .notifyOnSessionNeedsInput)
-        try container.encode(notifyOnSessionFinished, forKey: .notifyOnSessionFinished)
-        try container.encode(notifyOnSessionFailed, forKey: .notifyOnSessionFailed)
+        try container.encode(Self.sanitizeProviderKeys(addedProviderKeys), forKey: .addedProviderKeys)
+        try container.encode(Self.sanitizeCustomProviders(customProviders), forKey: .customProviders)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -936,89 +738,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         }
     }
 
-    public mutating func setAlertsEnabled(_ enabled: Bool) {
-        alertsEnabled = enabled
-    }
-
-    public mutating func setLowThresholdPercent(_ percent: Int) {
-        alertThresholds = [Self.sanitizeThreshold(percent)]
-    }
-
-    public mutating func setAlertThresholds(_ thresholds: [Int]) {
-        alertThresholds = Self.sanitizeThresholds(thresholds)
-    }
-
-    @discardableResult
-    public mutating func toggleAlertThreshold(_ percent: Int) -> Bool {
-        guard (Self.minAlertThresholdPercent ... Self.maxAlertThresholdPercent).contains(percent) else {
-            return false
-        }
-        var current = Self.sanitizeThresholds(alertThresholds)
-        if let index = current.firstIndex(of: percent) {
-            current.remove(at: index)
-            alertThresholds = current
-            return true
-        }
-        guard current.count < Self.maxAlertThresholds else { return false }
-        current.append(percent)
-        alertThresholds = Self.sanitizeThresholds(current)
-        return true
-    }
-
-    @discardableResult
-    public mutating func addAlertThreshold(_ percent: Int) -> Bool {
-        guard (Self.minAlertThresholdPercent ... Self.maxAlertThresholdPercent).contains(percent) else {
-            return false
-        }
-        var current = Self.sanitizeThresholds(alertThresholds)
-        guard !current.contains(percent), current.count < Self.maxAlertThresholds else { return false }
-        current.append(percent)
-        alertThresholds = Self.sanitizeThresholds(current)
-        return true
-    }
-
-    public mutating func removeAlertThreshold(_ percent: Int) {
-        alertThresholds = Self.sanitizeThresholds(alertThresholds).filter { $0 != percent }
-    }
-
-    public mutating func setPaceAlertsEnabled(_ enabled: Bool) {
-        paceAlertsEnabled = enabled
-    }
-
-    public mutating func setNotifyOnReset(_ enabled: Bool) {
-        notifyOnReset = enabled
-    }
-
-    public mutating func setNotifyOnAuthExpired(_ enabled: Bool) {
-        notifyOnAuthExpired = enabled
-    }
-
     public mutating func setRefreshInterval(_ interval: RefreshInterval) {
         refreshInterval = interval
-    }
-
-    public mutating func setNotchHUDEnabled(_ enabled: Bool) {
-        notchHUDEnabled = enabled
-    }
-
-    public mutating func setNotchHUDShowOnExternalDisplays(_ enabled: Bool) {
-        notchHUDShowOnExternalDisplays = enabled
-        if enabled {
-            if notchHUDDisplayTarget == .builtInNotch {
-                notchHUDDisplayTarget = .primaryDisplay
-            }
-        } else {
-            notchHUDDisplayTarget = .builtInNotch
-        }
-    }
-
-    public mutating func setNotchHUDDisplayTarget(_ target: NotchHUDDisplayTarget) {
-        notchHUDDisplayTarget = target
-        notchHUDShowOnExternalDisplays = target != .builtInNotch
-    }
-
-    public mutating func setNotchHUDAutoHideWhenIdle(_ enabled: Bool) {
-        notchHUDAutoHideWhenIdle = enabled
     }
 
     public mutating func setKeepAwakeMode(_ mode: KeepAwakeMode) {
@@ -1041,44 +762,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         providerStatusChecksEnabled = enabled
     }
 
-    public mutating func upsertWebhookDestination(_ destination: WebhookDestination) {
-        let cleaned = destination.sanitized
-        if let index = webhookDestinations.firstIndex(where: { $0.id == cleaned.id }) {
-            webhookDestinations[index] = cleaned
-        } else {
-            webhookDestinations.append(cleaned)
-        }
-    }
-
-    public mutating func removeWebhookDestination(id: UUID) {
-        webhookDestinations.removeAll { $0.id == id }
-    }
-
-    public mutating func setWebhookDestinationEnabled(_ enabled: Bool, id: UUID) {
-        guard let index = webhookDestinations.firstIndex(where: { $0.id == id }) else { return }
-        webhookDestinations[index].isEnabled = enabled
-    }
-
-    public mutating func setClaudeHooksEnabled(_ enabled: Bool) {
-        claudeHooksEnabled = enabled
-    }
-
-    public mutating func setClaudeHooksPort(_ port: Int) {
-        claudeHooksPort = Self.sanitizeClaudeHooksPort(port)
-    }
-
-    public mutating func setNotifyOnSessionNeedsInput(_ enabled: Bool) {
-        notifyOnSessionNeedsInput = enabled
-    }
-
-    public mutating func setNotifyOnSessionFinished(_ enabled: Bool) {
-        notifyOnSessionFinished = enabled
-    }
-
-    public mutating func setNotifyOnSessionFailed(_ enabled: Bool) {
-        notifyOnSessionFailed = enabled
-    }
-
     public mutating func setPaceSchedule(_ schedule: QuotaPaceSchedule) {
         paceSchedule = schedule.sanitized
     }
@@ -1089,6 +772,46 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public mutating func setLocalAPIPort(_ port: Int) {
         localAPIPort = Self.sanitizeLocalAPIPort(port)
+    }
+
+    public mutating func addProviderKey(_ rawKey: String) {
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        guard !key.isEmpty, !addedProviderKeys.contains(key) else { return }
+        addedProviderKeys.append(key)
+    }
+
+    public mutating func removeAddedProviderKey(_ rawKey: String) {
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        addedProviderKeys.removeAll { $0 == key }
+    }
+
+    @discardableResult
+    public mutating func addCustomProvider(displayName: String) -> CustomProviderEntry? {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let existing = customProviders.first(where: {
+            $0.displayName.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return existing
+        }
+        let reservedKeys = Set(customProviders.map(\.key))
+            .union(addedProviderKeys)
+            .union(ProviderCatalog.allEntries.map(\.key))
+        let key = ProviderCatalog.slugKey(for: trimmed, existingKeys: reservedKeys)
+        let entry = CustomProviderEntry(key: key, displayName: trimmed)
+        customProviders.append(entry)
+        return entry
+    }
+
+    public mutating func removeCustomProvider(key rawKey: String) {
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        customProviders.removeAll { $0.key == key }
+        addedProviderKeys.removeAll { $0 == key }
+    }
+
+    public func customProviderDisplayName(for rawKey: String) -> String? {
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        return customProviders.first { $0.key == key }?.displayName
     }
 
     public var sanitized: QuotaDisplaySettings {
@@ -1103,30 +826,17 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             todayCardProviderKeys: todayCardProviderKeys,
             hiddenProviderKeys: hiddenProviderKeys,
             hasCustomized: hasCustomized,
-            alertsEnabled: alertsEnabled,
-            alertThresholds: alertThresholds,
-            paceAlertsEnabled: paceAlertsEnabled,
-            notifyOnReset: notifyOnReset,
-            notifyOnAuthExpired: notifyOnAuthExpired,
             refreshInterval: refreshInterval,
-            notchHUDEnabled: notchHUDEnabled,
-            notchHUDShowOnExternalDisplays: notchHUDDisplayTarget != .builtInNotch,
-            notchHUDDisplayTarget: notchHUDDisplayTarget,
-            notchHUDAutoHideWhenIdle: notchHUDAutoHideWhenIdle,
             keepAwakeMode: keepAwakeMode,
             keepAwakeCooldownMinutes: keepAwakeCooldownMinutes,
             keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep,
             globalHotkey: globalHotkey?.sanitized,
             providerStatusChecksEnabled: providerStatusChecksEnabled,
-            webhookDestinations: webhookDestinations,
-            claudeHooksEnabled: claudeHooksEnabled,
-            claudeHooksPort: claudeHooksPort,
-            notifyOnSessionNeedsInput: notifyOnSessionNeedsInput,
-            notifyOnSessionFinished: notifyOnSessionFinished,
-            notifyOnSessionFailed: notifyOnSessionFailed,
             paceSchedule: paceSchedule.sanitized,
             localAPIEnabled: localAPIEnabled,
-            localAPIPort: localAPIPort
+            localAPIPort: localAPIPort,
+            addedProviderKeys: addedProviderKeys,
+            customProviders: customProviders
         )
     }
 
@@ -1150,51 +860,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         return result
     }
 
-    public static func sanitizeThreshold(_ value: Int) -> Int {
-        (minAlertThresholdPercent ... maxAlertThresholdPercent).contains(value)
-            ? value
-            : defaultLowThresholdPercent
-    }
-
-    public static func sanitizeThresholds(_ values: [Int]) -> [Int] {
-        let valid = values.filter { (minAlertThresholdPercent ... maxAlertThresholdPercent).contains($0) }
-        return Array(Set(valid).sorted(by: >).prefix(maxAlertThresholds))
-    }
-
-    private func encodeAlertSettings(
-        to container: inout KeyedEncodingContainer<CodingKeys>
-    ) throws {
-        try container.encode(alertsEnabled, forKey: .alertsEnabled)
-        let cleanedThresholds = Self.sanitizeThresholds(alertThresholds)
-        try container.encode(cleanedThresholds, forKey: .alertThresholds)
-        try container.encode(
-            cleanedThresholds.first ?? Self.defaultLowThresholdPercent,
-            forKey: .lowThresholdPercent
-        )
-        try container.encode(paceAlertsEnabled, forKey: .paceAlertsEnabled)
-        try container.encode(notifyOnReset, forKey: .notifyOnReset)
-        try container.encode(notifyOnAuthExpired, forKey: .notifyOnAuthExpired)
-    }
-
-    private static func decodeAlertThresholds(
-        from container: KeyedDecodingContainer<CodingKeys>
-    ) throws -> [Int] {
-        if let rawThresholds = try container.decodeIfPresent([Int].self, forKey: .alertThresholds) {
-            return sanitizeThresholds(rawThresholds)
-        }
-        let rawThreshold = try container.decodeIfPresent(
-            Int.self,
-            forKey: .lowThresholdPercent
-        ) ?? defaultLowThresholdPercent
-        return [sanitizeThreshold(rawThreshold)]
-    }
-
     public static func sanitizeKeepAwakeCooldown(_ value: Int) -> Int {
         keepAwakeCooldownPresets.contains(value) ? value : defaultKeepAwakeCooldownMinutes
-    }
-
-    public static func sanitizeClaudeHooksPort(_ value: Int) -> Int {
-        (minClaudeHooksPort ... maxClaudeHooksPort).contains(value) ? value : defaultClaudeHooksPort
     }
 
     public static func sanitizeLocalAPIPort(_ value: Int) -> Int {
@@ -1220,13 +887,23 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         return result
     }
 
-    private static func sanitizeWebhookDestinations(_ raw: [WebhookDestination]) -> [WebhookDestination] {
-        var seen = Set<UUID>()
-        var result: [WebhookDestination] = []
+    private static func sanitizeProviderKeys(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
         for item in raw {
-            let cleaned = item.sanitized
-            guard seen.insert(cleaned.id).inserted else { continue }
-            result.append(cleaned)
+            let key = ProviderCatalog.normalizeProviderKey(item)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            result.append(key)
+        }
+        return result
+    }
+
+    private static func sanitizeCustomProviders(_ raw: [CustomProviderEntry]) -> [CustomProviderEntry] {
+        var seen = Set<String>()
+        var result: [CustomProviderEntry] = []
+        for item in raw {
+            guard let clean = item.sanitized, seen.insert(clean.key).inserted else { continue }
+            result.append(clean)
         }
         return result
     }

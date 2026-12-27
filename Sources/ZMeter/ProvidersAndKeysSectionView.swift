@@ -1,8 +1,24 @@
 import SwiftUI
 import ZMeterCore
 
-/// Multi-provider Keychain credential editor and local extension host manager
-/// embedded inside `QuotaSettingsView` (designed for `popoverWidth = 368pt`).
+struct ProviderListItem: Identifiable, Equatable {
+    var id: String { key }
+    let key: String
+    let displayName: String
+    let iconClientID: String
+    let isBuiltInCredentialProvider: Bool
+    let isDetectedLocally: Bool
+    let isManuallyAdded: Bool
+    let isCustom: Bool
+    let inputPlaceholder: String
+
+    var isRemovable: Bool {
+        isCustom || (isManuallyAdded && !isDetectedLocally)
+    }
+}
+
+/// Provider/agent Keychain credential editor prioritizing locally detected agents,
+/// with a searchable dropdown to add other known providers/agents or create custom entries.
 struct ProvidersAndKeysSectionView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
@@ -10,80 +26,133 @@ struct ProvidersAndKeysSectionView: View {
 
     var zAiKeyInputBinding: Binding<String>?
 
-    @State private var expandedProviderKey: String? = "z.ai"
+    @State private var expandedProviderKey: String?
     @State private var providerInputs: [String: String] = [:]
+    @State private var isAddDropdownOpen = false
+    @State private var searchQuery = ""
+    @State private var showCustomInput = false
+    @State private var customNameInput = ""
+    @FocusState private var isSearchFocused: Bool
+    @FocusState private var isCustomNameFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeaderRow
-            builtInProvidersList
-            LocalExtensionsSectionView()
+        let detectedKeys = store.detectedCatalogProviderKeys()
+        let partition = buildItems(detectedKeys: detectedKeys)
+
+        return SettingsGroupCard(L("PROVIDERS & KEYS")) {
+            addProviderButton
+        } content: {
+            if isAddDropdownOpen {
+                ProviderAddDropdownView(
+                    detectedKeys: detectedKeys,
+                    existingKeys: Set((partition.detected + partition.added).map(\.key)),
+                    customProviders: store.quotaSettings.customProviders,
+                    searchQuery: $searchQuery,
+                    showCustomInput: $showCustomInput,
+                    customNameInput: $customNameInput,
+                    isSearchFocused: $isSearchFocused,
+                    isCustomNameFocused: $isCustomNameFocused,
+                    onSelectCatalogEntry: selectCatalogEntry,
+                    onFocusExisting: focusExistingProvider,
+                    onCreateCustom: createCustomProvider
+                )
+            }
+            groupSection(
+                title: L("DETECTED LOCALLY"),
+                items: partition.detected,
+                emptyMessage: L("No local agents detected yet. Use Add Provider to search or create one.")
+            )
+            if !partition.added.isEmpty {
+                CardHairline()
+                groupSection(title: L("ADDED & CUSTOM"), items: partition.added, emptyMessage: nil)
+            }
         }
-        .onAppear {
-            store.refreshAllProviderKeyStates()
-        }
+        .onAppear { store.refreshAllProviderKeyStates() }
+        .onChange(of: store.installedAgentInventory) { _ in store.refreshAllProviderKeyStates() }
     }
 
-    private var sectionHeaderRow: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text(L("PROVIDERS & KEYS"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Button {
-                store.reloadExtensions()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
+    private var addProviderButton: some View {
+        Button(action: toggleAddDropdown) {
+            HStack(spacing: 3) {
+                Image(systemName: isAddDropdownOpen ? "xmark" : "plus")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(isAddDropdownOpen ? L("Close") : L("Add Provider"))
+                    .font(ZType.microSemibold)
+                    .lineLimit(1)
             }
-            .buttonStyle(
-                HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.07)
+            .foregroundStyle(isAddDropdownOpen ? Color.secondary : Color.primary)
+        }
+        .buttonStyle(
+            HoverPillButtonStyle(
+                horizontalPadding: 7,
+                verticalPadding: 2.5,
+                cornerRadius: 999,
+                baseOpacity: isAddDropdownOpen ? 0.08 : 0.10
             )
-            .help(L("Reload local extensions"))
+        )
+        .help(L("Search and add providers or custom agents"))
+    }
 
-            Button {
-                store.openExtensionsFolder()
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 9.5, weight: .medium))
-                    Text(L("Extensions"))
-                        .font(ZType.microMedium)
-                        .lineLimit(1)
+    private func groupSection(title: String, items: [ProviderListItem], emptyMessage: String?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(Color.secondary.opacity(0.88))
+                if !items.isEmpty {
+                    Text("\(items.count)")
+                        .font(ZType.microMedium.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 0.5)
+                        .background(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06), in: Capsule())
                 }
-                .foregroundStyle(.primary)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(
-                HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 999, baseOpacity: 0.08)
-            )
-            .help(L("Open Extensions Folder"))
+            if items.isEmpty, let emptyMessage {
+                Text(emptyMessage)
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 2)
+            } else {
+                CardHairline()
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            CardHairline(leadingInset: 25)
+                        }
+                        providerCard(for: item)
+                    }
+                }
+            }
         }
     }
 
-    private var builtInProvidersList: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(ProviderCredentialRegistry.builtInProviders) { descriptor in
-                providerCard(for: descriptor)
-            }
-        }
-    }
-
-    private func providerCard(for descriptor: ProviderCredentialDescriptor) -> some View {
-        let isExpanded = expandedProviderKey == descriptor.canonicalKey
-        let source = store.keySource(forProvider: descriptor.canonicalKey)
+    private func providerCard(for item: ProviderListItem) -> some View {
+        let isExpanded = expandedProviderKey == item.key
+        let source = store.keySource(forProvider: item.key)
         let cardShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Button {
-                toggleProvider(descriptor.canonicalKey)
-            } label: {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(descriptor.displayName())
+        return VStack(alignment: .leading, spacing: 7) {
+            Button { toggleProvider(item.key) } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    AgentIconView(
+                        clientID: item.iconClientID,
+                        size: 17,
+                        ringColor: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+                    )
+                    Text(item.displayName)
                         .font(isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                    if item.isCustom {
+                        Text(L("Custom"))
+                            .font(ZType.micro)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 0.5)
+                            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
+                    }
                     Spacer(minLength: 4)
                     KeySourceBadgeView(source: source)
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -95,70 +164,186 @@ struct ProvidersAndKeysSectionView: View {
             .buttonStyle(.plain)
 
             if isExpanded {
-                providerEditorBody(for: descriptor)
+                providerEditorBody(for: item)
+                    .padding(.leading, 25)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .padding(.vertical, 6)
         .background(
-            Color.primary.opacity(colorScheme == .dark ? (isExpanded ? 0.05 : 0.025) : (isExpanded ? 0.035 : 0.02)),
+            isExpanded
+                ? Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.03)
+                : Color.clear,
             in: cardShape
         )
-        .overlay {
-            cardShape.strokeBorder(
-                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07),
-                lineWidth: 0.5
-            )
-        }
+        .padding(.horizontal, -6)
     }
 
     private func inputBinding(for key: String) -> Binding<String> {
-        if key == "z.ai", let zAiKeyInputBinding {
-            return zAiKeyInputBinding
-        }
-        return Binding(
-            get: { providerInputs[key] ?? "" },
-            set: { providerInputs[key] = $0 }
-        )
+        if key == "z.ai", let zAiKeyInputBinding { return zAiKeyInputBinding }
+        return Binding(get: { providerInputs[key] ?? "" }, set: { providerInputs[key] = $0 })
     }
 
-    private func providerEditorBody(for descriptor: ProviderCredentialDescriptor) -> some View {
-        let key = descriptor.canonicalKey
+    private func providerEditorBody(for item: ProviderListItem) -> some View {
+        let key = item.key
         let binding = inputBinding(for: key)
         let inputValue = binding.wrappedValue
-        let trimmed = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isTesting = store.isTestingKeyTarget("provider:\(key)")
         let hasKeychain = store.hasKeychainKey(forProvider: key)
-        let canSave = !trimmed.isEmpty && !store.isTestingAPIKey
+        let canSave = !inputValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isTestingAPIKey
         let canClear = (hasKeychain || !inputValue.isEmpty) && !store.isTestingAPIKey
-        let placeholder = hasKeychain
-            ? L("Saved in Keychain — enter to replace")
-            : descriptor.inputPlaceholder()
+        let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
         return VStack(alignment: .leading, spacing: 6) {
-            KeychainSecretFieldView(
-                placeholder: placeholder,
-                text: binding,
-                onSubmit: {
-                    guard canSave else { return }
-                    submitProviderKey(for: key)
-                }
-            )
+            KeychainSecretFieldView(placeholder: placeholder, text: binding) {
+                guard canSave else { return }
+                submitProviderKey(for: item)
+            }
             KeychainActionRowView(
-                isTesting: isTesting,
+                saveTitle: item.isBuiltInCredentialProvider ? L("Save & Test") : L("Save"),
+                isTesting: store.isTestingKeyTarget("provider:\(key)"),
                 canSave: canSave,
                 canClear: canClear,
-                onSave: { submitProviderKey(for: key) },
+                onSave: { submitProviderKey(for: item) },
                 onClear: {
                     binding.wrappedValue = ""
-                    if hasKeychain {
-                        store.clearSavedAPIKey(forProvider: key)
-                    }
-                }
+                    if hasKeychain { store.clearSavedAPIKey(forProvider: key) }
+                },
+                onRemove: item.isRemovable ? { removeProvider(item) } : nil
             )
             if let notice = store.statusNotice(forProvider: key) {
                 CredentialStatusNoticeView(notice: notice)
             }
+        }
+    }
+
+    private func buildItems(detectedKeys: Set<String>) -> (detected: [ProviderListItem], added: [ProviderListItem]) {
+        let quotaKeys = Set(store.quotas.map { ProviderCatalog.normalizeProviderKey($0.canonicalKey) })
+        let addedKeySet = Set(store.quotaSettings.addedProviderKeys)
+        let customKeys = Set(store.quotaSettings.customProviders.map(\.key))
+        var detectedItems: [ProviderListItem] = []
+        var addedItems: [ProviderListItem] = []
+        var placedKeys = Set<String>()
+
+        for entry in ProviderCatalog.allEntries {
+            let isDetected = detectedKeys.contains(entry.key)
+            let isAdded = addedKeySet.contains(entry.key)
+            let hasCred = entry.isBuiltInCredentialProvider && store.keySource(forProvider: entry.key) != .none
+            guard isDetected || isAdded || hasCred else { continue }
+            placedKeys.insert(entry.key)
+            let item = ProviderListItem(
+                key: entry.key,
+                displayName: entry.displayName(),
+                iconClientID: entry.iconClientID,
+                isBuiltInCredentialProvider: entry.isBuiltInCredentialProvider,
+                isDetectedLocally: isDetected,
+                isManuallyAdded: isAdded,
+                isCustom: false,
+                inputPlaceholder: entry.inputPlaceholder()
+            )
+            if isDetected { detectedItems.append(item) } else { addedItems.append(item) }
+        }
+        detectedItems.sort { sortDetected($0, before: $1, quotaKeys: quotaKeys) }
+        appendExtraItems(into: &addedItems, placedKeys: &placedKeys, customKeys: customKeys)
+        return (detectedItems, addedItems)
+    }
+
+    private func sortDetected(_ lhs: ProviderListItem, before rhs: ProviderListItem, quotaKeys: Set<String>) -> Bool {
+        let lRank = detectedSortRank(lhs, quotaKeys: quotaKeys)
+        let rRank = detectedSortRank(rhs, quotaKeys: quotaKeys)
+        if lRank != rRank { return lRank < rRank }
+        return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+    }
+
+    private func appendExtraItems(
+        into addedItems: inout [ProviderListItem],
+        placedKeys: inout Set<String>,
+        customKeys: Set<String>
+    ) {
+        for key in store.quotaSettings.addedProviderKeys where !placedKeys.contains(key) && !customKeys.contains(key) {
+            placedKeys.insert(key)
+            let name = store.providerDisplayName(for: key)
+            addedItems.append(ProviderListItem(
+                key: key,
+                displayName: name,
+                iconClientID: ProviderCatalog.iconClientID(for: key),
+                isBuiltInCredentialProvider: ProviderCredentialRegistry.descriptor(for: key) != nil,
+                isDetectedLocally: false,
+                isManuallyAdded: true,
+                isCustom: false,
+                inputPlaceholder: String(format: L("Enter %@ API key"), name)
+            ))
+        }
+        for custom in store.quotaSettings.customProviders where !placedKeys.contains(custom.key) {
+            placedKeys.insert(custom.key)
+            addedItems.append(ProviderListItem(
+                key: custom.key,
+                displayName: custom.displayName,
+                iconClientID: custom.key,
+                isBuiltInCredentialProvider: false,
+                isDetectedLocally: false,
+                isManuallyAdded: true,
+                isCustom: true,
+                inputPlaceholder: String(format: L("Enter %@ API key"), custom.displayName)
+            ))
+        }
+    }
+
+    private func detectedSortRank(_ item: ProviderListItem, quotaKeys: Set<String>) -> Int {
+        let hasLiveQuota = quotaKeys.contains(item.key)
+        let hasCredential = store.keySource(forProvider: item.key) != .none
+        if item.isBuiltInCredentialProvider, hasLiveQuota { return 0 }
+        if item.isBuiltInCredentialProvider, hasCredential { return 1 }
+        if item.isBuiltInCredentialProvider { return 2 }
+        return hasCredential ? 3 : 4
+    }
+
+    private func toggleAddDropdown() {
+        let opening = !isAddDropdownOpen
+        let apply = {
+            isAddDropdownOpen = opening
+            showCustomInput = false
+            searchQuery = ""
+            customNameInput = ""
+        }
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) { withAnimation(anim, apply) } else { apply() }
+        if opening { isSearchFocused = true }
+    }
+
+    private func closeAddDropdown() {
+        isAddDropdownOpen = false
+        showCustomInput = false
+        searchQuery = ""
+        customNameInput = ""
+    }
+
+    private func selectCatalogEntry(_ entry: ProviderCatalogEntry) {
+        store.addProviderKey(entry.key)
+        closeAddDropdown()
+        expandProvider(entry.key)
+    }
+
+    private func focusExistingProvider(_ key: String) {
+        closeAddDropdown()
+        expandProvider(key)
+    }
+
+    private func createCustomProvider(_ rawName: String) {
+        guard let created = store.addCustomProvider(displayName: rawName) else { return }
+        closeAddDropdown()
+        expandProvider(created.key)
+    }
+
+    private func removeProvider(_ item: ProviderListItem) {
+        providerInputs.removeValue(forKey: item.key)
+        if expandedProviderKey == item.key { expandedProviderKey = nil }
+        if item.isCustom { store.removeCustomProvider(key: item.key) } else { store.removeAddedProviderKey(item.key) }
+    }
+
+    private func expandProvider(_ key: String) {
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(anim) { expandedProviderKey = key }
+        } else {
+            expandedProviderKey = key
         }
     }
 
@@ -171,145 +356,19 @@ struct ProvidersAndKeysSectionView: View {
         }
     }
 
-    private func submitProviderKey(for key: String) {
-        let binding = inputBinding(for: key)
+    private func submitProviderKey(for item: ProviderListItem) {
+        let binding = inputBinding(for: item.key)
         let value = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task { @MainActor in
-            let saved = await store.saveAndTestAPIKey(value, forProvider: key)
+            let saved: Bool = if item.isBuiltInCredentialProvider {
+                await store.saveAndTestAPIKey(value, forProvider: item.key)
+            } else {
+                await store.saveAPIKeyOnly(value, forProvider: item.key)
+            }
             if saved, binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) == value {
                 binding.wrappedValue = ""
             }
-        }
-    }
-}
-
-struct KeySourceBadgeView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let source: APIKeySource
-
-    var body: some View {
-        if source == .none {
-            Text(source.displayLabel())
-                .font(ZType.microMedium)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        } else {
-            let positiveColor = ZColor.positive(for: colorScheme)
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(positiveColor)
-                    .frame(width: 5.5, height: 5.5)
-                Text(source.displayLabel())
-                    .font(ZType.microMedium)
-                    .foregroundStyle(positiveColor)
-                    .lineLimit(1)
-            }
-        }
-    }
-}
-
-struct KeychainSecretFieldView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let placeholder: String
-    @Binding var text: String
-    let onSubmit: () -> Void
-
-    var body: some View {
-        let inputShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        HStack(alignment: .center, spacing: 6) {
-            SecureField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .font(ZType.caption)
-                .foregroundStyle(.primary)
-                .onSubmit(onSubmit)
-
-            HStack(spacing: 3) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 9, weight: .medium))
-                Text(L("Keychain"))
-                    .font(ZType.micro)
-            }
-            .foregroundStyle(Color.secondary.opacity(0.85))
-            .fixedSize()
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: inputShape)
-        .overlay {
-            inputShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09), lineWidth: 0.5)
-        }
-    }
-}
-
-struct KeychainActionRowView: View {
-    let isTesting: Bool
-    let canSave: Bool
-    let canClear: Bool
-    let onSave: () -> Void
-    let onClear: () -> Void
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Button(action: onSave) {
-                HStack(spacing: 4) {
-                    if isTesting {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.75)
-                    }
-                    Text(isTesting ? L("Testing…") : L("Save & Test"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
-                .background(Color.accentColor.opacity(canSave ? 0.92 : 0.42), in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canSave)
-
-            Button(action: onClear) {
-                Text(L("Clear"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(canClear ? Color.primary : Color.secondary.opacity(0.6))
-                    .lineLimit(1)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 9,
-                verticalPadding: 4.5,
-                cornerRadius: 6,
-                baseOpacity: 0.10
-            ))
-            .disabled(!canClear)
-
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-struct CredentialStatusNoticeView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let notice: Store.QuotaStatusNotice
-
-    var body: some View {
-        let noticeColor: Color = switch notice.kind {
-        case .success: ZColor.positive(for: colorScheme)
-        case .warning: ZColor.warning(for: colorScheme)
-        case .error: ZColor.critical(for: colorScheme)
-        }
-        let noticeIcon = notice.kind == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-        HStack(alignment: .top, spacing: 4) {
-            Image(systemName: noticeIcon)
-                .font(.system(size: 10))
-                .foregroundStyle(noticeColor)
-                .padding(.top, 1)
-            Text(notice.message)
-                .font(ZType.micro)
-                .foregroundStyle(noticeColor)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

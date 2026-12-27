@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ZMeterCore
 import ZMeterShared
@@ -8,8 +9,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
     case general
     case menuBar
     case providers
-    case alerts
-    case cli
 
     var id: String { rawValue }
 
@@ -21,10 +20,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             "menubar.rectangle"
         case .providers:
             "key.fill"
-        case .alerts:
-            "bell.badge"
-        case .cli:
-            "terminal"
         }
     }
 
@@ -36,10 +31,17 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             "2"
         case .providers:
             "3"
-        case .alerts:
-            "4"
-        case .cli:
-            "5"
+        }
+    }
+
+    var shortcutDigit: String {
+        switch self {
+        case .general:
+            "1"
+        case .menuBar:
+            "2"
+        case .providers:
+            "3"
         }
     }
 
@@ -51,10 +53,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             L("Menu Bar", chinese: chinese)
         case .providers:
             L("Providers", chinese: chinese)
-        case .alerts:
-            L("Alerts", chinese: chinese)
-        case .cli:
-            L("CLI", chinese: chinese)
         }
     }
 
@@ -66,10 +64,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             self = .menuBar
         case .providers:
             self = .providers
-        case .alerts:
-            self = .alerts
-        case .cli:
-            self = .cli
         }
     }
 }
@@ -93,6 +87,7 @@ final class SettingsWindowState: ObservableObject {
 @MainActor
 final class SettingsWindow: NSWindow {
     private static let escapeKeyCode: UInt16 = 0x35
+    var onSelectTabShortcut: ((SettingsTab) -> Void)?
 
     static func isTextInputResponder(_ responder: NSResponder?) -> Bool {
         guard let responder else { return false }
@@ -113,7 +108,19 @@ final class SettingsWindow: NSWindow {
             performClose(nil)
             return true
         }
+        if let tab = matchedTabShortcut(for: event) {
+            onSelectTabShortcut?(tab)
+            return true
+        }
         return super.performKeyEquivalent(with: event)
+    }
+
+    private func matchedTabShortcut(for event: NSEvent) -> SettingsTab? {
+        guard event.type == .keyDown,
+              let chars = event.charactersIgnoringModifiers else { return nil }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard flags == [.command] else { return nil }
+        return SettingsTab.allCases.first { $0.shortcutDigit == chars }
     }
 
     private func isEscapeKeyEvent(_ event: NSEvent) -> Bool {
@@ -128,9 +135,13 @@ final class SettingsWindow: NSWindow {
 /// (`isReleasedWhenClosed = false`) while detaching the root SwiftUI view
 /// on close so background `Store` updates stop when closed.
 @MainActor
-final class SettingsWindowController: NSObject, NSWindowDelegate {
+final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
+    private static let toolbarIdentifier = NSToolbar.Identifier("ZMeterSettingsToolbar")
+
     let state: SettingsWindowState
     private let hostingWindowController: DetachedHostingWindowController
+    private var toolbar: NSToolbar?
+    private var tabCancellable: AnyCancellable?
 
     var window: NSWindow? { hostingWindowController.window }
     var isRootViewAttached: Bool { hostingWindowController.isRootViewAttached }
@@ -140,16 +151,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.state = state
         hostingWindowController = DetachedHostingWindowController(
             configuration: DetachedHostingWindowController.Configuration(
-                title: { L("ZMeter · Settings") },
+                title: { state.selectedTab.title() },
                 minSize: NSSize(
                     width: ZMetrics.settingsWindowMinWidth,
                     height: ZMetrics.settingsWindowMinHeight
                 ),
                 initialSize: NSSize(
-                    width: max(ZMetrics.settingsWindowMinWidth, 580),
-                    height: max(ZMetrics.settingsWindowMinHeight, 540)
+                    width: max(ZMetrics.settingsWindowMinWidth, 600),
+                    height: max(ZMetrics.settingsWindowMinHeight, 620)
                 ),
                 detachesRootViewOnClose: true,
+                usesContentMinSize: true,
                 makeWindow: { contentRect, styleMask in
                     SettingsWindow(
                         contentRect: contentRect,
@@ -158,22 +170,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                         defer: false
                     )
                 },
-                onBeforePresent: {
-                    store.refreshNotificationAuthorizationStatus()
-                },
-                onDidBecomeKey: {
-                    store.refreshNotificationAuthorizationStatus()
-                    store.refreshClaudeHooksStatus()
-                },
                 makeRootView: {
                     AnyView(
-                        SettingsWindowView(state: state, onRender: onRender)
+                        SettingsWindowView(state: state, showsTabBar: false, onRender: onRender)
                             .environmentObject(store)
                     )
                 }
             )
         )
         super.init()
+        hostingWindowController.configureWindow = { [weak self] window in
+            self?.configureToolbar(for: window)
+        }
+        tabCancellable = state.$selectedTab.sink { [weak self] tab in
+            self?.syncToolbarAndTitle(for: tab)
+        }
     }
 
     func show(tab: SettingsTab? = nil) {
@@ -181,6 +192,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             state.selectedTab = tab
         }
         hostingWindowController.show()
+        syncToolbarAndTitle(for: state.selectedTab)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -194,12 +206,78 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         hostingWindowController.windowWillClose(notification)
     }
+
+    private func configureToolbar(for window: NSWindow) {
+        let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
+        toolbar.delegate = self
+        toolbar.displayMode = .iconAndLabel
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        toolbar.selectedItemIdentifier = Self.toolbarItemIdentifier(for: state.selectedTab)
+        window.toolbar = toolbar
+        window.toolbarStyle = .preference
+        window.title = state.selectedTab.title()
+        window.standardWindowButton(.miniaturizeButton)?.isEnabled = false
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        if let settingsWindow = window as? SettingsWindow {
+            settingsWindow.onSelectTabShortcut = { [weak self] tab in
+                self?.state.selectedTab = tab
+            }
+        }
+        self.toolbar = toolbar
+    }
+
+    private func syncToolbarAndTitle(for tab: SettingsTab) {
+        guard let window else { return }
+        window.title = tab.title()
+        toolbar?.selectedItemIdentifier = Self.toolbarItemIdentifier(for: tab)
+    }
+
+    private static func toolbarItemIdentifier(for tab: SettingsTab) -> NSToolbarItem.Identifier {
+        NSToolbarItem.Identifier(tab.rawValue)
+    }
+
+    @objc private func handleToolbarSelection(_ sender: NSToolbarItem) {
+        guard let tab = SettingsTab(rawValue: sender.itemIdentifier.rawValue) else { return }
+        state.selectedTab = tab
+    }
+
+    func toolbarDefaultItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
+        SettingsTab.allCases.map(Self.toolbarItemIdentifier(for:))
+    }
+
+    func toolbarAllowedItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
+        SettingsTab.allCases.map(Self.toolbarItemIdentifier(for:))
+    }
+
+    func toolbarSelectableItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
+        SettingsTab.allCases.map(Self.toolbarItemIdentifier(for:))
+    }
+
+    func toolbar(
+        _: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar _: Bool
+    ) -> NSToolbarItem? {
+        guard let tab = SettingsTab(rawValue: itemIdentifier.rawValue) else { return nil }
+        let title = tab.title()
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.label = title
+        item.paletteLabel = title
+        item.toolTip = "\(title) (⌘\(tab.shortcutDigit))"
+        item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: title)
+        item.target = self
+        item.action = #selector(handleToolbarSelection(_:))
+        item.isEnabled = true
+        return item
+    }
 }
 
 /// Dedicated tabbed macOS workspace for ZMeter settings.
 struct SettingsWindowView: View {
     @EnvironmentObject var store: Store
     @ObservedObject var state: SettingsWindowState
+    var showsTabBar: Bool = true
     var onRender: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -207,30 +285,33 @@ struct SettingsWindowView: View {
     var body: some View {
         onRender?()
         return VStack(spacing: 0) {
-            tabBar
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
+            if showsTabBar {
+                tabBar
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
 
-            CardHairline()
+                CardHairline()
+            }
 
             ScrollView {
                 QuotaSettingsView(
                     selectedTab: state.selectedTab,
                     apiKeyInputBinding: $state.apiKeyInput
                 )
-                .padding(16)
+                .padding(.horizontal, 18)
+                .padding(.top, showsTabBar ? 14 : 16)
+                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
         .frame(
             minWidth: ZMetrics.settingsWindowMinWidth,
-            minHeight: ZMetrics.settingsWindowMinHeight
+            minHeight: showsTabBar ? nil : ZMetrics.settingsWindowMinHeight
         )
+        .frame(maxWidth: .infinity, maxHeight: showsTabBar ? nil : .infinity, alignment: .top)
         .onAppear {
             store.refreshLaunchAtLoginStatus()
-            store.refreshNotificationAuthorizationStatus()
-            store.refreshCLIInstallPath()
-            store.refreshClaudeCodeStatus()
         }
     }
 

@@ -1255,6 +1255,7 @@ public final class TokscaleService {
 
     public func loadAllProviderKeyStates(
         for extensions: [DiscoveredExtension],
+        additionalProviderKeys: [String] = [],
         completion: @escaping (
             [String: APIKeySource],
             [String: Bool],
@@ -1265,10 +1266,17 @@ public final class TokscaleService {
         credentialQueue.async { [self] in
             var sources: [String: APIKeySource] = [:]
             var presence: [String: Bool] = [:]
-            for descriptor in ProviderCredentialRegistry.builtInProviders {
-                let source = currentAPIKeySource(forProvider: descriptor.canonicalKey)
-                sources[descriptor.canonicalKey] = source
-                presence[descriptor.canonicalKey] = source == .keychain
+            var allKeys = ProviderCredentialRegistry.builtInProviders.map(\.canonicalKey)
+            var seen = Set(allKeys)
+            for rawKey in additionalProviderKeys {
+                let key = ProviderCatalog.normalizeProviderKey(rawKey)
+                guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                allKeys.append(key)
+            }
+            for key in allKeys {
+                let source = currentAPIKeySource(forProvider: key)
+                sources[key] = source
+                presence[key] = source == .keychain
             }
             var extSources: [String: APIKeySource] = [:]
             var extPresence: [String: Bool] = [:]

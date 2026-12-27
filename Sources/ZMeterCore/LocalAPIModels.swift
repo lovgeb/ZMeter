@@ -1,5 +1,42 @@
 import Foundation
 
+/// Shared version and cache staleness metadata used across the app and loopback API.
+public enum ZMeterAppInfo {
+    public static let version = "0.1.0"
+    public static let defaultQueryMaxAge: TimeInterval = 300
+}
+
+/// JSON payload returned by `GET /v1/usage` and MCP `usage_summary`.
+public struct LocalAPIUsagePayload: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let generatedAt: Date
+    public let quotaUpdatedAt: Date?
+    public let stale: Bool
+    public let isQuotaStale: Bool
+    public let ageSeconds: Int
+    public let activeDays: Int
+    public let today: Bucket
+    public let week: Bucket
+    public let month: Bucket
+    public let all: Bucket
+    public let agents: [AgentUsage]
+    public let liveAgents: [LiveAgent]
+    public let quotas: [ProviderQuota]
+    public let statusBarProviderKeys: [String]
+}
+
+/// JSON payload returned by `GET /v1/quota` and MCP `quota_status`.
+public struct LocalAPIQuotaPayload: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let generatedAt: Date
+    public let quotaUpdatedAt: Date?
+    public let stale: Bool
+    public let isQuotaStale: Bool
+    public let ageSeconds: Int
+    public let statusBarProviderKeys: [String]
+    public let quotas: [ProviderQuota]
+}
+
 /// Zero-PII health status of a single quota data source exposed over the local loopback API.
 public struct LocalAPISourceHealth: Codable, Equatable, Sendable {
     public let source: String

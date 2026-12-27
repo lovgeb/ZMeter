@@ -18,10 +18,14 @@ struct PaceScheduleSettingsSection: View {
 
     var body: some View {
         let schedule = store.quotaSettings.paceSchedule
-        VStack(alignment: .leading, spacing: 8) {
-            headerRow(schedule: schedule)
+        SettingsGroupCard(L("PACE SCHEDULE")) {
+            Text(schedule.formattedWeeklyHours())
+                .font(ZType.microMedium.monospacedDigit())
+                .foregroundStyle(.secondary)
+        } content: {
             enableToggleRow(schedule: schedule)
             if schedule.isEnabled {
+                CardHairline()
                 presetsRow(schedule: schedule)
                 workDaysRow(schedule: schedule)
                 workHoursRow(schedule: schedule)
@@ -34,19 +38,6 @@ struct PaceScheduleSettingsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private func headerRow(schedule: QuotaPaceSchedule) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text(L("PACE SCHEDULE"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(schedule.formattedWeeklyHours())
-                .font(ZType.microMedium.monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
-        .frame(height: 18)
     }
 
     private func enableToggleRow(schedule: QuotaPaceSchedule) -> some View {

@@ -1,11 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// Geometry parameters tuned for ZMeter's 316pt inner card width.
+/// Geometry parameters for ZMeter's widened dashboard Sankey diagram.
 struct SankeyLayoutMetrics: Equatable {
-    var leftLabelWidth: CGFloat = 26
-    var rightLabelWidth: CGFloat = 88
-    var labelToBarGap: CGFloat = 5
+    var leftLabelWidth: CGFloat = 24
+    var rightLabelWidth: CGFloat = 108
+    var labelToBarGap: CGFloat = 6
     var nodeBarWidth: CGFloat = 6
     var verticalPadding: CGFloat = 4
     var nodeGap: CGFloat = 6

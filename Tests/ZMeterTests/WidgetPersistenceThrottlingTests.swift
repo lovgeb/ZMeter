@@ -79,9 +79,6 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
             statusBarProviderKeys: base.displaySettings.statusBarProviderKeys,
             todayCardProviderKeys: ["anthropic"],
             hasCustomized: base.displaySettings.hasCustomized,
-            alertsEnabled: true,
-            lowThresholdPercent: 10,
-            notifyOnReset: false,
             refreshInterval: .thirtyMinutes
         )
         let sameVisible = WidgetSnapshot(
@@ -104,9 +101,6 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
             statusBarProviderKeys: base.displaySettings.statusBarProviderKeys,
             todayCardProviderKeys: base.displaySettings.todayCardProviderKeys,
             hasCustomized: base.displaySettings.hasCustomized,
-            alertsEnabled: base.displaySettings.alertsEnabled,
-            lowThresholdPercent: base.displaySettings.lowThresholdPercent,
-            notifyOnReset: base.displaySettings.notifyOnReset,
             refreshInterval: base.displaySettings.refreshInterval
         )
         let orientationVariant = WidgetSnapshot(

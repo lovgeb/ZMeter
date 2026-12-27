@@ -141,23 +141,6 @@ final class KeychainStoreCacheTests: XCTestCase {
         XCTAssertEqual(store.readKey(account: account), "external-update")
         XCTAssertEqual(mock.readCount(), 2)
     }
-
-    func testWebhookAccountsBypassLongLivedMemoryCache() {
-        let mock = LockedKeychainMock()
-        let account = KeychainStore.webhookURLAccount(for: UUID())
-        mock.storage[account] = Data("https://hooks.slack.com/services/T1/B1/SECRET".utf8)
-        let store = KeychainStore(
-            service: testService,
-            operations: mock.makeOperations(),
-            cacheTTL: 900,
-            now: { Date(timeIntervalSince1970: 1_750_000_000) }
-        )
-
-        XCTAssertNotNil(store.readKey(account: account))
-        mock.storage.removeValue(forKey: account)
-        XCTAssertNil(store.readKey(account: account))
-        XCTAssertEqual(mock.readCount(), 2)
-    }
 }
 
 final class LocalExtensionHostCacheTests: XCTestCase {

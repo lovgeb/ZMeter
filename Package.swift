@@ -16,10 +16,6 @@ let package = Package(
         .executable(
             name: "ZMeter",
             targets: ["ZMeter"]
-        ),
-        .executable(
-            name: "zmeter-cli",
-            targets: ["ZMeterCLI"]
         )
     ],
     targets: [
@@ -36,11 +32,6 @@ let package = Package(
             name: "ZMeter",
             dependencies: ["ZMeterCore", "ZMeterShared"],
             path: "Sources/ZMeter"
-        ),
-        .executableTarget(
-            name: "ZMeterCLI",
-            dependencies: ["ZMeterCore"],
-            path: "Sources/ZMeterCLI"
         ),
         .testTarget(
             name: "ZMeterTests",

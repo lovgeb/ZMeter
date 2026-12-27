@@ -177,9 +177,11 @@ struct KeepAwakeSettingsSection: View {
         let isAutomatic = settings.keepAwakeMode == .automatic
         let isOff = settings.keepAwakeMode == .off
 
-        VStack(alignment: .leading, spacing: 7) {
-            headerRow(mode: settings.keepAwakeMode, status: status)
-
+        SettingsGroupCard(L("KEEP AWAKE")) {
+            if let badgeTitle = KeepAwakePresentation.statusBadgeTitle(mode: settings.keepAwakeMode, status: status) {
+                statusBadge(mode: settings.keepAwakeMode, title: badgeTitle, status: status)
+            }
+        } content: {
             CapsuleSegmentedPicker(
                 options: KeepAwakeMode.allCases,
                 title: { $0.displayTitle() },
@@ -191,6 +193,7 @@ struct KeepAwakeSettingsSection: View {
             )
 
             cooldownRow(isAutomatic: isAutomatic)
+            CardHairline()
             preventDisplaySleepRow(isOff: isOff)
 
             Text(L("Keeps your Mac awake while coding agents work and during cooldown."))
@@ -204,19 +207,6 @@ struct KeepAwakeSettingsSection: View {
                 }
             }
         }
-    }
-
-    private func headerRow(mode: KeepAwakeMode, status: KeepAwakeStatus) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text(L("KEEP AWAKE"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-            Spacer()
-            if let badgeTitle = KeepAwakePresentation.statusBadgeTitle(mode: mode, status: status) {
-                statusBadge(mode: mode, title: badgeTitle, status: status)
-            }
-        }
-        .frame(height: 18)
     }
 
     private func statusBadge(mode: KeepAwakeMode, title: String, status: KeepAwakeStatus) -> some View {

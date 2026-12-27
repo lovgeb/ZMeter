@@ -109,7 +109,6 @@ jobs:
           set -euo pipefail
           make bundle SIGNING_MODE=adhoc
           test -x .build/ZMeter.app/Contents/MacOS/ZMeter
-          test -x .build/ZMeter.app/Contents/Helpers/zmeter
           test -d .build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex
           test -f .build/ZMeter.app/Contents/Info.plist
           test -f .build/ZMeter.app/Contents/Resources/AppIcon.icns

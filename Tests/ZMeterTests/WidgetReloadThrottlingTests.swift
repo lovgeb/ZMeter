@@ -86,10 +86,6 @@ final class WidgetReloadThrottlingTests: XCTestCase {
         let nextReadout: StatusBarReadoutMode = store.quotaSettings.readoutMode == .tokens ? .percent : .tokens
         store.setStatusBarReadoutMode(nextReadout)
         store.toggleTodayCardProvider("copilot")
-        store.setQuotaAlertsEnabled(!store.quotaSettings.alertsEnabled)
-        let nextThreshold = store.quotaSettings.lowThresholdPercent == 15 ? 25 : 15
-        store.setQuotaAlertThreshold(nextThreshold)
-        store.setQuotaAlertNotifyOnReset(!store.quotaSettings.notifyOnReset)
         let nextRefresh: RefreshInterval = store.quotaSettings.refreshInterval == .auto ? .fiveMinutes : .auto
         store.setRefreshInterval(nextRefresh)
 

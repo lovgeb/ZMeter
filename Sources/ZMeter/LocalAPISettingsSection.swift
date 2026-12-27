@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import ZMeterCore
 
-/// `LOCAL API & MCP` section rendered inside Settings (`CLI` tab) allowing users to opt in
+/// `LOCAL API & MCP` section rendered inside Settings (`General` tab) allowing users to opt in
 /// to the read-only `127.0.0.1` HTTP API and stateless Streamable HTTP MCP server.
 struct LocalAPISettingsSection: View {
     enum SnippetMode: String, CaseIterable, Identifiable {
@@ -35,15 +35,27 @@ struct LocalAPISettingsSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            headerRow()
+        let presentation = statusPresentation()
+        SettingsGroupCard(L("LOCAL API & MCP")) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(presentation.dotColor)
+                    .frame(width: 6, height: 6)
+                Text(presentation.label)
+                    .font(ZType.microMedium.monospacedDigit())
+                    .foregroundStyle(presentation.textColor)
+                    .lineLimit(1)
+            }
+        } content: {
             enableToggleRow()
+            CardHairline()
             portConfigRow()
 
             if let warningText = inlineWarningText() {
                 warningBanner(warningText)
             }
 
+            CardHairline()
             clientSetupArea()
         }
         .onAppear {
@@ -59,25 +71,6 @@ struct LocalAPISettingsSection: View {
 }
 
 private extension LocalAPISettingsSection {
-    func headerRow() -> some View {
-        let presentation = statusPresentation()
-        return HStack(alignment: .center, spacing: 6) {
-            Text(L("LOCAL API & MCP"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(presentation.dotColor)
-                    .frame(width: 6, height: 6)
-                Text(presentation.label)
-                    .font(ZType.microMedium.monospacedDigit())
-                    .foregroundStyle(presentation.textColor)
-                    .lineLimit(1)
-            }
-        }
-    }
-
     private func enableToggleRow() -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
