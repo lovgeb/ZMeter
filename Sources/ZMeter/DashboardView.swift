@@ -2718,18 +2718,15 @@ struct BottomDockBarView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 2.5) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 6.5, weight: .bold))
-                        .opacity(0.8)
-                }
-                .foregroundStyle(isHovering ? .primary : .secondary)
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 11.5, weight: .medium))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .fixedSize()
+            .controlSize(.small)
+            .tint(isHovering ? .primary : .secondary)
+            .foregroundStyle(isHovering ? .primary : .secondary)
+            .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
             .help(L("Export reports"))
             .accessibilityLabel(L("Export reports"))
             .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
