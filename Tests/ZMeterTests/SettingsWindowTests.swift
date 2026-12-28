@@ -212,11 +212,8 @@ final class SettingsWindowTests: XCTestCase {
             "Back",
             "Settings",
             "General",
-            "Menu Bar & Top Bar",
             "Providers & Keys",
-            "Alerts & CLI",
             "Auto: 1 min on power, 3 min on battery (3× slower when idle)",
-            "Triggers when remaining quota drops to or below this level",
             "Keys are stored securely in macOS Keychain."
         ]
 

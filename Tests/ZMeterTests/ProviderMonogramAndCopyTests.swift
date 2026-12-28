@@ -87,11 +87,11 @@ final class ProviderMonogramAndCopyTests: XCTestCase {
         XCTAssertEqual(L("Popover header", chinese: true), "弹窗顶部栏")
 
         let footerEN = L(
-            "Keys are stored securely in macOS Keychain. Subscriptions are detected automatically.",
+            "Keys are stored securely in macOS Keychain.",
             chinese: false
         )
         let footerZH = L(
-            "Keys are stored securely in macOS Keychain. Subscriptions are detected automatically.",
+            "Keys are stored securely in macOS Keychain.",
             chinese: true
         )
         let unavailableEN = QuotaSettingsView.unavailableProvidersFooter(["Kimi", "MiniMax"], chinese: false)
