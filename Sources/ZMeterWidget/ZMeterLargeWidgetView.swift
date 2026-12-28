@@ -38,6 +38,7 @@ struct ZMeterLargeWidgetView: View {
                 )
             } else {
                 VStack(alignment: .leading, spacing: rowSpacing) {
+                    ZMeterWidgetQuotaSectionHeader(orientation: orientation)
                     ForEach(slice.items) { item in
                         largeProviderRow(
                             item: item,
@@ -93,9 +94,12 @@ struct ZMeterLargeWidgetView: View {
             Spacer(minLength: 6)
 
             quotaMetricsStack(quota: quota, orientation: orientation)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
 
             if let nextReset {
                 ZMeterWidgetResetStampView(resetDate: nextReset, now: now)
+                    .layoutPriority(1)
             }
         }
         .padding(.horizontal, 10)
@@ -135,7 +139,6 @@ struct ZMeterLargeWidgetView: View {
 struct ZMeterWidgetHeaderView: View {
     let snapshot: WidgetSnapshot
     var now: Date = .init()
-    var showsOrientation: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
@@ -143,21 +146,10 @@ struct ZMeterWidgetHeaderView: View {
     var body: some View {
         let isStale = snapshot.isStale(now: now)
         HStack(alignment: .center, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("ZMeter")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if showsOrientation {
-                    let suffix = QuotaOrientationFormatter.suffixLabel(
-                        orientation: snapshot.displaySettings.quotaOrientation
-                    )
-                    Text("· \(suffix)")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            Text("ZMeter")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
 
             if let totals = snapshot.tokenTotals {
                 HStack(spacing: 5) {

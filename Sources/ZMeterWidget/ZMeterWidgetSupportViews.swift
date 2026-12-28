@@ -129,11 +129,13 @@ struct ZMeterProviderIdentityView: View {
                 .font(.system(size: providerFontSize, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .truncationMode(.tail)
             if !plan.isEmpty {
                 Text(plan)
                     .font(.system(size: planFontSize, weight: .regular))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
         .frame(minWidth: minWidth, alignment: .leading)
@@ -189,8 +191,7 @@ struct ZMeterWidgetStateContainer<Content: View>: View {
         VStack(alignment: .leading, spacing: headerSpacing) {
             ZMeterWidgetHeaderView(
                 snapshot: snapshot,
-                now: now,
-                showsOrientation: hasItems
+                now: now
             )
 
             if let name = resolution.unavailableProviderName, let reason = resolution.unavailableReason {
@@ -217,6 +218,19 @@ struct ZMeterWidgetStateContainer<Content: View>: View {
     }
 }
 
+struct ZMeterWidgetQuotaSectionHeader: View {
+    let orientation: StatusBarQuotaOrientation
+
+    var body: some View {
+        let suffix = QuotaOrientationFormatter.suffixLabel(orientation: orientation)
+        Text("\(widgetL("Quota", zh: "配额")) · \(suffix)")
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 2)
+    }
+}
+
 struct ZMeterWidgetResetStampView: View {
     let resetDate: Date
     let now: Date
@@ -225,8 +239,9 @@ struct ZMeterWidgetResetStampView: View {
         Text(WidgetResetFormatter.shortStamp(for: resetDate, now: now))
             .font(.system(size: 10, weight: .regular).monospacedDigit())
             .foregroundStyle(.secondary)
-            .frame(minWidth: 38, alignment: .trailing)
+            .frame(minWidth: 46, alignment: .trailing)
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 

@@ -220,22 +220,47 @@ struct ZMeterMediumWidgetView: View {
             emptyGaugeFrameSize: 24,
             emptyFontSize: 12
         ) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(items) { item in
-                    providerRow(item: item, isStale: isStale, orientation: orientation)
+            if items.count == 1, let singleItem = items.first {
+                ZMeterMediumSingleProviderView(
+                    item: singleItem,
+                    isStale: isStale,
+                    orientation: orientation,
+                    paceSchedule: snapshot.displaySettings.paceSchedule,
+                    now: now
+                )
+            } else {
+                let isCompactList = items.count >= 3
+                let rowSpacing: CGFloat = isCompactList ? 5 : 6
+                VStack(alignment: .leading, spacing: rowSpacing) {
+                    if !isCompactList {
+                        ZMeterWidgetQuotaSectionHeader(orientation: orientation)
+                    }
+                    ForEach(items) { item in
+                        providerRow(
+                            item: item,
+                            isStale: isStale,
+                            orientation: orientation,
+                            isCompact: isCompactList
+                        )
+                    }
                 }
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-            Spacer(minLength: 0)
         }
     }
 
     private func providerRow(
         item: StatusBarQuotaItem,
         isStale: Bool,
-        orientation: StatusBarQuotaOrientation
+        orientation: StatusBarQuotaOrientation,
+        isCompact: Bool
     ) -> some View {
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
+        let gaugeFrameSize: CGFloat = isCompact ? 20 : 22
+        let gaugeScale: CGFloat = isCompact ? 1.0 : 1.1
+        let horizontalPadding: CGFloat = isCompact ? 8 : 10
+        let verticalPadding: CGFloat = isCompact ? 4 : 6
 
         return HStack(alignment: .center, spacing: 8) {
             ZMeterWidgetSingleProviderGauge(
@@ -244,23 +269,30 @@ struct ZMeterMediumWidgetView: View {
                 orientation: orientation,
                 paceSchedule: snapshot.displaySettings.paceSchedule,
                 now: now,
-                frameSize: 20
+                scale: gaugeScale,
+                frameSize: gaugeFrameSize
             )
 
             ZMeterProviderIdentityView(
                 title: quota.displayTitle,
                 plan: quota.plan,
                 spacing: 1,
-                providerFontSize: 11.5,
+                providerFontSize: isCompact ? 11.5 : 12,
                 planFontSize: 9.5,
-                minWidth: 72
+                minWidth: 64
             )
-            Spacer(minLength: 4)
+            .layoutPriority(0)
+
+            Spacer(minLength: 6)
+
             providerMetrics(quota: quota, nextReset: nextReset, orientation: orientation)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .zmeterWidgetCardChrome(cornerRadius: 8)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+        .frame(maxWidth: .infinity, minHeight: isCompact ? 28 : 36, maxHeight: .infinity, alignment: .leading)
+        .zmeterWidgetCardChrome(cornerRadius: isCompact ? 8 : 10)
     }
 
     private func providerMetrics(
@@ -268,7 +300,7 @@ struct ZMeterMediumWidgetView: View {
         nextReset: Date?,
         orientation: StatusBarQuotaOrientation
     ) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             if let session = quota.sessionRemainingPercent {
                 compactPercent(label: L("5h"), remainingPercent: session, orientation: orientation)
             }
@@ -290,13 +322,14 @@ struct ZMeterMediumWidgetView: View {
             fromRemaining: remainingPercent,
             orientation: orientation
         ) ?? "—"
-        return HStack(spacing: 2.5) {
+        return HStack(spacing: 2) {
             Text(label)
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(.secondary)
             Text(formatted)
                 .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.primary)
+                .frame(minWidth: 32, alignment: .trailing)
         }
         .lineLimit(1)
     }
