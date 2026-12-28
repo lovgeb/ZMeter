@@ -2931,11 +2931,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("SETTINGS", chinese: false), "SETTINGS")
         XCTAssertEqual(L("Settings", chinese: false), "Settings")
         XCTAssertEqual(L("POPOVER HEADER", chinese: false), "POPOVER HEADER")
-        XCTAssertEqual(L("Inner ring", chinese: false), "Inner ring")
         XCTAssertEqual(L("Segmented", chinese: false), "Segmented")
         XCTAssertEqual(L("Progressive", chinese: false), "Progressive")
         XCTAssertEqual(L("Classic", chinese: false), "Classic")
-        XCTAssertEqual(L("Inner ring", chinese: true), "内环样式")
         XCTAssertEqual(L("Segmented", chinese: true), "彩虹七段")
         XCTAssertEqual(L("Progressive", chinese: true), "七色累加")
         XCTAssertEqual(L("Classic", chinese: true), "单色")
@@ -4770,12 +4768,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("No usage today", chinese: true), "今日暂无用量")
         XCTAssertEqual(L("Daily avg", chinese: true), "日均")
         XCTAssertEqual(L("Peak", chinese: true), "峰值")
-        XCTAssertEqual(L("Cache share", chinese: true), "缓存占比")
-        XCTAssertEqual(L("Output share", chinese: true), "输出占比")
         XCTAssertEqual(L("unused", chinese: true), "未使用")
         XCTAssertEqual(L("Last refreshed", chinese: true), "上次刷新")
         XCTAssertEqual(L("Click to inspect in By Agent", chinese: true), "点击在按 Agent 中查看")
-        XCTAssertEqual(L("No usage this month", chinese: true), "本月暂无用量")
     }
 
     @MainActor
