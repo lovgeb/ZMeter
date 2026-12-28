@@ -8,8 +8,6 @@ struct ZMeterLargeWidgetView: View {
     let now: Date
     let selectedProviderKey: String?
 
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
     var body: some View {
         let isStale = snapshot.isStale(now: now)
         let orientation = snapshot.displaySettings.quotaOrientation
@@ -19,30 +17,17 @@ struct ZMeterLargeWidgetView: View {
         let rowSpacing: CGFloat = isCompactLayout ? 5 : 8
         let verticalPadding: CGFloat = isCompactLayout ? 5 : 7
 
-        VStack(alignment: .leading, spacing: 10) {
-            ZMeterWidgetHeaderView(
-                snapshot: snapshot,
-                now: now,
-                showsOrientation: !slice.items.isEmpty
-            )
-
-            if let name = resolution.unavailableProviderName, let reason = resolution.unavailableReason {
-                ZMeterPinnedUnavailableView(
-                    providerName: name,
-                    reason: reason,
-                    isCompact: false
-                )
-            } else if slice.items.isEmpty {
-                ZMeterEmptyQuotaStateView(
-                    placeholderStyle: snapshot.displaySettings.defaultProviderStyle,
-                    isStale: isStale,
-                    orientation: orientation,
-                    now: now,
-                    gaugeScale: 1.25,
-                    gaugeFrameSize: 26,
-                    fontSize: 12.5
-                )
-            } else if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
+        ZMeterWidgetStateContainer(
+            snapshot: snapshot,
+            now: now,
+            resolution: resolution,
+            hasItems: !slice.items.isEmpty,
+            headerSpacing: 10,
+            emptyGaugeScale: 1.25,
+            emptyGaugeFrameSize: 26,
+            emptyFontSize: 12.5
+        ) {
+            if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
                 ZMeterLargeSingleProviderView(
                     item: singleItem,
                     tokenTotals: snapshot.tokenTotals,
@@ -74,7 +59,6 @@ struct ZMeterLargeWidgetView: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func largeProviderRow(
@@ -83,28 +67,19 @@ struct ZMeterLargeWidgetView: View {
         orientation: StatusBarQuotaOrientation,
         verticalPadding: CGFloat
     ) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let singleMode = StatusBarQuotaMode(
-            items: [item],
-            placeholderStyle: item.style,
-            quotaOrientation: orientation,
-            paceSchedule: snapshot.displaySettings.paceSchedule
-        ).adaptedForWidgetRendering(isFullColor: isFullColor)
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
 
         return HStack(alignment: .center, spacing: 10) {
-            StatusBarQuotaGauge(
-                mode: singleMode,
-                isStale: isFullColor ? isStale : false,
-                showsStaleBadge: false,
-                quotaOrientation: orientation,
+            ZMeterWidgetSingleProviderGauge(
+                item: item,
+                isStale: isStale,
+                orientation: orientation,
                 paceSchedule: snapshot.displaySettings.paceSchedule,
-                now: now
+                now: now,
+                scale: 1.3,
+                frameSize: 26
             )
-            .zmeterWidgetAccentable()
-            .scaleEffect(1.3)
-            .frame(width: 26, height: 26)
 
             ZMeterProviderIdentityView(
                 title: quota.provider,
@@ -120,11 +95,7 @@ struct ZMeterLargeWidgetView: View {
             quotaMetricsStack(quota: quota, orientation: orientation)
 
             if let nextReset {
-                Text(WidgetResetFormatter.shortStamp(for: nextReset, now: now))
-                    .font(.system(size: 10, weight: .regular).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 38, alignment: .trailing)
-                    .lineLimit(1)
+                ZMeterWidgetResetStampView(resetDate: nextReset, now: now)
             }
         }
         .padding(.horizontal, 10)
