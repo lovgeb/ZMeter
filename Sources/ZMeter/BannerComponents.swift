@@ -23,6 +23,89 @@ struct BannerDismissButton: View {
     }
 }
 
+/// Shared tinted alert banner card used in the dashboard popover for auth-expired,
+/// quota health, and provider outage notices.
+struct PopoverAlertBannerCard<Content: View>: View {
+    let iconName: String
+    let title: String
+    let detail: String
+    let accentColor: Color
+    let onDismiss: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: iconName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(accentColor)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(ZType.captionSemibold.monospacedDigit())
+                        .foregroundStyle(accentColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(detail)
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                BannerDismissButton(action: onDismiss)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                content()
+            }
+            .padding(.leading, 19)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            accentColor.opacity(colorScheme == .dark ? 0.11 : 0.09),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(accentColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
+        }
+    }
+}
+
+/// Secondary capsule action button used in popover alert banners.
+struct BannerSecondaryPillButton: View {
+    let title: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(ZType.microMedium)
+                .foregroundStyle(Color.primary.opacity(0.86))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
+                    in: Capsule()
+                )
+                .overlay {
+                    Capsule().strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                        lineWidth: 0.5
+                    )
+                }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// Shared export confirmation banner rendered in both the dashboard popover and
 /// the subscription ledger window.
 struct ExportNoticeBanner: View {

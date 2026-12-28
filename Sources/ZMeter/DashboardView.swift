@@ -801,75 +801,37 @@ struct DashboardView: View {
     private func authExpiredBanner(sources: [SourceHealth], title: String) -> some View {
         let warningColor = ZColor.warning(for: colorScheme)
         let commands = Self.quotaAuthExpiredCommands(sources: sources)
-        return VStack(alignment: .leading, spacing: 7) {
-            authExpiredBannerHeader(
-                title: title,
-                detail: Self.quotaAuthExpiredDetail(sources: sources),
-                warningColor: warningColor
-            )
-
-            if !commands.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(commands, id: \.self) { command in
-                        authExpiredCommandChip(command: command)
+        return PopoverAlertBannerCard(
+            iconName: "exclamationmark.triangle",
+            title: title,
+            detail: Self.quotaAuthExpiredDetail(sources: sources),
+            accentColor: warningColor,
+            onDismiss: { store.dismissQuotaWarning() },
+            content: {
+                if !commands.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(commands, id: \.self) { command in
+                            authExpiredCommandChip(command: command)
+                        }
                     }
                 }
-                .padding(.leading, 19)
-            }
 
-            HStack(spacing: 6) {
-                healthBannerRetryButton(
-                    warningColor: warningColor,
-                    isRetrying: store.isQuotaRefreshing,
-                    onRetry: { store.refresh(force: true) }
-                )
-                healthBannerSecondaryPill(title: L("Providers & Keys")) {
-                    store.openSettings(tab: .providers)
+                HStack(spacing: 6) {
+                    healthBannerRetryButton(
+                        warningColor: warningColor,
+                        isRetrying: store.isQuotaRefreshing,
+                        onRetry: { store.refresh(force: true) }
+                    )
+                    BannerSecondaryPillButton(title: L("Providers & Keys")) {
+                        store.openSettings(tab: .providers)
+                    }
+                    BannerSecondaryPillButton(title: L("Open Log")) {
+                        store.openLogs()
+                    }
+                    Spacer(minLength: 0)
                 }
-                healthBannerSecondaryPill(title: L("Open Log")) {
-                    store.openLogs()
-                }
-                Spacer(minLength: 0)
             }
-            .padding(.leading, 19)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            warningColor.opacity(colorScheme == .dark ? 0.11 : 0.09),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
-        }
-    }
-
-    private func authExpiredBannerHeader(
-        title: String,
-        detail: String,
-        warningColor: Color
-    ) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(warningColor)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(ZType.captionSemibold.monospacedDigit())
-                    .foregroundStyle(warningColor)
-                    .lineLimit(1)
-                Text(detail)
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            BannerDismissButton { store.dismissQuotaWarning() }
-        }
     }
 
     private func authExpiredCommandChip(command: String) -> some View {
@@ -902,27 +864,6 @@ struct DashboardView: View {
         }
     }
 
-    private func healthBannerSecondaryPill(title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(ZType.microMedium)
-                .foregroundStyle(Color.primary.opacity(0.86))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(
-                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
-                    in: Capsule()
-                )
-                .overlay {
-                    Capsule().strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                        lineWidth: 0.5
-                    )
-                }
-        }
-        .buttonStyle(.plain)
-    }
-
     private func healthBanner(
         title: String,
         detail: String,
@@ -931,27 +872,13 @@ struct DashboardView: View {
         onDismiss: @escaping () -> Void
     ) -> some View {
         let warningColor = ZColor.warning(for: colorScheme)
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .top, spacing: 7) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(warningColor)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(ZType.captionSemibold.monospacedDigit())
-                        .foregroundStyle(warningColor)
-                        .lineLimit(1)
-                    Text(detail)
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                BannerDismissButton(action: onDismiss)
-            }
-
+        return PopoverAlertBannerCard(
+            iconName: "exclamationmark.triangle",
+            title: title,
+            detail: detail,
+            accentColor: warningColor,
+            onDismiss: onDismiss
+        ) {
             HStack(spacing: 6) {
                 healthBannerRetryButton(
                     warningColor: warningColor,
@@ -959,62 +886,16 @@ struct DashboardView: View {
                     onRetry: onRetry
                 )
 
-                Button {
+                BannerSecondaryPillButton(title: L("Open Log")) {
                     store.openLogs()
-                } label: {
-                    Text(L("Open Log"))
-                        .font(ZType.microMedium)
-                        .foregroundStyle(Color.primary.opacity(0.86))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
-                            in: Capsule()
-                        )
-                        .overlay {
-                            Capsule().strokeBorder(
-                                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                                lineWidth: 0.5
-                            )
-                        }
                 }
-                .buttonStyle(.plain)
 
-                Button {
+                BannerSecondaryPillButton(title: L("Help")) {
                     store.openTroubleshootingGuide()
-                } label: {
-                    Text(L("Help"))
-                        .font(ZType.microMedium)
-                        .foregroundStyle(Color.primary.opacity(0.86))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
-                            in: Capsule()
-                        )
-                        .overlay {
-                            Capsule().strokeBorder(
-                                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                                lineWidth: 0.5
-                            )
-                        }
                 }
-                .buttonStyle(.plain)
 
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 19)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            warningColor.opacity(colorScheme == .dark ? 0.11 : 0.09),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
         }
     }
 
