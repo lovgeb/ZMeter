@@ -188,24 +188,6 @@ public enum PortablePreferencesError: Error, LocalizedError, Equatable, Sendable
 public enum PortablePreferencesStore {
     public static let defaultFileName = "zmeter-preferences.json"
     public static let maxImportFileBytes = BoundedFileReader.maxLocalConfigBytes
-    public static let didImportNotification = Notification.Name(
-        "com.zmeter.menubar.portablePreferencesDidImport"
-    )
-
-    /// Broadcasts a domain-scoped distributed notification with no sensitive payload
-    /// so running ZMeter app instances targeting the same `UserDefaults` domain reload live.
-    public static func postDidImportNotification(
-        forDomain domain: String?,
-        center: DistributedNotificationCenter = .default()
-    ) {
-        let resolvedDomain = ZMeterDefaults.canonicalDomainName(for: domain)
-        center.postNotificationName(
-            didImportNotification,
-            object: resolvedDomain,
-            userInfo: nil,
-            deliverImmediately: true
-        )
-    }
 
     public static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
@@ -244,15 +226,6 @@ public enum PortablePreferencesStore {
         return try makeEncoder().encode(bundle.sanitized)
     }
 
-    /// Encodes a portable preferences bundle into a pretty-printed, sorted-key JSON string.
-    public static func encodeString(_ bundle: PortablePreferencesBundle) throws -> String {
-        let data = try encode(bundle)
-        guard let string = String(bytes: data, encoding: .utf8) else {
-            throw PortablePreferencesError.malformedJSON("UTF-8 encoding failed.")
-        }
-        return string
-    }
-
     /// Strictly validates and decodes a portable preferences JSON payload.
     public static func decode(from data: Data) throws -> PortablePreferencesBundle {
         guard !data.isEmpty else {
@@ -268,17 +241,6 @@ public enum PortablePreferencesStore {
         } catch {
             throw PortablePreferencesError.malformedJSON(error.localizedDescription)
         }
-    }
-
-    /// Validates `data` completely and encodes both persisted payloads before
-    /// writing either key to `defaults`, preventing partial updates on failure.
-    @discardableResult
-    public static func importData(
-        _ data: Data,
-        into defaults: UserDefaults = ZMeterDefaults.shared
-    ) throws -> PortablePreferencesBundle {
-        let bundle = try decode(from: data)
-        return try applyBundle(bundle, into: defaults)
     }
 
     /// Encodes and writes a validated bundle atomically across both `UserDefaults` keys,
@@ -343,16 +305,6 @@ public enum PortablePreferencesStore {
             )
         }
         return try decode(from: data)
-    }
-
-    /// Reads, validates, and atomically imports a portable preferences file into `defaults`.
-    @discardableResult
-    public static func importFromFile(
-        at url: URL,
-        into defaults: UserDefaults = ZMeterDefaults.shared
-    ) throws -> PortablePreferencesBundle {
-        let bundle = try readBundle(from: url)
-        return try applyBundle(bundle, into: defaults)
     }
 
     private static func exceedsSizeLimit(atPath path: String) -> Bool {

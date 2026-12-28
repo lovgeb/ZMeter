@@ -18,15 +18,6 @@ enum LocalAPIServerStatus: Equatable, Sendable {
             nil
         }
     }
-
-    var conflictingPort: Int? {
-        switch self {
-        case let .portConflict(port):
-            port
-        case .stopped, .starting, .listening, .failed:
-            nil
-        }
-    }
 }
 
 /// Opt-in, read-only HTTP/1.1 & Streamable HTTP MCP listener bound strictly to IPv4 `127.0.0.1`.

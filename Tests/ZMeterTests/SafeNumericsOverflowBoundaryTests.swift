@@ -29,7 +29,7 @@ final class SafeNumericsOverflowBoundaryTests: XCTestCase {
         )
     }
 
-    func testLiveDataLoaderBuildLiveAgentsSaturatesAndHandlesNegativeInputs() {
+    func testLiveAgentResolverSaturatesAndHandlesNegativeInputs() {
         let now = Date()
         let emptyGraph = GraphJSON(summary: GraphJSON.Summary(totalTokens: 0), contributions: [])
         let snapshot = SnapshotBuilder.build(from: emptyGraph, now: now)
@@ -41,17 +41,14 @@ final class SafeNumericsOverflowBoundaryTests: XCTestCase {
             currentHour: ReaderHourStats(tokens: Int.max, messages: Int.max),
             liveModels: []
         )
-        let overflowAgents = LiveDataLoader.buildLiveAgents(
+        let overflowAgents = LiveAgentResolver.resolve(
             snapshot: snapshot,
-            hourlyEntries: [makeAntigravityEntry(tokens: 1, messages: 1)],
-            autoclaw: nil,
-            omp: nil,
-            deveco: nil,
-            antigravity: overflowSummary,
-            t3: nil,
-            openchamber: nil,
+            currentHourByClient: LiveAgentResolver.currentHourByClient(
+                from: [makeAntigravityEntry(tokens: 1, messages: 1)]
+            ),
+            readers: LiveAgentResolver.ReaderSummaries(antigravity: overflowSummary),
             now: now
-        )
+        ).liveAgents
         let overflowAgent = overflowAgents.first { $0.id == AntigravityReader.clientID }
         XCTAssertEqual(overflowAgent?.hour?.tokens, Int.max)
         XCTAssertEqual(overflowAgent?.hour?.messages, Int.max)
@@ -63,17 +60,14 @@ final class SafeNumericsOverflowBoundaryTests: XCTestCase {
             currentHour: ReaderHourStats(tokens: Int.min, messages: -10),
             liveModels: []
         )
-        let negativeAgents = LiveDataLoader.buildLiveAgents(
+        let negativeAgents = LiveAgentResolver.resolve(
             snapshot: snapshot,
-            hourlyEntries: [makeAntigravityEntry(tokens: 50, messages: -5)],
-            autoclaw: nil,
-            omp: nil,
-            deveco: nil,
-            antigravity: negativeSummary,
-            t3: nil,
-            openchamber: nil,
+            currentHourByClient: LiveAgentResolver.currentHourByClient(
+                from: [makeAntigravityEntry(tokens: 50, messages: -5)]
+            ),
+            readers: LiveAgentResolver.ReaderSummaries(antigravity: negativeSummary),
             now: now
-        )
+        ).liveAgents
         let negativeAgent = negativeAgents.first { $0.id == AntigravityReader.clientID }
         XCTAssertEqual(negativeAgent?.hour?.tokens, 50)
         XCTAssertEqual(negativeAgent?.hour?.messages, 0)

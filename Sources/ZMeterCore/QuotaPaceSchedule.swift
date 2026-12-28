@@ -157,10 +157,6 @@ public struct QuotaPaceSchedule: Codable, Equatable, Hashable, Sendable {
         activeWeekdays.count * dailyActiveMinutes
     }
 
-    public var weeklyActiveHours: Double {
-        Double(weeklyActiveMinutes) / 60.0
-    }
-
     public func applies(toWindowDuration windowDuration: TimeInterval) -> Bool {
         guard isEnabled, windowDuration.isFinite, windowDuration > 0 else { return false }
         switch scope {

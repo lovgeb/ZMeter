@@ -54,27 +54,6 @@ enum SankeyFlowReadout {
         "\(Fmt.tokens(tokens)) · \(formatShare(share))"
     }
 
-    /// Returns the dynamic `<tokens> · <shareOfAgent>` subtitle for a connected right-column model node
-    /// when an Agent or Flow is focused; returns `nil` for idle, Model focus, or unconnected models.
-    static func modelSubtitleReadout(
-        for modelID: String,
-        activeTarget: SankeyInteractionTarget?,
-        graph: SankeyGraph
-    ) -> String? {
-        guard let activeTarget else { return nil }
-        switch activeTarget {
-        case let .agent(agentID):
-            guard let flow = graph.flow(agentID: agentID, modelID: modelID) else { return nil }
-            return formatFlowReadout(tokens: flow.tokens, share: flow.shareOfAgent)
-        case let .flow(agentID, targetModelID):
-            guard targetModelID == modelID,
-                  let flow = graph.flow(agentID: agentID, modelID: modelID) else { return nil }
-            return formatFlowReadout(tokens: flow.tokens, share: flow.shareOfAgent)
-        case .model:
-            return nil
-        }
-    }
-
     private struct RawInlineReadout {
         let agentID: String
         let text: String

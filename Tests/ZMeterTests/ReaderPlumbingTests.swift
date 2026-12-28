@@ -146,47 +146,6 @@ final class ReaderPlumbingTests: XCTestCase {
         XCTAssertNil(uncachedError)
     }
 
-    func testCacheStoreLazyLoadPruningDirtySavesAndClear() {
-        let hourStart = Date(timeIntervalSince1970: 1_700_003_600)
-        let mtime = hourStart.addingTimeInterval(60)
-        let window = TranscriptCacheWindow(hourStart: hourStart, nowHourStamp: "2023-11-14 23")
-        let seeded = makeStub(mtime: mtime, tag: "seeded")
-        var loadCalls = 0
-        var saved: [[String: StubEntry]] = []
-
-        var store = ReaderTranscriptCacheStore<StubEntry>(
-            cacheName: "stub.json",
-            load: { _ in
-                loadCalls += 1
-                return ["keep": seeded, "stale": seeded]
-            },
-            save: { entries, _ in saved.append(entries) }
-        )
-        store.loadIfNeeded()
-        store.loadIfNeeded()
-        XCTAssertEqual(loadCalls, 1)
-
-        let hit = store.resolve(key: "keep", stat: TranscriptFileStat(mtime: mtime, size: 100), window: window) { _ in
-            XCTFail("Cache hit should not parse")
-            return nil
-        }
-        XCTAssertEqual(hit, seeded)
-        store.saveIfDirty()
-        XCTAssertTrue(saved.isEmpty)
-
-        let updated = makeStub(mtime: mtime, size: 140, offset: 140, tag: "updated")
-        let stat = TranscriptFileStat(mtime: mtime, size: 140)
-        _ = store.resolve(key: "keep", stat: stat, window: window) { _ in updated }
-        store.prune(keeping: ["keep"])
-        store.saveIfDirty()
-        store.saveIfDirty()
-        XCTAssertEqual(saved, [["keep": updated]])
-
-        store.clearAndSaveIfNeeded()
-        store.clearAndSaveIfNeeded()
-        XCTAssertEqual(saved, [["keep": updated], [:]])
-    }
-
     func testWindowBootstrapAndTailParseHourResetMalformedRetryAndSaturation() throws {
         var utcCalendar = Calendar(identifier: .gregorian)
         utcCalendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))

@@ -155,28 +155,6 @@ extension SankeyUsageFlowTests {
         )
     }
 
-    func testFocusedAgentAndFlowModelSubtitleReadouts() {
-        let period = makePeriod(modelsByAgent: [
-            "claude": [
-                makeSegment("claude-sonnet-4-20250514", tokens: 680_000),
-                makeSegment("o3-mini", tokens: 320_000)
-            ],
-            "codex": [makeSegment("gpt-5", tokens: 500_000)]
-        ])
-        let graph = SankeyGraphBuilder.build(period: period, options: SankeyGraphBuildOptions(chinese: false))
-        let readout: (String, SankeyInteractionTarget?) -> String? = {
-            SankeyFlowReadout.modelSubtitleReadout(for: $0, activeTarget: $1, graph: graph)
-        }
-
-        XCTAssertNil(readout("claude-sonnet-4-20250514", nil))
-        XCTAssertEqual(readout("claude-sonnet-4-20250514", .agent("claude")), "\(Fmt.tokens(680_000)) · 68%")
-        XCTAssertEqual(readout("o3-mini", .agent("claude")), "\(Fmt.tokens(320_000)) · 32%")
-        XCTAssertNil(readout("gpt-5", .agent("claude")))
-        XCTAssertEqual(readout("o3-mini", .flow(agentID: "claude", modelID: "o3-mini")), "\(Fmt.tokens(320_000)) · 32%")
-        XCTAssertNil(readout("claude-sonnet-4-20250514", .flow(agentID: "claude", modelID: "o3-mini")))
-        XCTAssertNil(readout("o3-mini", .model("o3-mini")))
-    }
-
     func testFocusedModelInlineAgentReadoutsAndCollisionGuard() {
         let period = makePeriod(modelsByAgent: [
             "claude": [makeSegment("claude-sonnet-4-20250514", tokens: 750_000)],
