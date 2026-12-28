@@ -915,7 +915,46 @@ public struct GraphJSON: Decodable, Equatable {
     public var contributions: [Contribution]
 }
 
-public struct Bucket: Codable, Equatable, Sendable {
+public protocol InputCacheMetricsProviding {
+    var input: Int { get }
+    var cacheRead: Int { get }
+    var cacheWrite: Int { get }
+}
+
+public extension InputCacheMetricsProviding {
+    var cacheHitRate: Double? {
+        PromptCacheMetrics.hitRate(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
+    }
+}
+
+public protocol UsageCostAndCacheMetricsProviding: InputCacheMetricsProviding {
+    var tokens: Int { get }
+    var estimatedCostUSD: Double { get }
+    var pricedTokens: Int { get }
+    var estimatedCacheSavingsUSD: Double { get }
+    var pricedCacheTokens: Int { get }
+}
+
+public extension UsageCostAndCacheMetricsProviding {
+    static var minimumDisplayableUSD: Double { 0.0001 }
+    var hasEstimatedCost: Bool { estimatedCostUSD > Self.minimumDisplayableUSD }
+    var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
+
+    var hasEstimatedCacheSavings: Bool {
+        estimatedCacheSavingsUSD.isFinite && estimatedCacheSavingsUSD > Self.minimumDisplayableUSD
+    }
+
+    var hasPartialCacheSavingsCoverage: Bool { cacheRead > 0 && pricedCacheTokens < cacheRead }
+
+    var cacheSavingsPercent: Double? {
+        PromptCacheMetrics.savingsPercent(
+            estimatedCostUSD: estimatedCostUSD,
+            estimatedCacheSavingsUSD: estimatedCacheSavingsUSD
+        )
+    }
+}
+
+public struct Bucket: Codable, Equatable, Sendable, UsageCostAndCacheMetricsProviding {
     public var tokens = 0
     public var messages = 0
     public var input = 0
@@ -1006,30 +1045,9 @@ public struct Bucket: Codable, Equatable, Sendable {
     }
 
     public var unpricedTokens: Int { tokens.subtractingClampedToZero(pricedTokens) }
-    public var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
-    public var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
 
     public var totalInputTokens: Int {
         PromptCacheMetrics.totalInputTokens(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
-    }
-
-    public var cacheHitRate: Double? {
-        PromptCacheMetrics.hitRate(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
-    }
-
-    public var hasEstimatedCacheSavings: Bool {
-        estimatedCacheSavingsUSD.isFinite && estimatedCacheSavingsUSD > 0.0001
-    }
-
-    public var hasPartialCacheSavingsCoverage: Bool {
-        cacheRead > 0 && pricedCacheTokens < cacheRead
-    }
-
-    public var cacheSavingsPercent: Double? {
-        PromptCacheMetrics.savingsPercent(
-            estimatedCostUSD: estimatedCostUSD,
-            estimatedCacheSavingsUSD: estimatedCacheSavingsUSD
-        )
     }
 
     public mutating func add(tokens: Int, input: Int, output: Int,
@@ -1038,15 +1056,17 @@ public struct Bucket: Codable, Equatable, Sendable {
                              estimatedCacheSavingsUSD: Double = 0, pricedCacheTokens: Int = 0)
     {
         self.tokens = self.tokens.addingSaturating(tokens)
-        self.input = self.input.addingSaturating(input)
-        self.output = self.output.addingSaturating(output)
-        self.cacheRead = self.cacheRead.addingSaturating(cacheRead)
-        self.cacheWrite = self.cacheWrite.addingSaturating(cacheWrite)
-        self.reasoning = self.reasoning.addingSaturating(reasoning)
-        self.estimatedCostUSD += estimatedCostUSD
-        self.pricedTokens = self.pricedTokens.addingSaturating(pricedTokens)
-        self.estimatedCacheSavingsUSD += estimatedCacheSavingsUSD
-        self.pricedCacheTokens = self.pricedCacheTokens.addingSaturating(pricedCacheTokens)
+        addBreakdown(
+            input: input,
+            output: output,
+            cacheRead: cacheRead,
+            cacheWrite: cacheWrite,
+            reasoning: reasoning,
+            estimatedCostUSD: estimatedCostUSD,
+            pricedTokens: pricedTokens,
+            estimatedCacheSavingsUSD: estimatedCacheSavingsUSD,
+            pricedCacheTokens: pricedCacheTokens
+        )
     }
 
     /// Kind subtotals without tokens/messages — the day `Totals` add
@@ -1069,7 +1089,7 @@ public struct Bucket: Codable, Equatable, Sendable {
     }
 }
 
-public struct AgentModelRow: Codable, Identifiable, Equatable, Sendable {
+public struct AgentModelRow: Codable, Identifiable, Equatable, Sendable, InputCacheMetricsProviding {
     public var id: String { model }
     public let model: String
     public let tokens: Int
@@ -1079,10 +1099,6 @@ public struct AgentModelRow: Codable, Identifiable, Equatable, Sendable {
     public let cacheWrite: Int
     public let estimatedCostUSD: Double
     public let pricedTokens: Int
-
-    public var cacheHitRate: Double? {
-        PromptCacheMetrics.hitRate(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
-    }
 
     public init(
         model: String,
@@ -1145,7 +1161,7 @@ public struct AgentUsage: Codable, Identifiable, Equatable, Sendable {
 }
 
 /// One day's usage split by model, stacked in a fixed model order.
-public struct ModelSegment: Codable, Identifiable, Equatable, Sendable {
+public struct ModelSegment: Codable, Identifiable, Equatable, Sendable, UsageCostAndCacheMetricsProviding {
     public var id: String { model }
     public let model: String
     public let tokens: Int
@@ -1158,28 +1174,6 @@ public struct ModelSegment: Codable, Identifiable, Equatable, Sendable {
     public let pricedTokens: Int
     public let estimatedCacheSavingsUSD: Double
     public let pricedCacheTokens: Int
-
-    public var hasEstimatedCost: Bool { estimatedCostUSD > 0.0001 }
-    public var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
-
-    public var cacheHitRate: Double? {
-        PromptCacheMetrics.hitRate(input: input, cacheRead: cacheRead, cacheWrite: cacheWrite)
-    }
-
-    public var hasEstimatedCacheSavings: Bool {
-        estimatedCacheSavingsUSD.isFinite && estimatedCacheSavingsUSD > 0.0001
-    }
-
-    public var hasPartialCacheSavingsCoverage: Bool {
-        cacheRead > 0 && pricedCacheTokens < cacheRead
-    }
-
-    public var cacheSavingsPercent: Double? {
-        PromptCacheMetrics.savingsPercent(
-            estimatedCostUSD: estimatedCostUSD,
-            estimatedCacheSavingsUSD: estimatedCacheSavingsUSD
-        )
-    }
 
     public init(
         model: String,
