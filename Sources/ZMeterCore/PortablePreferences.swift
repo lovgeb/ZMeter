@@ -2,7 +2,8 @@ import Foundation
 
 /// Versioned, portable JSON representation of ZMeter user preferences.
 /// Intentionally excludes Keychain API keys, Launch at Login registration,
-/// and machine-local CLI binary paths (`tokscalePath`, `ompPath`, `agyPath`).
+/// machine-local CLI binary paths (`tokscalePath`, `ompPath`, `agyPath`),
+/// and machine-local Local API listener settings (`localAPIEnabled`, `localAPIPort`).
 public struct PortablePreferencesBundle: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
     public static let allowedTopLevelKeys: Set<String> = [
@@ -217,11 +218,13 @@ public enum PortablePreferencesStore {
     }
 
     /// Reads portable preferences from `defaults` without touching Keychain,
-    /// Launch at Login, or machine-local CLI binary path entries.
+    /// Launch at Login, machine-local CLI binary path entries, or Local API listener settings.
     public static func exportBundle(
         from defaults: UserDefaults = ZMeterDefaults.shared
     ) -> PortablePreferencesBundle {
-        let settings = QuotaDisplayPersistence.load(from: defaults)
+        var settings = QuotaDisplayPersistence.load(from: defaults)
+        settings.setLocalAPIEnabled(false)
+        settings.setLocalAPIPort(QuotaDisplaySettings.defaultLocalAPIPort)
         let subscriptions = SubscriptionPersistence.load(from: defaults)
         return PortablePreferencesBundle(
             schemaVersion: PortablePreferencesBundle.currentSchemaVersion,
@@ -278,20 +281,29 @@ public enum PortablePreferencesStore {
         return try applyBundle(bundle, into: defaults)
     }
 
-    /// Encodes and writes a validated bundle atomically across both `UserDefaults` keys.
+    /// Encodes and writes a validated bundle atomically across both `UserDefaults` keys,
+    /// preserving machine-local Local API settings already stored in `defaults`.
     @discardableResult
     public static func applyBundle(
         _ bundle: PortablePreferencesBundle,
         into defaults: UserDefaults = ZMeterDefaults.shared
     ) throws -> PortablePreferencesBundle {
-        let sanitized = bundle.sanitized
+        var mergedSettings = bundle.sanitized.quotaSettings
+        let existingSettings = QuotaDisplayPersistence.load(from: defaults)
+        mergedSettings.setLocalAPIEnabled(existingSettings.localAPIEnabled)
+        mergedSettings.setLocalAPIPort(existingSettings.localAPIPort)
+        let applied = PortablePreferencesBundle(
+            schemaVersion: bundle.schemaVersion,
+            quotaSettings: mergedSettings,
+            subscriptions: bundle.subscriptions
+        )
         let encoder = JSONEncoder()
-        let quotaData = try encoder.encode(sanitized.quotaSettings)
-        let subscriptionsData = try encoder.encode(sanitized.subscriptions)
+        let quotaData = try encoder.encode(applied.quotaSettings)
+        let subscriptionsData = try encoder.encode(applied.subscriptions)
 
         defaults.set(quotaData, forKey: QuotaDisplayPersistence.defaultsKey)
         defaults.set(subscriptionsData, forKey: SubscriptionPersistence.defaultsKey)
-        return sanitized
+        return applied
     }
 
     /// Exports portable preferences from `defaults` and writes them atomically to `url`.
