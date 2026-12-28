@@ -109,6 +109,11 @@ final class Store: ObservableObject {
 
     @Published var quotas: [ProviderQuota] = [] {
         didSet {
+            if quotaBatchDepth > 0 {
+                pendingStatusBarSync = true
+                pendingCountdownTimerSchedule = true
+                return
+            }
             if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
                 _statusBarNow = now()
             }
@@ -119,11 +124,23 @@ final class Store: ObservableObject {
 
     @Published var unavailableQuotaProviders: [String] = []
     @Published var quotaHealth = QuotaHealthState() {
-        didSet { _ = syncStatusBarState() }
+        didSet {
+            if quotaBatchDepth > 0 {
+                pendingStatusBarSync = true
+                return
+            }
+            _ = syncStatusBarState()
+        }
     }
 
     @Published var lastSuccessfulQuotaFetch: Date? {
-        didSet { _ = syncStatusBarState() }
+        didSet {
+            if quotaBatchDepth > 0 {
+                pendingStatusBarSync = true
+                return
+            }
+            _ = syncStatusBarState()
+        }
     }
 
     @Published var providerStatuses: [String: ProviderServiceStatus] = [:] {
@@ -133,6 +150,12 @@ final class Store: ObservableObject {
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
     @Published private(set) var quotaHistory: QuotaHistorySnapshot {
         didSet {
+            if quotaBatchDepth > 0 {
+                if localAPIServer != nil {
+                    pendingLocalAPISync = true
+                }
+                return
+            }
             if localAPIServer != nil {
                 syncLocalAPIState()
             }
@@ -291,15 +314,61 @@ final class Store: ObservableObject {
     }
 
     private var isSyncingError = false
+    private var quotaBatchDepth = 0
+    private var pendingStatusBarSync = false
+    private var pendingLocalAPISync = false
+    private var pendingCountdownTimerSchedule = false
     private var apiKeyStateRevision: UInt64 = 0
+
+    private(set) var statusBarSyncCount = 0
+    var localAPISyncCount = 0
+    var localAPISnapshotBuildCount = 0
+    private(set) var quotaDefaultContextBuildCount = 0
+    private(set) var readoutCountdownScheduleCount = 0
+
+    private func performBatchedQuotaUpdates(_ body: () -> Void) {
+        quotaBatchDepth += 1
+        defer {
+            quotaBatchDepth -= 1
+            if quotaBatchDepth == 0 {
+                flushPendingQuotaSync()
+            }
+        }
+        body()
+    }
+
+    private func flushPendingQuotaSync() {
+        let needsStatusBarSync = pendingStatusBarSync
+        let needsLocalAPISync = pendingLocalAPISync
+        let needsCountdownTimer = pendingCountdownTimerSchedule
+        pendingStatusBarSync = false
+        pendingLocalAPISync = false
+        pendingCountdownTimerSchedule = false
+
+        let tracksStatusBarTime = quotaSettings.readoutMode.showsResetCountdown
+            || quotaSettings.statusBarSourceMode == .autoLimiting
+        if needsCountdownTimer, tracksStatusBarTime {
+            _statusBarNow = now()
+        }
+        if needsStatusBarSync {
+            _ = syncStatusBarState()
+        } else if needsLocalAPISync, localAPIServer != nil {
+            syncLocalAPIState()
+        }
+        if needsCountdownTimer {
+            scheduleReadoutCountdownTimer(at: _statusBarNow)
+        }
+    }
 
     @discardableResult
     private func syncStatusBarState() -> Bool {
+        statusBarSyncCount += 1
+        let context = quotaDefaultContext
         let previousLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? limitingQuotaSelection : nil
         let resolvedMode = StatusBarQuotaMode.resolve(
             from: quotas,
             settings: quotaSettings,
-            context: quotaDefaultContext,
+            context: context,
             previousLimitingSelection: previousLimiting,
             now: _statusBarNow
         )
@@ -311,7 +380,7 @@ final class Store: ObservableObject {
             snapshot: snapshot,
             quotas: quotas,
             quotaSettings: quotaSettings,
-            context: quotaDefaultContext,
+            context: context,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: quotaSettings.providerStatusChecksEnabled ? providerStatuses : [:],
@@ -319,7 +388,7 @@ final class Store: ObservableObject {
             resolvedMode: resolvedMode
         )
         if localAPIServer != nil {
-            syncLocalAPIState()
+            syncLocalAPIState(context: context)
         }
         return updated
     }
@@ -327,6 +396,7 @@ final class Store: ObservableObject {
     /// Dynamic default ranking context derived from configured subscriptions
     /// and recent period attributed token usage.
     var quotaDefaultContext: QuotaDefaultContext {
+        quotaDefaultContextBuildCount += 1
         let subscribedKeys = Set(subscriptions.keys.map { SubscriptionAttribution.canonicalKey(for: $0) })
         let recentPeriod = snapshot?.period(.month) ?? snapshot?.period(.day)
         var usageByProvider: [String: Int] = [:]
@@ -339,6 +409,13 @@ final class Store: ObservableObject {
             subscribedProviderKeys: subscribedKeys,
             providerTokenUsage: usageByProvider
         )
+    }
+
+    func statusBarQuotas(using context: QuotaDefaultContext) -> [ProviderQuota] {
+        if quotaSettings.statusBarSourceMode == .autoLimiting {
+            return statusBarState.content.mode.displayedQuotas
+        }
+        return quotaSettings.resolvedStatusBarQuotas(from: quotas, context: context)
     }
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
@@ -635,6 +712,7 @@ final class Store: ObservableObject {
     }
 
     private func scheduleReadoutCountdownTimer(at currentNow: Date) {
+        readoutCountdownScheduleCount += 1
         readoutCountdownTimer?.invalidate()
         readoutCountdownTimer = nil
         scheduledCountdownDelay = nil
@@ -2786,81 +2864,107 @@ final class Store: ObservableObject {
     }
 
     func applyQuotaFetchResult(_ result: Result<QuotaFetchResult, Error>, at now: Date = Date()) {
-        switch result {
-        case let .success(payload):
-            let pausedKeys = Set(accountProfiles.filter(\.isPaused).map(\.accountKey))
-            let filteredPayload = QuotaFetchResult(
-                quotas: payload.quotas.filter { !pausedKeys.contains($0.accountKey) },
-                unavailableProviders: payload.unavailableProviders,
-                sourceHealth: payload.sourceHealth
-            )
-            let activeCached = quotas.filter { !pausedKeys.contains($0.accountKey) }
-            let merged = DegradedQuotaMerger.merge(
-                payload: filteredPayload,
-                cachedQuotas: activeCached,
-                cachedUpdatedAt: lastSuccessfulQuotaFetch,
-                now: now
-            )
+        performBatchedQuotaUpdates {
+            switch result {
+            case let .success(payload):
+                applyQuotaFetchSuccess(payload, at: now)
+            case let .failure(error):
+                applyQuotaFetchFailure(error, at: now)
+            }
+        }
+    }
+
+    private func applyQuotaFetchSuccess(_ payload: QuotaFetchResult, at now: Date) {
+        let pausedKeys = Set(accountProfiles.filter(\.isPaused).map(\.accountKey))
+        let filteredPayload = QuotaFetchResult(
+            quotas: payload.quotas.filter { !pausedKeys.contains($0.accountKey) },
+            unavailableProviders: payload.unavailableProviders,
+            sourceHealth: payload.sourceHealth
+        )
+        let activeCached = quotas.filter { !pausedKeys.contains($0.accountKey) }
+        let merged = DegradedQuotaMerger.merge(
+            payload: filteredPayload,
+            cachedQuotas: activeCached,
+            cachedUpdatedAt: lastSuccessfulQuotaFetch,
+            now: now
+        )
+        if quotas != merged.quotas {
             quotas = merged.quotas
+        }
+        if unavailableQuotaProviders != payload.unavailableProviders {
             unavailableQuotaProviders = payload.unavailableProviders
+        }
+        if lastSuccessfulQuotaFetch != merged.quotaUpdatedAt {
             lastSuccessfulQuotaFetch = merged.quotaUpdatedAt
-            quotaHealth = QuotaHealthState(
-                sources: payload.sourceHealth,
-                isStale: merged.isStale,
-                isDismissed: false
+        }
+        let nextHealth = QuotaHealthState(
+            sources: payload.sourceHealth,
+            isStale: merged.isStale,
+            isDismissed: false
+        )
+        if quotaHealth != nextHealth {
+            quotaHealth = nextHealth
+        }
+        recordQuotaHistory(for: payload.quotas, at: now)
+        if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+            logQuotaFetchDebug(payload: payload, isStale: merged.isStale)
+        }
+    }
+
+    private func applyQuotaFetchFailure(_ error: Error, at now: Date) {
+        let health: [SourceHealth]
+        if let quotaFailure = error as? QuotaFetchFailure {
+            health = quotaFailure.sourceHealth
+        } else {
+            let entry = SourceHealth.failed(source: .tokscale, error: error, at: now)
+            health = [entry]
+            ZMeterLogger.shared.error(
+                entry.summaryText(chinese: false),
+                category: "quota",
+                stage: "tokscale",
+                code: entry.exitCode,
+                metadata: [
+                    "source": QuotaSource.tokscale.rawValue,
+                    "category": entry.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
+                    "detail": entry.message ?? ""
+                ]
             )
-            recordQuotaHistory(for: payload.quotas, at: now)
-            if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                if payload.quotas.isEmpty {
-                    print("[ZMeter] quota: none")
-                } else {
-                    for q in payload.quotas {
-                        let summary = q.metrics.map { m in
-                            let val = m.remainingPercent
-                                .flatMap(SafeNumerics.clampedRoundedPercent)
-                                .map { "\($0)%" } ?? (m.remainingLabel ?? "-")
-                            return "\(m.label)=\(val)"
-                        }.joined(separator: " ")
-                        print("[ZMeter] quota \(q.provider): \(summary)")
-                    }
-                }
-                if !payload.unavailableProviders.isEmpty {
-                    print(
-                        "[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))"
-                    )
-                }
-                if merged.isStale {
-                    print("[ZMeter] quota degraded: \(quotaHealth.failureSummary(chinese: false))")
-                }
+        }
+        // Keep previously cached `quotas` visible while marking them stale.
+        let nextHealth = QuotaHealthState(
+            sources: health,
+            isStale: true,
+            isDismissed: false
+        )
+        if quotaHealth != nextHealth {
+            quotaHealth = nextHealth
+        }
+        if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
+            print("[ZMeter] quota fetch failed: \(ZMeterLogger.redact(String(describing: error)))")
+        }
+    }
+
+    private func logQuotaFetchDebug(payload: QuotaFetchResult, isStale: Bool) {
+        if payload.quotas.isEmpty {
+            print("[ZMeter] quota: none")
+        } else {
+            for quota in payload.quotas {
+                let summary = quota.metrics.map { metric in
+                    let val = metric.remainingPercent
+                        .flatMap(SafeNumerics.clampedRoundedPercent)
+                        .map { "\($0)%" } ?? (metric.remainingLabel ?? "-")
+                    return "\(metric.label)=\(val)"
+                }.joined(separator: " ")
+                print("[ZMeter] quota \(quota.provider): \(summary)")
             }
-        case let .failure(error):
-            let health: [SourceHealth]
-            if let quotaFailure = error as? QuotaFetchFailure {
-                health = quotaFailure.sourceHealth
-            } else {
-                let entry = SourceHealth.failed(source: .tokscale, error: error, at: now)
-                health = [entry]
-                ZMeterLogger.shared.error(
-                    entry.summaryText(chinese: false),
-                    category: "quota",
-                    stage: "tokscale",
-                    code: entry.exitCode,
-                    metadata: [
-                        "source": QuotaSource.tokscale.rawValue,
-                        "category": entry.errorCategory?.rawValue ?? QuotaErrorCategory.unknown.rawValue,
-                        "detail": entry.message ?? ""
-                    ]
-                )
-            }
-            // Keep previously cached `quotas` visible while marking them stale.
-            quotaHealth = QuotaHealthState(
-                sources: health,
-                isStale: true,
-                isDismissed: false
+        }
+        if !payload.unavailableProviders.isEmpty {
+            print(
+                "[ZMeter] quota unavailable (omp oauth): \(payload.unavailableProviders.joined(separator: ", "))"
             )
-            if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
-                print("[ZMeter] quota fetch failed: \(ZMeterLogger.redact(String(describing: error)))")
-            }
+        }
+        if isStale {
+            print("[ZMeter] quota degraded: \(quotaHealth.failureSummary(chinese: false))")
         }
     }
 
