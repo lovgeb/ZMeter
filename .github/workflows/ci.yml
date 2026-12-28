@@ -33,7 +33,7 @@ jobs:
 
   build-and-test:
     name: Build and test (macOS)
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15-intel' }}
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 30
     env:
       XCODEGEN_VERSION: 2.49.1

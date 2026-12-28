@@ -42,7 +42,7 @@ jobs:
   build:
     name: Build macOS release
     needs: validate
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15-intel' }}
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 30
     permissions:
       contents: read

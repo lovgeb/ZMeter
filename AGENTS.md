@@ -46,8 +46,8 @@
 
 - `main` 分支保护规则以代码形式维护在 `.github/rulesets/main.json`（作用于 `~DEFAULT_BRANCH`），默认启用以下护栏：
   - 禁止删除分支（`deletion`）与强制推送（`non_fast_forward`）。
-  - 要求通过 Pull Request 合并（`required_approving_review_count: 0`，便于单人维护者在检查通过后合并）；仓库管理员（`RepositoryRole` / `actor_id: 5`）的绕过模式为 `"pull_request"`，从而阻止直接向 `main` 推送（包括管理员误推），同时保留 PR 场景下的管理员绕过能力。
-  - 要求必需状态检查 `SwiftFormat` 与 `SwiftLint`（与 `.github/workflows/lint.yml` 中的 job 名称一致，且均锁定 GitHub Actions 的 `integration_id: 15368`）全部通过后方可合并。
+  - 要求通过 Pull Request 合并（`required_approving_review_count: 0`，便于单人维护者在检查通过后合并）；仓库管理员（`RepositoryRole` / `actor_id: 5`）保持默认的 `"bypass_mode": "always"`，确保单人维护者在本机验收后可直接合回推送 `main`（非协作者仍受仓库写权限限制，无法推送）。
+  - 要求必需状态检查 `SwiftFormat` 与 `SwiftLint`（与 `.github/workflows/lint.yml` 中的 job 名称一致，且均锁定 GitHub Actions 的 `integration_id: 15368`）全部通过后方可合并；`Build and test (macOS)` 保持为**非必需检查**，避免 GitHub 托管 macOS runner 排队或取消阻塞本机已验收的合入。
 - 仓库管理员可通过幂等脚本同步或核验该规则集（需提前完成 `gh auth login`，且仓库为公开仓库或已启用支持 Repository Rulesets 的付费计划）：
   ```bash
   ./scripts/apply-main-ruleset.sh
@@ -55,16 +55,23 @@
   ```
   - `--check` 仅拉取远端 `Repository` / `branch` 规则集并与 `.github/rulesets/main.json` 规范化字段对比，不会调用写接口；若缺失或发生漂移则打印差异并以非零状态退出。
   - 如需指定其他仓库，可传参：`./scripts/apply-main-ruleset.sh owner/repo` 或 `./scripts/apply-main-ruleset.sh --check owner/repo`。
-- **后续演进**：待 `.github/workflows/ci.yml` 中的 macOS 工作流 `Build and test (macOS)` 长期稳定通过后，可在 `.github/rulesets/main.json` 的 `required_status_checks` 中追加 `{"context": "Build and test (macOS)", "integration_id": 15368}` 并重新运行 `./scripts/apply-main-ruleset.sh` 同步生效。
 
 ## CI 与 Release Runner 配置
 
 - `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 均已将 `make check-version` 解耦至独立的 `ubuntu-latest` 预检 job（CI 中的 `validate-version` 与 Release 中的 `validate`），即使托管 macOS runner 排队或不可用也能在数秒内完成版本与标签校验。
-- 两个工作流的 macOS 构建 job 均通过仓库变量 `vars.MACOS_RUNNER` 选择 runner（未设置时默认回退至 `macos-15-intel`）。维护者可在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 中配置 `MACOS_RUNNER`，无需修改工作流 YAML 即可切换：
-  - 托管 Apple Silicon runner：`macos-15`（或其他可用的托管 macOS ARM64 标签）；
+- 两个工作流的 macOS 构建 job 均通过仓库变量 `vars.MACOS_RUNNER` 选择 runner（未设置时默认使用 **`macos-15`**，即 Apple Silicon ARM64，确保正式 Release 默认产出 `arm64` 包）。维护者可在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 中配置 `MACOS_RUNNER`，无需修改工作流 YAML 即可切换：
+  - 托管 Apple Silicon runner（默认）：`macos-15`；
   - 托管 Intel runner：`macos-15-intel`；
   - 自托管 macOS runner：填写自托管 runner 标签（如 `self-hosted` 或自定义标签，需确保机器已安装 Xcode 命令行工具与 `make`/`python3`/`curl`/`unzip`）。
-- **架构注意事项**：`Makefile` 中的 `xcodebuild` 按宿主机架构编译，因此使用 `macos-15-intel` 会产出 `x86_64` 二进制（Release 工作流会自动基于 `runner.arch` 生成对应架构的制品名，如 `zmeter-release-x86_64-<tag>` 或 `zmeter-release-arm64-<tag>`）。发布面向 Apple Silicon 用户的正式版本时，请将 `MACOS_RUNNER` 恢复为 `macos-15` 或使用自托管 Apple Silicon runner。
+- **架构注意事项**：`Makefile` 中的 `xcodebuild` 按宿主机架构编译，Release 工作流会自动基于 `runner.arch` 生成对应架构的制品名（如 `zmeter-release-arm64-<tag>` 或 `zmeter-release-x86_64-<tag>`）。若曾临时将 `MACOS_RUNNER` 切至 `macos-15-intel`，发布面向 Apple Silicon 用户的正式版本前请恢复为 `macos-15` 或未设置状态。
+
+## Stitch Loop PR 本机验收工作流
+
+- 当 Stitch Loop 等自动化来源提交 PR 后：
+  1. 先看快速 `ubuntu-latest` 检查结果（`SwiftFormat`、`SwiftLint`、`Validate version metadata`）；
+  2. 若 `Build and test (macOS)` 正常完成且通过，可直接按常规流程合入；若 GitHub macOS runner 排队阻塞或超时取消，在本地 Apple Silicon Mac 上拉取 PR（如 `git fetch lovgeb --no-tags pull/<N>/head:refs/remotes/pr/<N>`），在隔离分支/worktree 合入待验收 PR；
+  3. 批量验收多 PR 时注意排查跨 PR 文件与语义冲突（如删除旧 API 与新增测试之间的编译冲突），以及 `.swiftlint-baseline.json` 需在最终合并态通过 `make lint-baseline` 重生成；
+  4. 按下方本地校验链串行验证通过后，再合回 `main` 并推送 `lovgeb`（**纯 PR 验收期间不要用 `SIGNING_MODE=adhoc` 产物覆盖 `/Applications/ZMeter.app`**，以免剥离 App Group entitlements）。
 
 ## 提交前构建与测试校验
 
