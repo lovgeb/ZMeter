@@ -54,26 +54,16 @@ struct ZMeterLargeSingleProviderView: View {
     }
 
     private func heroSection(quota: ProviderQuota, dominantTier: QuotaPaceTier?) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let singleMode = StatusBarQuotaMode(
-            items: [item],
-            placeholderStyle: item.style,
-            quotaOrientation: orientation,
-            paceSchedule: paceSchedule
-        ).adaptedForWidgetRendering(isFullColor: isFullColor)
-
-        return HStack(alignment: .center, spacing: 12) {
-            StatusBarQuotaGauge(
-                mode: singleMode,
-                isStale: isFullColor ? isStale : false,
-                showsStaleBadge: false,
-                quotaOrientation: orientation,
+        HStack(alignment: .center, spacing: 12) {
+            ZMeterWidgetSingleProviderGauge(
+                item: item,
+                isStale: isStale,
+                orientation: orientation,
                 paceSchedule: paceSchedule,
-                now: now
+                now: now,
+                scale: 2.8,
+                frameSize: 52
             )
-            .zmeterWidgetAccentable()
-            .scaleEffect(2.8)
-            .frame(width: 52, height: 52)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(quota.provider)
