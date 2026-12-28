@@ -13,15 +13,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build macOS release
-    runs-on: macos-15
-    timeout-minutes: 30
+  validate:
+    name: Validate release tag and version metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      XCODEGEN_VERSION: 2.49.1
-      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
     outputs:
       is_prerelease: ${{ steps.validate-tag.outputs.is_prerelease }}
     steps:
@@ -41,6 +38,39 @@ jobs:
           else
             echo "is_prerelease=false" >> "${GITHUB_OUTPUT}"
           fi
+
+  build:
+    name: Build macOS release
+    needs: validate
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15-intel' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    outputs:
+      artifact_name: ${{ steps.artifact-meta.outputs.artifact_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Determine release artifact name
+        id: artifact-meta
+        shell: bash
+        env:
+          RUNNER_ARCH: ${{ runner.arch }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "${RUNNER_ARCH}" in
+            ARM64) ARCH="arm64" ;;
+            X64) ARCH="x86_64" ;;
+            *) ARCH="$(printf '%s' "${RUNNER_ARCH}" | tr '[:upper:]' '[:lower:]')" ;;
+          esac
+          ARTIFACT_NAME="zmeter-release-${ARCH}-${RELEASE_TAG}"
+          echo "artifact_name=${ARTIFACT_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "Release artifact name: ${ARTIFACT_NAME} (runner.arch=${RUNNER_ARCH})"
 
       - name: Run unit tests
         shell: bash
@@ -237,7 +267,7 @@ jobs:
       - name: Upload release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: zmeter-release-arm64-${{ github.ref_name }}
+          name: ${{ steps.artifact-meta.outputs.artifact_name }}
           path: |
             .build/ZMeter.app.zip
             .build/SHA256SUMS.txt
@@ -246,7 +276,7 @@ jobs:
 
   publish:
     name: Attest and publish GitHub Release
-    needs: build
+    needs: [validate, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -257,7 +287,7 @@ jobs:
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: zmeter-release-arm64-${{ github.ref_name }}
+          name: ${{ needs.build.outputs.artifact_name }}
           path: dist
 
       - name: Verify SHA-256 checksums
@@ -280,7 +310,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
           set -euo pipefail
           case "$IS_PRERELEASE" in
