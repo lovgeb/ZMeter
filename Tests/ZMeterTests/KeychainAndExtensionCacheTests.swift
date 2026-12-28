@@ -239,6 +239,58 @@ final class LocalExtensionHostCacheTests: XCTestCase {
         XCTAssertEqual(symlinked.first?.isEnabled, false)
     }
 
+    func testDiscoverExtensionsSinglePassOnColdStartForceRefreshAndInvalidCacheReuse() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appending(component: "zmeter-ext-single-pass-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let brokenDir = rootDir.appending(component: "broken-ext", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: brokenDir, withIntermediateDirectories: true)
+        let brokenManifest = """
+        {"schemaVersion":1,"id":"broken-ext","name":"Broken","command":["./missing.sh"]}
+        """
+        try brokenManifest.write(
+            to: brokenDir.appending(component: "manifest.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let suiteName = "ZMeterExtSinglePass.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var directoryWalks = 0
+        var manifestReads = 0
+        let host = LocalExtensionHost(
+            extensionsDirectoryURL: rootDir,
+            userDefaults: defaults,
+            readManifestData: { url, maxBytes in
+                manifestReads += 1
+                return BoundedFileReader.readData(at: url, maxBytes: maxBytes, followSymlinks: false)
+            },
+            enumerateDirectory: { url in
+                directoryWalks += 1
+                return LocalExtensionHost.defaultEnumerateDirectory(url)
+            }
+        )
+
+        let cold = host.discoverExtensions()
+        XCTAssertEqual(cold.count, 1)
+        XCTAssertEqual(cold.first?.isValid, false)
+        XCTAssertEqual(directoryWalks, 1)
+        XCTAssertEqual(manifestReads, 1)
+
+        let cached = host.discoverExtensions()
+        XCTAssertEqual(cached.first?.isValid, false)
+        XCTAssertEqual(directoryWalks, 2)
+        XCTAssertEqual(manifestReads, 1)
+
+        _ = host.discoverExtensions(forceRefresh: true)
+        XCTAssertEqual(directoryWalks, 3)
+        XCTAssertEqual(manifestReads, 2)
+    }
+
     func testFetchQuotaReducesRepeatedKeychainLookupsToZeroOnSecondPoll() throws {
         let rootDir = FileManager.default.temporaryDirectory
             .appending(component: "zmeter-poll-cache-\(UUID().uuidString)", directoryHint: .isDirectory)

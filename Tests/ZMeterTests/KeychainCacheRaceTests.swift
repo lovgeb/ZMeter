@@ -154,28 +154,47 @@ final class KeychainCacheRaceTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let host = LocalExtensionHost(extensionsDirectoryURL: rootDir, userDefaults: defaults)
+        var manifestReads = 0
+        let host = LocalExtensionHost(
+            extensionsDirectoryURL: rootDir,
+            userDefaults: defaults,
+            readManifestData: { url, maxBytes in
+                manifestReads += 1
+                return BoundedFileReader.readData(at: url, maxBytes: maxBytes, followSymlinks: false)
+            }
+        )
         XCTAssertEqual(host.discoverExtensions().first?.isValid, false)
+        XCTAssertEqual(manifestReads, 1)
+        XCTAssertEqual(host.discoverExtensions().first?.isValid, false)
+        XCTAssertEqual(manifestReads, 1)
 
         let binDir = extDir.appending(component: "bin", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
         let scriptURL = binDir.appending(component: "probe.sh")
-        try "#!/bin/sh\necho '[]'\n".write(to: scriptURL, atomically: true, encoding: .utf8)
-        let scriptPath = scriptURL.path(percentEncoded: false)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: scriptPath)
+        try writeScript(at: scriptURL, permissions: 0o644)
         XCTAssertEqual(host.discoverExtensions().first?.isValid, false)
+        XCTAssertEqual(manifestReads, 2)
 
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptPath)
-        XCTAssertEqual(host.discoverExtensions().first?.isValid, true)
-
-        let outsideScript = rootDir.appending(component: "outside.sh")
-        try "#!/bin/sh\necho '[]'\n".write(to: outsideScript, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o755],
-            ofItemAtPath: outsideScript.path(percentEncoded: false)
+            ofItemAtPath: scriptURL.path(percentEncoded: false)
         )
+        XCTAssertEqual(host.discoverExtensions().first?.isValid, true)
+        XCTAssertEqual(manifestReads, 3)
+
+        let outsideScript = rootDir.appending(component: "outside.sh")
+        try writeScript(at: outsideScript, permissions: 0o755)
         try FileManager.default.removeItem(at: scriptURL)
         try FileManager.default.createSymbolicLink(at: scriptURL, withDestinationURL: outsideScript)
         XCTAssertEqual(host.discoverExtensions().first?.isValid, false)
+        XCTAssertEqual(manifestReads, 4)
+    }
+
+    private func writeScript(at url: URL, permissions: Int) throws {
+        try "#!/bin/sh\necho '[]'\n".write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: permissions],
+            ofItemAtPath: url.path(percentEncoded: false)
+        )
     }
 }

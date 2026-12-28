@@ -60,6 +60,14 @@ extension LocalExtensionHost {
         return dirPath
     }
 
+    func candidateExecutablePath(for command: [String], in directoryURL: URL) -> String? {
+        let rawExecutable = command.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !rawExecutable.isEmpty, !rawExecutable.hasPrefix("/"), !rawExecutable.hasPrefix("~"),
+              let dirPath = canonicalExtensionDirectoryPath(for: directoryURL) else { return nil }
+        let resolvedDir = URL(filePath: dirPath, directoryHint: .isDirectory)
+        return resolvedDir.appending(path: rawExecutable).standardizedFileURL.path(percentEncoded: false)
+    }
+
     func resolveExecutable(
         command: [String],
         in directoryURL: URL
