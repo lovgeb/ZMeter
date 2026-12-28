@@ -3,12 +3,14 @@ import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
 
-private enum StubTransportAction: Sendable {
+enum StubTransportAction: Sendable {
     case response(statusCode: Int, headers: [String: String], chunks: [Data])
     case redirect(statusCode: Int, location: URL)
+    case nonHTTPResponse(data: Data)
+    case hang(onStart: @Sendable () -> Void)
 }
 
-private final class StubProviderStatusURLProtocol: URLProtocol {
+final class StubProviderStatusURLProtocol: URLProtocol {
     static let stubIDHeader = "X-ZMeter-Stub-ID"
 
     private static let lock = NSLock()
@@ -68,39 +70,64 @@ private final class StubProviderStatusURLProtocol: URLProtocol {
 
         switch handler(request) {
         case let .redirect(statusCode, location):
-            guard let response = HTTPURLResponse(
-                url: url,
-                statusCode: statusCode,
-                httpVersion: "HTTP/1.1",
-                headerFields: ["Location": location.absoluteString]
-            ) else {
-                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-                return
-            }
-            var redirectedRequest = request
-            redirectedRequest.url = location
-            client?.urlProtocol(self, wasRedirectedTo: redirectedRequest, redirectResponse: response)
-
+            deliverRedirect(from: url, statusCode: statusCode, location: location)
         case let .response(statusCode, headers, chunks):
-            guard let response = HTTPURLResponse(
-                url: url,
-                statusCode: statusCode,
-                httpVersion: "HTTP/1.1",
-                headerFields: headers
-            ) else {
-                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-                return
-            }
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            for chunk in chunks {
-                stateLock.lock()
-                let stopped = isStopped
-                stateLock.unlock()
-                if stopped { return }
-                client?.urlProtocol(self, didLoad: chunk)
-            }
-            client?.urlProtocolDidFinishLoading(self)
+            deliverResponse(from: url, statusCode: statusCode, headers: headers, chunks: chunks)
+        case let .nonHTTPResponse(data):
+            deliverNonHTTPResponse(from: url, data: data)
+        case let .hang(onStart):
+            onStart()
         }
+    }
+
+    private func deliverRedirect(from url: URL, statusCode: Int, location: URL) {
+        guard let response = HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": location.absoluteString]
+        ) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        var redirectedRequest = request
+        redirectedRequest.url = location
+        client?.urlProtocol(self, wasRedirectedTo: redirectedRequest, redirectResponse: response)
+    }
+
+    private func deliverResponse(from url: URL, statusCode: Int, headers: [String: String], chunks: [Data]) {
+        guard let response = HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        ) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        for chunk in chunks {
+            stateLock.lock()
+            let stopped = isStopped
+            stateLock.unlock()
+            if stopped { return }
+            client?.urlProtocol(self, didLoad: chunk)
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func deliverNonHTTPResponse(from url: URL, data: Data) {
+        let response = URLResponse(
+            url: url,
+            mimeType: "application/octet-stream",
+            expectedContentLength: data.count,
+            textEncodingName: nil
+        )
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !data.isEmpty {
+            client?.urlProtocol(self, didLoad: data)
+        }
+        client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {
@@ -113,7 +140,7 @@ private final class StubProviderStatusURLProtocol: URLProtocol {
 final class ProviderStatusTransportTests: XCTestCase {
     private let anchorDate = Date(timeIntervalSince1970: 1_767_268_800)
 
-    private func makeStubSession() -> URLSession {
+    func makeStubSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubProviderStatusURLProtocol.self]
         config.httpCookieStorage = nil
@@ -123,7 +150,7 @@ final class ProviderStatusTransportTests: XCTestCase {
         return URLSession(configuration: config)
     }
 
-    private func makeStubRequest(url: URL, stubID: String) -> URLRequest {
+    func makeStubRequest(url: URL, stubID: String) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue(stubID, forHTTPHeaderField: StubProviderStatusURLProtocol.stubIDHeader)
         return request

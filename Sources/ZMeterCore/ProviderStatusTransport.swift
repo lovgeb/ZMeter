@@ -14,55 +14,216 @@ public enum ProviderStatusTransportError: Error, Equatable, Sendable {
     case responseTooLarge(maxBytes: Int)
 }
 
-private final class ProviderStatusRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let maxRedirects: Int
-    private let lock = NSLock()
-    private var redirectCount = 0
-    private var rejectedRedirect = false
+#if !canImport(FoundationNetworking)
+    private final class ProviderStatusStreamingDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let maxResponseBytes: Int
+        private let maxRedirects: Int
+        private let lock = NSLock()
 
-    init(maxRedirects: Int) {
-        self.maxRedirects = max(0, maxRedirects)
-    }
+        private var redirectCount = 0
+        private var httpResponse: HTTPURLResponse?
+        private var body = Data()
+        private var finished = false
+        private var cancelled = false
+        private var task: URLSessionDataTask?
+        private var continuation: CheckedContinuation<ProviderStatusHTTPResponse, Error>?
 
-    var didRejectRedirect: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return rejectedRedirect
-    }
+        init(maxResponseBytes: Int, maxRedirects: Int) {
+            self.maxResponseBytes = max(0, maxResponseBytes)
+            self.maxRedirects = max(0, maxRedirects)
+        }
 
-    func urlSession(
-        _: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection _: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        let allowed = evaluateRedirect(
-            originalURL: task.originalRequest?.url,
-            targetURL: request.url
-        )
-        if allowed {
-            completionHandler(request)
-        } else {
+        func start(
+            task: URLSessionDataTask,
+            continuation: CheckedContinuation<ProviderStatusHTTPResponse, Error>
+        ) {
+            let shouldCancel: Bool
             lock.lock()
-            rejectedRedirect = true
+            if cancelled || finished {
+                finished = true
+                shouldCancel = true
+            } else {
+                self.task = task
+                self.continuation = continuation
+                shouldCancel = false
+            }
             lock.unlock()
-            completionHandler(nil)
-            task.cancel()
-        }
-    }
 
-    private func evaluateRedirect(originalURL: URL?, targetURL: URL?) -> Bool {
-        guard URLSessionProviderStatusTransport.isAllowedRedirect(from: originalURL, to: targetURL) else {
-            return false
+            if shouldCancel {
+                task.cancel()
+                continuation.resume(throwing: CancellationError())
+            } else {
+                task.resume()
+            }
         }
-        lock.lock()
-        defer { lock.unlock() }
-        guard redirectCount < maxRedirects else { return false }
-        redirectCount += 1
-        return true
+
+        func cancel() {
+            let continuationToResume: CheckedContinuation<ProviderStatusHTTPResponse, Error>?
+            let taskToCancel: URLSessionDataTask?
+            lock.lock()
+            cancelled = true
+            if finished || continuation == nil {
+                continuationToResume = nil
+                taskToCancel = nil
+            } else {
+                taskToCancel = task
+                continuationToResume = finishLocked()
+            }
+            lock.unlock()
+
+            taskToCancel?.cancel()
+            continuationToResume?.resume(throwing: CancellationError())
+        }
+
+        func urlSession(
+            _: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection _: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            let allowed: Bool
+            let continuationToFail: CheckedContinuation<ProviderStatusHTTPResponse, Error>?
+
+            lock.lock()
+            if finished {
+                allowed = false
+                continuationToFail = nil
+            } else if URLSessionProviderStatusTransport.isAllowedRedirect(
+                from: task.originalRequest?.url,
+                to: request.url
+            ), redirectCount < maxRedirects {
+                redirectCount += 1
+                allowed = true
+                continuationToFail = nil
+            } else {
+                allowed = false
+                continuationToFail = finishLocked()
+            }
+            lock.unlock()
+
+            if allowed {
+                completionHandler(request)
+            } else {
+                completionHandler(nil)
+                task.cancel()
+                continuationToFail?.resume(throwing: ProviderStatusTransportError.disallowedRedirect)
+            }
+        }
+
+        func urlSession(
+            _: URLSession,
+            dataTask _: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            let disposition: URLSession.ResponseDisposition
+            let failureError: Error?
+            let continuationToFail: CheckedContinuation<ProviderStatusHTTPResponse, Error>?
+
+            lock.lock()
+            if finished {
+                disposition = .cancel
+                failureError = nil
+                continuationToFail = nil
+            } else if let httpResponse = response as? HTTPURLResponse {
+                if httpResponse.expectedContentLength > Int64(maxResponseBytes) {
+                    disposition = .cancel
+                    failureError = ProviderStatusTransportError.responseTooLarge(maxBytes: maxResponseBytes)
+                    continuationToFail = finishLocked()
+                } else {
+                    self.httpResponse = httpResponse
+                    body = Data()
+                    if httpResponse.expectedContentLength > 0 {
+                        body.reserveCapacity(min(Int(httpResponse.expectedContentLength), maxResponseBytes))
+                    }
+                    disposition = .allow
+                    failureError = nil
+                    continuationToFail = nil
+                }
+            } else {
+                disposition = .cancel
+                failureError = ProviderStatusTransportError.invalidResponse
+                continuationToFail = finishLocked()
+            }
+            lock.unlock()
+
+            completionHandler(disposition)
+            if let failureError {
+                continuationToFail?.resume(throwing: failureError)
+            }
+        }
+
+        func urlSession(
+            _: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive data: Data
+        ) {
+            let continuationToFail: CheckedContinuation<ProviderStatusHTTPResponse, Error>?
+
+            lock.lock()
+            if finished {
+                continuationToFail = nil
+            } else if data.count > maxResponseBytes - body.count {
+                continuationToFail = finishLocked()
+            } else {
+                body.append(data)
+                continuationToFail = nil
+            }
+            lock.unlock()
+
+            if let continuationToFail {
+                dataTask.cancel()
+                continuationToFail.resume(
+                    throwing: ProviderStatusTransportError.responseTooLarge(maxBytes: maxResponseBytes)
+                )
+            }
+        }
+
+        func urlSession(
+            _: URLSession,
+            task _: URLSessionTask,
+            didCompleteWithError error: Error?
+        ) {
+            let continuationToResume: CheckedContinuation<ProviderStatusHTTPResponse, Error>?
+            let result: Result<ProviderStatusHTTPResponse, Error>?
+
+            lock.lock()
+            if finished {
+                continuationToResume = nil
+                result = nil
+            } else {
+                continuationToResume = finishLocked()
+                if let error {
+                    result = .failure(error)
+                } else if let httpResponse {
+                    result = .success(
+                        ProviderStatusHTTPResponse(
+                            statusCode: httpResponse.statusCode,
+                            etag: httpResponse.value(forHTTPHeaderField: "ETag"),
+                            body: body
+                        )
+                    )
+                } else {
+                    result = .failure(ProviderStatusTransportError.invalidResponse)
+                }
+            }
+            lock.unlock()
+
+            if let continuationToResume, let result {
+                continuationToResume.resume(with: result)
+            }
+        }
+
+        private func finishLocked() -> CheckedContinuation<ProviderStatusHTTPResponse, Error>? {
+            finished = true
+            let activeContinuation = continuation
+            continuation = nil
+            task = nil
+            return activeContinuation
+        }
     }
-}
+#endif
 
 public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
     public static let defaultTimeout: TimeInterval = ProviderStatusService.defaultRequestTimeout
@@ -148,54 +309,20 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
         }
     #else
         private func fetchStreaming(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse {
-            let redirectDelegate = ProviderStatusRedirectDelegate(maxRedirects: maxRedirects)
-            let bytes: URLSession.AsyncBytes
-            let response: URLResponse
-            do {
-                (bytes, response) = try await session.bytes(for: request, delegate: redirectDelegate)
-            } catch {
-                if redirectDelegate.didRejectRedirect {
-                    throw ProviderStatusTransportError.disallowedRedirect
-                }
-                throw error
-            }
-            if redirectDelegate.didRejectRedirect {
-                throw ProviderStatusTransportError.disallowedRedirect
-            }
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw ProviderStatusTransportError.invalidResponse
-            }
-            let data = try await readBoundedBody(
-                from: bytes,
-                expectedLength: httpResponse.expectedContentLength
+            let delegate = ProviderStatusStreamingDelegate(
+                maxResponseBytes: maxResponseBytes,
+                maxRedirects: maxRedirects
             )
-            return ProviderStatusHTTPResponse(
-                statusCode: httpResponse.statusCode,
-                etag: httpResponse.value(forHTTPHeaderField: "ETag"),
-                body: data
-            )
-        }
+            let task = session.dataTask(with: request)
+            task.delegate = delegate
 
-        private func readBoundedBody(
-            from bytes: URLSession.AsyncBytes,
-            expectedLength: Int64
-        ) async throws -> Data {
-            if expectedLength > Int64(maxResponseBytes) {
-                bytes.task.cancel()
-                throw ProviderStatusTransportError.responseTooLarge(maxBytes: maxResponseBytes)
-            }
-            var data = Data()
-            if expectedLength > 0 {
-                data.reserveCapacity(min(Int(expectedLength), maxResponseBytes))
-            }
-            for try await byte in bytes {
-                if data.count >= maxResponseBytes {
-                    bytes.task.cancel()
-                    throw ProviderStatusTransportError.responseTooLarge(maxBytes: maxResponseBytes)
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    delegate.start(task: task, continuation: continuation)
                 }
-                data.append(byte)
+            } onCancel: {
+                delegate.cancel()
             }
-            return data
         }
     #endif
 }
