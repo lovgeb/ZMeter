@@ -592,10 +592,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         )
     }
 
-    func setupMainMenu() {
-        installMainMenu()
-    }
-
     func makeMenuItem(for command: AppShortcutCommand) -> NSMenuItem {
         let item = NSMenuItem(
             title: command.title,
@@ -756,14 +752,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func activateForModalPanel() {
         activateApp()
-    }
-
-    @discardableResult
-    func withModalPanelSuspended<T>(_ body: () throws -> T) rethrows -> T {
-        beginModalPanelSession()
-        defer { endModalPanelSession() }
-        activateForModalPanel()
-        return try body()
     }
 
     func popoverWillShow(_: Notification) {

@@ -33,17 +33,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
         }
     }
 
-    var shortcutDigit: String {
-        switch self {
-        case .general:
-            "1"
-        case .menuBar:
-            "2"
-        case .providers:
-            "3"
-        }
-    }
-
     func title(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .general:

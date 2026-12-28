@@ -403,19 +403,9 @@ final class Store: ObservableObject {
         isShowingSettings = false
     }
 
-    func toggleSettings() {
-        if isShowingSettings {
-            closeSettings()
-        } else {
-            openSettings()
-        }
-    }
-
     let service: TokscaleService
     let providerStatusService: ProviderStatusService
     let defaults: UserDefaults
-    private let defaultsDomain: String
-    private let distributedNotificationCenter: DistributedNotificationCenter
     private let installedAgentDetector: InstalledAgentDetector
     private let ompReader: OmpReader
     let now: () -> Date
@@ -482,7 +472,6 @@ final class Store: ObservableObject {
     var canUndoPortablePreferencesImport: Bool { lastImportUndoSnapshot != nil }
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
-    private var preferencesImportObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window derived from the active refresh interval.
     var hourlyTTL: TimeInterval {
@@ -510,8 +499,6 @@ final class Store: ObservableObject {
         service: TokscaleService = TokscaleService(),
         providerStatusService: ProviderStatusService = ProviderStatusService(),
         defaults: UserDefaults = ZMeterDefaults.shared,
-        defaultsDomain: String = ZMeterDefaults.appSuiteName,
-        distributedNotificationCenter: DistributedNotificationCenter = .default(),
         installedAgentDetector: InstalledAgentDetector = .shared,
         ompReader: OmpReader = .shared,
         now: @escaping () -> Date = Date.init,
@@ -526,8 +513,6 @@ final class Store: ObservableObject {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
-        self.defaultsDomain = ZMeterDefaults.canonicalDomainName(for: defaultsDomain)
-        self.distributedNotificationCenter = distributedNotificationCenter
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
@@ -587,9 +572,6 @@ final class Store: ObservableObject {
         }
         if let dayObserver {
             NotificationCenter.default.removeObserver(dayObserver)
-        }
-        if let preferencesImportObserver {
-            distributedNotificationCenter.removeObserver(preferencesImportObserver)
         }
     }
 
@@ -724,46 +706,6 @@ final class Store: ObservableObject {
                 }
             }
         }
-        if preferencesImportObserver == nil {
-            preferencesImportObserver = distributedNotificationCenter.addObserver(
-                forName: PortablePreferencesStore.didImportNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] notification in
-                let notifiedDomain = notification.object as? String
-                Task { @MainActor [weak self] in
-                    self?.handleExternalPortablePreferencesImport(domain: notifiedDomain)
-                }
-            }
-        }
-    }
-
-    func handleExternalPortablePreferencesImport(domain: String?) {
-        guard let domain, domain == defaultsDomain else { return }
-        reloadPortablePreferencesFromDefaults()
-    }
-
-    private func reloadPortablePreferencesFromDefaults() {
-        let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
-        let loadedSubscriptions = SubscriptionPersistence.load(from: defaults)
-        guard loadedSettings != quotaSettings || loadedSubscriptions != subscriptions else { return }
-        quotaSettings = loadedSettings
-        subscriptions = loadedSubscriptions
-        if let staged = stagedPortablePreferencesImport {
-            stagedPortablePreferencesImport = PortablePreferencesImportPreview(
-                fileURL: staged.fileURL,
-                bundle: staged.bundle,
-                currentSettings: loadedSettings,
-                currentSubscriptions: loadedSubscriptions
-            )
-        }
-        syncKeepAwake()
-        scheduleNextRefresh()
-        updateReadoutCountdownTimer()
-        onGlobalHotkeyChange?(quotaSettings.globalHotkey)
-        persistSnapshotCache()
-        syncWidgetSnapshot()
-        onUpdate?()
     }
 
     nonisolated static func nextRefreshInterval(
@@ -2740,20 +2682,6 @@ final class Store: ObservableObject {
             return .failure(PortablePreferencesError.emptyInput)
         }
         return commitPortablePreferencesBundle(preview.bundle, fileName: preview.fileName)
-    }
-
-    @discardableResult
-    func importPortablePreferences(from url: URL) -> Result<PortablePreferencesBundle, Error> {
-        do {
-            let bundle = try PortablePreferencesStore.readBundle(from: url)
-            return commitPortablePreferencesBundle(bundle, fileName: url.lastPathComponent)
-        } catch {
-            setPortablePreferencesNotice(
-                kind: .error,
-                message: portablePreferencesErrorMessage(error)
-            )
-            return .failure(error)
-        }
     }
 
     func undoLastPortablePreferencesImport() {

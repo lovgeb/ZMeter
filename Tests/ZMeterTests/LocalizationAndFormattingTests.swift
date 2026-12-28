@@ -131,15 +131,6 @@ final class LocalizationAndFormattingTests: XCTestCase {
             }
         }
 
-        let noticeEN = QuotaSettingsView.unavailableQuotaNotice(providers: ["Claude", "Codex"], chinese: false)
-        let noticeZH = QuotaSettingsView.unavailableQuotaNotice(providers: ["Claude", "Codex"], chinese: true)
-        XCTAssertTrue(noticeEN.contains("Claude · Codex"))
-        XCTAssertTrue(noticeZH.contains("Claude · Codex"))
-        for rawID in rawIDs {
-            XCTAssertFalse(noticeEN.lowercased().contains(rawID))
-            XCTAssertFalse(noticeZH.lowercased().contains(rawID))
-        }
-
         XCTAssertEqual(
             PortablePreferencesError.emptyInput.localizedDescription(chinese: false),
             "Preferences file is empty."

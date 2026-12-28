@@ -1,17 +1,6 @@
 import Foundation
 
 /// Shared `UserDefaults` domain for `ZMeter.app` (`com.zmeter.menubar`).
-public enum ZMeterDefaultsError: LocalizedError, Equatable {
-    case invalidDomain(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case let .invalidDomain(domain):
-            "Invalid defaults domain: \(domain)"
-        }
-    }
-}
-
 public enum ZMeterDefaults {
     public static let appSuiteName = "com.zmeter.menubar"
 
@@ -20,36 +9,6 @@ public enum ZMeterDefaults {
             return .standard
         }
         return UserDefaults(suiteName: appSuiteName) ?? .standard
-    }
-
-    public static func canonicalDomainName(for domain: String?) -> String {
-        guard let raw = domain?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return appSuiteName
-        }
-        return raw
-    }
-
-    public static func userDefaults(forDomain domain: String?) -> UserDefaults {
-        guard let raw = domain?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return shared
-        }
-        if raw == Bundle.main.bundleIdentifier {
-            return .standard
-        }
-        return UserDefaults(suiteName: raw) ?? .standard
-    }
-
-    public static func resolveUserDefaults(forDomain domain: String?) throws -> UserDefaults {
-        guard let raw = domain?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return shared
-        }
-        if raw == Bundle.main.bundleIdentifier {
-            return .standard
-        }
-        guard let suite = UserDefaults(suiteName: raw) else {
-            throw ZMeterDefaultsError.invalidDomain(raw)
-        }
-        return suite
     }
 }
 
