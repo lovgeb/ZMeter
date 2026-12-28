@@ -49,26 +49,21 @@ struct DevecoCacheStore {
     var globalWatermark: Int64 = 0
     var totalRows: Int64 = 0
 
-    private(set) var coldSessions: [String: DevecoCachedSession] = [:]
-    private(set) var hotSessions: [String: DevecoCachedSession] = [:]
-    private var throttle: ReaderDiskCache.ColdWriteThrottle
-    private let hotWindow: TimeInterval
-    private var coldDirty = false
-    private var hotDirty = false
-    private var forceColdWrite = false
-    private var pendingLegacyName: String?
+    private var cache: PartitionedDictionaryCache<DevecoCachedSession>
     private(set) var needsLegacyV1Rebuild = false
 
     init(
         hotWindow: TimeInterval = ReaderDiskCache.defaultHotWindow,
         coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
     ) {
-        self.hotWindow = hotWindow
-        throttle = ReaderDiskCache.ColdWriteThrottle(interval: coldThrottleInterval)
+        cache = PartitionedDictionaryCache(
+            hotWindow: hotWindow,
+            coldThrottleInterval: coldThrottleInterval
+        )
     }
 
     var hasSessions: Bool {
-        !coldSessions.isEmpty || !hotSessions.isEmpty
+        !cache.isEmpty
     }
 
     var hasState: Bool {
@@ -80,20 +75,15 @@ struct DevecoCacheStore {
     }
 
     var hasPendingLegacyMigration: Bool {
-        pendingLegacyName != nil
+        cache.hasPendingLegacyMigration
     }
 
     subscript(sessionID: String) -> DevecoCachedSession? {
-        hotSessions[sessionID] ?? coldSessions[sessionID]
+        cache[sessionID]
     }
 
     func forEachSession(_ body: (String, DevecoCachedSession) -> Void) {
-        for (sessionID, session) in coldSessions {
-            body(sessionID, session)
-        }
-        for (sessionID, session) in hotSessions {
-            body(sessionID, session)
-        }
+        cache.forEachEntry(body)
     }
 
     mutating func load(name: String, in directory: URL, now: Date = Date()) {
@@ -104,18 +94,19 @@ struct DevecoCacheStore {
             in: directory
         )
         if loaded.hasPartitionedFiles {
-            if let cold = loaded.cold, cold.version == DevecoCacheState.currentVersion {
-                coldSessions = cold.sessions
-            }
+            let coldSessions = loaded.cold?.version == DevecoCacheState.currentVersion
+                ? (loaded.cold?.sessions ?? [:])
+                : [:]
+            let hotSessions: [String: DevecoCachedSession]
             if let hot = loaded.hot, hot.version == DevecoCacheState.currentVersion {
                 hotSessions = hot.sessions
                 fileSignature = hot.fileSignature
                 globalWatermark = hot.globalWatermark
                 totalRows = hot.totalRows
+            } else {
+                hotSessions = [:]
             }
-            for sessionID in hotSessions.keys {
-                coldSessions.removeValue(forKey: sessionID)
-            }
+            cache.loadPartitioned(cold: coldSessions, hot: hotSessions)
             return
         }
 
@@ -131,8 +122,7 @@ struct DevecoCacheStore {
         fileSignature = legacyV2.fileSignature
         globalWatermark = legacyV2.globalWatermark
         totalRows = legacyV2.totalRows
-        partitionLoadedSessions(legacyV2.sessions, now: now)
-        markMigrating(from: name)
+        cache.loadLegacy(legacyV2.sessions, legacyName: name, now: now, activityDate: Self.activityDate(for:))
         return true
     }
 
@@ -156,9 +146,8 @@ struct DevecoCacheStore {
                 maxWatermark = max(maxWatermark, entry.watermark)
             }
             globalWatermark = maxWatermark
-            partitionLoadedSessions(converted, now: now)
+            cache.loadLegacy(converted, legacyName: candidate, now: now, activityDate: Self.activityDate(for:))
             needsLegacyV1Rebuild = true
-            markMigrating(from: candidate)
             return
         }
     }
@@ -169,44 +158,25 @@ struct DevecoCacheStore {
         wasCached: Bool,
         now: Date
     ) {
-        if wasCached || isHot(session, now: now) {
-            hotSessions[key] = session
-            hotDirty = true
-            if coldSessions.removeValue(forKey: key) != nil {
-                coldDirty = true
-            }
-        } else {
-            coldSessions[key] = session
-            coldDirty = true
-            if hotSessions.removeValue(forKey: key) != nil {
-                hotDirty = true
-            }
-        }
+        cache.set(session, forKey: key, wasCached: wasCached, now: now, activityDate: Self.activityDate(for:))
     }
 
     mutating func replaceAllSessions(_ rebuilt: [String: DevecoCachedSession], now: Date) {
-        partitionLoadedSessions(rebuilt, now: now)
+        cache.replaceAll(rebuilt, now: now, activityDate: Self.activityDate(for:))
         needsLegacyV1Rebuild = false
-        coldDirty = true
-        hotDirty = true
-        forceColdWrite = true
     }
 
     mutating func clearAll() {
         fileSignature = nil
         globalWatermark = 0
         totalRows = 0
-        coldSessions.removeAll()
-        hotSessions.removeAll()
         needsLegacyV1Rebuild = false
-        coldDirty = true
-        hotDirty = true
-        forceColdWrite = true
+        cache.removeAll(forceWriteWhenEmpty: true)
     }
 
     mutating func updateFileSignature(_ signature: SQLiteFileSignature?) {
         fileSignature = signature
-        hotDirty = true
+        cache.markHotDirty()
     }
 
     mutating func commitMetadata(
@@ -217,91 +187,34 @@ struct DevecoCacheStore {
         self.globalWatermark = globalWatermark
         self.totalRows = totalRows
         self.fileSignature = fileSignature
-        hotDirty = true
+        cache.markHotDirty()
     }
 
     mutating func compactStaleHot(now: Date, recentlyUpdated: Set<String>) {
-        guard throttle.canWriteCold(now: now) || forceColdWrite else { return }
-        var staleKeys: [String] = []
-        for (key, session) in hotSessions where !recentlyUpdated.contains(key) {
-            if !isHot(session, now: now) {
-                staleKeys.append(key)
-            }
-        }
-        guard !staleKeys.isEmpty else { return }
-        for key in staleKeys {
-            if let session = hotSessions.removeValue(forKey: key) {
-                coldSessions[key] = session
-            }
-        }
-        coldDirty = true
-        hotDirty = true
+        cache.compactStaleHot(now: now, recentlyUpdated: recentlyUpdated, activityDate: Self.activityDate(for:))
     }
 
     mutating func persistIfNeeded(name: String, in directory: URL, now: Date = Date()) {
-        let migrating = pendingLegacyName != nil
-        let writeCold = throttle.shouldWriteCold(
-            coldDirty: coldDirty,
-            forceColdWrite: forceColdWrite || migrating,
-            now: now
-        )
-        let writeHot = hotDirty || migrating
-        guard writeCold || writeHot else { return }
-
-        let coldPayload: DevecoColdCache? = writeCold
-            ? DevecoColdCache(sessions: coldSessions)
-            : nil
-        let hotPayload: DevecoHotCache? = writeHot
-            ? DevecoHotCache(
-                fileSignature: fileSignature,
-                globalWatermark: globalWatermark,
-                totalRows: totalRows,
-                sessions: hotSessions
-            )
-            : nil
-
-        let result = ReaderDiskCache.savePartitioned(
-            cold: coldPayload,
-            hot: hotPayload,
+        let fileSignature = fileSignature
+        let globalWatermark = globalWatermark
+        let totalRows = totalRows
+        cache.persistIfNeeded(
             name: name,
             in: directory,
-            legacyName: pendingLegacyName,
-            removeLegacyIfMigrated: migrating
-        )
-        if writeCold, result.coldSaved {
-            throttle.recordColdWrite(at: now)
-            coldDirty = false
-            forceColdWrite = false
-        }
-        if writeHot, result.hotSaved {
-            hotDirty = false
-        }
-        if migrating, result.coldSaved, result.hotSaved {
-            pendingLegacyName = nil
-        }
-    }
-
-    private mutating func partitionLoadedSessions(_ sessions: [String: DevecoCachedSession], now: Date) {
-        coldSessions = [:]
-        hotSessions = [:]
-        for (sessionID, session) in sessions {
-            if isHot(session, now: now) {
-                hotSessions[sessionID] = session
-            } else {
-                coldSessions[sessionID] = session
+            now: now,
+            coldPayload: { DevecoColdCache(sessions: $0) },
+            hotPayload: {
+                DevecoHotCache(
+                    fileSignature: fileSignature,
+                    globalWatermark: globalWatermark,
+                    totalRows: totalRows,
+                    sessions: $0
+                )
             }
-        }
+        )
     }
 
-    private mutating func markMigrating(from legacyName: String) {
-        pendingLegacyName = legacyName
-        coldDirty = true
-        hotDirty = true
-        forceColdWrite = true
-    }
-
-    private func isHot(_ session: DevecoCachedSession, now: Date) -> Bool {
-        guard let lastSec = session.last else { return false }
-        return now.timeIntervalSince(Date(timeIntervalSince1970: lastSec)) <= hotWindow
+    private static func activityDate(for session: DevecoCachedSession) -> Date? {
+        session.last.map { Date(timeIntervalSince1970: $0) }
     }
 }

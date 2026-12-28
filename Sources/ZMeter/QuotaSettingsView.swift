@@ -352,11 +352,16 @@ struct QuotaSettingsView: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
-            DefaultStyleMenuButton(selectedStyle: settings.defaultProviderStyle) { chosen in
-                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                    store.setDefaultProviderStyle(chosen)
-                }
-            }
+            StatusBarStyleMenuButton(
+                mode: .defaultStyle(
+                    selectedStyle: settings.defaultProviderStyle,
+                    onSelect: { chosen in
+                        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                            store.setDefaultProviderStyle(chosen)
+                        }
+                    }
+                )
+            )
         }
         .hoverRowHighlight()
     }
@@ -1275,15 +1280,18 @@ struct QuotaSettingsView: View {
     ) -> some View {
         HStack(alignment: .center, spacing: 4) {
             if item.isSelected {
-                ProviderStyleMenuButton(
-                    providerName: item.displayName,
-                    customStyle: settings.customStyle(forProvider: item.key),
-                    defaultStyle: settings.defaultProviderStyle
-                ) { chosen in
-                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                        store.setStatusBarProviderStyle(chosen, forProvider: item.key)
-                    }
-                }
+                StatusBarStyleMenuButton(
+                    mode: .providerOverride(
+                        providerName: item.displayName,
+                        customStyle: settings.customStyle(forProvider: item.key),
+                        defaultStyle: settings.defaultProviderStyle,
+                        onSelect: { chosen in
+                            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                                store.setStatusBarProviderStyle(chosen, forProvider: item.key)
+                            }
+                        }
+                    )
+                )
             }
 
             if atCapacity {
@@ -1835,123 +1843,92 @@ private func renderStyleGlyphImage(for style: StatusBarProviderStyle, colorSchem
     return image
 }
 
-private struct DefaultStyleMenuButton: View {
-    let selectedStyle: StatusBarProviderStyle
-    let onSelect: (StatusBarProviderStyle) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let tooltipText = "\(L("Default style")): \(selectedStyle.menuTitle)"
-
-        NativeMenuPill(
-            items: {
-                menuItems()
-            },
-            yOffset: 4,
-            animateHover: true,
-            capsuleHitShape: true,
-            accessibilityLabel: tooltipText,
-            label: { hovering in
-                HStack(alignment: .center, spacing: 5) {
-                    StatusBarStyleGlyph(style: selectedStyle)
-                        .foregroundStyle(.primary)
-                    Text(selectedStyle.menuTitle)
-                        .font(ZType.microMedium)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 6.5, weight: .semibold))
-                        .foregroundStyle(Color.secondary.opacity(0.8))
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 22, alignment: .center)
-                .background(pillFillColor(hovering: hovering), in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(pillBorderColor(hovering: hovering), lineWidth: 0.5)
-                }
-            }
+private struct StatusBarStyleMenuButton: View {
+    enum Mode {
+        case defaultStyle(
+            selectedStyle: StatusBarProviderStyle,
+            onSelect: (StatusBarProviderStyle) -> Void
         )
-        .fixedSize()
-        .help(tooltipText)
-    }
-
-    private func pillFillColor(hovering: Bool) -> Color {
-        Color.primary.opacity(
-            colorScheme == .dark
-                ? (hovering ? 0.14 : 0.09)
-                : (hovering ? 0.09 : 0.055)
+        case providerOverride(
+            providerName: String,
+            customStyle: StatusBarProviderStyle?,
+            defaultStyle: StatusBarProviderStyle,
+            onSelect: (StatusBarProviderStyle?) -> Void
         )
-    }
 
-    private func pillBorderColor(hovering: Bool) -> Color {
-        Color.primary.opacity(
-            colorScheme == .dark
-                ? (hovering ? 0.18 : 0.11)
-                : (hovering ? 0.13 : 0.08)
-        )
-    }
-
-    @MainActor
-    private func menuItems() -> [NativeMenuItem] {
-        StatusBarProviderStyle.allCases.map { option in
-            NativeMenuItem(
-                title: option.menuTitle,
-                isSelected: selectedStyle == option,
-                image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
-            ) {
-                onSelect(option)
-            }
+        var isProviderOverride: Bool {
+            if case .providerOverride = self { return true }
+            return false
         }
     }
-}
 
-private struct ProviderStyleMenuButton: View {
-    let providerName: String
-    let customStyle: StatusBarProviderStyle?
-    let defaultStyle: StatusBarProviderStyle
-    let onSelect: (StatusBarProviderStyle?) -> Void
+    let mode: Mode
 
     @Environment(\.colorScheme) private var colorScheme
 
+    private var isProviderOverride: Bool { mode.isProviderOverride }
+
     private var effectiveStyle: StatusBarProviderStyle {
-        customStyle ?? defaultStyle
+        switch mode {
+        case let .defaultStyle(selectedStyle, _):
+            selectedStyle
+        case let .providerOverride(_, customStyle, defaultStyle, _):
+            customStyle ?? defaultStyle
+        }
+    }
+
+    private var selectedOption: StatusBarProviderStyle? {
+        switch mode {
+        case let .defaultStyle(selectedStyle, _):
+            selectedStyle
+        case let .providerOverride(_, customStyle, _, _):
+            customStyle
+        }
     }
 
     private var pillLabel: String {
-        if let customStyle {
-            return customStyle.shortTitle
+        switch mode {
+        case let .defaultStyle(selectedStyle, _):
+            selectedStyle.menuTitle
+        case let .providerOverride(_, customStyle, defaultStyle, _):
+            customStyle?.shortTitle ?? String(format: L("Default · %@"), defaultStyle.shortTitle)
         }
-        return String(format: L("Default · %@"), defaultStyle.shortTitle)
+    }
+
+    private var tooltipText: String {
+        switch mode {
+        case let .defaultStyle(selectedStyle, _):
+            "\(L("Default style")): \(selectedStyle.menuTitle)"
+        case let .providerOverride(providerName, _, _, _):
+            prefersChinese
+                ? "\(providerName)：\(effectiveStyle.menuTitle)"
+                : "\(providerName): \(effectiveStyle.menuTitle)"
+        }
     }
 
     var body: some View {
-        let tooltipText = prefersChinese
-            ? "\(providerName)：\(effectiveStyle.menuTitle)"
-            : "\(providerName): \(effectiveStyle.menuTitle)"
+        let tooltip = tooltipText
 
         NativeMenuPill(
-            items: {
-                menuItems()
-            },
+            items: { menuItems() },
             yOffset: 4,
             animateHover: true,
             capsuleHitShape: true,
-            accessibilityLabel: tooltipText,
+            accessibilityLabel: tooltip,
             label: { hovering in
-                HStack(alignment: .center, spacing: 4) {
+                HStack(alignment: .center, spacing: isProviderOverride ? 4 : 5) {
                     StatusBarStyleGlyph(style: effectiveStyle)
                         .foregroundStyle(.primary)
                     Text(pillLabel)
                         .font(ZType.microMedium)
-                        .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                        .foregroundStyle(isProviderOverride && !hovering ? Color.secondary : Color.primary)
                         .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 6.5, weight: .semibold))
-                        .foregroundStyle(Color.secondary.opacity(0.75))
+                        .foregroundStyle(Color.secondary.opacity(isProviderOverride ? 0.75 : 0.8))
                 }
-                .padding(.horizontal, 7)
-                .frame(height: 20, alignment: .center)
+                .padding(.horizontal, isProviderOverride ? 7 : 8)
+                .frame(height: isProviderOverride ? 20 : 22, alignment: .center)
                 .background(pillFillColor(hovering: hovering), in: Capsule())
                 .overlay {
                     Capsule().strokeBorder(pillBorderColor(hovering: hovering), lineWidth: 0.5)
@@ -1959,44 +1936,53 @@ private struct ProviderStyleMenuButton: View {
             }
         )
         .fixedSize()
-        .help(tooltipText)
+        .help(tooltip)
     }
 
     private func pillFillColor(hovering: Bool) -> Color {
-        Color.primary.opacity(
-            colorScheme == .dark
-                ? (hovering ? 0.13 : 0.08)
-                : (hovering ? 0.09 : 0.055)
-        )
+        let opacity: Double = switch (colorScheme == .dark, isProviderOverride) {
+        case (true, false): hovering ? 0.14 : 0.09
+        case (true, true): hovering ? 0.13 : 0.08
+        case (false, _): hovering ? 0.09 : 0.055
+        }
+        return Color.primary.opacity(opacity)
     }
 
     private func pillBorderColor(hovering: Bool) -> Color {
-        Color.primary.opacity(
-            colorScheme == .dark
-                ? (hovering ? 0.16 : 0.09)
-                : (hovering ? 0.12 : 0.07)
-        )
+        let opacity: Double = switch (colorScheme == .dark, isProviderOverride) {
+        case (true, false): hovering ? 0.18 : 0.11
+        case (true, true): hovering ? 0.16 : 0.09
+        case (false, false): hovering ? 0.13 : 0.08
+        case (false, true): hovering ? 0.12 : 0.07
+        }
+        return Color.primary.opacity(opacity)
     }
 
     @MainActor
     private func menuItems() -> [NativeMenuItem] {
-        var items: [NativeMenuItem] = [
-            NativeMenuItem(
-                title: String(format: L("Use Default (%@)"), defaultStyle.shortTitle),
-                isSelected: customStyle == nil,
-                image: renderStyleGlyphImage(for: defaultStyle, colorScheme: colorScheme)
-            ) {
-                onSelect(nil)
-            },
-            .separator
-        ]
+        var items: [NativeMenuItem] = []
+        if case let .providerOverride(_, customStyle, defaultStyle, onSelect) = mode {
+            items = [
+                NativeMenuItem(
+                    title: String(format: L("Use Default (%@)"), defaultStyle.shortTitle),
+                    isSelected: customStyle == nil,
+                    image: renderStyleGlyphImage(for: defaultStyle, colorScheme: colorScheme)
+                ) {
+                    onSelect(nil)
+                },
+                .separator
+            ]
+        }
         items.append(contentsOf: StatusBarProviderStyle.allCases.map { option in
             NativeMenuItem(
                 title: option.menuTitle,
-                isSelected: customStyle == option,
+                isSelected: selectedOption == option,
                 image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
             ) {
-                onSelect(option)
+                switch mode {
+                case let .defaultStyle(_, onSelect): onSelect(option)
+                case let .providerOverride(_, _, _, onSelect): onSelect(option)
+                }
             }
         })
         return items

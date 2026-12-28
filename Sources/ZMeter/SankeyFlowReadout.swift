@@ -2,26 +2,15 @@ import CoreGraphics
 import Foundation
 import ZMeterCore
 
-/// Inline readout rendered inside the center ribbon zone beside a connected left Agent bar
-/// when a right-column Model node is focused.
-struct SankeyInlineAgentReadout: Identifiable, Equatable {
-    var id: String { agentID }
-    let agentID: String
+/// Inline readout rendered inside the center ribbon zone beside a connected node bar
+/// when a counterpart node or single Flow is focused.
+struct SankeyInlineReadout: Identifiable, Equatable {
+    var id: String { nodeID }
+    let nodeID: String
     let text: String
     let centerY: CGFloat
     let flow: SankeyFlow
-    var share: Double { flow.shareOfModel }
-}
-
-/// Inline readout rendered inside the center ribbon zone beside a connected right Model bar
-/// when a left-column Agent node or single Flow is focused.
-struct SankeyInlineModelReadout: Identifiable, Equatable {
-    var id: String { modelID }
-    let modelID: String
-    let text: String
-    let centerY: CGFloat
-    let flow: SankeyFlow
-    var share: Double { flow.shareOfAgent }
+    let share: Double
 }
 
 /// A single row in the pinned node's counterpart breakdown list inside `UsageFlowInspectorFooterView`.
@@ -52,63 +41,6 @@ enum SankeyFlowReadout {
 
     static func formatFlowReadout(tokens: Int, share: Double) -> String {
         "\(Fmt.tokens(tokens)) · \(formatShare(share))"
-    }
-
-    private struct RawInlineReadout {
-        let agentID: String
-        let text: String
-        let desiredY: CGFloat
-        let flow: SankeyFlow
-    }
-
-    /// Computes non-overlapping `<tokens> · <shareOfModel>` inline readouts positioned beside each
-    /// connected left Agent bar when a right-column Model node is focused.
-    static func inlineAgentReadouts(
-        for activeTarget: SankeyInteractionTarget?,
-        layout: SankeyLayoutResult,
-        minVerticalSpacing: CGFloat = 15,
-        verticalPadding: CGFloat = 8
-    ) -> [SankeyInlineAgentReadout] {
-        guard case let .model(modelID) = activeTarget else { return [] }
-
-        var rawItems: [RawInlineReadout] = []
-        for geom in layout.agentNodes {
-            guard let flow = layout.graph.flow(agentID: geom.node.id, modelID: modelID) else {
-                continue
-            }
-            let text = formatFlowReadout(tokens: flow.tokens, share: flow.shareOfModel)
-            let ribbonAnchorY = layout.ribbons
-                .first { $0.flow.id == flow.id }
-                .map { ($0.sourceTopY + $0.sourceBottomY) * 0.5 }
-            let rawY = ribbonAnchorY ?? geom.barRect.midY
-            let pillHalfInset: CGFloat = 7
-            let clampedY: CGFloat = geom.barRect.height >= pillHalfInset * 2
-                ? min(max(rawY, geom.barRect.minY + pillHalfInset), geom.barRect.maxY - pillHalfInset)
-                : geom.barRect.midY
-            rawItems.append(RawInlineReadout(
-                agentID: geom.node.id,
-                text: text,
-                desiredY: clampedY,
-                flow: flow
-            ))
-        }
-        guard !rawItems.isEmpty else { return [] }
-
-        let adjustedY = resolveVerticalCollisions(
-            desiredY: rawItems.map(\.desiredY),
-            minSpacing: minVerticalSpacing,
-            minY: verticalPadding,
-            maxY: max(verticalPadding, layout.height - verticalPadding)
-        )
-
-        return zip(rawItems, adjustedY).map { item, centerY in
-            SankeyInlineAgentReadout(
-                agentID: item.agentID,
-                text: item.text,
-                centerY: centerY,
-                flow: item.flow
-            )
-        }
     }
 
     /// Builds the sorted counterpart breakdown list for a pinned Agent or Model with `>= 2` counterparts.
@@ -237,6 +169,130 @@ enum SankeyFlowReadout {
         ))
         return rows
     }
+}
+
+extension SankeyFlowReadout {
+    private struct RawInlineReadout {
+        let nodeID: String
+        let text: String
+        let desiredY: CGFloat
+        let flow: SankeyFlow
+        let share: Double
+    }
+
+    private struct InlineReadoutSide {
+        let nodes: [SankeyNodeGeometry]
+        let flow: (SankeyNodeGeometry) -> SankeyFlow?
+        let share: (SankeyFlow) -> Double
+        let ribbonAnchorY: (SankeyRibbonGeometry) -> CGFloat
+    }
+
+    /// Computes non-overlapping `<tokens> · <shareOfModel>` inline readouts positioned beside each
+    /// connected left Agent bar when a right-column Model node is focused.
+    static func inlineAgentReadouts(
+        for activeTarget: SankeyInteractionTarget?,
+        layout: SankeyLayoutResult,
+        minVerticalSpacing: CGFloat = 15,
+        verticalPadding: CGFloat = 8
+    ) -> [SankeyInlineReadout] {
+        guard case let .model(modelID) = activeTarget else { return [] }
+        return buildInlineReadouts(
+            side: InlineReadoutSide(
+                nodes: layout.agentNodes,
+                flow: { layout.graph.flow(agentID: $0.node.id, modelID: modelID) },
+                share: \.shareOfModel,
+                ribbonAnchorY: { ($0.sourceTopY + $0.sourceBottomY) * 0.5 }
+            ),
+            layout: layout,
+            minVerticalSpacing: minVerticalSpacing,
+            verticalPadding: verticalPadding
+        )
+    }
+
+    /// Computes non-overlapping `<tokens> · <shareOfAgent>` inline readouts positioned beside each
+    /// connected right Model bar when a left-column Agent node or single Flow is focused.
+    static func inlineModelReadouts(
+        for activeTarget: SankeyInteractionTarget?,
+        layout: SankeyLayoutResult,
+        minVerticalSpacing: CGFloat = 15,
+        verticalPadding: CGFloat = 8
+    ) -> [SankeyInlineReadout] {
+        guard let activeTarget else { return [] }
+        let matchedAgentID: String
+        let restrictedModelID: String?
+        switch activeTarget {
+        case let .agent(agentID):
+            matchedAgentID = agentID
+            restrictedModelID = nil
+        case let .flow(agentID, modelID):
+            matchedAgentID = agentID
+            restrictedModelID = modelID
+        case .model:
+            return []
+        }
+
+        return buildInlineReadouts(
+            side: InlineReadoutSide(
+                nodes: layout.modelNodes,
+                flow: { geom in
+                    if let restrictedModelID, geom.node.id != restrictedModelID { return nil }
+                    return layout.graph.flow(agentID: matchedAgentID, modelID: geom.node.id)
+                },
+                share: \.shareOfAgent,
+                ribbonAnchorY: { ($0.targetTopY + $0.targetBottomY) * 0.5 }
+            ),
+            layout: layout,
+            minVerticalSpacing: minVerticalSpacing,
+            verticalPadding: verticalPadding
+        )
+    }
+
+    private static func buildInlineReadouts(
+        side: InlineReadoutSide,
+        layout: SankeyLayoutResult,
+        minVerticalSpacing: CGFloat,
+        verticalPadding: CGFloat
+    ) -> [SankeyInlineReadout] {
+        let pillHalfInset: CGFloat = 7
+        var rawItems: [RawInlineReadout] = []
+        for geom in side.nodes {
+            guard let flow = side.flow(geom) else { continue }
+            let share = side.share(flow)
+            let text = formatFlowReadout(tokens: flow.tokens, share: share)
+            let ribbonAnchorY = layout.ribbons
+                .first { $0.flow.id == flow.id }
+                .map(side.ribbonAnchorY)
+            let rawY = ribbonAnchorY ?? geom.barRect.midY
+            let clampedY: CGFloat = geom.barRect.height >= pillHalfInset * 2
+                ? min(max(rawY, geom.barRect.minY + pillHalfInset), geom.barRect.maxY - pillHalfInset)
+                : geom.barRect.midY
+            rawItems.append(RawInlineReadout(
+                nodeID: geom.node.id,
+                text: text,
+                desiredY: clampedY,
+                flow: flow,
+                share: share
+            ))
+        }
+        guard !rawItems.isEmpty else { return [] }
+
+        let adjustedY = resolveVerticalCollisions(
+            desiredY: rawItems.map(\.desiredY),
+            minSpacing: minVerticalSpacing,
+            minY: verticalPadding,
+            maxY: max(verticalPadding, layout.height - verticalPadding)
+        )
+
+        return zip(rawItems, adjustedY).map { item, centerY in
+            SankeyInlineReadout(
+                nodeID: item.nodeID,
+                text: item.text,
+                centerY: centerY,
+                flow: item.flow,
+                share: item.share
+            )
+        }
+    }
 
     private static func resolveVerticalCollisions(
         desiredY: [CGFloat],
@@ -268,77 +324,5 @@ enum SankeyFlowReadout {
         }
 
         return positions
-    }
-}
-
-extension SankeyFlowReadout {
-    private struct RawInlineModelReadout {
-        let modelID: String
-        let text: String
-        let desiredY: CGFloat
-        let flow: SankeyFlow
-    }
-
-    /// Computes non-overlapping `<tokens> · <shareOfAgent>` inline readouts positioned beside each
-    /// connected right Model bar when a left-column Agent node or single Flow is focused.
-    static func inlineModelReadouts(
-        for activeTarget: SankeyInteractionTarget?,
-        layout: SankeyLayoutResult,
-        minVerticalSpacing: CGFloat = 15,
-        verticalPadding: CGFloat = 8
-    ) -> [SankeyInlineModelReadout] {
-        guard let activeTarget else { return [] }
-        let matchedAgentID: String
-        let restrictedModelID: String?
-        switch activeTarget {
-        case let .agent(agentID):
-            matchedAgentID = agentID
-            restrictedModelID = nil
-        case let .flow(agentID, modelID):
-            matchedAgentID = agentID
-            restrictedModelID = modelID
-        case .model:
-            return []
-        }
-
-        var rawItems: [RawInlineModelReadout] = []
-        for geom in layout.modelNodes {
-            if let restrictedModelID, geom.node.id != restrictedModelID { continue }
-            guard let flow = layout.graph.flow(agentID: matchedAgentID, modelID: geom.node.id) else {
-                continue
-            }
-            let text = formatFlowReadout(tokens: flow.tokens, share: flow.shareOfAgent)
-            let ribbonAnchorY = layout.ribbons
-                .first { $0.flow.id == flow.id }
-                .map { ($0.targetTopY + $0.targetBottomY) * 0.5 }
-            let rawY = ribbonAnchorY ?? geom.barRect.midY
-            let pillHalfInset: CGFloat = 7
-            let clampedY: CGFloat = geom.barRect.height >= pillHalfInset * 2
-                ? min(max(rawY, geom.barRect.minY + pillHalfInset), geom.barRect.maxY - pillHalfInset)
-                : geom.barRect.midY
-            rawItems.append(RawInlineModelReadout(
-                modelID: geom.node.id,
-                text: text,
-                desiredY: clampedY,
-                flow: flow
-            ))
-        }
-        guard !rawItems.isEmpty else { return [] }
-
-        let adjustedY = resolveVerticalCollisions(
-            desiredY: rawItems.map(\.desiredY),
-            minSpacing: minVerticalSpacing,
-            minY: verticalPadding,
-            maxY: max(verticalPadding, layout.height - verticalPadding)
-        )
-
-        return zip(rawItems, adjustedY).map { item, centerY in
-            SankeyInlineModelReadout(
-                modelID: item.modelID,
-                text: item.text,
-                centerY: centerY,
-                flow: item.flow
-            )
-        }
     }
 }

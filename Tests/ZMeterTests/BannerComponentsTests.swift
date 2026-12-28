@@ -146,4 +146,46 @@ final class BannerComponentsTests: XCTestCase {
             XCTAssertGreaterThan(rep.pixelsHigh, 40)
         }
     }
+
+    @MainActor
+    func testPopoverAlertBannerCardAndSecondaryPillRenderInDarkAndLightModes() {
+        for (scheme, appearanceName) in [
+            (ColorScheme.dark, NSAppearance.Name.darkAqua),
+            (ColorScheme.light, NSAppearance.Name.aqua)
+        ] {
+            let root = PopoverAlertBannerCard(
+                iconName: "exclamationmark.triangle",
+                title: "Quota refresh paused · 5m ago",
+                detail: "Authentication expired for Claude Code. Sign in again to resume updates.",
+                accentColor: ZColor.warning(for: scheme),
+                onDismiss: {},
+                content: {
+                    HStack(spacing: 6) {
+                        BannerSecondaryPillButton(title: L("Providers & Keys")) {}
+                        BannerSecondaryPillButton(title: L("Open Log")) {}
+                        Spacer(minLength: 0)
+                    }
+                }
+            )
+            .environment(\.colorScheme, scheme)
+            .padding(8)
+            .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
+            let hosting = NSHostingView(rootView: root)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 120)
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            let size = NSSize(width: ZMetrics.popoverWidth, height: max(fit.height, 60))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                XCTFail("Failed to allocate bitmap rep for PopoverAlertBannerCard (\(scheme))")
+                continue
+            }
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            XCTAssertGreaterThan(rep.pixelsWide, 200)
+            XCTAssertGreaterThan(rep.pixelsHigh, 40)
+        }
+    }
 }

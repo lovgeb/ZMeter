@@ -106,8 +106,10 @@ extension SankeyDiagramView {
     }
 
     @ViewBuilder
-    var inlineAgentReadoutsLayer: some View {
-        let readouts = SankeyFlowReadout.inlineAgentReadouts(for: activeTarget, layout: layout)
+    func inlineReadoutsLayer(
+        _ readouts: [SankeyInlineReadout],
+        alignment: Alignment
+    ) -> some View {
         if !readouts.isEmpty {
             let readoutZoneWidth = max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 12)
             ForEach(readouts) { readout in
@@ -115,24 +117,7 @@ extension SankeyDiagramView {
                     text: readout.text,
                     share: readout.share,
                     zoneWidth: readoutZoneWidth,
-                    alignment: .leading,
-                    centerY: readout.centerY
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    var inlineModelReadoutsLayer: some View {
-        let readouts = SankeyFlowReadout.inlineModelReadouts(for: activeTarget, layout: layout)
-        if !readouts.isEmpty {
-            let readoutZoneWidth = max(0, layout.ribbonZoneMaxX - layout.ribbonZoneMinX - 12)
-            ForEach(readouts) { readout in
-                inlineReadoutPill(
-                    text: readout.text,
-                    share: readout.share,
-                    zoneWidth: readoutZoneWidth,
-                    alignment: .trailing,
+                    alignment: alignment,
                     centerY: readout.centerY
                 )
             }

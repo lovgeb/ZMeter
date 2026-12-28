@@ -54,26 +54,16 @@ struct ZMeterLargeSingleProviderView: View {
     }
 
     private func heroSection(quota: ProviderQuota, dominantTier: QuotaPaceTier?) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let singleMode = StatusBarQuotaMode(
-            items: [item],
-            placeholderStyle: item.style,
-            quotaOrientation: orientation,
-            paceSchedule: paceSchedule
-        ).adaptedForWidgetRendering(isFullColor: isFullColor)
-
-        return HStack(alignment: .center, spacing: 12) {
-            StatusBarQuotaGauge(
-                mode: singleMode,
-                isStale: isFullColor ? isStale : false,
-                showsStaleBadge: false,
-                quotaOrientation: orientation,
+        HStack(alignment: .center, spacing: 12) {
+            ZMeterWidgetSingleProviderGauge(
+                item: item,
+                isStale: isStale,
+                orientation: orientation,
                 paceSchedule: paceSchedule,
-                now: now
+                now: now,
+                scale: 2.8,
+                frameSize: 52
             )
-            .zmeterWidgetAccentable()
-            .scaleEffect(2.8)
-            .frame(width: 52, height: 52)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(quota.provider)
@@ -91,32 +81,10 @@ struct ZMeterLargeSingleProviderView: View {
             Spacer(minLength: 6)
 
             if let dominantTier {
-                paceBadge(for: dominantTier)
+                ZMeterWidgetPaceBadge(tier: dominantTier)
             }
         }
         .padding(.vertical, 2)
-    }
-
-    private func paceBadge(for tier: QuotaPaceTier) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let color = paceColor(for: tier)
-        let textColor: Color = isFullColor ? color : .primary
-        let fillColor: Color = isFullColor
-            ? color.opacity(colorScheme == .dark ? 0.16 : 0.12)
-            : Color.primary.opacity(0.14)
-        let borderColor: Color = isFullColor
-            ? color.opacity(0.28)
-            : Color.primary.opacity(0.32)
-
-        return Text(paceLabel(for: tier))
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(textColor)
-            .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background { Capsule().fill(fillColor) }
-            .overlay { Capsule().stroke(borderColor, lineWidth: 0.75) }
-            .zmeterWidgetAccentable()
     }
 
     private func quotaWindowCard(
@@ -137,10 +105,12 @@ struct ZMeterLargeSingleProviderView: View {
             fromRemaining: remainingPercent,
             orientation: orientation
         ) ?? 0
-        let barColor = windowBarColor(
+        let barColor = ZMeterWidgetQuotaStyling.windowBarColor(
             remainingPercent: remainingPercent,
             pace: pace,
-            isWeekly: isWeekly
+            isWeekly: isWeekly,
+            isFullColor: isFullColor,
+            colorScheme: colorScheme
         )
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -163,7 +133,7 @@ struct ZMeterLargeSingleProviderView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
-            progressBar(fraction: fillFraction, fillColor: barColor)
+            ZMeterWidgetQuotaProgressBar(fraction: fillFraction, fillColor: barColor)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
@@ -175,24 +145,6 @@ struct ZMeterLargeSingleProviderView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
         }
-    }
-
-    private func progressBar(fraction: Double, fillColor: Color) -> some View {
-        let clamped = min(max(fraction, 0), 1)
-        let trackOpacity: Double = renderingMode.isFullColor ? (colorScheme == .dark ? 0.10 : 0.08) : 0.18
-        return GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(trackOpacity))
-                if clamped > 0 {
-                    Capsule()
-                        .fill(fillColor)
-                        .frame(width: max(6, proxy.size.width * clamped))
-                        .zmeterWidgetAccentable()
-                }
-            }
-        }
-        .frame(height: 7)
     }
 
     private func tokenBreakdownStrip(totals: WidgetTokenTotals) -> some View {
@@ -245,52 +197,5 @@ struct ZMeterLargeSingleProviderView: View {
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .frame(maxWidth: .infinity)
-    }
-}
-
-private extension ZMeterLargeSingleProviderView {
-    func paceLabel(for tier: QuotaPaceTier) -> String {
-        switch tier {
-        case .runningHot:
-            L("Running hot")
-        case .onTrack:
-            L("On track")
-        case .roomToSpare:
-            L("Room to spare")
-        }
-    }
-
-    func paceColor(for tier: QuotaPaceTier) -> Color {
-        switch tier {
-        case .runningHot:
-            SharedQuotaColors.critical(for: colorScheme)
-        case .onTrack, .roomToSpare:
-            SharedQuotaColors.positive(for: colorScheme)
-        }
-    }
-
-    func windowBarColor(
-        remainingPercent: Double,
-        pace: QuotaPaceAssessment?,
-        isWeekly: Bool
-    ) -> Color {
-        guard renderingMode.isFullColor else { return .primary }
-        let tone = QuotaBarPair.fillTone(
-            remainingPercent: remainingPercent,
-            pace: pace,
-            monochrome: false
-        )
-        switch tone {
-        case .primary:
-            return .primary
-        case .positive:
-            return isWeekly
-                ? SharedQuotaColors.maintenance(for: colorScheme)
-                : SharedQuotaColors.positive(for: colorScheme)
-        case .warning:
-            return SharedQuotaColors.warning(for: colorScheme)
-        case .critical:
-            return SharedQuotaColors.critical(for: colorScheme)
-        }
     }
 }
