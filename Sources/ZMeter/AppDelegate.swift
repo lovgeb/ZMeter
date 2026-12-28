@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private var debugWindow: NSWindow?
     private var debugHosting: NSHostingController<AnyView>?
     private var popoverHosting: NSHostingController<AnyView>?
+    let dashboardState = DashboardViewState()
+    private(set) var isPopoverRootViewAttached = false
+    var onDashboardBodyEvaluation: (@MainActor () -> Void)?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
     private var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
@@ -664,15 +667,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     // MARK: - Popover
 
     func setupPopover() {
-        let hosting = NSHostingController(
-            rootView: AnyView(DashboardView().environmentObject(store))
-        )
+        let hosting = NSHostingController(rootView: AnyView(EmptyView()))
         // Drive NSPopover geometry via preferredContentSize rather than
         // `.standardBounds` constraints so macOS 26/27 SDK popovers compute
         // initial and reopened origins from the real SwiftUI size instead of
         // stretching upward from the 320×320 fallback past the top of the screen.
         hosting.sizingOptions = [.preferredContentSize]
         popoverHosting = hosting
+        isPopoverRootViewAttached = false
         popover.contentViewController = hosting
         popover.behavior = .transient
         lastSyncedPopoverAnimates = nil
@@ -689,6 +691,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
+    func attachPopoverRootViewIfNeeded() {
+        guard !isPopoverRootViewAttached, let hosting = popoverHosting else { return }
+        hosting.rootView = AnyView(
+            DashboardView(
+                state: dashboardState,
+                onBodyEvaluation: onDashboardBodyEvaluation
+            )
+            .environmentObject(store)
+        )
+        isPopoverRootViewAttached = true
+        syncPopoverContentAppearance()
+    }
+
+    func detachPopoverRootView() {
+        guard activeModalPanelCount == 0, isPopoverRootViewAttached, let hosting = popoverHosting else { return }
+        hosting.rootView = AnyView(EmptyView())
+        hosting.view.layoutSubtreeIfNeeded()
+        isPopoverRootViewAttached = false
+    }
+
     func syncPopoverAnimationBehavior() {
         let desired = !shouldReduceMotion()
         if let lastSynced = lastSyncedPopoverAnimates, popover.animates != lastSynced {
@@ -701,6 +723,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     @discardableResult
     func preparePopoverContentSize() -> NSSize {
         let fallback = NSSize(width: ZMetrics.popoverWidth, height: ZMetrics.defaultPopoverHeight)
+        attachPopoverRootViewIfNeeded()
         guard let hosting = popoverHosting else { return fallback }
         hosting.view.layoutSubtreeIfNeeded()
         let measured = hosting.sizeThatFits(
@@ -755,6 +778,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func popoverWillShow(_: Notification) {
+        attachPopoverRootViewIfNeeded()
         syncPopoverContentAppearance()
         syncPopoverAnimationBehavior()
         store.isPopoverOpen = true
@@ -778,6 +802,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         removeOutsideClickMonitor()
         removePopoverKeyMonitor()
         popoverAnchorWindow?.orderOut(nil)
+        detachPopoverRootView()
         fitStatusItem()
     }
 
