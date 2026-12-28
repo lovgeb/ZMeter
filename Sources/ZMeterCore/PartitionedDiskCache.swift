@@ -170,7 +170,7 @@ struct PartitionedDictionaryCache<Entry: Codable> {
     private var coldDirty = false
     private var hotDirty = false
     private var forceColdWrite = false
-    private var loaded = false
+    var loaded = false
     private var pendingLegacyName: String?
 
     init(
@@ -185,6 +185,10 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         cold.isEmpty && hot.isEmpty
     }
 
+    var hasPendingLegacyMigration: Bool {
+        pendingLegacyName != nil
+    }
+
     subscript(key: String) -> Entry? {
         hot[key] ?? cold[key]
     }
@@ -192,6 +196,38 @@ struct PartitionedDictionaryCache<Entry: Codable> {
     func forEachEntry(_ body: (String, Entry) -> Void) {
         for (key, entry) in cold { body(key, entry) }
         for (key, entry) in hot { body(key, entry) }
+    }
+
+    mutating func loadPartitioned(cold: [String: Entry], hot: [String: Entry]) {
+        self.cold = cold
+        self.hot = hot
+        for key in self.hot.keys {
+            self.cold.removeValue(forKey: key)
+        }
+    }
+
+    mutating func loadLegacy(
+        _ entries: [String: Entry],
+        legacyName: String,
+        now: Date = Date(),
+        activityDate: (Entry) -> Date?
+    ) {
+        partitionEntries(entries, now: now, activityDate: activityDate)
+        pendingLegacyName = legacyName
+        coldDirty = true
+        hotDirty = true
+        forceColdWrite = true
+    }
+
+    mutating func replaceAll(
+        _ entries: [String: Entry],
+        now: Date = Date(),
+        activityDate: (Entry) -> Date?
+    ) {
+        partitionEntries(entries, now: now, activityDate: activityDate)
+        coldDirty = true
+        hotDirty = true
+        forceColdWrite = true
     }
 
     mutating func load(
@@ -207,22 +243,12 @@ struct PartitionedDictionaryCache<Entry: Codable> {
             in: directory
         )
         if loaded.hasPartitionedFiles {
-            cold = loaded.cold ?? [:]
-            hot = loaded.hot ?? [:]
-            for key in hot.keys { cold.removeValue(forKey: key) }
+            loadPartitioned(cold: loaded.cold ?? [:], hot: loaded.hot ?? [:])
             return
         }
 
         guard let legacy = ReaderDiskCache.load([String: Entry].self, name: name, in: directory) else { return }
-        cold = [:]
-        hot = [:]
-        for (key, entry) in legacy {
-            if isHot(entry, now: now, activityDate: activityDate) { hot[key] = entry } else { cold[key] = entry }
-        }
-        pendingLegacyName = name
-        coldDirty = true
-        hotDirty = true
-        forceColdWrite = true
+        loadLegacy(legacy, legacyName: name, now: now, activityDate: activityDate)
     }
 
     mutating func set(
@@ -259,13 +285,17 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         }
     }
 
-    mutating func removeAll() {
-        guard !isEmpty else { return }
+    mutating func removeAll(forceWriteWhenEmpty: Bool = false) {
+        guard forceWriteWhenEmpty || !isEmpty else { return }
         cold.removeAll()
         hot.removeAll()
         coldDirty = true
         hotDirty = true
         forceColdWrite = true
+    }
+
+    mutating func markHotDirty() {
+        hotDirty = true
     }
 
     /// Promotes unchanged hot entries older than `hotWindow` to the cold partition
@@ -293,6 +323,22 @@ struct PartitionedDictionaryCache<Entry: Codable> {
     }
 
     mutating func persistIfNeeded(name: String, in directory: URL, now: Date = Date()) {
+        persistIfNeeded(
+            name: name,
+            in: directory,
+            now: now,
+            coldPayload: { $0 },
+            hotPayload: { $0 }
+        )
+    }
+
+    mutating func persistIfNeeded(
+        name: String,
+        in directory: URL,
+        now: Date = Date(),
+        coldPayload: ([String: Entry]) -> some Encodable,
+        hotPayload: ([String: Entry]) -> some Encodable
+    ) {
         let migrating = pendingLegacyName != nil
         let writeCold = throttle.shouldWriteCold(
             coldDirty: coldDirty,
@@ -303,8 +349,8 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         guard writeCold || writeHot else { return }
 
         let result = ReaderDiskCache.savePartitioned(
-            cold: writeCold ? cold : nil,
-            hot: writeHot ? hot : nil,
+            cold: writeCold ? coldPayload(cold) : nil,
+            hot: writeHot ? hotPayload(hot) : nil,
             name: name,
             in: directory,
             legacyName: pendingLegacyName,
@@ -323,60 +369,24 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         }
     }
 
+    private mutating func partitionEntries(
+        _ entries: [String: Entry],
+        now: Date,
+        activityDate: (Entry) -> Date?
+    ) {
+        cold = [:]
+        hot = [:]
+        for (key, entry) in entries {
+            if isHot(entry, now: now, activityDate: activityDate) {
+                hot[key] = entry
+            } else {
+                cold[key] = entry
+            }
+        }
+    }
+
     private func isHot(_ entry: Entry, now: Date, activityDate: (Entry) -> Date?) -> Bool {
         guard let date = activityDate(entry) else { return false }
         return now.timeIntervalSince(date) <= hotWindow
-    }
-}
-
-extension PartitionedDictionaryCache where Entry: CachedTranscriptEntry {
-    static func transcriptActivityDate(for entry: Entry) -> Date {
-        Date(timeIntervalSince1970: max(entry.mtime, entry.last ?? entry.mtime))
-    }
-
-    mutating func loadTranscriptIfNeeded(name: String?, in directory: URL, now: Date) {
-        guard !loaded else { return }
-        loaded = true
-        if let name { load(name: name, in: directory, now: now, activityDate: Self.transcriptActivityDate(for:)) }
-    }
-
-    mutating func clearAndPersist(name: String?, in directory: URL, now: Date) {
-        guard !isEmpty else { return }
-        removeAll()
-        if let name { persistIfNeeded(name: name, in: directory, now: now) }
-    }
-
-    mutating func resolveTranscript(
-        key: String,
-        stat: TranscriptFileStat,
-        window: TranscriptCacheWindow,
-        updatedKeys: inout Set<String>,
-        canReuse: (Entry) -> Bool = { _ in true },
-        parse: (Entry?) -> Entry?
-    ) -> Entry? {
-        let existingEntry = self[key]
-        guard let resolved = ReaderTranscriptCache.resolve(
-            cached: existingEntry, stat: stat, window: window, canReuse: canReuse, parse: parse
-        ) else { return nil }
-        if resolved.updated {
-            set(
-                resolved.entry, forKey: key, wasCached: existingEntry != nil,
-                now: window.now, activityDate: Self.transcriptActivityDate(for:)
-            )
-            updatedKeys.insert(key)
-        }
-        return resolved.entry
-    }
-
-    mutating func finishTranscriptSync(
-        keeping activeKeys: Set<String>,
-        updatedKeys: Set<String>,
-        name: String?,
-        in directory: URL,
-        now: Date
-    ) {
-        prune(keeping: activeKeys)
-        compactStaleHot(now: now, recentlyUpdated: updatedKeys, activityDate: Self.transcriptActivityDate(for:))
-        if let name { persistIfNeeded(name: name, in: directory, now: now) }
     }
 }
