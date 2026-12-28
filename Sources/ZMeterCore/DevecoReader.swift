@@ -11,12 +11,6 @@ import SQLite3
 /// idle cycles skip SQLite entirely. Active cycles check global row count and
 /// `MAX(time_updated)`, query only sessions changed at or after the global
 /// watermark, and incrementally fold rows keyed by SQLite `rowid`.
-public struct DevecoSummary: Equatable, Sendable {
-    /// day key ("yyyy-MM-dd", local) → model id (lowercased) → usage
-    public var daily: DailyUsageTable = [:]
-    public var lastActivity: Date?
-}
-
 public final class DevecoReader {
     public static let shared = DevecoReader()
     public static let clientID = "deveco"
@@ -30,6 +24,7 @@ public final class DevecoReader {
     /// Partitioned incremental cache persisted to `<base>-cold.json` and `<base>-hot.json`.
     private var store: DevecoCacheStore
     private var cacheLoaded = false
+    private var cachedSummary: DevecoSummary?
     private let dates = ReaderDateParsers()
 
     /// Counters for unit tests verifying idle skips, incremental scans, and query batching.
@@ -37,6 +32,7 @@ public final class DevecoReader {
     private(set) var fullRescanCount = 0
     private(set) var scannedRowCount = 0
     private(set) var queryCount = 0
+    private(set) var mergeCount = 0
 
     public init(
         dbURL: URL? = nil,
@@ -68,7 +64,7 @@ public final class DevecoReader {
         let path = dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
             clearStateIfNeeded(now: now)
-            return merged()
+            return cachedOrMerged()
         }
 
         let currentSignature = ReadOnlySQLite.fileSignature(at: path)
@@ -76,7 +72,7 @@ public final class DevecoReader {
             if store.hasPendingLegacyMigration, let cacheName {
                 store.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
             }
-            return merged()
+            return cachedOrMerged()
         }
 
         let dbShrank = if let currentSignature, let previousSignature = store.fileSignature {
@@ -90,7 +86,7 @@ public final class DevecoReader {
         _ = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "deveco") { database in
             try syncWatermarks(using: database, fileSignature: currentSignature, dbShrank: dbShrank, now: now)
         }
-        return merged()
+        return cachedOrMerged()
     }
 
     private func loadCacheIfNeeded(now: Date) {
@@ -103,6 +99,7 @@ public final class DevecoReader {
     private func clearStateIfNeeded(now: Date) {
         guard store.hasState else { return }
         store.clearAll()
+        cachedSummary = nil
         if let cacheName {
             store.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
         }
@@ -223,9 +220,20 @@ public final class DevecoReader {
             nextStore.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
         }
         store = nextStore
+        cachedSummary = nil
+    }
+
+    private func cachedOrMerged() -> DevecoSummary {
+        if let cachedSummary {
+            return cachedSummary
+        }
+        let summary = merged()
+        cachedSummary = summary
+        return summary
     }
 
     private func merged() -> DevecoSummary {
+        mergeCount += 1
         var daily: DailyUsageTable = [:]
         var last: Date?
         store.forEachSession { _, entry in
@@ -235,7 +243,7 @@ public final class DevecoReader {
                 if entryLast > (last ?? .distantPast) { last = entryLast }
             }
         }
-        return DevecoSummary(daily: daily, lastActivity: last)
+        return DevecoSummary(daily: daily, lastActivity: last, revision: UUID())
     }
 
     /// JSON null / missing / non-numeric / negative all read as 0.

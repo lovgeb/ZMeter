@@ -174,24 +174,15 @@ final class DevecoReaderTests: XCTestCase {
         let database = try makeTestDB(at: dbURL, walMode: true)
         defer { sqlite3_close(database) }
 
-        let indexSQL = """
-        CREATE INDEX idx_message_updated ON message (time_updated);
-        CREATE INDEX idx_message_session_updated ON message (session_id, time_updated);
-        """
+        let indexSQL = "CREATE INDEX idx_message_updated ON message (time_updated);"
+            + " CREATE INDEX idx_message_session_updated ON message (session_id, time_updated);"
         XCTAssertEqual(sqlite3_exec(database, indexSQL, nil, nil, nil), SQLITE_OK)
 
         let now = Date()
         let baseMs = Int64(now.timeIntervalSince1970 * 1000) - 100_000
         let dayKey = localDayString(for: now)
-        let sessionCount = 20
-        let turnsPerSession = 60
-        let expectedInitial = sessionCount * turnsPerSession
-        let seq = populateMultiSessionDB(
-            database,
-            baseMs: baseMs,
-            sessions: sessionCount,
-            turnsPerSession: turnsPerSession
-        )
+        let expectedInitial = 20 * 60
+        let seq = populateMultiSessionDB(database, baseMs: baseMs, sessions: 20, turnsPerSession: 60)
 
         let reader = DevecoReader(dbURL: dbURL, cacheName: nil)
         let coldStart = CFAbsoluteTimeGetCurrent()
@@ -219,13 +210,15 @@ final class DevecoReaderTests: XCTestCase {
         // Scans at most the new row + watermark boundary rows (3 vs 1,201 total)
         XCTAssertLessThanOrEqual(reader.scannedRowCount - scannedBefore, 3)
 
-        // Idle refresh skips SQLite completely
         let opensBeforeIdle = reader.databaseOpenCount
+        let mergesBeforeIdle = reader.mergeCount
         let idleStart = CFAbsoluteTimeGetCurrent()
         let idle = reader.summarySync()
         let idleElapsed = CFAbsoluteTimeGetCurrent() - idleStart
         XCTAssertEqual(idle.daily[dayKey]?["glm-5.3"]?.tokens, expectedInitial * 15 + 30)
+        XCTAssertEqual(idle.revision, delta.revision)
         XCTAssertEqual(reader.databaseOpenCount, opensBeforeIdle)
+        XCTAssertEqual(reader.mergeCount, mergesBeforeIdle)
         XCTAssertLessThan(deltaElapsed, coldElapsed)
         XCTAssertLessThan(idleElapsed, coldElapsed)
     }
@@ -251,7 +244,7 @@ final class DevecoReaderTests: XCTestCase {
     }
 }
 
-private extension DevecoReaderTests {
+extension DevecoReaderTests {
     func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "DevecoReaderTests-\(UUID().uuidString)", directoryHint: .isDirectory)

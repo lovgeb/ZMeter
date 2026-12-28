@@ -466,7 +466,7 @@ final class Store: ObservableObject {
     private var portablePreferencesNoticeWorkItem: DispatchWorkItem?
     private var lastImportUndoSnapshot: PortablePreferencesBundle?
     var exportNoticeDismissDelay: TimeInterval = 4
-    private var pendingSnapshotRebuild = false
+    private(set) var pendingSnapshotRebuild = false
     private var pendingInventoryUpdate = false
     var hasPendingFlush: Bool { flushWorkItem != nil }
     var canUndoPortablePreferencesImport: Bool { lastImportUndoSnapshot != nil }
@@ -846,7 +846,7 @@ final class Store: ObservableObject {
         }
         maybeFetchQuota(force: forceQuota, immediateWidgetReload: immediateWidgetReload)
         maybeFetchProviderStatuses(force: forceQuota)
-        fetchWorkingAgents()
+        fetchWorkingAgents(forceFullScan: forceGraph)
         refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
     }
 
@@ -2126,7 +2126,8 @@ final class Store: ObservableObject {
         autoclaw = summary
         autoclawArrived = true
 
-        let dailyChanged = (previous?.daily ?? [:]) != summary.daily
+        let sameRevision = summary.dailyRevision > 0 && previous?.dailyRevision == summary.dailyRevision
+        let dailyChanged = sameRevision ? false : (previous?.daily ?? [:]) != summary.daily
         let workingChanged = previous?.lastActivity != summary.lastActivity
             || previous?.lastWrite != summary.lastWrite
             || previous?.currentHour != summary.currentHour
@@ -2212,7 +2213,8 @@ final class Store: ObservableObject {
         deveco = normalized
         devecoArrived = true
 
-        let dailyChanged = (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
+        let sameRevision = previous?.revision != nil && previous?.revision == normalized?.revision
+        let dailyChanged = sameRevision ? false : (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
         let workingChanged = previous?.lastActivity != normalized?.lastActivity
         let expired = hasExpiredLiveAgent(
             id: DevecoReader.clientID,
@@ -2242,7 +2244,9 @@ final class Store: ObservableObject {
         antigravity = normalized
         antigravityArrived = true
 
-        let dailyChanged = (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
+        let sameRevision = (normalized?.dailyRevision ?? 0) > 0
+            && previous?.dailyRevision == normalized?.dailyRevision
+        let dailyChanged = sameRevision ? false : (previous?.daily ?? [:]) != (normalized?.daily ?? [:])
         let workingChanged = previous?.lastActivity != normalized?.lastActivity
             || previous?.lastWrite != normalized?.lastWrite
             || previous?.currentHour != normalized?.currentHour
@@ -2306,10 +2310,10 @@ final class Store: ObservableObject {
         #endif
     }
 
-    private func fetchWorkingAgents() {
+    private func fetchWorkingAgents(forceFullScan: Bool = false) {
         // "working now" doesn't need minute precision: refresh it at most
         // every 2 minutes, on top of the (already adaptive) graph cadence
-        AutoClawReader.shared.summary { [weak self] summary in
+        AutoClawReader.shared.summary(forceFullScan: forceFullScan) { [weak self] summary in
             DispatchQueue.main.async {
                 guard let self else { return }
                 if summary.daily.isEmpty, summary.lastWrite == nil,
@@ -2372,7 +2376,7 @@ final class Store: ObservableObject {
                 self.applyDevecoSummary(summary)
             }
         }
-        AntigravityReader.shared.summary { [weak self] summary in
+        AntigravityReader.shared.summary(forceFullScan: forceFullScan) { [weak self] summary in
             DispatchQueue.main.async {
                 guard let self else { return }
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {

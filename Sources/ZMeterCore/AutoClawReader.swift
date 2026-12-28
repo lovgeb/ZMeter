@@ -2,7 +2,7 @@ import Foundation
 
 public struct AutoClawSummary: Equatable, Sendable {
     /// day key ("yyyy-MM-dd", local) → lowercased raw model id → usage
-    public var daily: DailyUsageTable = [:]
+    public var daily: DailyUsageTable
     public var lastActivity: Date?
     /// Newest transcript-file mtime. A run can stretch far past the active
     /// window between model calls (long tool executions) while still
@@ -11,9 +11,76 @@ public struct AutoClawSummary: Equatable, Sendable {
     public var lastWrite: Date?
     /// nil when no usage landed in the current local hour.
     public var currentHour: ReaderHourStats?
+    /// Monotonic revision bumped whenever `daily` is rebuilt from changed entries.
+    public var dailyRevision: UInt64
+
+    public init(
+        daily: DailyUsageTable = [:],
+        lastActivity: Date? = nil,
+        lastWrite: Date? = nil,
+        currentHour: ReaderHourStats? = nil,
+        dailyRevision: UInt64 = 0
+    ) {
+        self.daily = daily
+        self.lastActivity = lastActivity
+        self.lastWrite = lastWrite
+        self.currentHour = currentHour
+        self.dailyRevision = dailyRevision
+    }
+
+    public static func == (lhs: AutoClawSummary, rhs: AutoClawSummary) -> Bool {
+        lhs.daily == rhs.daily
+            && lhs.lastActivity == rhs.lastActivity
+            && lhs.lastWrite == rhs.lastWrite
+            && lhs.currentHour == rhs.currentHour
+    }
 }
 
 extension AutoClawSummary: ReaderUsageSummary {}
+
+public struct AutoClawScanStats: Equatable, Sendable {
+    public var directoriesVisited = 0
+    public var filesStatted = 0
+    public var filesParsed = 0
+    public var summaryMerges = 0
+    public var hotPathsRestatted = 0
+    public var coldReconciliationSweeps = 0
+
+    public init(
+        directoriesVisited: Int = 0,
+        filesStatted: Int = 0,
+        filesParsed: Int = 0,
+        summaryMerges: Int = 0,
+        hotPathsRestatted: Int = 0,
+        coldReconciliationSweeps: Int = 0
+    ) {
+        self.directoriesVisited = directoriesVisited
+        self.filesStatted = filesStatted
+        self.filesParsed = filesParsed
+        self.summaryMerges = summaryMerges
+        self.hotPathsRestatted = hotPathsRestatted
+        self.coldReconciliationSweeps = coldReconciliationSweeps
+    }
+}
+
+struct AutoClawWalkState {
+    var nextRootMtimes: [String: Date?] = [:]
+    var nextTracesMtimes: [String: Date?] = [:]
+    var nextRunMtimes: [String: Date] = [:]
+    var nextRunFiles: [String: Set<String>] = [:]
+    var seenPaths = Set<String>()
+    var stattedDuringWalk = Set<String>()
+}
+
+struct AutoClawPassContext {
+    let window: TranscriptCacheWindow
+    let forceReparse: Bool
+    let forceRestatAll: Bool
+    var stats = AutoClawScanStats()
+    var updatedPaths = Set<String>()
+    var fallbackLastWrite: Date?
+    var dailyDirty = false
+}
 
 /// AutoClaw embeds a pi runtime that records per-step usage in
 /// `~/Library/Application Support/AutoClaw*/accounts/<hash>/runtime/traces/
@@ -32,8 +99,10 @@ public final class AutoClawReader {
     public static let clientID = "autoclaw"
     /// A run within this window counts the agent as "working now".
     public static let activeWindow: TimeInterval = 15 * 60
+    /// Periodic sweep interval to discover APFS appends to cold (>24h) transcripts.
+    public static let defaultColdReconciliationInterval: TimeInterval = 15 * 60
 
-    private struct CachedFile: Codable, CachedTranscriptEntry {
+    struct CachedFile: Codable, CachedTranscriptEntry {
         var mtime: Double
         var size: Int
         var offset: UInt64
@@ -44,30 +113,51 @@ public final class AutoClawReader {
         var hourStamp: String
     }
 
-    private static let assistantNeedle = Data("\"assistant\"".utf8)
-    private static let usageNeedle = Data("\"usage\"".utf8)
+    static let assistantNeedle = Data("\"assistant\"".utf8)
+    static let usageNeedle = Data("\"usage\"".utf8)
 
     private let queue = DispatchQueue(label: "zmeter.autoclaw", qos: .utility)
     private let customTraceRoots: [URL]?
-    private let cacheName: String?
-    private let cacheDir: URL
-    private var cache: PartitionedDictionaryCache<CachedFile>
+    let cacheName: String?
+    let cacheDir: URL
+    let coldReconciliationInterval: TimeInterval
+    var cache: PartitionedDictionaryCache<CachedFile>
 
-    private let dates = ReaderDateParsers()
+    var trackedRootMtimes: [String: Date?] = [:]
+    var trackedTracesMtimes: [String: Date?] = [:]
+    var trackedRunMtimes: [String: Date] = [:]
+    var trackedRunFiles: [String: Set<String>] = [:]
+    var retryPaths = Set<String>()
+    var hasCompletedFullScan = false
+    var lastColdSweepAt: Date?
+    var cachedTimeZoneID: String?
+    var dailyRevision: UInt64 = 0
+    var cachedSummary: AutoClawSummary?
+    var cachedSummaryHourStamp: String?
+
+    let dates = ReaderDateParsers()
+
+    /// Injectable clock and timezone hooks for deterministic unit tests and benchmarks.
+    var nowProvider: () -> Date = Date.init
+    var timeZoneProvider: () -> TimeZone = { Calendar.current.timeZone }
+    public private(set) var lastScanStats = AutoClawScanStats()
+    var summaryMergeCount = 0
 
     public init(
         traceRoots: [URL]? = nil,
         cacheName: String? = "autoclaw-v1.json",
         cacheDir: URL = ReaderDiskCache.cacheDir,
-        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval,
+        coldReconciliationInterval: TimeInterval = AutoClawReader.defaultColdReconciliationInterval
     ) {
         customTraceRoots = traceRoots
         self.cacheName = cacheName
         self.cacheDir = cacheDir
+        self.coldReconciliationInterval = coldReconciliationInterval
         cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
     }
 
-    private var traceRoots: [URL] {
+    var traceRoots: [URL] {
         if let customTraceRoots { return customTraceRoots }
         let support = FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Library/Application Support")
@@ -76,100 +166,52 @@ public final class AutoClawReader {
         }
     }
 
-    public func summary(completion: @escaping (AutoClawSummary) -> Void) {
+    public func summary(forceFullScan: Bool = false, completion: @escaping (AutoClawSummary) -> Void) {
         queue.async {
-            completion(self.summarySync())
+            completion(self.summarySync(forceFullScan: forceFullScan))
         }
     }
 
-    public func summarySync() -> AutoClawSummary {
-        let now = Date()
+    public func summarySync(forceFullScan: Bool = false) -> AutoClawSummary {
+        let now = nowProvider()
+        var calendar = Calendar.current
+        calendar.timeZone = timeZoneProvider()
+
         cache.loadTranscriptIfNeeded(name: cacheName, in: cacheDir, now: now)
-        let cacheWindow = TranscriptCacheWindow.current(using: dates, now: now)
+        let cacheWindow = TranscriptCacheWindow.current(using: dates, now: now, calendar: calendar)
+        let currentTimeZoneID = calendar.timeZone.identifier
+        let timeZoneChanged = cachedTimeZoneID != nil && cachedTimeZoneID != currentTimeZoneID
+        cachedTimeZoneID = currentTimeZoneID
 
-        var merged = AutoClawSummary()
-        var seenPaths = Set<String>()
-        var updatedPaths = Set<String>()
-        let fm = FileManager.default
+        let needsColdSweep = shouldRunColdSweep(now: now, forceFullScan: forceFullScan)
+        var pass = AutoClawPassContext(
+            window: cacheWindow,
+            forceReparse: timeZoneChanged,
+            forceRestatAll: forceFullScan || needsColdSweep || timeZoneChanged || !hasCompletedFullScan
+        )
 
-        for root in traceRoots {
-            guard let accountDirs = try? fm.contentsOfDirectory(
-                at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
-            ) else { continue }
-            for account in accountDirs {
-                let traces = account.appending(path: "runtime/traces")
-                guard let runDirs = try? fm.contentsOfDirectory(
-                    at: traces, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
-                ) else { continue }
-                for run in runDirs {
-                    guard let files = try? fm.contentsOfDirectory(
-                        at: run,
-                        includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-                        options: .skipsHiddenFiles
-                    ) else { continue }
-                    for file in files where file.lastPathComponent.hasPrefix("transcript-") {
-                        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                        let mtime = values?.contentModificationDate ?? .distantPast
-                        let size = values?.fileSize ?? 0
-                        let key = file.path(percentEncoded: false)
-                        seenPaths.insert(key)
-
-                        let stat = TranscriptFileStat(mtime: mtime, size: size)
-                        guard let entry = cache.resolveTranscript(
-                            key: key,
-                            stat: stat,
-                            window: cacheWindow,
-                            updatedKeys: &updatedPaths,
-                            parse: { tailParse(file, existing: $0, stat: stat, window: cacheWindow) }
-                        ) else { continue }
-
-                        merged.merge(entry, mtime: mtime, nowHourStamp: cacheWindow.nowHourStamp)
-                    }
-                }
+        if canUseWarmPath(
+            forceFullScan: forceFullScan,
+            needsColdSweep: needsColdSweep,
+            timeZoneChanged: timeZoneChanged
+        ) {
+            runWarmRefresh(now: now, pass: &pass)
+        } else {
+            if hasCompletedFullScan, forceFullScan || needsColdSweep {
+                pass.stats.coldReconciliationSweeps += 1
+            }
+            runDirectoryWalk(now: now, pass: &pass)
+            if forceFullScan || needsColdSweep || lastColdSweepAt == nil {
+                lastColdSweepAt = now
             }
         }
 
-        cache.finishTranscriptSync(
-            keeping: seenPaths, updatedKeys: updatedPaths, name: cacheName, in: cacheDir, now: now
-        )
-        return merged
-    }
+        if cachedSummary == nil || pass.dailyDirty || timeZoneChanged {
+            rebuildCachedSummary(nowHourStamp: cacheWindow.nowHourStamp, stats: &pass.stats)
+        }
 
-    private func tailParse(
-        _ file: URL,
-        existing: CachedFile?,
-        stat: TranscriptFileStat,
-        window: TranscriptCacheWindow
-    ) -> CachedFile? {
-        guard let result = TranscriptTailParser(dates: dates).parse(
-            file,
-            existing: existing,
-            window: window,
-            prefilter: { $0.range(of: Self.assistantNeedle) != nil && $0.range(of: Self.usageNeedle) != nil },
-            extract: { entry in
-                guard entry["entryType"] as? String == "assistant" else { return nil }
-                let body = (entry["payload"] as? [String: Any])?["data"] as? [String: Any]
-                guard let body, let usage = body["usage"] as? [String: Any] else { return nil }
-                let date = (entry["committedAt"] as? String).flatMap(dates.parseISO8601)
-                guard let date else { return nil }
-
-                let input = SafeNumerics.clampNonNegative((usage["input"] as? NSNumber)?.intValue ?? 0)
-                let output = SafeNumerics.clampNonNegative((usage["output"] as? NSNumber)?.intValue ?? 0)
-                let cacheRead = SafeNumerics.clampNonNegative((usage["cacheRead"] as? NSNumber)?.intValue ?? 0)
-                let cacheWrite = SafeNumerics.clampNonNegative((usage["cacheWrite"] as? NSNumber)?.intValue ?? 0)
-                let rawModel = ((body["model"] as? [String: Any])?["model"] as? String)
-                    .flatMap { $0.isEmpty ? nil : $0 } ?? "unknown"
-                let row = DayModelUsage(
-                    messages: 1, input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite
-                )
-                return TranscriptTailRecord(date: date, rawModel: rawModel, usage: row)
-            }
-        ) else { return nil }
-
-        return CachedFile(
-            mtime: stat.mtimeSec, size: stat.size, offset: result.offset, daily: result.daily,
-            last: result.last, hourTokens: result.hourTokens, hourMessages: result.hourMessages,
-            hourStamp: result.hourStamp
-        )
+        let result = finalizeSummary(nowHourStamp: cacheWindow.nowHourStamp, fallbackLastWrite: pass.fallbackLastWrite)
+        lastScanStats = pass.stats
+        return result
     }
 }
