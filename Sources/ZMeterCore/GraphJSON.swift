@@ -1230,7 +1230,7 @@ private struct ModelAgg {
     var estimatedCacheSavingsUSD: Double = 0
     var pricedCacheTokens = 0
 
-    mutating func add(_ row: GraphJSON.ClientRow, canonicalModel: String? = nil) {
+    mutating func add(_ row: GraphJSON.ClientRow, cacheEstimate: PromptCacheSavingsEstimate?) {
         tokens = tokens.addingSaturating(row.tokens.total)
         input = input.addingSaturating(row.tokens.input)
         output = output.addingSaturating(row.tokens.output)
@@ -1240,11 +1240,7 @@ private struct ModelAgg {
         if let cost = row.validCostUSD {
             estimatedCostUSD += cost
             pricedTokens = pricedTokens.addingSaturating(row.tokens.total)
-            if let estimate = PromptCacheMetrics.estimateSavings(
-                canonicalModel: canonicalModel ?? row.modelId,
-                tokens: row.tokens,
-                costUSD: cost
-            ) {
+            if let estimate = cacheEstimate {
                 estimatedCacheSavingsUSD += estimate.savingsUSD
                 pricedCacheTokens = pricedCacheTokens.addingSaturating(estimate.pricedCacheTokens)
             }
@@ -1674,14 +1670,9 @@ public enum SnapshotBuilder {
         var bucket = Bucket()
         var agents: [String: ModelAgg] = [:]
 
-        func add(client: String, row: GraphJSON.ClientRow, canonicalModel: String? = nil) {
+        func add(client: String, row: GraphJSON.ClientRow, cacheEstimate: PromptCacheSavingsEstimate?) {
             let rowCost = row.validCostUSD ?? 0
             let rowPriced = rowCost > 0 ? row.tokens.total : 0
-            let cacheEstimate = PromptCacheMetrics.estimateSavings(
-                canonicalModel: canonicalModel ?? row.modelId,
-                tokens: row.tokens,
-                costUSD: row.validCostUSD
-            )
             bucket.add(
                 tokens: row.tokens.total,
                 input: row.tokens.input,
@@ -1694,7 +1685,7 @@ public enum SnapshotBuilder {
                 estimatedCacheSavingsUSD: cacheEstimate?.savingsUSD ?? 0,
                 pricedCacheTokens: cacheEstimate?.pricedCacheTokens ?? 0
             )
-            agents[client, default: ModelAgg()].add(row, canonicalModel: canonicalModel)
+            agents[client, default: ModelAgg()].add(row, cacheEstimate: cacheEstimate)
         }
 
         func finalize(_ providerKey: String) -> SubscriptionSourceUsage {
@@ -1786,15 +1777,11 @@ public enum SnapshotBuilder {
             _ rawRow: GraphJSON.ClientRow,
             canonicalModel: String,
             subscriptionSource: String?,
+            cacheEstimate: PromptCacheSavingsEstimate?,
             on date: String
         ) {
             let rowCost = rawRow.validCostUSD ?? 0
             let rowPriced = rowCost > 0 ? rawRow.tokens.total : 0
-            let cacheEstimate = PromptCacheMetrics.estimateSavings(
-                canonicalModel: canonicalModel,
-                tokens: rawRow.tokens,
-                costUSD: rawRow.validCostUSD
-            )
             bucket.addBreakdown(
                 input: rawRow.tokens.input,
                 output: rawRow.tokens.output,
@@ -1812,22 +1799,22 @@ public enum SnapshotBuilder {
             let client = rawRow.client
 
             slotModels[slot, default: [:]][canonicalModel, default: ModelAgg()]
-                .add(rawRow, canonicalModel: canonicalModel)
+                .add(rawRow, cacheEstimate: cacheEstimate)
             slotAgents[slot, default: [:]][client, default: ModelAgg()]
-                .add(rawRow, canonicalModel: canonicalModel)
+                .add(rawRow, cacheEstimate: cacheEstimate)
             slotAgentModels[client, default: [:]][slot, default: [:]][canonicalModel, default: ModelAgg()]
-                .add(rawRow, canonicalModel: canonicalModel)
+                .add(rawRow, cacheEstimate: cacheEstimate)
 
-            modelTotals[canonicalModel, default: ModelAgg()].add(rawRow, canonicalModel: canonicalModel)
+            modelTotals[canonicalModel, default: ModelAgg()].add(rawRow, cacheEstimate: cacheEstimate)
             modelClients[canonicalModel, default: []].insert(client)
 
-            agentTotals[client, default: ModelAgg()].add(rawRow, canonicalModel: canonicalModel)
+            agentTotals[client, default: ModelAgg()].add(rawRow, cacheEstimate: cacheEstimate)
             agentModels[client, default: [:]][canonicalModel, default: ModelAgg()]
-                .add(rawRow, canonicalModel: canonicalModel)
+                .add(rawRow, cacheEstimate: cacheEstimate)
 
             if let source = subscriptionSource {
                 let subAcc = subscriptions[source] ?? SubscriptionAccumulator()
-                subAcc.add(client: client, row: rawRow, canonicalModel: canonicalModel)
+                subAcc.add(client: client, row: rawRow, cacheEstimate: cacheEstimate)
                 subscriptions[source] = subAcc
             }
         }
@@ -2130,15 +2117,10 @@ public enum SnapshotBuilder {
                 )
             }
 
-            func add(_ row: GraphJSON.ClientRow, on date: String) {
+            func add(_ row: GraphJSON.ClientRow, cacheEstimate: PromptCacheSavingsEstimate?, on date: String) {
                 let tokens = row.tokens.total
                 let rowCost = row.validCostUSD ?? 0
                 let rowPriced = rowCost > 0 ? tokens : 0
-                let cacheEstimate = PromptCacheMetrics.estimateSavings(
-                    canonicalModel: row.modelId,
-                    tokens: row.tokens,
-                    costUSD: row.validCostUSD
-                )
                 let rowSavings = cacheEstimate?.savingsUSD ?? 0
                 let rowPricedCache = cacheEstimate?.pricedCacheTokens ?? 0
                 if date == todayKey {
@@ -2201,9 +2183,8 @@ public enum SnapshotBuilder {
         var monthAgents: [String: [String: MonthlyAgentAcc]] = [:]
         var monthMessages: [String: Int] = [:]
 
-        func accumulateMonth(_ row: GraphJSON.ClientRow, client: String, date: String) {
-            guard isValidCalendarDateKey(date, calendar: calendar) else { return }
-            let monthKey = String(date.prefix(7))
+        func accumulateMonth(_ row: GraphJSON.ClientRow, client: String, date: String, monthKey: String?) {
+            guard let monthKey else { return }
             var agent = monthAgents[monthKey, default: [:]][client] ?? MonthlyAgentAcc()
             agent.tokens = agent.tokens.addingSaturating(row.tokens.total)
             agent.input = agent.input.addingSaturating(row.tokens.input)
@@ -2232,6 +2213,7 @@ public enum SnapshotBuilder {
         var dailyContributions: [NormalizedDay] = []
         dailyContributions.reserveCapacity(json.contributions.count)
         var canonicalModelCache: [String: String] = [:]
+        var pricingRatioCache: [String: PromptCachePricingRatio?] = [:]
 
         for contribution in json.contributions.sorted(by: { $0.date < $1.date }) {
             let date = contribution.date
@@ -2239,9 +2221,9 @@ public enum SnapshotBuilder {
             if date == todayKey {
                 today.messages = today.messages.addingSaturating(contribution.totals.messages)
             }
-            if isValidCalendarDateKey(date, calendar: calendar) {
-                let contributionMonth = String(date.prefix(7))
-                monthMessages[contributionMonth] = (monthMessages[contributionMonth] ?? 0)
+            let validMonthKey = isValidCalendarDateKey(date, calendar: calendar) ? String(date.prefix(7)) : nil
+            if let validMonthKey {
+                monthMessages[validMonthKey] = (monthMessages[validMonthKey] ?? 0)
                     .addingSaturating(contribution.totals.messages)
             }
             let matchingPeriods = periodAccumulators.filter { $0.includes(date) }
@@ -2295,10 +2277,12 @@ public enum SnapshotBuilder {
                 // sums to summary.totalTokens exactly (verified against the
                 // live payload), so the three subtotals decompose the
                 // displayed total. AutoClaw folds in via absorb() further down.
-                let cacheEstimate = PromptCacheMetrics.estimateSavings(
-                    canonicalModel: canonicalModel,
+                let cacheEstimate = cachedEstimateSavings(
+                    modelKey: canonicalModel,
+                    normalized: true,
                     tokens: row.tokens,
-                    costUSD: row.validCostUSD
+                    validCost: row.validCostUSD,
+                    cache: &pricingRatioCache
                 )
                 let rowSavings = cacheEstimate?.savingsUSD ?? 0
                 let rowPricedCache = cacheEstimate?.pricedCacheTokens ?? 0
@@ -2311,13 +2295,14 @@ public enum SnapshotBuilder {
                 all.pricedTokens = all.pricedTokens.addingSaturating(rowPriced)
                 all.estimatedCacheSavingsUSD += rowSavings
                 all.pricedCacheTokens = all.pricedCacheTokens.addingSaturating(rowPricedCache)
-                agents[client]?.add(namedRow, on: date)
-                accumulateMonth(namedRow, client: client, date: date)
+                agents[client]?.add(namedRow, cacheEstimate: cacheEstimate, on: date)
+                accumulateMonth(namedRow, client: client, date: date, monthKey: validMonthKey)
                 for pAcc in matchingPeriods {
                     pAcc.addRow(
                         row,
                         canonicalModel: canonicalModel,
                         subscriptionSource: subscriptionSource,
+                        cacheEstimate: cacheEstimate,
                         on: date
                     )
                 }
@@ -2347,9 +2332,11 @@ public enum SnapshotBuilder {
                                        estimatedCacheSavingsUSD: rowSavings, pricedCacheTokens: rowPricedCache)
                 }
                 if date >= recentStartKey, date <= todayKey {
-                    dayModels[date, default: [:]][namedRow.modelId, default: ModelAgg()].add(namedRow)
+                    dayModels[date, default: [:]][namedRow.modelId, default: ModelAgg()]
+                        .add(namedRow, cacheEstimate: cacheEstimate)
                     modelClients[namedRow.modelId, default: []].insert(client)
-                    dayAgents[date, default: [:]][client, default: ModelAgg()].add(namedRow)
+                    dayAgents[date, default: [:]][client, default: ModelAgg()]
+                        .add(namedRow, cacheEstimate: cacheEstimate)
                 }
             }
 
@@ -2541,6 +2528,8 @@ public enum SnapshotBuilder {
             weekStartDate: calendarContext.weekStartDate
         )
 
+        var pricingRatioCache: [String: PromptCachePricingRatio?] = [:]
+
         for day in days {
             let date = day.date
             if accumulator.includesPrevious(date) {
@@ -2550,13 +2539,22 @@ public enum SnapshotBuilder {
             var dayHadRowCost = false
             for row in day.rows {
                 let rawRow = row.asClientRow
-                if (rawRow.validCostUSD ?? 0) > 0 {
+                let validCost = rawRow.validCostUSD
+                if validCost != nil {
                     dayHadRowCost = true
                 }
+                let cacheEstimate = cachedEstimateSavings(
+                    modelKey: row.canonicalModel,
+                    normalized: false,
+                    tokens: rawRow.tokens,
+                    validCost: validCost,
+                    cache: &pricingRatioCache
+                )
                 accumulator.addRow(
                     rawRow,
                     canonicalModel: row.canonicalModel,
                     subscriptionSource: row.subscriptionSource,
+                    cacheEstimate: cacheEstimate,
                     on: date
                 )
             }
@@ -2619,6 +2617,31 @@ public enum SnapshotBuilder {
             }
         }
         json.summary.totalTokens = json.summary.totalTokens.addingSaturating(totalTokens)
+    }
+
+    private static func cachedEstimateSavings(
+        modelKey: String,
+        normalized: Bool,
+        tokens: GraphJSON.TokenBreakdown,
+        validCost: Double?,
+        cache: inout [String: PromptCachePricingRatio?]
+    ) -> PromptCacheSavingsEstimate? {
+        guard let validCost, tokens.cacheRead > 0 else { return nil }
+        let pricingRatio: PromptCachePricingRatio?
+        if let cachedRatio = cache[modelKey] {
+            pricingRatio = cachedRatio
+        } else {
+            let computed = normalized
+                ? PromptCacheMetrics.pricingRatio(forNormalizedModel: modelKey)
+                : PromptCacheMetrics.pricingRatio(forCanonicalModel: modelKey)
+            cache.updateValue(computed, forKey: modelKey)
+            pricingRatio = computed
+        }
+        return PromptCacheMetrics.estimateSavings(
+            pricingRatio: pricingRatio,
+            tokens: tokens,
+            costUSD: validCost
+        )
     }
 
     static func isValidCalendarDateKey(_ key: String, calendar: Calendar = .current) -> Bool {
