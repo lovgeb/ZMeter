@@ -247,14 +247,6 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         }
     }
 
-    mutating func setHot(_ entry: Entry, forKey key: String) {
-        hot[key] = entry
-        hotDirty = true
-        if cold.removeValue(forKey: key) != nil {
-            coldDirty = true
-        }
-    }
-
     mutating func prune(keeping activeKeys: Set<String>) {
         for key in Array(hot.keys) where !activeKeys.contains(key) {
             hot.removeValue(forKey: key)

@@ -7,11 +7,6 @@ public enum TokscaleError: Error, Equatable {
     case invalidOutput
     case outputLimitExceeded(tool: String, limitBytes: Int)
 
-    var isOutputLimitExceeded: Bool {
-        if case .outputLimitExceeded = self { return true }
-        return false
-    }
-
     public static func formatByteLimit(_ bytes: Int) -> String {
         let clamped = max(0, bytes)
         let mebibyte = 1024 * 1024
@@ -394,10 +389,6 @@ public struct QuotaHealthState: Equatable, Sendable {
 
     public var authExpiredSources: [SourceHealth] {
         failedSources.filter { $0.errorCategory == .authExpired }
-    }
-
-    public var hasAuthExpired: Bool {
-        !authExpiredSources.isEmpty
     }
 
     public var hasFailure: Bool {

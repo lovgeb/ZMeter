@@ -43,13 +43,6 @@ enum KeepAwakeStatus: Equatable, Sendable {
         }
     }
 
-    var isManual: Bool {
-        if case .activeManual = self {
-            return true
-        }
-        return false
-    }
-
     var isAssertionFailed: Bool {
         if case .assertionFailed = self {
             return true

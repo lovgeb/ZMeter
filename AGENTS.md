@@ -10,7 +10,7 @@
 
 ## 本地发布打包
 
-- 打包统一基于 XcodeGen（`project.yml`），产出的 `.build/ZMeter.app` 同时包含主程序（`Contents/MacOS/ZMeter`）、内置 CLI（`Contents/Helpers/zmeter`）与 WidgetKit 扩展（`Contents/PlugIns/ZMeterWidget.appex`）；本地需先安装 `xcodegen`（`brew install xcodegen`）。
+- 打包统一基于 XcodeGen（`project.yml`），产出的 `.build/ZMeter.app` 仅包含主程序（`Contents/MacOS/ZMeter`）与 WidgetKit 扩展（`Contents/PlugIns/ZMeterWidget.appex`）；本地需先安装 `xcodegen`（`brew install xcodegen`）。
 - 使用以下命令在本地完成版本校验、发布前测试、打包发布归档并生成 SHA-256 校验文件（与 `.github/workflows/release.yml` 一致）：
   1. `make check-version`（或在打标前执行 `RELEASE_TAG=vX.Y.Z make check-version`）：校验 `Resources/Info.plist`、`Resources/ZMeterWidget-Info.plist` 与 `project.yml` 中的版本号与构建号一致；传入 `RELEASE_TAG` 时校验其基础版本号 `MAJOR.MINOR.PATCH`（去掉前缀 `v` 和预发布后缀）与上述文件匹配。
   2. `make test`：运行 `swift test` 执行全部单元测试。
@@ -18,7 +18,7 @@
      - **签名模式（`SIGNING_MODE`）**：
        - `SIGNING_MODE=auto`（默认）：自动检测本机钥匙串中的 Apple 签名身份与 `DEVELOPMENT_TEAM`；未找到时回退到显式 ad-hoc 未签名模式并剥离 App Group entitlements。
        - `SIGNING_MODE=signed`（或 `make bundle-widget`）：强制要求 Apple 签名（可显式传入 `CODESIGN_IDENTITY="Developer ID Application: ..."` 与 `DEVELOPMENT_TEAM=XXXXXXXXXX`），保留主程序与 WidgetKit 扩展的 App Group entitlements。
-       - `SIGNING_MODE=adhoc`（或 `CODESIGN_IDENTITY=-`）：显式执行 ad-hoc 未签名打包，剥离 App Group entitlements，但仍完整打包 `Contents/Helpers/zmeter` 与 `Contents/PlugIns/ZMeterWidget.appex` 并启用 Hardened Runtime。
+       - `SIGNING_MODE=adhoc`（或 `CODESIGN_IDENTITY=-`）：显式执行 ad-hoc 未签名打包，剥离 App Group entitlements，但仍完整打包 `Contents/PlugIns/ZMeterWidget.appex` 并启用 Hardened Runtime。
   4. `make checksum`：对 `.build/ZMeter.app.zip` 计算 SHA-256 摘要并写入 `.build/SHA256SUMS.txt`。
   5. 校验生成的摘要：`cd .build && shasum -a 256 -c SHA256SUMS.txt`。
 - `.github/workflows/release.yml` 通过以下可选 GitHub Actions Secrets 启用签名发布；全部未配置时自动走 `SIGNING_MODE=adhoc` 显式未签名回退（不涉及 Apple 公证或 Sparkle）：
@@ -40,24 +40,42 @@
 - 如因清理既有违规或调整代码行号需要刷新 `.swiftlint-baseline.json`，**必须运行 `make lint-baseline`**（依赖 `jq`）：该命令会重新生成基线并按 `.violation.location.file`、`.violation.location.line`、`.violation.location.character`、`.violation.ruleIdentifier` 以规范化多行 JSON 格式排序输出，避免单行压缩导致的合并冲突与不可审阅 diff。
 - **CI 基线棘轮（ratchet）策略**（见 `.github/workflows/lint.yml`，与本地共享 `scripts/check-swiftlint-baseline-format.sh` 和 `scripts/check-swiftlint-baseline-ratchet.py`）：
   - `push` 与 `pull_request` 均会通过 `scripts/check-swiftlint-baseline-format.sh` 校验 `.swiftlint-baseline.json` 是否保持规范化多行排序格式。
-  - `pull_request`（对比目标基线分支 `origin/${GITHUB_BASE_REF}`）与 `main` 分支 `push`（当 `HEAD~1` 包含 `.swiftlint-baseline.json` 时对比 `HEAD~1`）均会通过 `scripts/check-swiftlint-baseline-ratchet.py` 执行基线棘轮检查，并校验 `PROTECTED_RULES` 与 `.swiftlint.yml` 中的 `opt_in_rules` / `custom_rules` 保持一致：禁止总基线违规数增加、禁止 `error` 级别基线违规数增加，且禁止受保护规则（`force_unwrapping`、`deprecated_foreground_color`、`deprecated_url_path_api`、`inline_semicolon`、`deprecated_overlay_background`）的基线违规数增加；仅允许持平（如行号偏移）或减少。
+  - `pull_request`（对比目标基线分支 `origin/${GITHUB_BASE_REF}`）与 `main` 分支 `push`（通过 `GITHUB_EVENT_BEFORE` 传入 `github.event.before` 并拉取该提交作为基线对比；当 `github.event.before` 为空、全零 SHA 或无法从 `origin` 拉取时回退至 `HEAD~1`；若目标提交不含 `.swiftlint-baseline.json` 则跳过）均会通过 `scripts/check-swiftlint-baseline-ratchet.py` 执行基线棘轮检查，并校验 `PROTECTED_RULES` 与 `.swiftlint.yml` 中的 `opt_in_rules` / `custom_rules` 保持一致：禁止总基线违规数增加、禁止 `error` 级别基线违规数增加，且禁止受保护规则（`force_unwrapping`、`deprecated_foreground_color`、`deprecated_url_path_api`、`inline_semicolon`、`deprecated_overlay_background`）的基线违规数增加；仅允许持平（如行号偏移）或减少。
 
 ## `main` 分支保护规则集（Ruleset as Code）
 
 - `main` 分支保护规则以代码形式维护在 `.github/rulesets/main.json`（作用于 `~DEFAULT_BRANCH`），默认启用以下护栏：
   - 禁止删除分支（`deletion`）与强制推送（`non_fast_forward`）。
-  - 要求通过 Pull Request 合并（`required_approving_review_count: 0`，便于单人维护者在检查通过后合并），并保留仓库管理员（`RepositoryRole` / `actor_id: 5`）的紧急绕过权限。
-  - 要求必需状态检查 `SwiftFormat` 与 `SwiftLint`（与 `.github/workflows/lint.yml` 中的 job 名称一致）全部通过后方可合并。
-- 仓库管理员可通过幂等脚本同步该规则集到 GitHub（需提前完成 `gh auth login`，且仓库为公开仓库或已启用支持 Repository Rulesets 的付费计划）：
+  - 要求通过 Pull Request 合并（`required_approving_review_count: 0`，便于单人维护者在检查通过后合并）；仓库管理员（`RepositoryRole` / `actor_id: 5`）保持默认的 `"bypass_mode": "always"`，确保单人维护者在本机验收后可直接合回推送 `main`（非协作者仍受仓库写权限限制，无法推送）。
+  - 要求必需状态检查 `SwiftFormat` 与 `SwiftLint`（与 `.github/workflows/lint.yml` 中的 job 名称一致，且均锁定 GitHub Actions 的 `integration_id: 15368`）全部通过后方可合并；`Build and test (macOS)` 保持为**非必需检查**，避免 GitHub 托管 macOS runner 排队或取消阻塞本机已验收的合入。
+- 仓库管理员可通过幂等脚本同步或核验该规则集（需提前完成 `gh auth login`，且仓库为公开仓库或已启用支持 Repository Rulesets 的付费计划）：
   ```bash
   ./scripts/apply-main-ruleset.sh
+  ./scripts/apply-main-ruleset.sh --check
   ```
-  如需指定其他仓库，可传参：`./scripts/apply-main-ruleset.sh owner/repo`。
-- **后续演进**：待 `.github/workflows/ci.yml` 中的 macOS 工作流 `Build and test (macOS)` 长期稳定通过后，可在 `.github/rulesets/main.json` 的 `required_status_checks` 中追加 `{"context": "Build and test (macOS)"}` 并重新运行 `./scripts/apply-main-ruleset.sh` 同步生效。
+  - `--check` 仅拉取远端 `Repository` / `branch` 规则集并与 `.github/rulesets/main.json` 规范化字段对比，不会调用写接口；若缺失或发生漂移则打印差异并以非零状态退出。
+  - 如需指定其他仓库，可传参：`./scripts/apply-main-ruleset.sh owner/repo` 或 `./scripts/apply-main-ruleset.sh --check owner/repo`。
+
+## CI 与 Release Runner 配置
+
+- `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 均已将 `make check-version` 解耦至独立的 `ubuntu-latest` 预检 job（CI 中的 `validate-version` 与 Release 中的 `validate`），即使托管 macOS runner 排队或不可用也能在数秒内完成版本与标签校验。
+- 两个工作流的 macOS 构建 job 均通过仓库变量 `vars.MACOS_RUNNER` 选择 runner（未设置时默认使用 **`macos-15`**，即 Apple Silicon ARM64，确保正式 Release 默认产出 `arm64` 包）。维护者可在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 中配置 `MACOS_RUNNER`，无需修改工作流 YAML 即可切换：
+  - 托管 Apple Silicon runner（默认）：`macos-15`；
+  - 托管 Intel runner：`macos-15-intel`；
+  - 自托管 macOS runner：填写自托管 runner 标签（如 `self-hosted` 或自定义标签，需确保机器已安装 Xcode 命令行工具与 `make`/`python3`/`curl`/`unzip`）。
+- **架构注意事项**：`Makefile` 中的 `xcodebuild` 按宿主机架构编译，Release 工作流会自动基于 `runner.arch` 生成对应架构的制品名（如 `zmeter-release-arm64-<tag>` 或 `zmeter-release-x86_64-<tag>`）。若曾临时将 `MACOS_RUNNER` 切至 `macos-15-intel`，发布面向 Apple Silicon 用户的正式版本前请恢复为 `macos-15` 或未设置状态。
+
+## Stitch Loop PR 本机验收工作流
+
+- 当 Stitch Loop 等自动化来源提交 PR 后：
+  1. 先看快速 `ubuntu-latest` 检查结果（`SwiftFormat`、`SwiftLint`、`Validate version metadata`）；
+  2. 若 `Build and test (macOS)` 正常完成且通过，可直接按常规流程合入；若 GitHub macOS runner 排队阻塞或超时取消，在本地 Apple Silicon Mac 上拉取 PR（如 `git fetch lovgeb --no-tags pull/<N>/head:refs/remotes/pr/<N>`），在隔离分支/worktree 合入待验收 PR；
+  3. 批量验收多 PR 时注意排查跨 PR 文件与语义冲突（如删除旧 API 与新增测试之间的编译冲突），以及 `.swiftlint-baseline.json` 需在最终合并态通过 `make lint-baseline` 重生成；
+  4. 按下方本地校验链串行验证通过后，再合回 `main` 并推送 `lovgeb`（**纯 PR 验收期间不要用 `SIGNING_MODE=adhoc` 产物覆盖 `/Applications/ZMeter.app`**，以免剥离 App Group entitlements）。
 
 ## 提交前构建与测试校验
 
 - 提交或发起 Pull Request 前，**必须运行以下与 `.github/workflows/ci.yml` 一致的本地构建与测试命令并全部通过**：
   1. 运行 `make check-version` 校验 `Resources/Info.plist`、`Resources/ZMeterWidget-Info.plist` 与 `project.yml` 的版本号和构建号一致。
   2. 运行 `make test`（`swift test`）执行全部单元测试。
-  3. 运行 `make bundle SIGNING_MODE=adhoc`（或本机带签名运行 `make bundle`）通过 XcodeGen 构建并验证 `.build/ZMeter.app`（含 `Contents/Helpers/zmeter` 与 `Contents/PlugIns/ZMeterWidget.appex`）。
+  3. 运行 `make bundle SIGNING_MODE=adhoc`（或本机带签名运行 `make bundle`）通过 XcodeGen 构建并验证 `.build/ZMeter.app`（含 `Contents/MacOS/ZMeter` 与 `Contents/PlugIns/ZMeterWidget.appex`）。

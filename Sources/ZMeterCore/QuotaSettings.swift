@@ -809,11 +809,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         addedProviderKeys.removeAll { $0 == key }
     }
 
-    public func customProviderDisplayName(for rawKey: String) -> String? {
-        let key = ProviderCatalog.normalizeProviderKey(rawKey)
-        return customProviders.first { $0.key == key }?.displayName
-    }
-
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarSourceMode: statusBarSourceMode,

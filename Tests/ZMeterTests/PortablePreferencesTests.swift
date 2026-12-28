@@ -44,7 +44,8 @@ final class PortablePreferencesTests: XCTestCase {
 
     func testBundleRoundTripEncodingIsPrettyPrintedAndSorted() throws {
         let bundle = Self.makeSampleBundle()
-        let jsonString = try PortablePreferencesStore.encodeString(bundle)
+        let encodedData = try PortablePreferencesStore.encode(bundle)
+        let jsonString = try XCTUnwrap(String(bytes: encodedData, encoding: .utf8))
 
         XCTAssertTrue(jsonString.contains("\n"))
         let quotaIndex = try XCTUnwrap(jsonString.range(of: "\"quotaSettings\"")?.lowerBound)
@@ -53,7 +54,7 @@ final class PortablePreferencesTests: XCTestCase {
         XCTAssertLessThan(quotaIndex, schemaIndex)
         XCTAssertLessThan(schemaIndex, subsIndex)
 
-        let decoded = try PortablePreferencesStore.decode(from: Data(jsonString.utf8))
+        let decoded = try PortablePreferencesStore.decode(from: encodedData)
         XCTAssertEqual(decoded, bundle)
         XCTAssertEqual(decoded.schemaVersion, 1)
     }
@@ -69,8 +70,9 @@ final class PortablePreferencesTests: XCTestCase {
             assertImportRejected(payload, expectedError: expectedError, defaults: defaults, original: original)
         }
 
-        let validJSON = try PortablePreferencesStore.encodeString(original)
-        let imported = try PortablePreferencesStore.importData(Data(validJSON.utf8), into: defaults)
+        let validData = try PortablePreferencesStore.encode(original)
+        let decoded = try PortablePreferencesStore.decode(from: validData)
+        let imported = try PortablePreferencesStore.applyBundle(decoded, into: defaults)
         XCTAssertEqual(imported, original)
     }
 
@@ -101,7 +103,7 @@ final class PortablePreferencesTests: XCTestCase {
         original: PortablePreferencesBundle
     ) {
         XCTAssertThrowsError(
-            try PortablePreferencesStore.importData(Data(payload.utf8), into: defaults)
+            try PortablePreferencesStore.decode(from: Data(payload.utf8))
         ) { error in
             let prefError = error as? PortablePreferencesError
             XCTAssertNotNil(prefError)
@@ -145,7 +147,8 @@ final class PortablePreferencesTests: XCTestCase {
         }
         """
 
-        let imported = try PortablePreferencesStore.importData(Data(rawJSON.utf8), into: defaults)
+        let decoded = try PortablePreferencesStore.decode(from: Data(rawJSON.utf8))
+        let imported = try PortablePreferencesStore.applyBundle(decoded, into: defaults)
         XCTAssertEqual(imported.quotaSettings.hiddenProviderKeys, ["gemini"])
         XCTAssertEqual(imported.quotaSettings.statusBarProviderKeys, ["claude", "codex", "glm"])
         XCTAssertEqual(imported.quotaSettings.todayCardProviderKeys, ["minimax"])
@@ -166,8 +169,9 @@ final class PortablePreferencesTests: XCTestCase {
         sourceDefaults.set("/opt/homebrew/bin/omp", forKey: TokscaleService.CLITool.omp.defaultsKey)
         sourceDefaults.set("/usr/local/bin/agy", forKey: TokscaleService.CLITool.agy.defaultsKey)
 
-        let json = try PortablePreferencesStore
-            .encodeString(PortablePreferencesStore.exportBundle(from: sourceDefaults))
+        let jsonData = try PortablePreferencesStore
+            .encode(PortablePreferencesStore.exportBundle(from: sourceDefaults))
+        let json = try XCTUnwrap(String(bytes: jsonData, encoding: .utf8))
         for forbidden in [
             "tokscalePath",
             "ompPath",
@@ -183,7 +187,8 @@ final class PortablePreferencesTests: XCTestCase {
         targetDefaults.set("/custom/local/tokscale", forKey: TokscaleService.CLITool.tokscale.defaultsKey)
         targetDefaults.set("/custom/local/omp", forKey: TokscaleService.CLITool.omp.defaultsKey)
 
-        try PortablePreferencesStore.importData(Data(json.utf8), into: targetDefaults)
+        let decoded = try PortablePreferencesStore.decode(from: jsonData)
+        try PortablePreferencesStore.applyBundle(decoded, into: targetDefaults)
         XCTAssertEqual(
             targetDefaults.string(forKey: TokscaleService.CLITool.tokscale.defaultsKey),
             "/custom/local/tokscale"
@@ -191,5 +196,69 @@ final class PortablePreferencesTests: XCTestCase {
         XCTAssertEqual(targetDefaults.string(forKey: TokscaleService.CLITool.omp.defaultsKey), "/custom/local/omp")
         XCTAssertEqual(QuotaDisplayPersistence.load(from: targetDefaults), sample.quotaSettings)
         XCTAssertEqual(SubscriptionPersistence.load(from: targetDefaults), sample.subscriptions)
+    }
+
+    func testExportStripsLocalAPISettings() throws {
+        let (_, sourceDefaults) = try makeIsolatedDefaults()
+
+        var sourceSettings = Self.makeSampleBundle().quotaSettings
+        sourceSettings.setLocalAPIEnabled(true)
+        sourceSettings.setLocalAPIPort(20480)
+        QuotaDisplayPersistence.save(sourceSettings, to: sourceDefaults)
+
+        let exported = PortablePreferencesStore.exportBundle(from: sourceDefaults)
+        XCTAssertFalse(exported.quotaSettings.localAPIEnabled)
+        XCTAssertEqual(exported.quotaSettings.localAPIPort, QuotaDisplaySettings.defaultLocalAPIPort)
+
+        let jsonData = try PortablePreferencesStore.encode(exported)
+        let json = try XCTUnwrap(String(bytes: jsonData, encoding: .utf8))
+        XCTAssertFalse(json.contains("\"localAPIEnabled\" : true"))
+        XCTAssertFalse(json.contains("20480"))
+    }
+
+    func testImportPreservesMachineLocalAPISettingsForDisabledAndEnabledTargets() throws {
+        let (_, freshDefaults) = try makeIsolatedDefaults()
+        let (_, enabledDefaults) = try makeIsolatedDefaults()
+
+        let craftedJSON = """
+        {
+          "schemaVersion": 1,
+          "quotaSettings": {
+            "statusBarStyle": "bars",
+            "localAPIEnabled": true,
+            "localAPIPort": 19999
+          },
+          "subscriptions": {}
+        }
+        """
+
+        let decodedFresh = try PortablePreferencesStore.decode(from: Data(craftedJSON.utf8))
+        let importedIntoFresh = try PortablePreferencesStore.applyBundle(
+            decodedFresh,
+            into: freshDefaults
+        )
+        XCTAssertEqual(importedIntoFresh.quotaSettings.statusBarStyle, .bars)
+        XCTAssertFalse(importedIntoFresh.quotaSettings.localAPIEnabled)
+        XCTAssertEqual(importedIntoFresh.quotaSettings.localAPIPort, QuotaDisplaySettings.defaultLocalAPIPort)
+        let persistedFresh = QuotaDisplayPersistence.load(from: freshDefaults)
+        XCTAssertFalse(persistedFresh.localAPIEnabled)
+        XCTAssertEqual(persistedFresh.localAPIPort, QuotaDisplaySettings.defaultLocalAPIPort)
+
+        var existingEnabled = QuotaDisplaySettings.default
+        existingEnabled.setLocalAPIEnabled(true)
+        existingEnabled.setLocalAPIPort(21234)
+        QuotaDisplayPersistence.save(existingEnabled, to: enabledDefaults)
+
+        let decodedEnabled = try PortablePreferencesStore.decode(from: Data(craftedJSON.utf8))
+        let importedIntoEnabled = try PortablePreferencesStore.applyBundle(
+            decodedEnabled,
+            into: enabledDefaults
+        )
+        XCTAssertEqual(importedIntoEnabled.quotaSettings.statusBarStyle, .bars)
+        XCTAssertTrue(importedIntoEnabled.quotaSettings.localAPIEnabled)
+        XCTAssertEqual(importedIntoEnabled.quotaSettings.localAPIPort, 21234)
+        let persistedEnabled = QuotaDisplayPersistence.load(from: enabledDefaults)
+        XCTAssertTrue(persistedEnabled.localAPIEnabled)
+        XCTAssertEqual(persistedEnabled.localAPIPort, 21234)
     }
 }

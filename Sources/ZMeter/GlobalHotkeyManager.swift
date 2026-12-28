@@ -14,13 +14,6 @@ enum GlobalHotkeyRegistrationState: Equatable, Sendable {
         }
         return nil
     }
-
-    var retainedHotkey: GlobalHotkey? {
-        if case let .conflict(_, retained, _) = self {
-            return retained
-        }
-        return nil
-    }
 }
 
 /// Thin abstraction over Carbon `RegisterEventHotKey` / `InstallEventHandler`

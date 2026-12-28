@@ -178,13 +178,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         resolveProvider(forProviderKey: rawKey, uncapped: uncapped).items
     }
 
-    public func resolvedQuotas(
-        forProviderKey rawKey: String?,
-        uncapped: Bool = false
-    ) -> [ProviderQuota] {
-        resolvedQuotaItems(forProviderKey: rawKey, uncapped: uncapped).map(\.quota)
-    }
-
     public func primaryQuotaItem(forProviderKey rawKey: String?) -> StatusBarQuotaItem? {
         resolvedQuotaItems(forProviderKey: rawKey, uncapped: false).first
     }

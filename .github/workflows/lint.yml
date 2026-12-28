@@ -79,6 +79,8 @@ jobs:
       - name: Enforce SwiftLint baseline ratchet
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         shell: bash
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           BASE_BASELINE="$(mktemp)"
@@ -87,15 +89,28 @@ jobs:
             git fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
             git show "origin/${GITHUB_BASE_REF}:.swiftlint-baseline.json" > "${BASE_BASELINE}"
           else
-            if ! git rev-parse --verify --quiet HEAD~1 >/dev/null 2>&1; then
-              echo "::notice::Skipping SwiftLint baseline ratchet on push: HEAD~1 does not exist."
+            ZERO_SHA="0000000000000000000000000000000000000000"
+            BASE_COMMIT=""
+            if [ -n "${GITHUB_EVENT_BEFORE:-}" ] && [ "${GITHUB_EVENT_BEFORE}" != "${ZERO_SHA}" ]; then
+              if git fetch --no-tags --depth=1 origin "${GITHUB_EVENT_BEFORE}" >/dev/null 2>&1 \
+                && git rev-parse --verify --quiet "${GITHUB_EVENT_BEFORE}^{commit}" >/dev/null 2>&1; then
+                BASE_COMMIT="${GITHUB_EVENT_BEFORE}"
+              else
+                echo "::notice::Could not fetch github.event.before (${GITHUB_EVENT_BEFORE}); falling back to HEAD~1."
+              fi
+            fi
+            if [ -z "${BASE_COMMIT}" ]; then
+              if ! git rev-parse --verify --quiet HEAD~1 >/dev/null 2>&1; then
+                echo "::notice::Skipping SwiftLint baseline ratchet on push: HEAD~1 does not exist."
+                exit 0
+              fi
+              BASE_COMMIT="HEAD~1"
+            fi
+            if ! git cat-file -e "${BASE_COMMIT}:.swiftlint-baseline.json" 2>/dev/null; then
+              echo "::notice::Skipping SwiftLint baseline ratchet on push: ${BASE_COMMIT}:.swiftlint-baseline.json does not exist."
               exit 0
             fi
-            if ! git cat-file -e "HEAD~1:.swiftlint-baseline.json" 2>/dev/null; then
-              echo "::notice::Skipping SwiftLint baseline ratchet on push: HEAD~1:.swiftlint-baseline.json does not exist."
-              exit 0
-            fi
-            git show "HEAD~1:.swiftlint-baseline.json" > "${BASE_BASELINE}"
+            git show "${BASE_COMMIT}:.swiftlint-baseline.json" > "${BASE_BASELINE}"
           fi
           python3 scripts/check-swiftlint-baseline-ratchet.py "${BASE_BASELINE}" ".swiftlint-baseline.json"
 

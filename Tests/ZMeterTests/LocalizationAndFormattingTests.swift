@@ -38,8 +38,7 @@ final class LocalizationAndFormattingTests: XCTestCase {
             "Week",
             "Refresh ZMeter",
             "Open ZMeter",
-            "Open ZMeter to sync quotas",
-            "Click to launch and refresh usage."
+            "Open ZMeter to sync quotas"
         ]
 
         for key in widgetKeys {
@@ -51,9 +50,6 @@ final class LocalizationAndFormattingTests: XCTestCase {
             XCTAssertFalse(english.contains("Tap"))
             XCTAssertFalse(chinese.contains("Tap"))
         }
-
-        XCTAssertEqual(L("Click to launch and refresh usage.", chinese: false), "Click to launch and refresh usage.")
-        XCTAssertEqual(L("Click to launch and refresh usage.", chinese: true), "点击以启动并刷新用量。")
 
         let calendar = utcCalendar
         let now = makeUTCDate(year: 2026, month: 5, day: 15, hour: 9, minute: 0)
@@ -129,15 +125,6 @@ final class LocalizationAndFormattingTests: XCTestCase {
                     XCTAssertFalse(summary.lowercased().contains(rawID))
                 }
             }
-        }
-
-        let noticeEN = QuotaSettingsView.unavailableQuotaNotice(providers: ["Claude", "Codex"], chinese: false)
-        let noticeZH = QuotaSettingsView.unavailableQuotaNotice(providers: ["Claude", "Codex"], chinese: true)
-        XCTAssertTrue(noticeEN.contains("Claude · Codex"))
-        XCTAssertTrue(noticeZH.contains("Claude · Codex"))
-        for rawID in rawIDs {
-            XCTAssertFalse(noticeEN.lowercased().contains(rawID))
-            XCTAssertFalse(noticeZH.lowercased().contains(rawID))
         }
 
         XCTAssertEqual(

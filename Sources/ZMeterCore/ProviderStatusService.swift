@@ -178,11 +178,6 @@ public actor ProviderStatusService {
         return results
     }
 
-    public func clearCache() {
-        etags.removeAll()
-        cachedStatuses.removeAll()
-    }
-
     private func recordCache(for key: String, etag: String?, status: ProviderServiceStatus) {
         if let etag, !etag.isEmpty {
             etags[key] = etag

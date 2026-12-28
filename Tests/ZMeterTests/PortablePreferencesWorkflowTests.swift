@@ -15,19 +15,19 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
         return dir
     }
 
-    private func makeIsolatedDefaults() throws -> (suiteName: String, defaults: UserDefaults) {
+    private func makeIsolatedDefaults() throws -> UserDefaults {
         let suiteName = "com.zmeter.tests.portable.workflow.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         addTeardownBlock {
             defaults.removePersistentDomain(forName: suiteName)
         }
-        return (suiteName, defaults)
+        return defaults
     }
 
     @MainActor
     func testStagedImportPreviewDoesNotWriteDefaultsAndCancelKeepsState() throws {
         let dir = try makeTempDir()
-        let (suiteName, defaults) = try makeIsolatedDefaults()
+        let defaults = try makeIsolatedDefaults()
         let original = PortablePreferencesTests.makeSampleBundle()
         QuotaDisplayPersistence.save(original.quotaSettings, to: defaults)
         SubscriptionPersistence.save(original.subscriptions, to: defaults)
@@ -45,7 +45,6 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
 
         let store = Store(
             defaults: defaults,
-            defaultsDomain: suiteName,
             snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json"))
         )
 
@@ -75,7 +74,7 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
     @MainActor
     func testApplyStagedImportAndUndoRestoresPriorSettingsAndSubscriptions() throws {
         let dir = try makeTempDir()
-        let (suiteName, defaults) = try makeIsolatedDefaults()
+        let defaults = try makeIsolatedDefaults()
         let original = PortablePreferencesTests.makeSampleBundle()
         QuotaDisplayPersistence.save(original.quotaSettings, to: defaults)
         SubscriptionPersistence.save(original.subscriptions, to: defaults)
@@ -92,7 +91,6 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
 
         let store = Store(
             defaults: defaults,
-            defaultsDomain: suiteName,
             snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json"))
         )
 
@@ -119,44 +117,6 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
 
         store.dismissPortablePreferencesNotice()
         XCTAssertNil(store.portablePreferencesNotice)
-    }
-
-    @MainActor
-    func testExternalImportNotificationFiltersByDomainAndSurvivesSubsequentEdits() throws {
-        let dir = try makeTempDir()
-        let (suiteName, defaults) = try makeIsolatedDefaults()
-        let widgetURL = dir.appending(component: "widget-snap.json")
-        let cacheURL = dir.appending(component: "snap.json")
-
-        let store = Store(
-            defaults: defaults,
-            defaultsDomain: suiteName,
-            snapshotCache: SnapshotCache(cacheURL: cacheURL),
-            widgetSnapshotStore: WidgetSnapshotStore(fileURL: widgetURL)
-        )
-        store.installLifecycleObservers()
-
-        let cliBundle = PortablePreferencesTests.makeSampleBundle()
-        let fileURL = dir.appending(component: "cli-import.json")
-        try PortablePreferencesStore.encode(cliBundle).write(to: fileURL)
-        _ = try PortablePreferencesStore.importFromFile(at: fileURL, into: defaults)
-
-        // Unrelated defaults domain must be ignored.
-        store.handleExternalPortablePreferencesImport(domain: "com.zmeter.other.domain")
-        XCTAssertNotEqual(store.quotaSettings, cliBundle.quotaSettings)
-        XCTAssertNotEqual(store.subscriptions, cliBundle.subscriptions)
-
-        // Matching domain reloads live state and updates caches.
-        store.handleExternalPortablePreferencesImport(domain: suiteName)
-        XCTAssertEqual(store.quotaSettings, cliBundle.quotaSettings)
-        XCTAssertEqual(store.subscriptions, cliBundle.subscriptions)
-
-        // Subsequent Settings edit must build on top of the imported state, not revert it.
-        store.setStatusBarQuotaOrientation(.remaining)
-        XCTAssertEqual(store.quotaSettings.quotaOrientation, .remaining)
-        XCTAssertEqual(store.quotaSettings.readoutMode, cliBundle.quotaSettings.readoutMode)
-        XCTAssertEqual(QuotaDisplayPersistence.load(from: defaults).readoutMode, cliBundle.quotaSettings.readoutMode)
-        XCTAssertEqual(SubscriptionPersistence.load(from: defaults), cliBundle.subscriptions)
     }
 
     func testPlainLanguageErrorMessagesInEnglishAndChinese() {
@@ -187,7 +147,7 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
     @MainActor
     func testStagingInvalidFileSurfacesDismissiblePlainLanguageError() throws {
         let dir = try makeTempDir()
-        let (suiteName, defaults) = try makeIsolatedDefaults()
+        let defaults = try makeIsolatedDefaults()
         let original = PortablePreferencesTests.makeSampleBundle()
         QuotaDisplayPersistence.save(original.quotaSettings, to: defaults)
         SubscriptionPersistence.save(original.subscriptions, to: defaults)
@@ -197,7 +157,6 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
 
         let store = Store(
             defaults: defaults,
-            defaultsDomain: suiteName,
             snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json"))
         )
 
@@ -213,5 +172,86 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
 
         store.dismissPortablePreferencesNotice()
         XCTAssertNil(store.portablePreferencesNotice)
+    }
+
+    @MainActor
+    func testStagedImportWithCraftedLocalAPIDoesNotEnableLocalAPI() throws {
+        let dir = try makeTempDir()
+        let defaults = try makeIsolatedDefaults()
+        let original = PortablePreferencesTests.makeSampleBundle()
+        QuotaDisplayPersistence.save(original.quotaSettings, to: defaults)
+        SubscriptionPersistence.save(original.subscriptions, to: defaults)
+
+        var craftedSettings = original.quotaSettings
+        craftedSettings.setLocalAPIEnabled(true)
+        craftedSettings.setLocalAPIPort(19999)
+        let crafted = PortablePreferencesBundle(
+            quotaSettings: craftedSettings,
+            subscriptions: original.subscriptions
+        )
+        let importURL = dir.appending(component: "crafted-local-api.json")
+        try PortablePreferencesStore.encode(crafted).write(to: importURL)
+
+        let store = Store(
+            defaults: defaults,
+            snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json"))
+        )
+
+        let preview = try store.stagePortablePreferencesImport(from: importURL).get()
+        XCTAssertEqual(preview.displayChangeCount, 0)
+        _ = try store.applyStagedPortablePreferencesImport().get()
+
+        XCTAssertFalse(store.quotaSettings.localAPIEnabled)
+        XCTAssertEqual(store.quotaSettings.localAPIPort, QuotaDisplaySettings.defaultLocalAPIPort)
+        XCTAssertFalse(QuotaDisplayPersistence.load(from: defaults).localAPIEnabled)
+        XCTAssertEqual(
+            QuotaDisplayPersistence.load(from: defaults).localAPIPort,
+            QuotaDisplaySettings.defaultLocalAPIPort
+        )
+    }
+
+    @MainActor
+    func testStagedImportAndUndoPreserveEnabledLocalAPISettings() throws {
+        let dir = try makeTempDir()
+        let defaults = try makeIsolatedDefaults()
+        var originalSettings = PortablePreferencesTests.makeSampleBundle().quotaSettings
+        originalSettings.setLocalAPIEnabled(true)
+        originalSettings.setLocalAPIPort(21234)
+        let originalSubs = PortablePreferencesTests.makeSampleBundle().subscriptions
+        QuotaDisplayPersistence.save(originalSettings, to: defaults)
+        SubscriptionPersistence.save(originalSubs, to: defaults)
+
+        let incoming = PortablePreferencesBundle(
+            quotaSettings: QuotaDisplaySettings(
+                statusBarStyle: .rings,
+                readoutMode: .iconOnly,
+                localAPIEnabled: false,
+                localAPIPort: 19999
+            ),
+            subscriptions: [:]
+        )
+        let importURL = dir.appending(component: "override-local-api.json")
+        try PortablePreferencesStore.encode(incoming).write(to: importURL)
+
+        let store = Store(
+            defaults: defaults,
+            snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json"))
+        )
+
+        _ = try store.stagePortablePreferencesImport(from: importURL).get()
+        _ = try store.applyStagedPortablePreferencesImport().get()
+
+        XCTAssertEqual(store.quotaSettings.statusBarStyle, .rings)
+        XCTAssertTrue(store.quotaSettings.localAPIEnabled)
+        XCTAssertEqual(store.quotaSettings.localAPIPort, 21234)
+        XCTAssertTrue(QuotaDisplayPersistence.load(from: defaults).localAPIEnabled)
+        XCTAssertEqual(QuotaDisplayPersistence.load(from: defaults).localAPIPort, 21234)
+
+        store.undoLastPortablePreferencesImport()
+        XCTAssertEqual(store.quotaSettings.statusBarStyle, originalSettings.statusBarStyle)
+        XCTAssertTrue(store.quotaSettings.localAPIEnabled)
+        XCTAssertEqual(store.quotaSettings.localAPIPort, 21234)
+        XCTAssertTrue(QuotaDisplayPersistence.load(from: defaults).localAPIEnabled)
+        XCTAssertEqual(QuotaDisplayPersistence.load(from: defaults).localAPIPort, 21234)
     }
 }
