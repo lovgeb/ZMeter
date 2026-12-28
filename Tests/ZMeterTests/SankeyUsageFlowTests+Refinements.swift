@@ -171,7 +171,7 @@ extension SankeyUsageFlowTests {
             minVerticalSpacing: 16
         )
         XCTAssertEqual(readouts.count, 2)
-        XCTAssertEqual(readouts.map(\.agentID), ["claude", "cursor"])
+        XCTAssertEqual(readouts.map(\.nodeID), ["claude", "cursor"])
         XCTAssertEqual(readouts[0].text, "\(Fmt.tokens(750_000)) · 75%")
         XCTAssertEqual(readouts[1].text, "\(Fmt.tokens(250_000)) · 25%")
         XCTAssertGreaterThanOrEqual(readouts[1].centerY - readouts[0].centerY, 16)
@@ -349,7 +349,7 @@ extension SankeySelectionAndCacheTests {
         let graph = SankeyGraphBuilder.build(period: period, options: SankeyGraphBuildOptions(chinese: false))
         let layout = SankeyLayout.compute(graph: graph, width: 316)
         let readouts = SankeyFlowReadout.inlineAgentReadouts(for: .model("m-target"), layout: layout)
-        let claudeReadout = try XCTUnwrap(readouts.first { $0.agentID == "claude" })
+        let claudeReadout = try XCTUnwrap(readouts.first { $0.nodeID == "claude" })
         let claudeRibbon = try XCTUnwrap(layout.ribbons
             .first { $0.flow.agentID == "claude" && $0.flow.modelID == "m-target" })
         let claudeBar = try XCTUnwrap(layout.agentNodes.first { $0.node.id == "claude" }?.barRect)
