@@ -35,29 +35,13 @@ struct ProviderOutageBannerCard: View {
 
     var body: some View {
         let accent = SharedQuotaColors.outageColor(for: status.severity, colorScheme: colorScheme)
-        let title = bannerTitle
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .top, spacing: 7) {
-                Image(systemName: severityIconName)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(ZType.captionSemibold.monospacedDigit())
-                        .foregroundStyle(accent)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(status.summary)
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                BannerDismissButton(action: onDismiss)
-            }
-
+        PopoverAlertBannerCard(
+            iconName: severityIconName,
+            title: bannerTitle,
+            detail: status.summary,
+            accentColor: accent,
+            onDismiss: onDismiss
+        ) {
             HStack(spacing: 6) {
                 Button(action: onOpenStatusPage) {
                     HStack(spacing: 4) {
@@ -84,18 +68,6 @@ struct ProviderOutageBannerCard: View {
 
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 19)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            accent.opacity(colorScheme == .dark ? 0.11 : 0.09),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(accent.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
         }
     }
 
