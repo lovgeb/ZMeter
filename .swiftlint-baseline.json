@@ -3885,149 +3885,14 @@
     }
   },
   {
-    "text": "    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 222
-      },
-      "reason": "Function should have complexity 10 or less; currently complexity is 12",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 222
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 70 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {",
-    "violation": {
-      "location": {
-        "character": 36,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 222
-      },
-      "reason": "Variable name 'db' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        var sessions: [(provider: String, model: String?, updated: Date)] = []",
-    "violation": {
-      "location": {
-        "character": 24,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 227
-      },
-      "reason": "Tuples should have at most 2 members",
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "ruleIdentifier": "large_tuple",
-      "ruleName": "Large Tuple",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        }) { stmt in",
-    "violation": {
-      "location": {
-        "character": 12,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 234
-      },
-      "reason": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleIdentifier": "multiple_closures_with_trailing_closure",
-      "ruleName": "Multiple Closures with Trailing Closure",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        }) { stmt in",
-    "violation": {
-      "location": {
-        "character": 12,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 250
-      },
-      "reason": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleIdentifier": "multiple_closures_with_trailing_closure",
-      "ruleName": "Multiple Closures with Trailing Closure",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "            }) { stmt in",
-    "violation": {
-      "location": {
-        "character": 16,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 268
-      },
-      "reason": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleIdentifier": "multiple_closures_with_trailing_closure",
-      "ruleName": "Multiple Closures with Trailing Closure",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        var pairs: [String: (provider: String, model: String?, updated: Date)] = [:]",
-    "violation": {
-      "location": {
-        "character": 29,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 275
-      },
-      "reason": "Tuples should have at most 2 members",
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "ruleIdentifier": "large_tuple",
-      "ruleName": "Large Tuple",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "               pairs[current]!.updated >= pair.updated { continue }",
-    "violation": {
-      "location": {
-        "character": 30,
-        "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 285
-      },
-      "reason": "Force unwrapping should be avoided",
-      "ruleDescription": "Force unwrapping should be avoided",
-      "ruleIdentifier": "force_unwrapping",
-      "ruleName": "Force Unwrapping",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "}",
     "violation": {
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/T3Reader.swift",
-        "line": 743
+        "line": 851
       },
-      "reason": "File should contain 400 lines or less: currently contains 743",
+      "reason": "File should contain 400 lines or less: currently contains 851",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -4181,6 +4046,36 @@
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
+      "severity": "warning"
+    }
+  },
+  {
+    "text": "    func testBatchedStaleSessionFallbackResolvesMultipleProvidersInOneQuery() throws {",
+    "violation": {
+      "location": {
+        "character": 5,
+        "file": "Tests/ZMeterTests/T3ReaderOptimizationTests.swift",
+        "line": 7
+      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "ruleIdentifier": "function_body_length",
+      "ruleName": "Function Body Length",
+      "severity": "warning"
+    }
+  },
+  {
+    "text": "}",
+    "violation": {
+      "location": {
+        "character": 1,
+        "file": "Tests/ZMeterTests/T3ReaderOptimizationTests.swift",
+        "line": 407
+      },
+      "reason": "File should contain 400 lines or less: currently contains 407",
+      "ruleDescription": "Files should not span too many lines.",
+      "ruleIdentifier": "file_length",
+      "ruleName": "File Length",
       "severity": "warning"
     }
   },
