@@ -284,3 +284,115 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
         XCTAssertEqual(store.load(), snapshots.last)
     }
 }
+
+extension WidgetPersistenceThrottlingTests {
+    private func makeAutoSnapshot(
+        generatedAt: Date,
+        quotas: [ProviderQuota],
+        mode: StatusBarQuotaSourceMode = .autoLimiting
+    ) -> WidgetSnapshot {
+        WidgetSnapshot(
+            generatedAt: generatedAt,
+            tokenTotals: WidgetTokenTotals(todayTokens: 1000, weekTokens: 5000),
+            quotas: quotas,
+            displaySettings: QuotaDisplaySettings(statusBarSourceMode: mode, hasCustomized: true)
+        )
+    }
+
+    func testRenderFingerprintStabilizesAutoLimitingAcrossAdvancingTimestamps() {
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let quotas = [
+            makeQuota(key: "z.ai", sessionRemaining: 40.0, now: baseDate),
+            makeQuota(key: "claude", sessionRemaining: 80.0, now: baseDate)
+        ]
+        let first = makeAutoSnapshot(generatedAt: baseDate, quotas: quotas)
+        let second = makeAutoSnapshot(generatedAt: baseDate.addingTimeInterval(120), quotas: quotas)
+
+        let firstSelection = first.statusBarQuotaMode(now: first.generatedAt).limitingSelection
+        let secondSelection = second.statusBarQuotaMode(now: second.generatedAt).limitingSelection
+        XCTAssertNotNil(firstSelection)
+        XCTAssertNotNil(secondSelection)
+        XCTAssertNotEqual(firstSelection, secondSelection)
+        XCTAssertEqual(first.renderFingerprint, second.renderFingerprint)
+        XCTAssertEqual(first.renderFingerprint.statusBarSourceMode, .autoLimiting)
+        XCTAssertNil(first.renderFingerprint.statusBarQuotaMode.limitingSelection)
+    }
+
+    func testRenderFingerprintInvalidatesOnSourceModeToggleAndAutoLimitingWinnerChange() {
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let emptyPinned = makeAutoSnapshot(generatedAt: baseDate, quotas: [], mode: .pinned)
+        let emptyAuto = makeAutoSnapshot(generatedAt: baseDate, quotas: [], mode: .autoLimiting)
+        XCTAssertNotEqual(emptyPinned.renderFingerprint, emptyAuto.renderFingerprint)
+
+        let zaiLeading = makeAutoSnapshot(
+            generatedAt: baseDate,
+            quotas: [
+                makeQuota(key: "z.ai", sessionRemaining: 20.0, now: baseDate),
+                makeQuota(key: "claude", sessionRemaining: 80.0, now: baseDate)
+            ]
+        )
+        let claudeLeading = makeAutoSnapshot(
+            generatedAt: baseDate,
+            quotas: [
+                makeQuota(key: "z.ai", sessionRemaining: 80.0, now: baseDate),
+                makeQuota(key: "claude", sessionRemaining: 20.0, now: baseDate)
+            ]
+        )
+        XCTAssertNotEqual(zaiLeading.renderFingerprint, claudeLeading.renderFingerprint)
+
+        let weeklyLeadingQuota = ProviderQuota(
+            provider: "z.ai",
+            canonicalKey: "z.ai",
+            plan: "Pro",
+            sessionRemainingPercent: 90.0,
+            sessionResetsAt: baseDate.addingTimeInterval(3600),
+            sessionWindowDuration: QuotaWindowDuration.session,
+            weeklyRemainingPercent: 5.0,
+            weeklyResetsAt: baseDate.addingTimeInterval(86400),
+            weeklyWindowDuration: QuotaWindowDuration.weekly,
+            metrics: []
+        )
+        let weeklyLeading = makeAutoSnapshot(
+            generatedAt: baseDate,
+            quotas: [weeklyLeadingQuota, makeQuota(key: "claude", sessionRemaining: 80.0, now: baseDate)]
+        )
+        XCTAssertEqual(zaiLeading.renderFingerprint.statusBarQuotaMode.items.first?.limitingWindow, .session)
+        XCTAssertEqual(weeklyLeading.renderFingerprint.statusBarQuotaMode.items.first?.limitingWindow, .weekly)
+        XCTAssertNotEqual(zaiLeading.renderFingerprint, weeklyLeading.renderFingerprint)
+    }
+
+    @MainActor
+    func testSyncWidgetSnapshotInAutoLimitingModeDeduplicatesRepeatedWrites() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
+        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
+        let suiteName = "com.zmeter.tests.autolimiting.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let reloader = DebouncedWidgetReloader(
+            debounceInterval: 0,
+            minimumReloadInterval: 60,
+            now: { baseDate },
+            reloadHandler: {}
+        )
+        defer { reloader.cancel() }
+
+        let store = Store(
+            defaults: defaults,
+            now: { baseDate },
+            widgetSnapshotStore: snapshotStore,
+            widgetReloader: reloader
+        )
+        store.quotaSettings = QuotaDisplaySettings(statusBarSourceMode: .autoLimiting, hasCustomized: true)
+        store.quotas = [
+            makeQuota(key: "z.ai", sessionRemaining: 40.0, now: baseDate),
+            makeQuota(key: "claude", sessionRemaining: 80.0, now: baseDate)
+        ]
+        for step in 0 ..< 5 {
+            store.syncWidgetSnapshot(now: baseDate.addingTimeInterval(Double(step * 30)))
+            snapshotStore.waitForPendingWrites()
+        }
+        XCTAssertEqual(snapshotStore.writeAttemptCount, 1)
+    }
+}
