@@ -49,7 +49,11 @@ final class ProjectBreakdownTests: XCTestCase {
             .reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
         XCTAssertEqual(zmeterTokens, 2000)
 
-        let cacheText = try String(contentsOf: fixture.cacheURL, encoding: .utf8)
+        let persistedFiles = try FileManager.default
+            .contentsOfDirectory(at: fixture.cacheDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        XCTAssertFalse(persistedFiles.isEmpty)
+        let cacheText = try persistedFiles.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
         XCTAssertFalse(cacheText.contains("alice_private"))
         XCTAssertFalse(cacheText.contains("/Users/"))
         XCTAssertFalse(cacheText.contains("session-a.jsonl"))
@@ -191,7 +195,7 @@ private extension ProjectBreakdownTests {
     struct ScannerFixture {
         let scanner: ProjectSessionScanner
         let claudeFile: URL
-        let cacheURL: URL
+        let cacheDir: URL
     }
 
     func makeTempDir() throws -> URL {
@@ -234,7 +238,7 @@ private extension ProjectBreakdownTests {
         return ScannerFixture(
             scanner: scanner,
             claudeFile: claudeFile,
-            cacheURL: cacheDir.appending(component: "project-sessions-v1.json")
+            cacheDir: cacheDir
         )
     }
 
