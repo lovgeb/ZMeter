@@ -35,7 +35,19 @@ public struct T3Summary: Equatable, Sendable {
     public var hosted: [HostedAgent] = []
     /// day key → model id → usage for the merge providers only
     public var daily: DailyUsageTable = [:]
+    /// sanitized per-project usage for merge providers carrying a workspace cwd
+    public var projectUsage = ProjectUsageSummary()
     public var lastActivity: Date? { hosted.map(\.lastActivity).max() }
+
+    public init(
+        hosted: [HostedAgent] = [],
+        daily: DailyUsageTable = [:],
+        projectUsage: ProjectUsageSummary = ProjectUsageSummary()
+    ) {
+        self.hosted = hosted
+        self.daily = daily
+        self.projectUsage = projectUsage
+    }
 }
 
 private struct T3CachedHostedAgent: Codable, Equatable {
@@ -52,6 +64,8 @@ private struct T3CachedHostedAgent: Codable, Equatable {
 
 private struct T3ColdDaily: Codable, Equatable {
     var finalizedDaily: DailyUsageTable
+    var finalizedProjectDaily: ProjectDailyUsageTable?
+    var projectIdentities: [String: ProjectIdentity]?
 }
 
 private struct T3HotDaily: Codable, Equatable {
@@ -62,6 +76,8 @@ private struct T3HotDaily: Codable, Equatable {
     var finalizedUpToRowID: Int64
     var pendingRowIDs: [Int64]
     var pendingDaily: DailyUsageTable
+    var pendingProjectDaily: ProjectDailyUsageTable?
+    var pendingProjectIdentities: [String: ProjectIdentity]?
     var timeZoneID: String
     var fileSignature: SQLiteFileSignature?
     var hosted: [T3CachedHostedAgent]?
@@ -90,6 +106,9 @@ private struct T3CachedDaily {
     var finalizedDaily: DailyUsageTable
     var pendingDaily: DailyUsageTable
     var daily: DailyUsageTable
+    var finalizedProjectUsage: ProjectUsageSummary = .init()
+    var pendingProjectUsage: ProjectUsageSummary = .init()
+    var projectUsage: ProjectUsageSummary = .init()
     var timeZoneID: String
     var fileSignature: SQLiteFileSignature?
     var hosted: [T3CachedHostedAgent]?
@@ -114,6 +133,7 @@ private struct T3DailyQueryPlan {
     let sql: String
     let bind: ((OpaquePointer) -> Void)?
     let finalizedDaily: DailyUsageTable
+    let finalizedProjectUsage: ProjectUsageSummary
     let isIncremental: Bool
     let hadPendingRows: Bool
 }
@@ -122,6 +142,9 @@ private struct T3DailyFoldAccumulator {
     var finalizedDaily: DailyUsageTable
     var pendingDaily: DailyUsageTable = [:]
     var fullDaily: DailyUsageTable = [:]
+    var finalizedProjectUsage: ProjectUsageSummary
+    var pendingProjectUsage = ProjectUsageSummary()
+    var fullProjectUsage = ProjectUsageSummary()
     var nextPendingRowIDs = Set<Int64>()
     var finalizedDirty = false
     var foldedRowCount = 0
@@ -219,11 +242,18 @@ public final class T3Reader {
         ) { database in
             let hosted = try queryHosted(using: database)
             let dailyResult = try queryDaily(using: database)
-            return (T3Summary(hosted: hosted, daily: dailyResult.daily), dailyResult.finalizedChanged)
+            return (
+                T3Summary(hosted: hosted, daily: dailyResult.daily, projectUsage: dailyResult.projectUsage),
+                dailyResult.finalizedChanged
+            )
         }
 
         guard let refreshed else {
-            return T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
+            return T3Summary(
+                hosted: [],
+                daily: dailyCache?.daily ?? [:],
+                projectUsage: dailyCache?.projectUsage ?? ProjectUsageSummary()
+            )
         }
 
         commitSignature(
@@ -305,7 +335,13 @@ public final class T3Reader {
                json_extract(t.payload_json, '$.turnTokenUsage.outputTokens'),
                json_extract(t.payload_json, '$.turnTokenUsage.cachedInputTokens'),
                json_extract(t.payload_json, '$.turnTokenUsage.cacheCreationTokens'),
-               json_extract(t.payload_json, '$.turnTokenUsage.reasoningTokens')
+               json_extract(t.payload_json, '$.turnTokenUsage.reasoningTokens'),
+               COALESCE(
+                   json_extract(t.payload_json, '$.cwd'),
+                   json_extract(t.payload_json, '$.workingDirectory'),
+                   json_extract(ps.payload_json, '$.cwd'),
+                   json_extract(ps.payload_json, '$.workingDirectory')
+               )
         FROM orchestration_v2_projection_provider_turns t
         JOIN orchestration_v2_projection_provider_threads pth
           ON t.provider_thread_id = pth.provider_thread_id
@@ -315,17 +351,32 @@ public final class T3Reader {
         """
     }
 
+    private struct T3DailyQueryResult {
+        let daily: DailyUsageTable
+        let projectUsage: ProjectUsageSummary
+        let finalizedChanged: Bool
+    }
+
     /// Watermarked & incremental: idle databases skip row scans entirely, and
     /// active refreshes seek only new or previously pending `rowid`s.
-    private func queryDaily(using database: ReadOnlySQLite) throws -> (daily: DailyUsageTable, finalizedChanged: Bool) {
+    private func queryDaily(
+        using database: ReadOnlySQLite
+    ) throws -> T3DailyQueryResult {
         let watermark = try queryDailyWatermark(using: database)
         let timeZoneID = dates.timeZoneIdentifier
         if let cached = dailyCache, isDailyCacheFresh(cached, watermark: watermark, timeZoneID: timeZoneID) {
-            return (cached.daily, false)
+            return T3DailyQueryResult(
+                daily: cached.daily,
+                projectUsage: cached.projectUsage,
+                finalizedChanged: false
+            )
         }
 
         let plan = prepareDailyQuery(watermark: watermark, timeZoneID: timeZoneID)
-        var accumulator = T3DailyFoldAccumulator(finalizedDaily: plan.finalizedDaily)
+        var accumulator = T3DailyFoldAccumulator(
+            finalizedDaily: plan.finalizedDaily,
+            finalizedProjectUsage: plan.finalizedProjectUsage
+        )
         try database.query(
             plan.sql,
             bind: plan.bind,
@@ -341,7 +392,11 @@ public final class T3Reader {
         let updated = buildCachedDaily(watermark: watermark, timeZoneID: timeZoneID, accumulator: accumulator)
         dailyCache = updated
         let finalizedChanged = !plan.isIncremental || accumulator.finalizedDirty
-        return (updated.daily, finalizedChanged)
+        return T3DailyQueryResult(
+            daily: updated.daily,
+            projectUsage: updated.projectUsage,
+            finalizedChanged: finalizedChanged
+        )
     }
 
     private static func isTokscaleVisible(_ provider: String) -> Bool {
@@ -402,6 +457,14 @@ private extension T3Reader {
         )
         if loaded.hasPartitionedFiles {
             guard let cold = loaded.cold, let hot = loaded.hot else { return }
+            let finalizedProject = ProjectUsageSummary(
+                identities: cold.projectIdentities ?? [:],
+                daily: cold.finalizedProjectDaily ?? [:]
+            )
+            let pendingProject = ProjectUsageSummary(
+                identities: hot.pendingProjectIdentities ?? [:],
+                daily: hot.pendingProjectDaily ?? [:]
+            )
             dailyCache = T3CachedDaily(
                 count: hot.count,
                 totalTurnCount: hot.totalTurnCount,
@@ -412,6 +475,9 @@ private extension T3Reader {
                 finalizedDaily: cold.finalizedDaily,
                 pendingDaily: hot.pendingDaily,
                 daily: Self.mergedDaily(finalized: cold.finalizedDaily, pending: hot.pendingDaily),
+                finalizedProjectUsage: finalizedProject,
+                pendingProjectUsage: pendingProject,
+                projectUsage: finalizedProject.merging(pendingProject),
                 timeZoneID: hot.timeZoneID,
                 fileSignature: hot.fileSignature,
                 hosted: hot.hosted
@@ -462,7 +528,17 @@ private extension T3Reader {
     }
 
     func persistDailyCache(_ cached: T3CachedDaily, writeCold: Bool, name: String) {
-        let coldPayload: T3ColdDaily? = writeCold ? T3ColdDaily(finalizedDaily: cached.finalizedDaily) : nil
+        let coldPayload: T3ColdDaily? = writeCold
+            ? T3ColdDaily(
+                finalizedDaily: cached.finalizedDaily,
+                finalizedProjectDaily: cached.finalizedProjectUsage.isEmpty
+                    ? nil
+                    : cached.finalizedProjectUsage.daily,
+                projectIdentities: cached.finalizedProjectUsage.identities.isEmpty
+                    ? nil
+                    : cached.finalizedProjectUsage.identities
+            )
+            : nil
         let hotPayload = T3HotDaily(
             count: cached.count,
             totalTurnCount: cached.totalTurnCount,
@@ -471,6 +547,10 @@ private extension T3Reader {
             finalizedUpToRowID: cached.finalizedUpToRowID,
             pendingRowIDs: cached.pendingRowIDs,
             pendingDaily: cached.pendingDaily,
+            pendingProjectDaily: cached.pendingProjectUsage.isEmpty ? nil : cached.pendingProjectUsage.daily,
+            pendingProjectIdentities: cached.pendingProjectUsage.identities.isEmpty
+                ? nil
+                : cached.pendingProjectUsage.identities,
             timeZoneID: cached.timeZoneID,
             fileSignature: cached.fileSignature,
             hosted: cached.hosted
@@ -498,7 +578,8 @@ private extension T3Reader {
         }
         return T3Summary(
             hosted: Self.filterHosted(cachedHosted, now: now),
-            daily: cached.daily
+            daily: cached.daily,
+            projectUsage: cached.projectUsage
         )
     }
 
@@ -719,6 +800,7 @@ private extension T3Reader {
                     }
                 },
                 finalizedDaily: cached.finalizedDaily,
+                finalizedProjectUsage: cached.finalizedProjectUsage,
                 isIncremental: true,
                 hadPendingRows: !pendingIDs.isEmpty
             )
@@ -727,6 +809,7 @@ private extension T3Reader {
             sql: Self.turnSelectSQL(includeRowID: watermark.supportsRowID),
             bind: nil,
             finalizedDaily: [:],
+            finalizedProjectUsage: ProjectUsageSummary(),
             isIncremental: false,
             hadPendingRows: false
         )
@@ -759,17 +842,75 @@ private extension T3Reader {
             cacheWrite: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 8)),
             reasoning: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 9))
         )
-        let day = dates.dayKey(for: date)
-        let model = (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown"
-        if supportsRowID {
-            if isCompleted {
+        let context = TurnFoldContext(
+            day: dates.dayKey(for: date),
+            model: (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown",
+            projectIdentity: ProjectPathSanitizer.sanitize(ReadOnlySQLite.text(stmt, 10)),
+            supportsRowID: supportsRowID,
+            isCompleted: isCompleted
+        )
+        recordTurnUsage(usage, context: context, into: &accumulator)
+    }
+
+    struct TurnFoldContext {
+        let day: String
+        let model: String
+        let projectIdentity: ProjectIdentity?
+        let supportsRowID: Bool
+        let isCompleted: Bool
+    }
+
+    func recordTurnUsage(
+        _ usage: DayModelUsage,
+        context: TurnFoldContext,
+        into accumulator: inout T3DailyFoldAccumulator
+    ) {
+        let day = context.day
+        let model = context.model
+        let projectIdentity = context.projectIdentity
+        let projectUsage = ProjectDayUsage(
+            input: usage.input,
+            output: usage.output,
+            cacheRead: usage.cacheRead,
+            cacheWrite: usage.cacheWrite,
+            reasoning: usage.reasoning
+        )
+        if context.supportsRowID {
+            if context.isCompleted {
                 accumulator.finalizedDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+                if let projectIdentity {
+                    accumulator.finalizedProjectUsage.record(
+                        identity: projectIdentity,
+                        date: day,
+                        client: Self.clientID,
+                        model: model,
+                        usage: projectUsage
+                    )
+                }
                 accumulator.finalizedDirty = true
             } else {
                 accumulator.pendingDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+                if let projectIdentity {
+                    accumulator.pendingProjectUsage.record(
+                        identity: projectIdentity,
+                        date: day,
+                        client: Self.clientID,
+                        model: model,
+                        usage: projectUsage
+                    )
+                }
             }
         } else {
             accumulator.fullDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+            if let projectIdentity {
+                accumulator.fullProjectUsage.record(
+                    identity: projectIdentity,
+                    date: day,
+                    client: Self.clientID,
+                    model: model,
+                    usage: projectUsage
+                )
+            }
         }
     }
 
@@ -780,6 +921,7 @@ private extension T3Reader {
     ) -> T3CachedDaily {
         if watermark.supportsRowID {
             let merged = Self.mergedDaily(finalized: accumulator.finalizedDaily, pending: accumulator.pendingDaily)
+            let mergedProjects = accumulator.finalizedProjectUsage.merging(accumulator.pendingProjectUsage)
             return T3CachedDaily(
                 count: watermark.count,
                 totalTurnCount: watermark.totalTurnCount,
@@ -790,6 +932,9 @@ private extension T3Reader {
                 finalizedDaily: accumulator.finalizedDaily,
                 pendingDaily: accumulator.pendingDaily,
                 daily: merged,
+                finalizedProjectUsage: accumulator.finalizedProjectUsage,
+                pendingProjectUsage: accumulator.pendingProjectUsage,
+                projectUsage: mergedProjects,
                 timeZoneID: timeZoneID
             )
         }
@@ -803,6 +948,9 @@ private extension T3Reader {
             finalizedDaily: accumulator.fullDaily,
             pendingDaily: [:],
             daily: accumulator.fullDaily,
+            finalizedProjectUsage: accumulator.fullProjectUsage,
+            pendingProjectUsage: ProjectUsageSummary(),
+            projectUsage: accumulator.fullProjectUsage,
             timeZoneID: timeZoneID
         )
     }

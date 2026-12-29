@@ -30,6 +30,7 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
     public let liveAgents: [LiveAgent]
     public let quotas: [ProviderQuota]
     public let statusBarProviderKeys: [String]
+    public let periodProjects: [String: [ProjectPeriodUsage]]
 
     public init(
         schemaVersion: Int = CachedSnapshot.currentSchemaVersion,
@@ -44,7 +45,8 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
         agents: [AgentUsage] = [],
         liveAgents: [LiveAgent] = [],
         quotas: [ProviderQuota] = [],
-        statusBarProviderKeys: [String] = []
+        statusBarProviderKeys: [String] = [],
+        periodProjects: [String: [ProjectPeriodUsage]] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -59,6 +61,28 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
         self.liveAgents = liveAgents
         self.quotas = quotas
         self.statusBarProviderKeys = statusBarProviderKeys
+        self.periodProjects = periodProjects
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        generatedAt = try container.decode(Date.self, forKey: .generatedAt)
+        quotaUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .quotaUpdatedAt)
+        isQuotaStale = try container.decode(Bool.self, forKey: .isQuotaStale)
+        activeDays = try container.decode(Int.self, forKey: .activeDays)
+        today = try container.decode(Bucket.self, forKey: .today)
+        week = try container.decode(Bucket.self, forKey: .week)
+        month = try container.decode(Bucket.self, forKey: .month)
+        all = try container.decode(Bucket.self, forKey: .all)
+        agents = try container.decode([AgentUsage].self, forKey: .agents)
+        liveAgents = try container.decode([LiveAgent].self, forKey: .liveAgents)
+        quotas = try container.decode([ProviderQuota].self, forKey: .quotas)
+        statusBarProviderKeys = try container.decode([String].self, forKey: .statusBarProviderKeys)
+        periodProjects = try container.decodeIfPresent(
+            [String: [ProjectPeriodUsage]].self,
+            forKey: .periodProjects
+        ) ?? [:]
     }
 
     public static func from(
@@ -70,7 +94,13 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
         statusBarProviderKeys: [String],
         generatedAt: Date = Date()
     ) -> CachedSnapshot {
-        CachedSnapshot(
+        var periodProjects: [String: [ProjectPeriodUsage]] = [:]
+        if let periods = snapshot?.periods {
+            for (period, periodSnapshot) in periods where !periodSnapshot.projectTotals.isEmpty {
+                periodProjects[period.rawValue] = periodSnapshot.projectTotals
+            }
+        }
+        return CachedSnapshot(
             schemaVersion: currentSchemaVersion,
             generatedAt: generatedAt,
             quotaUpdatedAt: quotaUpdatedAt,
@@ -83,7 +113,8 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
             agents: snapshot?.agents ?? [],
             liveAgents: liveAgents,
             quotas: quotas,
-            statusBarProviderKeys: statusBarProviderKeys
+            statusBarProviderKeys: statusBarProviderKeys,
+            periodProjects: periodProjects
         )
     }
 
@@ -109,6 +140,7 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
             && liveAgents == other.liveAgents
             && quotas == other.quotas
             && statusBarProviderKeys == other.statusBarProviderKeys
+            && periodProjects == other.periodProjects
     }
 }
 

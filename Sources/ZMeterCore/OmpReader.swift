@@ -82,9 +82,13 @@ public final class OmpReader {
         self.now = now
     }
 
-    private var sessionRoot: URL {
-        customSessionRoot ?? FileManager.default.homeDirectoryForCurrentUser
+    public static var defaultSessionRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".omp/agent/sessions")
+    }
+
+    private var sessionRoot: URL {
+        customSessionRoot ?? Self.defaultSessionRoot
     }
 
     public var lastScanStats: OmpScanStats {
