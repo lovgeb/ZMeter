@@ -32,7 +32,7 @@ struct ZMeterPinnedUnavailableView: View {
     private var compactHint: String {
         switch reason {
         case .hidden:
-            widgetL("Tap to open ZMeter", zh: "点击打开 ZMeter")
+            widgetL("Click to open ZMeter", zh: "点击打开 ZMeter")
         case .absent:
             widgetL("Refresh or open ZMeter", zh: "刷新或打开 ZMeter")
         }

@@ -71,10 +71,12 @@ public extension WidgetSnapshot {
 /// can be exercised directly from unit tests without importing WidgetKit/AppIntents.
 public struct WidgetProviderOption: Equatable, Hashable, Sendable {
     public static let followMenuBarID = ""
-    public static let followMenuBar = WidgetProviderOption(
-        id: followMenuBarID,
-        displayName: "Follow Menu Bar"
-    )
+    public static var followMenuBar: WidgetProviderOption {
+        WidgetProviderOption(
+            id: followMenuBarID,
+            displayName: L("Follow Menu Bar")
+        )
+    }
 
     public let id: String
     public let displayName: String

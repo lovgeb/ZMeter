@@ -50,7 +50,7 @@ struct ZMeterLargeWidgetView: View {
                     }
                     if slice.overflowCount > 0 {
                         HStack(spacing: 4) {
-                            Text("+\(slice.overflowCount) more")
+                            Text(String(format: L("+%d more"), slice.overflowCount))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 0)

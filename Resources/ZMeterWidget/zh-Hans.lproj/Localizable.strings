@@ -1,0 +1,6 @@
+"Provider" = "提供商";
+"Follow Menu Bar" = "跟随状态栏";
+"Configure ZMeter Widget" = "配置 ZMeter 小组件";
+"Pin a specific AI provider to this widget, or follow your menu bar selection." = "在此小组件中固定显示特定 AI 提供商，或跟随状态栏选择。";
+"Refresh ZMeter Quotas" = "刷新 ZMeter 配额";
+"Signals the running ZMeter app to refresh quota data silently in the background." = "通知正在运行的 ZMeter 应用在后台静默刷新配额数据。";

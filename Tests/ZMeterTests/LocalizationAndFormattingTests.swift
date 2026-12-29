@@ -274,3 +274,113 @@ final class LocalizationAndFormattingTests: XCTestCase {
         return formatter.string(from: date)
     }
 }
+
+extension LocalizationAndFormattingTests {
+    func testNewSettingsWidgetAndAccessibilityKeysHaveChineseTranslations() {
+        let expected: [String: String] = [
+            "Start time": "开始时间",
+            "End time": "结束时间",
+            "Error": "错误",
+            "Stale quota data": "配额数据已过期",
+            "Follow Menu Bar": "跟随状态栏",
+            "+%d more": "+%d 项",
+            "Click to launch and refresh usage.": "点击启动并刷新用量。"
+        ]
+
+        for (key, chineseValue) in expected {
+            XCTAssertEqual(L(key, chinese: true), chineseValue)
+            XCTAssertEqual(L(key, chinese: false), key)
+            XCTAssertFalse(key.contains("Tap"))
+            XCTAssertFalse(chineseValue.contains("智能体"))
+        }
+
+        XCTAssertEqual(String(format: L("+%d more", chinese: true), 3), "+3 项")
+        XCTAssertEqual(String(format: L("+%d more", chinese: false), 3), "+3 more")
+
+        if !AppLanguage.hasEnvironmentOverride {
+            defer { AppLanguage.setUserPreference(.system) }
+            AppLanguage.setUserPreference(.english)
+            XCTAssertEqual(WidgetProviderOption.followMenuBar.displayName, "Follow Menu Bar")
+            AppLanguage.setUserPreference(.simplifiedChinese)
+            XCTAssertEqual(WidgetProviderOption.followMenuBar.displayName, "跟随状态栏")
+        }
+    }
+
+    func testWidgetAppIntentsStringTablesCoverStaticMetadata() throws {
+        let repoRoot = repositoryRootURL()
+        let enURL = repoRoot.appending(path: "Resources/ZMeterWidget/en.lproj/Localizable.strings")
+        let zhURL = repoRoot.appending(path: "Resources/ZMeterWidget/zh-Hans.lproj/Localizable.strings")
+
+        let enTable = try XCTUnwrap(NSDictionary(contentsOf: enURL) as? [String: String])
+        let zhTable = try XCTUnwrap(NSDictionary(contentsOf: zhURL) as? [String: String])
+
+        let requiredKeys = [
+            "Provider",
+            "Follow Menu Bar",
+            "Configure ZMeter Widget",
+            "Pin a specific AI provider to this widget, or follow your menu bar selection.",
+            "Refresh ZMeter Quotas",
+            "Signals the running ZMeter app to refresh quota data silently in the background."
+        ]
+
+        for key in requiredKeys {
+            XCTAssertEqual(enTable[key], key, "Missing or mismatched English widget intent key: \(key)")
+            let zhValue = try XCTUnwrap(zhTable[key], "Missing Chinese widget intent key: \(key)")
+            XCTAssertFalse(zhValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertNotEqual(zhValue, key, "Chinese widget intent key should be translated: \(key)")
+            XCTAssertFalse(zhValue.contains("智能体"))
+        }
+    }
+
+    func testAllStaticLocalizationKeysHaveChineseTranslations() throws {
+        let sourcesDir = repositoryRootURL().appending(path: "Sources", directoryHint: .isDirectory)
+        let enumerator = FileManager.default.enumerator(
+            at: sourcesDir,
+            includingPropertiesForKeys: nil
+        )
+        let regex = try NSRegularExpression(
+            pattern: #"(?<![A-Za-z0-9_])L\(\s*"((?:[^"\\]|\\.)*)"\s*(?:,|\))"#
+        )
+        let zhTranslations = LocalizationCatalog.chineseTranslations
+        var scannedKeys: Set<String> = []
+        var missingKeys: Set<String> = []
+
+        while let fileURL = enumerator?.nextObject() as? URL {
+            guard fileURL.pathExtension == "swift" else { continue }
+            let content = try String(contentsOf: fileURL, encoding: .utf8)
+            let fullRange = NSRange(content.startIndex ..< content.endIndex, in: content)
+            for match in regex.matches(in: content, range: fullRange) {
+                guard let keyRange = Range(match.range(at: 1), in: content) else { continue }
+                let rawKey = String(content[keyRange])
+                guard !rawKey.contains(#"\("#) else { continue }
+                let key = unescapeSwiftStringLiteral(rawKey)
+                scannedKeys.insert(key)
+                let translation = zhTranslations[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if translation.isEmpty {
+                    missingKeys.insert(key)
+                }
+            }
+        }
+
+        XCTAssertGreaterThan(scannedKeys.count, 100, "Expected to scan static L(_:) calls across Sources/")
+        XCTAssertTrue(
+            missingKeys.isEmpty,
+            "Static L(_:) keys missing from zhMap: \(missingKeys.sorted().joined(separator: ", "))"
+        )
+    }
+
+    private func repositoryRootURL() -> URL {
+        URL(filePath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private func unescapeSwiftStringLiteral(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: #"\""#, with: "\"")
+            .replacingOccurrences(of: #"\n"#, with: "\n")
+            .replacingOccurrences(of: #"\t"#, with: "\t")
+            .replacingOccurrences(of: #"\\"#, with: "\\")
+    }
+}
