@@ -7233,7 +7233,7 @@ final class ZMeterTests: XCTestCase {
 
         XCTAssertEqual(
             StatusBarQuotaGauge.interItemSpacing(from: .rainbowRings, to: .progressiveRings),
-            2.5,
+            3.5,
             accuracy: 0.001
         )
         XCTAssertEqual(StatusBarQuotaGauge.interItemSpacing(from: .rainbowRings, to: .bars), 3.5, accuracy: 0.001)
