@@ -211,8 +211,24 @@ final class PopoverDetachmentTests: XCTestCase {
                 return Data()
             }
         )
+        let mockBinDir = dir.appending(component: "bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: mockBinDir, withIntermediateDirectories: true)
+        let mockClaudeURL = mockBinDir.appending(component: "claude")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: mockClaudeURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: mockClaudeURL.path(percentEncoded: false)
+        )
+        let detector = InstalledAgentDetector(
+            appDirs: [],
+            extraPathDirs: [mockBinDir.path(percentEncoded: false)],
+            extensionDirs: [],
+            useLoginShellPATH: false,
+            useLaunchServices: false
+        )
         let store = Store(
             service: service,
+            installedAgentDetector: detector,
             snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snapshot.json")),
             widgetSnapshotStore: WidgetSnapshotStore(fileURL: dir.appending(component: "widget.json")),
             widgetReloader: DebouncedWidgetReloader(debounceInterval: 0) {}

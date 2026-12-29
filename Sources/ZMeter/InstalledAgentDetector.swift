@@ -956,7 +956,11 @@ final class InstalledAgentDetector {
         }
 
         let command = #"printf "%s" "$PATH""#
-        let data = loginShellRunner?(command, 4) ?? LoginShellRunner.run(command, timeout: 4)
+        let data: Data? = if let loginShellRunner {
+            loginShellRunner(command, 4)
+        } else {
+            LoginShellRunner.run(command, timeout: 4)
+        }
         guard let data, let raw = String(bytes: data, encoding: .utf8) else {
             pathLock.withLock {
                 if cachedLoginPATHDirs == nil {

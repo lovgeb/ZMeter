@@ -2,7 +2,7 @@ import Combine
 import Foundation
 import XCTest
 @testable import ZMeter
-import ZMeterCore
+@testable import ZMeterCore
 
 @MainActor
 final class QuotaBatchSyncTests: XCTestCase {

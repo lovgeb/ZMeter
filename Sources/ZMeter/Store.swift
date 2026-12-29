@@ -616,7 +616,7 @@ final class Store: ObservableObject {
             now: now
         )
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
-        refreshDiscoveredExtensions()
+        refreshDiscoveredExtensions(notifyIfChangedOnly: true)
         refreshAPIKeyState()
         refreshAccountProfileKeyStates()
         keepAwakeController.onStatusChange = { [weak self] status in
@@ -1569,18 +1569,29 @@ final class Store: ObservableObject {
         }
     }
 
-    func refreshDiscoveredExtensions(forceRefresh: Bool = false, fetchQuotaAfter: Bool = false) {
+    func refreshDiscoveredExtensions(
+        forceRefresh: Bool = false,
+        fetchQuotaAfter: Bool = false,
+        notifyIfChangedOnly: Bool = false
+    ) {
         extensionDiscoveryGeneration &+= 1
         let generation = extensionDiscoveryGeneration
         service.discoverExtensions(forceRefresh: forceRefresh) { [weak self] discovered in
             DispatchQueue.main.async {
                 guard let self, generation == self.extensionDiscoveryGeneration else { return }
-                self.discoveredExtensions = discovered
-                self.refreshAllProviderKeyStates()
+                let changed = self.discoveredExtensions != discovered
+                if changed {
+                    self.discoveredExtensions = discovered
+                }
+                if changed || !notifyIfChangedOnly {
+                    self.refreshAllProviderKeyStates()
+                }
                 if fetchQuotaAfter {
                     self.maybeFetchQuota(force: true)
                 }
-                self.onUpdate?()
+                if changed || !notifyIfChangedOnly {
+                    self.onUpdate?()
+                }
             }
         }
     }
@@ -1601,7 +1612,7 @@ final class Store: ObservableObject {
         }
         extensionStatusNotices.removeValue(forKey: extensionID)
         refreshAllProviderKeyStates()
-        refreshDiscoveredExtensions()
+        refreshDiscoveredExtensions(notifyIfChangedOnly: true)
         maybeFetchQuota(force: true)
         onUpdate?()
     }
@@ -2171,7 +2182,7 @@ final class Store: ObservableObject {
     ) -> Bool {
         guard currentHourByClient[id] == nil, liveAgents.contains(where: { $0.id == id }) else { return false }
         guard let lastTimestamp else { return true }
-        return Date().timeIntervalSince(lastTimestamp) >= activeWindow
+        return now().timeIntervalSince(lastTimestamp) >= activeWindow
     }
 
     private func hasAnyExpiredLiveAgent() -> Bool {

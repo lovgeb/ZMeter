@@ -257,22 +257,26 @@ extension AutoClawReader {
     ) {
         var parseAttempted = false
         var parseSucceeded = false
+        var filesParsedDelta = 0
+        let forceReparse = pass.forceReparse
+        let window = pass.window
         let updatedBefore = pass.updatedPaths.count
 
         _ = cache.resolveTranscript(
             key: key,
             stat: stat,
-            window: pass.window,
+            window: window,
             updatedKeys: &pass.updatedPaths,
-            canReuse: { _ in !pass.forceReparse },
+            canReuse: { _ in !forceReparse },
             parse: { existing in
                 parseAttempted = true
-                pass.stats.filesParsed += 1
-                let parsed = tailParse(file, existing: existing, stat: stat, window: pass.window)
+                filesParsedDelta += 1
+                let parsed = tailParse(file, existing: existing, stat: stat, window: window)
                 parseSucceeded = parsed != nil
                 return parsed
             }
         )
+        pass.stats.filesParsed += filesParsedDelta
 
         if pass.updatedPaths.count != updatedBefore {
             pass.dailyDirty = true
