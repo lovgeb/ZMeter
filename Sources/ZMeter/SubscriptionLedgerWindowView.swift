@@ -18,12 +18,14 @@ final class SubscriptionLedgerWindowState: ObservableObject {
 
     func heatmapYear(
         for subscriptions: [String: [AgentSubscription]],
-        calendar: Calendar
+        calendar: Calendar,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> SubscriptionHeatmapYear {
         heatmapCache.yearModel(
             year: year,
             subscriptions: subscriptions,
-            calendar: calendar
+            calendar: calendar,
+            currencyContext: currencyContext
         )
     }
 }
@@ -119,9 +121,14 @@ struct SubscriptionLedgerWindowView: View {
 
     var body: some View {
         let calendar = activeCalendar
-        let model = state.heatmapYear(for: store.subscriptions, calendar: calendar)
+        let currencyContext = store.currencyDisplayContext
+        let model = state.heatmapYear(
+            for: store.subscriptions,
+            calendar: calendar,
+            currencyContext: currencyContext
+        )
         let activeDay = selectedDayKey.flatMap { model.dayByKey[$0] }
-        let zeroText = SubscriptionFmt.amount(0, currency: .defaultForLocale)
+        let zeroText = SubscriptionFmt.amount(0, currency: currencyContext.currency)
         let expenseColor = SubscriptionHeatmapColor.expenseAccent(for: colorScheme)
         let rentalColor = SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
 

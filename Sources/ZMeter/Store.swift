@@ -301,6 +301,8 @@ final class Store: ObservableObject {
     @Published var selectedSettingsTab: SettingsTab = .general
     @Published var settingsAPIKeyInput = ""
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
+    @Published var exchangeRates: ExchangeRateTable = .fallback
+    @Published var isRefreshingExchangeRates = false
 
     let statusBarState = StatusBarState()
     let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
@@ -320,7 +322,8 @@ final class Store: ObservableObject {
             in: period,
             referenceDate: resolvedReferenceDate,
             calendar: resolvedCalendar,
-            chinese: chinese
+            chinese: chinese,
+            currencyContext: currencyDisplayContext
         )
     }
 
@@ -534,6 +537,8 @@ final class Store: ObservableObject {
     var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
+    let exchangeRateStore: ExchangeRateStore
+    var exchangeRateTask: Task<Void, Never>?
     var localAPIServerStatusGeneration: UInt64 = 0
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
@@ -610,11 +615,15 @@ final class Store: ObservableObject {
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
         widgetReloader: DebouncedWidgetReloader? = nil,
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
-        powerAssertionManager: PowerAssertionManaging? = nil
+        powerAssertionManager: PowerAssertionManaging? = nil,
+        exchangeRateStore: ExchangeRateStore? = nil
     ) {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
+        let resolvedFXStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
+        self.exchangeRateStore = resolvedFXStore
+        exchangeRates = resolvedFXStore.loadCached()
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
@@ -667,6 +676,7 @@ final class Store: ObservableObject {
         refreshTimer?.invalidate()
         readoutCountdownTimer?.invalidate()
         providerStatusTask?.cancel()
+        exchangeRateTask?.cancel()
         flushWorkItem?.cancel()
         exportNoticeWorkItem?.cancel()
         portablePreferencesNoticeWorkItem?.cancel()
@@ -950,6 +960,7 @@ final class Store: ObservableObject {
         }
         maybeFetchQuota(force: forceQuota, immediateWidgetReload: immediateWidgetReload)
         maybeFetchProviderStatuses(force: forceQuota)
+        maybeRefreshExchangeRates(force: false)
         fetchWorkingAgents(forceFullScan: forceGraph)
         refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
     }

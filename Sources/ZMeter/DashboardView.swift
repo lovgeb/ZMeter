@@ -408,7 +408,8 @@ struct DashboardView: View {
                     installedAgentInventory: store.installedAgentInventory,
                     previewHoveredTimeModel: previewHoveredTimeModel,
                     selectedModelAgent: $state.selectedModelAgent,
-                    onJumpToCurrentPeriod: { jumpToCurrentPeriod() }
+                    onJumpToCurrentPeriod: { jumpToCurrentPeriod() },
+                    currencyContext: store.currencyDisplayContext
                 )
                 .id("card-by-agent")
                 SubscriptionSectionView(
@@ -534,7 +535,8 @@ struct DashboardView: View {
         precomputed: PrecomputedPeriodAllocation,
         in period: PeriodSnapshot,
         calendar: Calendar = .current,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> DockPeriodCostSummary {
         let tag = dockCostPeriodTag(for: period, calendar: calendar, chinese: chinese)
         if let total = precomputed.periodTotal {
@@ -553,7 +555,11 @@ struct DashboardView: View {
         if period.hasEstimatedCost {
             return DockPeriodCostSummary(
                 tag: tag,
-                amount: Fmt.usd(period.estimatedCostUSD),
+                amount: Fmt.currency(
+                    period.estimatedCostUSD,
+                    currency: currencyContext.currency,
+                    exchangeRates: currencyContext.exchangeRates
+                ),
                 isNetIncome: false,
                 isZero: false,
                 isEstimatedAPI: true,
@@ -580,14 +586,16 @@ struct DashboardView: View {
         _ summary: DockPeriodCostSummary,
         activePeriod: PeriodSnapshot,
         rangeLabel: String,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> String {
         formatDockCostTooltip(
             summary,
             activePeriod: activePeriod,
             rangeLabel: rangeLabel,
             roi: nil,
-            chinese: chinese
+            chinese: chinese,
+            currencyContext: currencyContext
         )
     }
 
@@ -596,7 +604,8 @@ struct DashboardView: View {
         activePeriod: PeriodSnapshot,
         rangeLabel: String,
         roi precomputedROI: SubscriptionROI?,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> String {
         var lines = ["\(L("Subscriptions", chinese: chinese)) · \(rangeLabel)"]
         if summary.isEstimatedAPI {
@@ -609,25 +618,26 @@ struct DashboardView: View {
         } else if summary.isZero {
             lines.append(L("No subscriptions in this period", chinese: chinese))
         } else {
-            appendActiveCostTooltipLines(
-                to: &lines,
+            lines.append(contentsOf: activeCostTooltipLines(
                 summary: summary,
                 activePeriod: activePeriod,
                 precomputedROI: precomputedROI,
-                chinese: chinese
-            )
+                chinese: chinese,
+                currencyContext: currencyContext
+            ))
         }
         lines.append(L("Click to view Subscriptions", chinese: chinese))
         return lines.joined(separator: "\n")
     }
 
-    private static func appendActiveCostTooltipLines(
-        to lines: inout [String],
+    private static func activeCostTooltipLines(
         summary: DockPeriodCostSummary,
         activePeriod: PeriodSnapshot,
         precomputedROI: SubscriptionROI?,
-        chinese: Bool
-    ) {
+        chinese: Bool,
+        currencyContext: CurrencyDisplayContext
+    ) -> [String] {
+        var lines: [String] = []
         let kindLabel = summary.isNetIncome
             ? L("Net income", chinese: chinese)
             : L("Total cost", chinese: chinese)
@@ -639,10 +649,22 @@ struct DashboardView: View {
         if summary.estimatedCostUSD > 0.0001 {
             let roi = precomputedROI ?? SubscriptionROI.evaluate(
                 items: summary.entries.flatMap(\.items),
-                estimatedAPIUSD: summary.estimatedCostUSD
+                estimatedAPIUSD: summary.estimatedCostUSD,
+                exchangeRates: currencyContext.exchangeRates
             )
-            var apiLine = "\(L("Est. API Value", chinese: chinese)) \(Fmt.usd(summary.estimatedCostUSD))"
-            if roi.isPureUSDComparison, let subtitle = roi.headerSubtitle(chinese: chinese) {
+            let formattedAPI = Fmt.currency(
+                summary.estimatedCostUSD,
+                currency: currencyContext.currency,
+                exchangeRates: currencyContext.exchangeRates
+            )
+            var apiLine = "\(L("Est. API Value", chinese: chinese)) \(formattedAPI)"
+            if roi.isComparable,
+               let subtitle = roi.headerSubtitle(
+                   currency: currencyContext.currency,
+                   exchangeRates: currencyContext.exchangeRates,
+                   chinese: chinese
+               )
+            {
                 apiLine += " · \(subtitle.text)"
             }
             if let partial = SubscriptionSectionView.partialCoverageText(for: activePeriod, chinese: chinese) {
@@ -651,12 +673,16 @@ struct DashboardView: View {
             lines.append(apiLine)
         }
         let agentLines = summary.entries.prefix(6).compactMap { entry -> String? in
-            guard let total = SubscriptionFmt.periodTotal(for: entry.items) else { return nil }
+            guard let total = SubscriptionFmt.periodTotal(
+                for: entry.items,
+                preferredCurrency: currencyContext.currency
+            ) else { return nil }
             return "\(AgentStyle.displayName(for: entry.key)) \(total)"
         }
         if !agentLines.isEmpty {
             lines.append(agentLines.joined(separator: " · "))
         }
+        return lines
     }
 
     private func focusAgentFromLive(_ agentID: String, target: (TimePeriod, Int)) {
@@ -2112,6 +2138,7 @@ struct BottomDockBarView: View {
             DockPeriodCostButton(
                 summary: costSummary,
                 tooltip: summary.dockTooltip,
+                currencyContext: store.currencyDisplayContext,
                 onTap: onScrollToSubscriptions
             )
             .layoutPriority(1)
@@ -2733,6 +2760,7 @@ private struct DockAgentLogoButton: View {
 private struct DockPeriodCostButton: View {
     let summary: DashboardView.DockPeriodCostSummary
     let tooltip: String
+    var currencyContext: CurrencyDisplayContext = .usdFallback
     let onTap: () -> Void
 
     @State private var hovering = false
@@ -2759,10 +2787,15 @@ private struct DockPeriodCostButton: View {
                         scaledAmountText
                     }
                 } else if !summary.isZero, summary.estimatedCostUSD >= 0.005 {
+                    let compactAPI = Fmt.currencyCompact(
+                        summary.estimatedCostUSD,
+                        currency: currencyContext.currency,
+                        exchangeRates: currencyContext.exchangeRates
+                    )
                     ViewThatFits(in: .horizontal) {
                         taggedAmountRow(
                             tag: summary.tag,
-                            suffix: "· API \(Fmt.usdCompact(summary.estimatedCostUSD))"
+                            suffix: "· API \(compactAPI)"
                         )
                         taggedAmountRow(tag: summary.tag)
                         scaledAmountText

@@ -68,6 +68,8 @@ struct QuotaSettingsView: View {
                 CardHairline()
                 refreshCadenceSection()
                 CardHairline()
+                PreferredCurrencySettingsRow()
+                CardHairline()
                 providerStatusChecksSection()
             }
             PaceScheduleSettingsSection()

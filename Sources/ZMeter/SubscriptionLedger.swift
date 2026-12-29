@@ -132,7 +132,8 @@ enum SubscriptionLedgerBuilder {
         _ year: Int,
         from subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
-        includeAgentSummaries: Bool = true
+        includeAgentSummaries: Bool = true,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> SubscriptionHeatmapYear {
         var datedByDay: [String: [SubscriptionLedgerEntry]] = [:]
         var yearEntries: [SubscriptionLedgerEntry] = []
@@ -167,10 +168,22 @@ enum SubscriptionLedgerBuilder {
         for entries in datedByDay.values {
             let expMag = entries
                 .filter { $0.subscription.amount > 0 }
-                .reduce(0.0) { $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency) }
+                .reduce(0.0) {
+                    $0 + normalizedMagnitude(
+                        $1.subscription.amount,
+                        currency: $1.subscription.currency,
+                        exchangeRates: currencyContext.exchangeRates
+                    )
+                }
             let rentMag = entries
                 .filter { $0.subscription.amount < 0 }
-                .reduce(0.0) { $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency) }
+                .reduce(0.0) {
+                    $0 + normalizedMagnitude(
+                        $1.subscription.amount,
+                        currency: $1.subscription.currency,
+                        exchangeRates: currencyContext.exchangeRates
+                    )
+                }
             maxExpenseMag = max(maxExpenseMag, expMag)
             maxRentalMag = max(maxRentalMag, rentMag)
         }
@@ -221,24 +234,35 @@ enum SubscriptionLedgerBuilder {
                     ? nil
                     : SubscriptionFmt.formatCurrencyTotals(
                         expenses.map { ($0.subscription.currency, $0.subscription.amount) },
-                        unit: ""
+                        unit: "",
+                        preferredCurrency: currencyContext.currency
                     )
                 let rentTotal = rentals.isEmpty
                     ? nil
                     : SubscriptionFmt.formatCurrencyTotals(
                         rentals.map { ($0.subscription.currency, abs($0.subscription.amount)) },
-                        unit: ""
+                        unit: "",
+                        preferredCurrency: currencyContext.currency
                     )
                 let netTotal = SubscriptionFmt.formatCurrencyTotals(
                     dayEntries.map { ($0.subscription.currency, $0.subscription.amount) },
-                    unit: ""
+                    unit: "",
+                    preferredCurrency: currencyContext.currency
                 )
 
                 let expMag = expenses.reduce(0.0) {
-                    $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency)
+                    $0 + normalizedMagnitude(
+                        $1.subscription.amount,
+                        currency: $1.subscription.currency,
+                        exchangeRates: currencyContext.exchangeRates
+                    )
                 }
                 let rentMag = rentals.reduce(0.0) {
-                    $0 + normalizedMagnitude($1.subscription.amount, currency: $1.subscription.currency)
+                    $0 + normalizedMagnitude(
+                        $1.subscription.amount,
+                        currency: $1.subscription.currency,
+                        exchangeRates: currencyContext.exchangeRates
+                    )
                 }
 
                 let kind: SubscriptionHeatmapDay.Kind = if expenses.isEmpty, rentals.isEmpty {
@@ -293,14 +317,20 @@ enum SubscriptionLedgerBuilder {
 
         let expenseTotal = SubscriptionFmt.formatCurrencyTotals(
             allExpenses.map { ($0.subscription.currency, $0.subscription.amount) },
-            unit: ""
+            unit: "",
+            preferredCurrency: currencyContext.currency
         )
         let rentalTotal = SubscriptionFmt.formatCurrencyTotals(
             allRentals.map { ($0.subscription.currency, abs($0.subscription.amount)) },
-            unit: ""
+            unit: "",
+            preferredCurrency: currencyContext.currency
         )
         let netPairs = countedEntries.map { ($0.subscription.currency, $0.subscription.amount) }
-        let netTotal = SubscriptionFmt.formatCurrencyTotals(netPairs, unit: "")
+        let netTotal = SubscriptionFmt.formatCurrencyTotals(
+            netPairs,
+            unit: "",
+            preferredCurrency: currencyContext.currency
+        )
         let isNetIncome = isNetNegative(netPairs)
 
         let agentSummaries: [SubscriptionAgentLedgerSummary]
@@ -356,12 +386,18 @@ enum SubscriptionLedgerBuilder {
             agentSummaries: agentSummaries
         )
     }
+}
 
-    private static func normalizedMagnitude(_ amount: Double, currency: SubscriptionCurrency) -> Double {
-        abs(amount) * (currency == .usd ? 7.2 : 1.0)
+extension SubscriptionLedgerBuilder {
+    static func normalizedMagnitude(
+        _ amount: Double,
+        currency: SubscriptionCurrency,
+        exchangeRates: ExchangeRateTable = .fallback
+    ) -> Double {
+        exchangeRates.convertToUSD(abs(amount), from: currency)
     }
 
-    private static func intensityLevel(_ value: Double, maxValue: Double) -> Int {
+    static func intensityLevel(_ value: Double, maxValue: Double) -> Int {
         guard value > 0, maxValue > 0 else { return 1 }
         let ratio = value / maxValue
         if ratio >= 0.72 { return 3 }

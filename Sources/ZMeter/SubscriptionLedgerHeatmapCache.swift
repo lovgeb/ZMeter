@@ -14,12 +14,14 @@ final class SubscriptionLedgerHeatmapCache {
         let timeZone: TimeZone
         let firstWeekday: Int
         let chinese: Bool
+        let currencyContext: CurrencyDisplayContext
 
         init(
             year: Int,
             subscriptions: [String: [AgentSubscription]],
             calendar: Calendar,
-            chinese: Bool
+            chinese: Bool,
+            currencyContext: CurrencyDisplayContext = .usdFallback
         ) {
             self.year = year
             self.subscriptions = subscriptions
@@ -27,6 +29,7 @@ final class SubscriptionLedgerHeatmapCache {
             timeZone = calendar.timeZone
             firstWeekday = calendar.firstWeekday
             self.chinese = chinese
+            self.currencyContext = currencyContext
         }
     }
 
@@ -36,7 +39,14 @@ final class SubscriptionLedgerHeatmapCache {
         Calendar
     ) -> SubscriptionHeatmapYear
 
-    private let buildHandler: BuildHandler
+    typealias CurrencyBuildHandler = (
+        Int,
+        [String: [AgentSubscription]],
+        Calendar,
+        CurrencyDisplayContext
+    ) -> SubscriptionHeatmapYear
+
+    private let buildHandler: CurrencyBuildHandler
     private let cache: BoundedFIFOCache<Key, SubscriptionHeatmapYear>
 
     var maxEntries: Int {
@@ -57,12 +67,13 @@ final class SubscriptionLedgerHeatmapCache {
 
     init(
         maxEntries: Int = 8,
-        build: @escaping BuildHandler = { year, subscriptions, calendar in
+        build: @escaping CurrencyBuildHandler = { year, subscriptions, calendar, currencyContext in
             SubscriptionLedgerBuilder.buildYear(
                 year,
                 from: subscriptions,
                 calendar: calendar,
-                includeAgentSummaries: false
+                includeAgentSummaries: false,
+                currencyContext: currencyContext
             )
         }
     ) {
@@ -70,11 +81,21 @@ final class SubscriptionLedgerHeatmapCache {
         buildHandler = build
     }
 
+    convenience init(
+        maxEntries: Int = 8,
+        build: @escaping BuildHandler
+    ) {
+        self.init(maxEntries: maxEntries) { year, subscriptions, calendar, _ in
+            build(year, subscriptions, calendar)
+        }
+    }
+
     func yearModel(
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> SubscriptionHeatmapYear {
         let hasNonFiniteValue = hasNonFiniteSubscriptionAmount(subscriptions)
         return cache.value(
@@ -84,11 +105,12 @@ final class SubscriptionLedgerHeatmapCache {
                     year: year,
                     subscriptions: subscriptions,
                     calendar: calendar,
-                    chinese: chinese
+                    chinese: chinese,
+                    currencyContext: currencyContext
                 )
             },
             compute: {
-                buildHandler(year, subscriptions, calendar)
+                buildHandler(year, subscriptions, calendar, currencyContext)
             }
         )
     }

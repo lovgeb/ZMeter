@@ -1,13 +1,77 @@
 import Foundation
 
-public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
-    case cny
+public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable, Hashable, Identifiable, Sendable {
     case usd
+    case eur
+    case gbp
+    case jpy
+    case cny
+    case cad
+    case aud
+    case chf
+    case hkd
+    case sgd
+    case krw
+    case inr
+    case twd
+    case nzd
+    case sek
+    case nok
+    case dkk
+    case pln
+    case brl
+    case mxn
+    case zar
+    case thb
+    case idr
+    case vnd
+    case uah
+    case ils
+    case `try`
+
+    public var id: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard let matched = SubscriptionCurrency(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported currency code: \(raw)"
+            )
+        }
+        self = matched
+    }
 
     public var symbol: String {
         switch self {
-        case .cny: "¥"
         case .usd: "$"
+        case .eur: "€"
+        case .gbp: "£"
+        case .jpy: "¥"
+        case .cny: "¥"
+        case .cad: "CA$"
+        case .aud: "A$"
+        case .chf: "CHF "
+        case .hkd: "HK$"
+        case .sgd: "S$"
+        case .krw: "₩"
+        case .inr: "₹"
+        case .twd: "NT$"
+        case .nzd: "NZ$"
+        case .sek, .nok, .dkk: "kr "
+        case .pln: "zł"
+        case .brl: "R$"
+        case .mxn: "MX$"
+        case .zar: "R"
+        case .thb: "฿"
+        case .idr: "Rp"
+        case .vnd: "₫"
+        case .uah: "₴"
+        case .ils: "₪"
+        case .try: "₺"
         }
     }
 
@@ -16,7 +80,7 @@ public enum SubscriptionCurrency: String, Codable, CaseIterable, Equatable, Hash
     }
 
     public static var defaultForLocale: SubscriptionCurrency {
-        prefersChinese ? .cny : .usd
+        resolvedForLocale(.current, chinese: prefersChinese)
     }
 }
 
@@ -277,12 +341,27 @@ public struct AllocatedSubscription: Equatable, Identifiable {
 }
 
 /// Evaluates manual subscription spend against tokscale's USD API estimate.
-/// Never fabricates FX conversions when CNY or mixed currencies are present.
+/// Converts non-USD and mixed-currency plans into USD when an `ExchangeRateTable` is provided.
 public struct SubscriptionROI: Equatable {
     public let estimatedAPIUSD: Double
     public let paidUSD: Double?
     public let hasNonUSDCurrency: Bool
     public let isNetIncome: Bool
+    public let isFXConverted: Bool
+
+    public init(
+        estimatedAPIUSD: Double,
+        paidUSD: Double?,
+        hasNonUSDCurrency: Bool,
+        isNetIncome: Bool,
+        isFXConverted: Bool = false
+    ) {
+        self.estimatedAPIUSD = estimatedAPIUSD
+        self.paidUSD = paidUSD
+        self.hasNonUSDCurrency = hasNonUSDCurrency
+        self.isNetIncome = isNetIncome
+        self.isFXConverted = isFXConverted
+    }
 
     public var hasEstimatedCost: Bool {
         estimatedAPIUSD > 0.0001
@@ -298,80 +377,117 @@ public struct SubscriptionROI: Equatable {
         return true
     }
 
+    /// True when ROI comparison is valid either natively in USD or via FX conversion.
+    public var isComparable: Bool {
+        guard !isNetIncome, hasEstimatedCost, let paidUSD, paidUSD >= 0.005 else { return false }
+        return !hasNonUSDCurrency || isFXConverted
+    }
+
     public var netSavingsUSD: Double? {
-        guard isPureUSDComparison, let paidUSD else { return nil }
+        guard isComparable, let paidUSD else { return nil }
         return estimatedAPIUSD - paidUSD
     }
 
     public var valueMultiple: Double? {
-        guard isPureUSDComparison, let paidUSD, paidUSD >= 0.005 else { return nil }
+        guard isComparable, let paidUSD, paidUSD >= 0.005 else { return nil }
         return estimatedAPIUSD / paidUSD
     }
 
     public static func evaluate(
         items: [AllocatedSubscription],
-        estimatedAPIUSD: Double
+        estimatedAPIUSD: Double,
+        exchangeRates: ExchangeRateTable? = nil
     ) -> SubscriptionROI {
         var usdTotal = 0.0
-        var hasUSD = false
+        var hasConvertedAmount = false
         var hasNonUSD = false
         for item in items {
-            switch item.subscription.currency {
-            case .usd:
-                hasUSD = true
+            if item.subscription.currency == .usd {
+                hasConvertedAmount = true
                 usdTotal += item.allocatedAmount
-            case .cny:
+            } else {
                 hasNonUSD = true
+                if let exchangeRates {
+                    hasConvertedAmount = true
+                    usdTotal += exchangeRates.convertToUSD(item.allocatedAmount, from: item.subscription.currency)
+                }
             }
         }
         let cleanAPI = (estimatedAPIUSD.isFinite && estimatedAPIUSD > 0) ? estimatedAPIUSD : 0
+        let converted = exchangeRates != nil && hasNonUSD
+        let netIncome = converted
+            ? (hasConvertedAmount && usdTotal <= -0.005)
+            : SubscriptionFmt.isNetIncome(for: items)
         return SubscriptionROI(
             estimatedAPIUSD: cleanAPI,
-            paidUSD: hasUSD ? usdTotal : nil,
+            paidUSD: hasConvertedAmount ? usdTotal : nil,
             hasNonUSDCurrency: hasNonUSD,
-            isNetIncome: SubscriptionFmt.isNetIncome(for: items)
+            isNetIncome: netIncome,
+            isFXConverted: converted
         )
     }
 
-    /// Header sub-label beneath Est. API Value (e.g. "+$56.40 saved (2.4x)" or "USD API est.").
-    public func headerSubtitle(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
+    /// Header sub-label beneath Est. API Value (e.g. "+€51.20 saved (2.4x)" or "USD API est.").
+    public func headerSubtitle(
+        currency: SubscriptionCurrency = .usd,
+        exchangeRates: ExchangeRateTable = .fallback,
+        chinese: Bool = prefersChinese
+    ) -> (text: String, isPositive: Bool)? {
         if let savings = netSavingsUSD, let multiple = valueMultiple {
             let multText = Fmt.roiMultiple(multiple)
             if savings >= 0.005 {
+                let amountText = Fmt.currency(savings, currency: currency, exchangeRates: exchangeRates)
+                let signedText = Fmt.currencySigned(savings, currency: currency, exchangeRates: exchangeRates)
                 let text = chinese
-                    ? "\(L("saved", chinese: true)) \(Fmt.usd(savings)) (\(multText))"
-                    : "\(Fmt.usdSigned(savings)) \(L("saved", chinese: false)) (\(multText))"
+                    ? "\(L("saved", chinese: true)) \(amountText) (\(multText))"
+                    : "\(signedText) \(L("saved", chinese: false)) (\(multText))"
                 return (text, true)
             }
             if savings <= -0.005 {
-                return ("\(Fmt.usdSigned(savings)) (\(multText))", false)
+                let signed = Fmt.currencySigned(savings, currency: currency, exchangeRates: exchangeRates)
+                return ("\(signed) (\(multText))", false)
             }
             return (L("Break-even", chinese: chinese), false)
         }
         if hasEstimatedCost {
-            return (L("USD API est.", chinese: chinese), false)
+            if currency == .usd {
+                return (L("USD API est.", chinese: chinese), false)
+            }
+            return ("\(currency.isoCode) \(L("API est.", chinese: chinese))", false)
         }
         return nil
     }
 
-    /// Per-agent row ROI sub-label (e.g. "+$44.20 value") for pure USD plans.
-    public func rowDeltaLabel(chinese: Bool = prefersChinese) -> (text: String, isPositive: Bool)? {
+    /// Per-agent row ROI sub-label (e.g. "+€44.20 value").
+    public func rowDeltaLabel(
+        currency: SubscriptionCurrency = .usd,
+        exchangeRates: ExchangeRateTable = .fallback,
+        chinese: Bool = prefersChinese
+    ) -> (text: String, isPositive: Bool)? {
         guard let savings = netSavingsUSD else { return nil }
         if savings >= 0.005 {
+            let amountText = Fmt.currency(savings, currency: currency, exchangeRates: exchangeRates)
+            let signedText = Fmt.currencySigned(savings, currency: currency, exchangeRates: exchangeRates)
             let text = chinese
-                ? "\(L("saved", chinese: true)) \(Fmt.usd(savings))"
-                : "\(Fmt.usdSigned(savings)) \(L("value", chinese: false))"
+                ? "\(L("saved", chinese: true)) \(amountText)"
+                : "\(signedText) \(L("value", chinese: false))"
             return (text, true)
         }
         if savings <= -0.005 {
-            return (Fmt.usdSigned(savings), false)
+            return (Fmt.currencySigned(savings, currency: currency, exchangeRates: exchangeRates), false)
         }
         return (L("Break-even", chinese: chinese), false)
     }
 }
 
 public enum SubscriptionFmt {
-    public static func plainNumber(_ value: Double) -> String {
+    public static func plainNumber(_ value: Double, decimalPlaces: Int = 2) -> String {
+        if decimalPlaces == 0 {
+            guard value.isFinite, abs(value) >= 0.5 else { return "0" }
+            let rounded = value.rounded()
+            let text = String(format: "%.0f", rounded)
+            return text == "-0" ? "0" : text
+        }
         guard value.isFinite, abs(value) >= 0.005 else { return "0" }
         var text = String(format: "%.2f", value)
         if text.contains(".") {
@@ -386,10 +502,11 @@ public enum SubscriptionFmt {
     }
 
     public static func amount(_ value: Double, currency: SubscriptionCurrency) -> String {
-        guard value.isFinite, abs(value) >= 0.005 else {
+        let threshold = currency.usesZeroDecimals ? 0.5 : 0.005
+        guard value.isFinite, abs(value) >= threshold else {
             return currency.symbol + "0"
         }
-        let num = plainNumber(abs(value))
+        let num = plainNumber(abs(value), decimalPlaces: currency.decimalPlaces)
         if num == "0" { return currency.symbol + "0" }
         return (value < 0 ? "-" : "") + currency.symbol + num
     }
@@ -591,8 +708,15 @@ public enum SubscriptionFmt {
         return periodTotal(for: items)
     }
 
-    public static func periodTotal(for items: [AllocatedSubscription]) -> String? {
-        formatCurrencyTotals(items.map { ($0.subscription.currency, $0.allocatedAmount) }, unit: "")
+    public static func periodTotal(
+        for items: [AllocatedSubscription],
+        preferredCurrency: SubscriptionCurrency? = nil
+    ) -> String? {
+        formatCurrencyTotals(
+            items.map { ($0.subscription.currency, $0.allocatedAmount) },
+            unit: "",
+            preferredCurrency: preferredCurrency
+        )
     }
 
     public static func periodDailyAverage(
@@ -607,14 +731,16 @@ public enum SubscriptionFmt {
     public static func periodDailyAverage(
         for items: [AllocatedSubscription],
         in period: PeriodSnapshot,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        preferredCurrency: SubscriptionCurrency? = nil
     ) -> String? {
         let pStart = calendar.startOfDay(for: period.calendarStartDate)
         let pEnd = calendar.startOfDay(for: period.calendarEndDate)
         let totalDays = max(1, (calendar.dateComponents([.day], from: pStart, to: pEnd).day ?? 0) + 1)
         return formatCurrencyTotals(
             items.map { ($0.subscription.currency, $0.allocatedAmount / Double(totalDays)) },
-            unit: BillingCycle.daily.shortUnit
+            unit: BillingCycle.daily.shortUnit,
+            preferredCurrency: preferredCurrency
         )
     }
 
@@ -709,40 +835,6 @@ public enum SubscriptionFmt {
             return (sub.currency, value(sub))
         }
         return formatCurrencyTotals(pairs, unit: unit)
-    }
-
-    public static func formatCurrencyTotals(
-        _ pairs: [(SubscriptionCurrency, Double)],
-        unit: String
-    ) -> String? {
-        var totals: [SubscriptionCurrency: Double] = [:]
-        for (currency, val) in pairs {
-            totals[currency, default: 0] += val
-        }
-        let primary = SubscriptionCurrency.defaultForLocale
-        let order = [primary, primary.toggled]
-        let activePieces: [(currency: SubscriptionCurrency, sum: Double)] = order.compactMap { currency in
-            guard let sum = totals[currency], abs(sum) >= 0.005 else { return nil }
-            return (currency, sum)
-        }
-        guard let first = activePieces.first else {
-            if let zeroCurrency = order.first(where: { totals[$0] != nil }) {
-                return amount(0, currency: zeroCurrency) + unit
-            }
-            return nil
-        }
-        if activePieces.count == 1 {
-            return amount(first.sum, currency: first.currency) + unit
-        }
-        var formatted = amount(first.sum, currency: first.currency)
-        for piece in activePieces.dropFirst() {
-            if piece.sum < 0 {
-                formatted += " - " + amount(abs(piece.sum), currency: piece.currency)
-            } else {
-                formatted += " + " + amount(piece.sum, currency: piece.currency)
-            }
-        }
-        return unit.isEmpty ? formatted : (formatted + " " + unit)
     }
 }
 

@@ -703,7 +703,13 @@ private let zhMap: [String: String] = [
     "High pace": "消耗偏快",
     "Near cap": "接近上限",
     "Cap": "上限",
-    "Partial API pricing · USD estimates only": "部分 API 定价 · 仅统计美元估算"
+    "Partial API pricing · USD estimates only": "部分 API 定价 · 仅统计美元估算",
+    "Preferred Currency": "首选货币",
+    "Daily rates · Updated today": "每日汇率 · 今日已更新",
+    "Offline fallback rates": "离线备用汇率",
+    "Refresh exchange rates": "刷新汇率",
+    "Currency": "货币",
+    "API est.": "API 估算"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

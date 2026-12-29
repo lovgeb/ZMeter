@@ -166,51 +166,110 @@ public enum Fmt {
     }
 
     public static func usd(_ value: Double) -> String {
+        amount(value, currency: .usd)
+    }
+
+    public static func usdSigned(_ value: Double) -> String {
+        amountSigned(value, currency: .usd)
+    }
+
+    public static func usdCompact(_ value: Double) -> String {
+        amountCompact(value, currency: .usd)
+    }
+
+    public static func currency(
+        _ usdValue: Double,
+        currency: SubscriptionCurrency,
+        exchangeRates: ExchangeRateTable = .fallback
+    ) -> String {
+        guard usdValue.isFinite else { return amount(0, currency: currency) }
+        return amount(exchangeRates.convertFromUSD(usdValue, to: currency), currency: currency)
+    }
+
+    public static func currencySigned(
+        _ usdValue: Double,
+        currency: SubscriptionCurrency,
+        exchangeRates: ExchangeRateTable = .fallback
+    ) -> String {
+        guard usdValue.isFinite else { return amountSigned(0, currency: currency) }
+        return amountSigned(exchangeRates.convertFromUSD(usdValue, to: currency), currency: currency)
+    }
+
+    public static func currencyCompact(
+        _ usdValue: Double,
+        currency: SubscriptionCurrency,
+        exchangeRates: ExchangeRateTable = .fallback
+    ) -> String {
+        guard usdValue.isFinite else { return amountCompact(0, currency: currency) }
+        return amountCompact(exchangeRates.convertFromUSD(usdValue, to: currency), currency: currency)
+    }
+
+    public static func amount(_ value: Double, currency: SubscriptionCurrency) -> String {
+        let sym = currency.symbol
+        if currency.usesZeroDecimals {
+            guard value.isFinite, abs(value) >= 0.5 else {
+                return "\(sym)0"
+            }
+            let sign = value < 0 ? "-" : ""
+            return String(format: "%@%@%.0f", sign, sym, abs(value).rounded())
+        }
         guard value.isFinite, abs(value) >= 0.005 else {
-            return "$0.00"
+            return "\(sym)0.00"
         }
         let sign = value < 0 ? "-" : ""
         let mag = abs(value)
         let roundedCents = (mag * 100).rounded()
         if roundedCents >= 100_000 {
-            return String(format: "%@$%.0f", sign, mag.rounded())
+            return String(format: "%@%@%.0f", sign, sym, mag.rounded())
         }
-        return String(format: "%@$%.2f", sign, roundedCents / 100)
+        return String(format: "%@%@%.2f", sign, sym, roundedCents / 100)
     }
 
-    public static func usdSigned(_ value: Double) -> String {
+    public static func amountSigned(_ value: Double, currency: SubscriptionCurrency) -> String {
+        let sym = currency.symbol
+        if currency.usesZeroDecimals {
+            guard value.isFinite, abs(value) >= 0.5 else {
+                return "\(sym)0"
+            }
+            let sign = value > 0 ? "+" : "-"
+            return String(format: "%@%@%.0f", sign, sym, abs(value).rounded())
+        }
         guard value.isFinite, abs(value) >= 0.005 else {
-            return "$0.00"
+            return "\(sym)0.00"
         }
         let sign = value > 0 ? "+" : "-"
         let mag = abs(value)
         let roundedCents = (mag * 100).rounded()
         if roundedCents >= 100_000 {
-            return String(format: "%@$%.0f", sign, mag.rounded())
+            return String(format: "%@%@%.0f", sign, sym, mag.rounded())
         }
-        return String(format: "%@$%.2f", sign, roundedCents / 100)
+        return String(format: "%@%@%.2f", sign, sym, roundedCents / 100)
     }
 
-    public static func usdCompact(_ value: Double) -> String {
-        guard value.isFinite, abs(value) >= 0.005 else {
-            return "$0"
+    public static func amountCompact(_ value: Double, currency: SubscriptionCurrency) -> String {
+        let sym = currency.symbol
+        let threshold = currency.usesZeroDecimals ? 0.5 : 0.005
+        guard value.isFinite, abs(value) >= threshold else {
+            return "\(sym)0"
         }
         let sign = value < 0 ? "-" : ""
         let mag = abs(value)
-        let roundedCents = (mag * 100).rounded()
-        if roundedCents < 1000 {
-            return String(format: "%@$%.2f", sign, roundedCents / 100)
+        if !currency.usesZeroDecimals {
+            let roundedCents = (mag * 100).rounded()
+            if roundedCents < 1000 {
+                return String(format: "%@%@%.2f", sign, sym, roundedCents / 100)
+            }
         }
-        let roundedDollars = mag.rounded()
-        if roundedDollars < 1000 {
-            return String(format: "%@$%.0f", sign, roundedDollars)
+        let roundedWhole = mag.rounded()
+        if roundedWhole < 1000 {
+            return String(format: "%@%@%.0f", sign, sym, roundedWhole)
         }
         let thousandsTenths = (mag / 100).rounded()
         if thousandsTenths < 10000 {
-            return String(format: "%@$%.1fK", sign, thousandsTenths / 10)
+            return String(format: "%@%@%.1fK", sign, sym, thousandsTenths / 10)
         }
         let millions = (mag / 100_000).rounded() / 10
-        return String(format: "%@$%.1fM", sign, millions)
+        return String(format: "%@%@%.1fM", sign, sym, millions)
     }
 
     public static func roiMultiple(_ ratio: Double) -> String {
