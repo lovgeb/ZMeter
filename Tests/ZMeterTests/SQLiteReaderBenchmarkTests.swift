@@ -28,6 +28,55 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
         XCTAssertEqual(reader.databaseOpenCount, 1)
     }
 
+    func testT3ReaderActiveRefreshBenchmark() throws {
+        let dir = try makeTempDir()
+        let dbURL = dir.appending(component: "statev2-active-bench.sqlite")
+        let now = Date(timeIntervalSince1970: 1_797_768_000)
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let database = try makeT3BenchDB(at: dbURL, turns: 5000, referenceDate: now)
+        defer { sqlite3_close(database) }
+
+        let stale = utcISOString(for: now.addingTimeInterval(-3600))
+        let fresh = utcISOString(for: now.addingTimeInterval(-10))
+        for (index, provider) in ["qwen-code", "glm-acp-agent", "qoder"].enumerated() {
+            execBound(
+                database,
+                "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?, ?, ?)",
+                ["ps-stale-\(index)", provider, stale, #"{"model":"model-\#(index)"}"#]
+            )
+            execBound(
+                database,
+                "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+                ["pt-stale-\(index)", "ps-stale-\(index)", provider]
+            )
+            execBound(
+                database,
+                "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+                ["pt-stale-\(index)", fresh, fresh, #"{"turnTokenUsage":{"inputTokens":10,"outputTokens":5}}"#]
+            )
+        }
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: nil)
+        reader.nowProvider = { now }
+        reader.timeZoneProvider = { utc }
+        _ = reader.summarySync()
+        XCTAssertEqual(reader.hostedFallbackQueryCount, 1)
+
+        let payload = #"{"turnTokenUsage":{"inputTokens":10,"outputTokens":5}}"#
+        measure {
+            for _ in 0 ..< 5 {
+                execBound(
+                    database,
+                    "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+                    ["pt-0", fresh, fresh, payload]
+                )
+                let active = reader.summarySync()
+                XCTAssertFalse(active.hosted.isEmpty)
+            }
+        }
+        XCTAssertGreaterThan(reader.dailyRecomputeCount, 1)
+    }
+
     func testOpenChamberReaderIdleLatencyBenchmark() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "opencode-bench.db")
