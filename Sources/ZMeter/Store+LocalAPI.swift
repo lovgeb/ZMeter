@@ -60,6 +60,11 @@ extension Store {
         guard (QuotaDisplaySettings.minLocalAPIPort ... QuotaDisplaySettings.maxLocalAPIPort).contains(port) else {
             return false
         }
+        if quotaSettings.localAPIPort == port {
+            if !quotaSettings.localAPIEnabled || localAPIServerStatus == .listening(port: port) {
+                return true
+            }
+        }
         var next = quotaSettings
         next.setLocalAPIPort(port)
         applyQuotaSettings(next)

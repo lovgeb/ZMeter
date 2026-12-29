@@ -2780,9 +2780,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 782
+        "line": 783
       },
-      "reason": "File should contain 400 lines or less: currently contains 782",
+      "reason": "File should contain 400 lines or less: currently contains 783",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

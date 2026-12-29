@@ -186,7 +186,7 @@ public enum LocalAPIPortFile {
 public enum LocalAPISnippets {
     public static func httpCurlSnippet(port: Int) -> String {
         let validPort = QuotaDisplaySettings.sanitizeLocalAPIPort(port)
-        return "curl -s http://127.0.0.1:\(validPort)/v1/quota | jq ."
+        return "curl -s http://127.0.0.1:\(validPort)/v1/quota"
     }
 
     public static func mcpConfigJSON(port: Int) -> String {
