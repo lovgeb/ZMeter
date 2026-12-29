@@ -3877,7 +3877,7 @@
         "file": "Sources/ZMeterCore/TokscaleService.swift",
         "line": 528
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1146 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1221 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3890,7 +3890,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 1788
+        "line": 1870
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -3905,9 +3905,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 1803
+        "line": 1885
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1803",
+      "reason": "File should contain 1000 lines or less: currently contains 1885",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
