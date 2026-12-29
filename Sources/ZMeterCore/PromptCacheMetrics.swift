@@ -144,7 +144,12 @@ public enum PromptCacheMetrics {
     /// Looks up the canonical model-family pricing ratio for Anthropic, OpenAI, and Google families.
     /// Returns `nil` for unknown or unpriced model families so savings are never fabricated.
     public static func pricingRatio(forCanonicalModel model: String) -> PromptCachePricingRatio? {
-        let normalized = ModelName.canonical(model)
+        pricingRatio(forNormalizedModel: ModelName.canonical(model))
+    }
+
+    /// Looks up the pricing ratio for an already-canonicalized model string,
+    /// avoiding redundant `ModelName.canonical` normalization on hot paths.
+    static func pricingRatio(forNormalizedModel normalized: String) -> PromptCachePricingRatio? {
         guard !normalized.isEmpty else { return nil }
 
         if normalized.hasPrefix("claude") {
@@ -168,7 +173,21 @@ public enum PromptCacheMetrics {
     ) -> PromptCacheSavingsEstimate? {
         guard let costUSD, costUSD.isFinite, costUSD > 0 else { return nil }
         let cacheRead = SafeNumerics.clampNonNegative(tokens.cacheRead)
-        guard cacheRead > 0, let ratio = pricingRatio(forCanonicalModel: canonicalModel) else { return nil }
+        guard cacheRead > 0 else { return nil }
+        let ratio = pricingRatio(forCanonicalModel: canonicalModel)
+        return estimateSavings(pricingRatio: ratio, tokens: tokens, costUSD: costUSD)
+    }
+
+    /// Estimates prompt-cache USD savings using a pre-resolved pricing ratio so hot paths
+    /// can reuse cached ratios across rows without repeating model-family prefix matching.
+    static func estimateSavings(
+        pricingRatio ratio: PromptCachePricingRatio?,
+        tokens: GraphJSON.TokenBreakdown,
+        costUSD: Double?
+    ) -> PromptCacheSavingsEstimate? {
+        guard let costUSD, costUSD.isFinite, costUSD > 0 else { return nil }
+        let cacheRead = SafeNumerics.clampNonNegative(tokens.cacheRead)
+        guard cacheRead > 0, let ratio else { return nil }
 
         let inputCount = Double(SafeNumerics.clampNonNegative(tokens.input))
         let outputCount = Double(SafeNumerics.addingSaturating(tokens.output, tokens.reasoning))
