@@ -1012,7 +1012,7 @@
         "file": "Sources/ZMeter/InstalledAgentDetector.swift",
         "line": 66
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 609 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 826 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1020,42 +1020,12 @@
     }
   },
   {
-    "text": "            if isSpecInstalled(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 359
-      },
-      "reason": "`where` clauses are preferred over a single `if` inside a `for`",
-      "ruleDescription": "`where` clauses are preferred over a single `if` inside a `for`",
-      "ruleIdentifier": "for_where",
-      "ruleName": "Prefer For-Where",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "            if Self.matchesAppName(appName, in: appNames) {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 445
-      },
-      "reason": "`where` clauses are preferred over a single `if` inside a `for`",
-      "ruleDescription": "`where` clauses are preferred over a single `if` inside a `for`",
-      "ruleIdentifier": "for_where",
-      "ruleName": "Prefer For-Where",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "        let fm = FileManager.default",
     "violation": {
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 519
+        "line": 641
       },
       "reason": "Variable name 'fm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1070,102 +1040,12 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 555
+        "line": 677
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
       "ruleIdentifier": "opening_brace",
       "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        let fm = FileManager.default",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 563
-      },
-      "reason": "Variable name 'fm' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        let fm = FileManager.default",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 594
-      },
-      "reason": "Variable name 'fm' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "            {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 603
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        {",
-    "violation": {
-      "location": {
-        "character": 9,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 634
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func resolvedSearchPathDirs() -> [String] {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 650
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        let raw = String(decoding: data, as: UTF8.self)",
-    "violation": {
-      "location": {
-        "character": 19,
-        "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 720
-      },
-      "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
-      "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
-      "ruleIdentifier": "optional_data_string_conversion",
-      "ruleName": "Optional Data -> String Conversion",
       "severity": "warning"
     }
   },
@@ -1175,9 +1055,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/InstalledAgentDetector.swift",
-        "line": 727
+        "line": 976
       },
-      "reason": "File should contain 400 lines or less: currently contains 727",
+      "reason": "File should contain 400 lines or less: currently contains 976",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
