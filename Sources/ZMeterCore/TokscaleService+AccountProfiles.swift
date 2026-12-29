@@ -86,11 +86,15 @@ public extension TokscaleService {
         completion: @escaping (Result<[ProviderQuota], Error>) -> Void
     ) {
         quotaQueue.async { [self] in
+            if let validationError = validateProfileForQuotaTest(profile) {
+                completion(.failure(validationError))
+                return
+            }
             guard let profileEnv = extraEnvironment(for: profile) else {
-                let message = profile.credentialSource.keychainAccount != nil
-                    ? "No API key saved in Keychain"
-                    : "No config folder selected"
-                completion(.failure(TokscaleError.executionFailed(exitCode: -1, message: message)))
+                let error: AccountProfileQuotaError = profile.credentialSource.keychainAccount != nil
+                    ? .missingAPIKey
+                    : .missingConfigFolder(providerKey: profile.providerKey)
+                completion(.failure(error))
                 return
             }
             do {
@@ -164,6 +168,31 @@ public extension TokscaleService {
 }
 
 private extension TokscaleService {
+    func validateProfileForQuotaTest(_ profile: AccountProfile) -> AccountProfileQuotaError? {
+        switch profile.credentialSource {
+        case let .configDirectoryPath(rawPath):
+            let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                return .missingConfigFolder(providerKey: profile.providerKey)
+            }
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: trimmed, isDirectory: &isDirectory)
+            guard exists, isDirectory.boolValue else {
+                return .configFolderNotFound(providerKey: profile.providerKey)
+            }
+            guard FileManager.default.isReadableFile(atPath: trimmed) else {
+                return .configFolderUnreadable(providerKey: profile.providerKey)
+            }
+            return nil
+        case .keychainSlot:
+            return nil
+        case .defaultEnvironment:
+            return AccountProfile.supportsConfigDirectory(for: profile.providerKey)
+                ? .missingConfigFolder(providerKey: profile.providerKey)
+                : .missingAPIKey
+        }
+    }
+
     func runIsolatedBuiltInProbe(
         providerKey: String,
         source: APIKeySource,

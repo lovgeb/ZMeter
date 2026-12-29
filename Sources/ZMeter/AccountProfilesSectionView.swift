@@ -3,7 +3,7 @@ import SwiftUI
 import ZMeterCore
 
 /// Settings UI section for managing named multi-account profiles backed by
-/// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or per-profile Keychain slots.
+/// config folders or per-profile Keychain slots.
 struct AccountProfilesSectionView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
@@ -14,6 +14,8 @@ struct AccountProfilesSectionView: View {
     @State private var newLabel = ""
     @State private var newDirectoryPath = ""
     @State private var newAPIKey = ""
+    @State private var addFormErrorMessage: String?
+    @State private var pendingDeleteProfileID: String?
 
     var body: some View {
         SettingsGroupCard(L("ACCOUNT PROFILES")) {
@@ -32,13 +34,26 @@ struct AccountProfilesSectionView: View {
                 VStack(spacing: 4) {
                     ForEach(Array(store.accountProfiles.enumerated()), id: \.element.id) { index, profile in
                         if index > 0 { CardHairline() }
-                        AccountProfileRowView(profile: profile)
+                        AccountProfileRowView(
+                            profile: profile,
+                            isPendingDelete: pendingDeleteProfileID == profile.id,
+                            onArmDelete: { armPendingDelete(profile.id) },
+                            onConfirmDelete: { confirmPendingDelete(profile.id) },
+                            onCancelDelete: { cancelPendingDelete() }
+                        )
                     }
                 }
             }
         }
         .onAppear { store.refreshAccountProfileKeyStates() }
-        .onChange(of: store.accountProfiles) { _ in store.refreshAccountProfileKeyStates() }
+        .onChange(of: store.accountProfiles) { profiles in
+            store.refreshAccountProfileKeyStates()
+            if let pendingID = pendingDeleteProfileID,
+               !profiles.contains(where: { $0.id == pendingID })
+            {
+                pendingDeleteProfileID = nil
+            }
+        }
     }
 
     private var addProfileButton: some View {
@@ -47,6 +62,7 @@ struct AccountProfilesSectionView: View {
                 if isAdding {
                     resetAddForm()
                 } else {
+                    pendingDeleteProfileID = nil
                     isAdding = true
                 }
             }
@@ -80,6 +96,9 @@ struct AccountProfilesSectionView: View {
             } else {
                 folderPickerRow
             }
+            if let errorMessage = addFormErrorMessage {
+                addFormErrorBanner(errorMessage)
+            }
             addFormButtons(canCreate: canCreate)
         }
         .padding(8)
@@ -87,6 +106,10 @@ struct AccountProfilesSectionView: View {
             Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
+        .onChange(of: newProviderKey) { _ in clearAddFormError() }
+        .onChange(of: newLabel) { _ in clearAddFormError() }
+        .onChange(of: newAPIKey) { _ in clearAddFormError() }
+        .onChange(of: newDirectoryPath) { _ in clearAddFormError() }
     }
 
     private var providerAndLabelRow: some View {
@@ -122,6 +145,10 @@ struct AccountProfilesSectionView: View {
 
     private var apiKeyInputRow: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let hasError = addFormErrorMessage != nil
+        let borderColor = hasError
+            ? ZColor.critical(for: colorScheme).opacity(colorScheme == .dark ? 0.65 : 0.55)
+            : Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09)
         return HStack(spacing: 6) {
             SecureField(L("Enter Z.ai API key"), text: $newAPIKey)
                 .textFieldStyle(.plain)
@@ -142,21 +169,83 @@ struct AccountProfilesSectionView: View {
             in: shape
         )
         .overlay {
-            shape.strokeBorder(
-                Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09),
+            shape.strokeBorder(borderColor, lineWidth: hasError ? 0.75 : 0.5)
+        }
+    }
+}
+
+extension AccountProfilesSectionView {
+    static func armPendingDelete(_ profileID: String, pendingID: inout String?) {
+        pendingID = profileID
+    }
+
+    static func cancelPendingDelete(pendingID: inout String?) {
+        pendingID = nil
+    }
+
+    @MainActor
+    @discardableResult
+    static func confirmPendingDelete(
+        _ profileID: String,
+        pendingID: inout String?,
+        in store: Store
+    ) -> Bool {
+        guard pendingID == profileID else { return false }
+        pendingID = nil
+        store.deleteAccountProfile(id: profileID)
+        return true
+    }
+
+    static func abbreviateHomePath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
+        let normalizedHome = home.count > 1 && home.hasSuffix("/") ? String(home.dropLast()) : home
+        if path == normalizedHome {
+            return "~"
+        }
+        if path.hasPrefix(normalizedHome + "/") {
+            return "~" + path.dropFirst(normalizedHome.count)
+        }
+        return path
+    }
+}
+
+private extension AccountProfilesSectionView {
+    func addFormErrorBanner(_ message: String) -> some View {
+        let criticalColor = ZColor.critical(for: colorScheme)
+        let bannerShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(alignment: .top, spacing: 5) {
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(criticalColor)
+                .padding(.top, 1)
+            Text(message)
+                .font(ZType.micro)
+                .foregroundStyle(criticalColor)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5.5)
+        .background(
+            criticalColor.opacity(colorScheme == .dark ? 0.15 : 0.09),
+            in: bannerShape
+        )
+        .overlay {
+            bannerShape.strokeBorder(
+                criticalColor.opacity(colorScheme == .dark ? 0.38 : 0.28),
                 lineWidth: 0.5
             )
         }
     }
 
-    private var folderPickerRow: some View {
-        let envVar = AccountProfile.configEnvironmentVariable(for: newProviderKey) ?? ""
+    var folderPickerRow: some View {
+        let folderLabel = AccountProfile.configFolderLabel(for: newProviderKey)
         let trimmedPath = newDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
         return HStack(spacing: 6) {
             Text(
                 trimmedPath.isEmpty
-                    ? "\(envVar) — \(L("No folder selected"))"
-                    : Self.abbreviateHomePath(trimmedPath)
+                    ? "\(folderLabel) — \(L("No folder selected"))"
+                    : "\(folderLabel): \(Self.abbreviateHomePath(trimmedPath))"
             )
             .font(ZType.micro)
             .foregroundStyle(trimmedPath.isEmpty ? .secondary : .primary)
@@ -183,24 +272,14 @@ struct AccountProfilesSectionView: View {
         }
     }
 
-    private func addFormButtons(canCreate: Bool) -> some View {
+    func addFormButtons(canCreate: Bool) -> some View {
         let isEnabled = canCreate && !store.isAddingAccountProfile
         return HStack(spacing: 6) {
+            Spacer(minLength: 0)
             Button {
-                createNewProfile()
-            } label: {
-                Text(L("Add"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(isEnabled ? 0.92 : 0.42), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(!isEnabled)
-
-            Button {
-                resetAddForm()
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    resetAddForm()
+                }
             } label: {
                 Text(L("Cancel"))
                     .font(ZType.microMedium)
@@ -214,11 +293,23 @@ struct AccountProfilesSectionView: View {
                     baseOpacity: 0.07
                 )
             )
-            Spacer(minLength: 0)
+
+            Button {
+                createNewProfile()
+            } label: {
+                Text(L("Add"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.accentColor.opacity(isEnabled ? 0.92 : 0.42), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
         }
     }
 
-    private func canCreateNewProfile(isKeychainProvider: Bool) -> Bool {
+    func canCreateNewProfile(isKeychainProvider: Bool) -> Bool {
         let trimmedLabel = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedLabel.isEmpty else { return false }
         if isKeychainProvider {
@@ -227,41 +318,61 @@ struct AccountProfilesSectionView: View {
         return !newDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func createNewProfile() {
+    func clearAddFormError() {
+        guard addFormErrorMessage != nil else { return }
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            addFormErrorMessage = nil
+        }
+    }
+
+    func createNewProfile() {
         guard !store.isAddingAccountProfile else { return }
+        addFormErrorMessage = nil
         let providerKey = newProviderKey
         let label = newLabel
         let directoryPath = newDirectoryPath
         let apiKey = newAPIKey
         Task {
-            let created = await store.addAccountProfile(
+            let result = await store.addAccountProfile(
                 providerKey: providerKey,
                 label: label,
                 configDirectoryPath: directoryPath,
                 apiKey: apiKey
             )
-            if created != nil {
-                resetAddForm()
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                switch result {
+                case .success:
+                    resetAddForm()
+                case let .failure(error):
+                    addFormErrorMessage = error.localizedDescription
+                }
             }
         }
     }
 
-    private func resetAddForm() {
+    func resetAddForm() {
         isAdding = false
         newLabel = ""
         newDirectoryPath = ""
         newAPIKey = ""
+        addFormErrorMessage = nil
     }
 
-    static func abbreviateHomePath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
-        let normalizedHome = home.count > 1 && home.hasSuffix("/") ? String(home.dropLast()) : home
-        if path == normalizedHome {
-            return "~"
+    func armPendingDelete(_ profileID: String) {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            Self.armPendingDelete(profileID, pendingID: &pendingDeleteProfileID)
         }
-        if path.hasPrefix(normalizedHome + "/") {
-            return "~" + path.dropFirst(normalizedHome.count)
+    }
+
+    func cancelPendingDelete() {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            Self.cancelPendingDelete(pendingID: &pendingDeleteProfileID)
         }
-        return path
+    }
+
+    func confirmPendingDelete(_ profileID: String) {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            _ = Self.confirmPendingDelete(profileID, pendingID: &pendingDeleteProfileID, in: store)
+        }
     }
 }

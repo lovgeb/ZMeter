@@ -231,7 +231,7 @@ final class AccountProfilesPollingTests: XCTestCase {
             apiKey: "zai-personal-key",
             profileID: "personal"
         )
-        let profile = try XCTUnwrap(added)
+        let profile = try added.get()
 
         let slot = KeychainStore.glmAccount(forProfileID: "personal")
         XCTAssertTrue(keychain.hasKey(account: slot))

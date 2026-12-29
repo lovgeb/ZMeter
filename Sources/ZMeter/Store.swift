@@ -1755,8 +1755,12 @@ final class Store: ObservableObject {
     static func conciseQuotaErrorMessage(
         from error: Error,
         apiKeySource: APIKeySource,
+        credentialSource: AccountProfileCredentialSource? = nil,
         chinese: Bool = prefersChinese
     ) -> String {
+        if let profileError = error as? AccountProfileQuotaError {
+            return profileError.localizedDescription(chinese: chinese)
+        }
         if let tokError = error as? TokscaleError {
             switch tokError {
             case .binaryNotFound:
@@ -1768,23 +1772,13 @@ final class Store: ObservableObject {
             case .timedOut:
                 return L("Quota request timed out", chinese: chinese)
             case let .executionFailed(code, rawMessage):
-                let lower = rawMessage.lowercased()
-                let authKeywords = [
-                    "401", "403", "unauthorized", "forbidden",
-                    "invalid api key", "invalid_api_key", "invalid key",
-                    "authentication", "auth failed", "invalid token",
-                    "token expired", "api key"
-                ]
-                if authKeywords.contains(where: { lower.contains($0) }) {
-                    return L("Quota authentication failed — check your API key", chinese: chinese)
-                }
-                if code == -1 || lower.contains("timed out") {
-                    return L("Quota request timed out", chinese: chinese)
-                }
-                if apiKeySource != .none {
-                    return L("Quota check failed — verify your API key", chinese: chinese)
-                }
-                return L("Quota check failed", chinese: chinese)
+                return conciseExecutionFailedMessage(
+                    code: code,
+                    rawMessage: rawMessage,
+                    apiKeySource: apiKeySource,
+                    credentialSource: credentialSource,
+                    chinese: chinese
+                )
             }
         }
         return L("Quota check failed", chinese: chinese)
