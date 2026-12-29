@@ -51,8 +51,7 @@ extension Store {
             providerStatusTask = nil
             providerStatusInflight = false
             lastProviderStatusFetch = nil
-            providerStatuses = [:]
-            dismissedProviderIncidents = [:]
+            _ = clearProviderStatusState()
             onUpdate?()
         }
     }
@@ -60,10 +59,13 @@ extension Store {
     func dismissProviderIncident(for providerKey: String) {
         let key = QuotaParser.canonicalKey(for: providerKey)
         guard let status = providerStatuses[key], status.isIncident else { return }
-        dismissedProviderIncidents[key] = DismissedProviderIncident(
+        let dismissed = DismissedProviderIncident(
             severity: status.severity,
             incidentID: status.incidentID
         )
+        guard dismissedProviderIncidents[key] != dismissed else { return }
+        dismissedProviderIncidents[key] = dismissed
+        DismissedProviderIncidentPersistence.save(dismissedProviderIncidents, to: defaults)
     }
 
     static func resolvedStatusPageURL(for status: ProviderServiceStatus) -> URL? {
@@ -80,9 +82,7 @@ extension Store {
     /// or modifying local quota health.
     func maybeFetchProviderStatuses(force: Bool = false) {
         guard quotaSettings.providerStatusChecksEnabled else {
-            if !providerStatuses.isEmpty {
-                providerStatuses = [:]
-            }
+            _ = clearProviderStatusState()
             return
         }
         guard !providerStatusInflight else { return }
@@ -115,16 +115,19 @@ extension Store {
         if !dismissedProviderIncidents.isEmpty {
             dismissedProviderIncidents = [:]
         }
+        DismissedProviderIncidentPersistence.clear(from: defaults)
         return didChange
     }
 
     private func finishProviderStatusPoll(_ fetched: [String: ProviderServiceStatus]) {
         providerStatusInflight = false
         providerStatusTask = nil
-        lastProviderStatusFetch = now()
         guard quotaSettings.providerStatusChecksEnabled else {
             _ = clearProviderStatusState()
             return
+        }
+        if !fetched.isEmpty {
+            lastProviderStatusFetch = now()
         }
         if applyProviderStatuses(fetched) {
             onUpdate?()
@@ -140,31 +143,35 @@ extension Store {
             return clearProviderStatusState()
         }
         let tracked = Set(trackedProviderStatusKeys)
-        var filtered: [String: ProviderServiceStatus] = [:]
+        var merged = providerStatuses.filter { tracked.contains($0.key) }
         for (rawKey, status) in statuses {
             let key = QuotaParser.canonicalKey(for: rawKey)
             guard tracked.contains(key) else { continue }
-            if let existing = providerStatuses[key], existing.isSemanticallyEqual(to: status) {
-                filtered[key] = existing
+            if let existing = merged[key], existing.isSemanticallyEqual(to: status) {
+                merged[key] = existing
             } else {
-                filtered[key] = status
+                merged[key] = status
             }
         }
 
         var updatedDismissed = dismissedProviderIncidents
         for (key, dismissed) in dismissedProviderIncidents {
-            guard let current = filtered[key], !dismissed.shouldAutoClear(for: current) else {
+            guard tracked.contains(key) else {
                 updatedDismissed.removeValue(forKey: key)
                 continue
+            }
+            if let current = merged[key], dismissed.shouldAutoClear(for: current) {
+                updatedDismissed.removeValue(forKey: key)
             }
         }
         let dismissedChanged = updatedDismissed != dismissedProviderIncidents
         if dismissedChanged {
             dismissedProviderIncidents = updatedDismissed
+            DismissedProviderIncidentPersistence.save(updatedDismissed, to: defaults)
         }
-        let statusesChanged = filtered != providerStatuses
+        let statusesChanged = merged != providerStatuses
         if statusesChanged {
-            providerStatuses = filtered
+            providerStatuses = merged
         }
         return statusesChanged || dismissedChanged
     }
