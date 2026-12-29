@@ -88,6 +88,7 @@ public enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, E
     case percent
     case resetCountdown
     case percentAndReset
+    case spend
     case iconOnly
 
     public var id: String { rawValue }
@@ -245,6 +246,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
     public var addedProviderKeys: [String] = []
     public var customProviders: [CustomProviderEntry] = []
+    public var dailySpendCapUSD: Double?
+    public var monthlySpendCapUSD: Double?
+    public var agentMonthlySpendCapsUSD: [String: Double] = [:]
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -269,7 +273,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         localAPIEnabled: Bool = false,
         localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort,
         addedProviderKeys: [String] = [],
-        customProviders: [CustomProviderEntry] = []
+        customProviders: [CustomProviderEntry] = [],
+        dailySpendCapUSD: Double? = nil,
+        monthlySpendCapUSD: Double? = nil,
+        agentMonthlySpendCapsUSD: [String: Double] = [:]
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
@@ -300,6 +307,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.localAPIPort = Self.sanitizeLocalAPIPort(localAPIPort)
         self.addedProviderKeys = Self.sanitizeProviderKeys(addedProviderKeys)
         self.customProviders = Self.sanitizeCustomProviders(customProviders)
+        self.dailySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD)
+        self.monthlySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD)
+        self.agentMonthlySpendCapsUSD = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -324,6 +334,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case localAPIPort
         case addedProviderKeys
         case customProviders
+        case dailySpendCapUSD
+        case monthlySpendCapUSD
+        case agentMonthlySpendCapsUSD
     }
 
     public init(from decoder: Decoder) throws {
@@ -400,6 +413,15 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .customProviders
         ) ?? []
         customProviders = Self.sanitizeCustomProviders(rawCustomProviders)
+        dailySpendCapUSD = try SpendBudgetSanitizer.sanitizeCapUSD(
+            container.decodeIfPresent(Double.self, forKey: .dailySpendCapUSD)
+        )
+        monthlySpendCapUSD = try SpendBudgetSanitizer.sanitizeCapUSD(
+            container.decodeIfPresent(Double.self, forKey: .monthlySpendCapUSD)
+        )
+        agentMonthlySpendCapsUSD = try SpendBudgetSanitizer.sanitizeAgentCapsUSD(
+            container.decodeIfPresent([String: Double].self, forKey: .agentMonthlySpendCapsUSD) ?? [:]
+        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -442,6 +464,22 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeLocalAPIPort(localAPIPort), forKey: .localAPIPort)
         try container.encode(Self.sanitizeProviderKeys(addedProviderKeys), forKey: .addedProviderKeys)
         try container.encode(Self.sanitizeCustomProviders(customProviders), forKey: .customProviders)
+        try encodeSpendCaps(to: &container)
+    }
+
+    private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
+        try container.encodeIfPresent(
+            SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD),
+            forKey: .dailySpendCapUSD
+        )
+        try container.encodeIfPresent(
+            SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD),
+            forKey: .monthlySpendCapUSD
+        )
+        let sanitizedAgentCaps = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
+        if !sanitizedAgentCaps.isEmpty {
+            try container.encode(sanitizedAgentCaps, forKey: .agentMonthlySpendCapsUSD)
+        }
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -831,7 +869,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             localAPIEnabled: localAPIEnabled,
             localAPIPort: localAPIPort,
             addedProviderKeys: addedProviderKeys,
-            customProviders: customProviders
+            customProviders: customProviders,
+            dailySpendCapUSD: dailySpendCapUSD,
+            monthlySpendCapUSD: monthlySpendCapUSD,
+            agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD
         )
     }
 

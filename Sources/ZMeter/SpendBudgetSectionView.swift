@@ -1,0 +1,246 @@
+import SwiftUI
+import ZMeterCore
+
+/// Card-level spend budget progress bar rendered inside `SubscriptionSectionView`
+/// whenever a daily or monthly USD spend cap is configured for the active period.
+struct CardSpendBudgetProgressView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let evaluation: SpendBudgetEvaluation
+
+    private var titleText: String {
+        switch evaluation.period {
+        case .day: L("Daily budget")
+        case .month: L("Monthly budget")
+        }
+    }
+
+    private var statusColor: Color {
+        switch evaluation.severity {
+        case .normal: .secondary
+        case .warning: ZColor.warning(for: colorScheme)
+        case .overage: ZColor.critical(for: colorScheme)
+        }
+    }
+
+    var body: some View {
+        let spentText = Fmt.usd(evaluation.spentUSD)
+        let capText = SpendBudgetFormatter.capUSD(evaluation.capUSD)
+        let summaryText = SpendBudgetFormatter.statusSummary(for: evaluation, chinese: prefersChinese)
+
+        VStack(alignment: .leading, spacing: 4) {
+            Text(titleText)
+                .font(ZType.rowTitleBold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(spentText) / \(capText)")
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(summaryText)
+                    .font(ZType.microMedium.monospacedDigit())
+                    .foregroundStyle(statusColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+
+            budgetBarTrack(height: 6)
+
+            if evaluation.hasPartialCostCoverage {
+                Text(L("Partial API pricing · USD estimates only"))
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.secondary.opacity(0.8))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .padding(.top, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func budgetBarTrack(height: CGFloat) -> some View {
+        GeometryReader { geo in
+            let fillWidth = evaluation.clampedProgress > 0
+                ? max(4, geo.size.width * CGFloat(evaluation.clampedProgress))
+                : 0
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                if fillWidth > 0 {
+                    fillCapsule
+                        .frame(width: fillWidth)
+                }
+            }
+        }
+        .frame(height: height)
+    }
+
+    @ViewBuilder
+    private var fillCapsule: some View {
+        switch evaluation.severity {
+        case .normal:
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [Color.accentColor, ZColor.positive(for: colorScheme)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+        case .warning:
+            Capsule().fill(ZColor.warning(for: colorScheme))
+        case .overage:
+            Capsule().fill(ZColor.critical(for: colorScheme))
+        }
+    }
+}
+
+/// Slim inline per-agent monthly spend budget progress sub-bar for agent rows in `SubscriptionSectionView`.
+struct AgentSpendBudgetSubbarView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let evaluation: SpendBudgetEvaluation
+
+    private var accentColor: Color {
+        switch evaluation.severity {
+        case .normal: ZColor.positive(for: colorScheme)
+        case .warning: ZColor.warning(for: colorScheme)
+        case .overage: ZColor.critical(for: colorScheme)
+        }
+    }
+
+    var body: some View {
+        let badgeText = SpendBudgetFormatter.agentCapBadgeText(for: evaluation, chinese: prefersChinese)
+        let spentText = "\(Fmt.usd(evaluation.spentUSD)) / \(SpendBudgetFormatter.capUSD(evaluation.capUSD))"
+
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(spentText)
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(badgeText)
+                    .font(ZType.microMedium.monospacedDigit())
+                    .foregroundStyle(accentColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+
+            GeometryReader { geo in
+                let fillWidth = evaluation.clampedProgress > 0
+                    ? max(4, geo.size.width * CGFloat(evaluation.clampedProgress))
+                    : 0
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                    if fillWidth > 0 {
+                        Capsule()
+                            .fill(accentColor)
+                            .frame(width: fillWidth)
+                    }
+                }
+            }
+            .frame(height: 4)
+        }
+        .padding(.leading, 26)
+        .padding(.top, 3)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Compact row for an agent that has a configured monthly spend cap without a fixed recurring subscription.
+struct StandaloneCappedAgentRowView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let agentID: String
+    let usage: SubscriptionSourceUsage
+    let evaluation: SpendBudgetEvaluation
+
+    var body: some View {
+        let tokenLabel = usage.bucket.tokens > 0
+            ? "\(Fmt.tokens(usage.bucket.tokens)) \(L("tok")) · \(L("Est. API")) \(Fmt.usd(evaluation.spentUSD))"
+            : "\(L("Est. API")) \(Fmt.usd(evaluation.spentUSD))"
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                AgentIconView(
+                    clientID: agentID,
+                    size: 18,
+                    ringColor: Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
+                )
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(AgentStyle.displayName(for: agentID))
+                        .font(ZType.rowTitleBold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(tokenLabel)
+                        .font(ZType.micro.monospacedDigit())
+                        .foregroundStyle(.secondary.opacity(0.88))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(SpendBudgetFormatter.capUSD(evaluation.capUSD))
+                    .font(ZType.rowMetric)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            AgentSpendBudgetSubbarView(evaluation: evaluation)
+        }
+        .hoverRowHighlight()
+    }
+}
+
+private struct StandaloneCappedAgentItem: Identifiable {
+    let id: String
+    let usage: SubscriptionSourceUsage
+    let evaluation: SpendBudgetEvaluation
+}
+
+extension SubscriptionSectionView {
+    @ViewBuilder
+    func periodBudgetSection(_ evaluation: SpendBudgetEvaluation?) -> some View {
+        if let evaluation {
+            CardSpendBudgetProgressView(evaluation: evaluation)
+        }
+    }
+
+    @ViewBuilder
+    func standaloneCappedAgentsList(excluding activeKeys: [String]) -> some View {
+        let excluded = Set(activeKeys.map { SubscriptionAttribution.canonicalKey(for: $0) })
+        let items: [StandaloneCappedAgentItem] = {
+            guard period.period == .month else { return [] }
+            return store.quotaSettings.agentMonthlySpendCapsUSD.keys
+                .sorted()
+                .compactMap { key in
+                    guard !excluded.contains(key),
+                          let eval = SpendBudgetEvaluator.evaluateAgent(
+                              key,
+                              in: period,
+                              settings: store.quotaSettings
+                          ) else { return nil }
+                    return StandaloneCappedAgentItem(
+                        id: key,
+                        usage: period.subscription(for: key),
+                        evaluation: eval
+                    )
+                }
+        }()
+
+        if !items.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 || !activeKeys.isEmpty {
+                        CardHairline(leadingInset: 26)
+                            .padding(.vertical, 6)
+                    }
+                    StandaloneCappedAgentRowView(
+                        agentID: item.id,
+                        usage: item.usage,
+                        evaluation: item.evaluation
+                    )
+                }
+            }
+        }
+    }
+}

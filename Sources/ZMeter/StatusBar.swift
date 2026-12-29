@@ -60,6 +60,7 @@ extension StatusBarReadoutMode {
         case .percent: L("Readout percent", chinese: chinese)
         case .resetCountdown: L("Readout reset", chinese: chinese)
         case .percentAndReset: L("Readout percent and reset", chinese: chinese)
+        case .spend: L("Readout spend", chinese: chinese)
         case .iconOnly: L("Readout icon only", chinese: chinese)
         }
     }
@@ -161,6 +162,8 @@ struct StatusBarStyleGlyph: View {
 struct StatusBarContent: Equatable {
     let mode: StatusBarQuotaMode
     let formattedTodayTokens: String
+    let formattedSpendReadout: String
+    let spendAccessibilitySummary: String?
     let readoutMode: StatusBarReadoutMode
     let quotaOrientation: StatusBarQuotaOrientation
     let paceSchedule: QuotaPaceSchedule
@@ -174,6 +177,8 @@ struct StatusBarContent: Equatable {
     init(
         mode: StatusBarQuotaMode,
         formattedTodayTokens: String,
+        formattedSpendReadout: String = "—",
+        spendAccessibilitySummary: String? = nil,
         readoutMode: StatusBarReadoutMode = .tokens,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         paceSchedule: QuotaPaceSchedule? = nil,
@@ -184,6 +189,8 @@ struct StatusBarContent: Equatable {
     ) {
         self.mode = mode
         self.formattedTodayTokens = formattedTodayTokens
+        self.formattedSpendReadout = formattedSpendReadout
+        self.spendAccessibilitySummary = spendAccessibilitySummary
         self.readoutMode = readoutMode
         self.quotaOrientation = quotaOrientation
         let resolvedSchedule = (paceSchedule ?? mode.paceSchedule).sanitized
@@ -212,6 +219,7 @@ struct StatusBarContent: Equatable {
         readoutText = StatusBarView.readoutText(
             mode: mode,
             tokens: formattedTodayTokens,
+            spend: formattedSpendReadout,
             readoutMode: readoutMode,
             quotaOrientation: quotaOrientation,
             now: statusBarNow
@@ -224,6 +232,7 @@ struct StatusBarContent: Equatable {
             quotaHealth: normalizedHealth,
             lastSuccessfulQuotaFetch: normalizedLastFetch,
             providerStatuses: activeIncidents,
+            spendSummary: spendAccessibilitySummary,
             now: statusBarNow
         )
     }
@@ -231,6 +240,8 @@ struct StatusBarContent: Equatable {
     static func == (lhs: StatusBarContent, rhs: StatusBarContent) -> Bool {
         lhs.mode == rhs.mode
             && lhs.formattedTodayTokens == rhs.formattedTodayTokens
+            && lhs.formattedSpendReadout == rhs.formattedSpendReadout
+            && lhs.spendAccessibilitySummary == rhs.spendAccessibilitySummary
             && lhs.readoutMode == rhs.readoutMode
             && lhs.quotaOrientation == rhs.quotaOrientation
             && lhs.paceSchedule == rhs.paceSchedule
@@ -273,9 +284,23 @@ final class StatusBarState: ObservableObject {
             context: context,
             now: statusBarNow == .distantPast ? Date() : statusBarNow
         )
+        let todaySpendUSD = snapshot?.today.estimatedCostUSD
+        let monthSpendUSD = snapshot?.period(.month).estimatedCostUSD
+        let formattedSpend = SpendBudgetFormatter.menuBarReadout(
+            todaySpendUSD: todaySpendUSD,
+            monthSpendUSD: monthSpendUSD,
+            settings: quotaSettings
+        )
+        let spendSummary = SpendBudgetFormatter.menuBarAccessibilitySummary(
+            todaySpendUSD: todaySpendUSD,
+            monthSpendUSD: monthSpendUSD,
+            settings: quotaSettings
+        )
         let next = StatusBarContent(
             mode: mode,
             formattedTodayTokens: snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—",
+            formattedSpendReadout: formattedSpend,
+            spendAccessibilitySummary: spendSummary,
             readoutMode: quotaSettings.readoutMode,
             quotaOrientation: quotaSettings.quotaOrientation,
             paceSchedule: quotaSettings.paceSchedule,
@@ -326,6 +351,7 @@ struct StatusBarView: View {
     static func readoutText(
         mode: StatusBarQuotaMode,
         tokens: String,
+        spend: String = "—",
         readoutMode: StatusBarReadoutMode,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         now: Date = Date()
@@ -335,6 +361,8 @@ struct StatusBarView: View {
             return nil
         case .tokens:
             return tokens
+        case .spend:
+            return spend
         case .percent:
             return primaryPercentText(for: mode.items.first, quotaOrientation: quotaOrientation) ?? "—"
         case .resetCountdown:
@@ -390,6 +418,7 @@ struct StatusBarView: View {
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
+        spendSummary: String? = nil,
         now: Date = Date(),
         chinese: Bool = prefersChinese
     ) -> String {
@@ -402,6 +431,7 @@ struct StatusBarView: View {
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: providerStatuses,
+            spendSummary: spendSummary,
             now: now,
             chinese: chinese
         )
@@ -416,10 +446,14 @@ struct StatusBarView: View {
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
+        spendSummary: String? = nil,
         now: Date = Date(),
         chinese: Bool = prefersChinese
     ) -> String {
         var parts = [chinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
+        if let spendSummary, !spendSummary.isEmpty {
+            parts.append(spendSummary)
+        }
         if let limitingSelection {
             parts.append(LimitingQuotaFormatter.accessibilityFragment(for: limitingSelection, chinese: chinese))
         }
