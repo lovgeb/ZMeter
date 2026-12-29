@@ -2,7 +2,72 @@ import AppKit
 import Foundation
 import ZMeterCore
 
+enum AccountProfileCreationError: Error, Equatable, Sendable {
+    case invalidInput
+    case keychainSaveFailed
+
+    func localizedDescription(chinese: Bool) -> String {
+        switch self {
+        case .invalidInput:
+            L("Enter a profile label and valid credentials.", chinese: chinese)
+        case .keychainSaveFailed:
+            L(
+                "Failed to save API key to Keychain. Check macOS Keychain access and try again.",
+                chinese: chinese
+            )
+        }
+    }
+}
+
+extension AccountProfileCreationError: LocalizedError {
+    var errorDescription: String? {
+        localizedDescription(chinese: prefersChinese)
+    }
+}
+
+private struct ResolvedProfileCredential {
+    let source: AccountProfileCredentialSource
+    let savedKeychainSlot: String?
+}
+
 extension Store {
+    static func conciseExecutionFailedMessage(
+        code: Int32,
+        rawMessage: String,
+        apiKeySource: APIKeySource,
+        credentialSource: AccountProfileCredentialSource?,
+        chinese: Bool
+    ) -> String {
+        let lower = rawMessage.lowercased()
+        let isConfigDirectory = if case .configDirectoryPath = credentialSource {
+            true
+        } else {
+            false
+        }
+        let authKeywords = [
+            "401", "403", "unauthorized", "forbidden",
+            "invalid api key", "invalid_api_key", "invalid key",
+            "authentication", "auth failed", "invalid token",
+            "token expired", "api key"
+        ]
+        if authKeywords.contains(where: { lower.contains($0) }) {
+            if isConfigDirectory {
+                return L("Quota authentication failed — check your config folder", chinese: chinese)
+            }
+            return L("Quota authentication failed — check your API key", chinese: chinese)
+        }
+        if code == -1 || lower.contains("timed out") {
+            return L("Quota request timed out", chinese: chinese)
+        }
+        if isConfigDirectory {
+            return L("Quota check failed — check your config folder", chinese: chinese)
+        }
+        if apiKeySource != .none {
+            return L("Quota check failed — verify your API key", chinese: chinese)
+        }
+        return L("Quota check failed", chinese: chinese)
+    }
+
     func refreshAccountProfileKeyStates() {
         let accounts = accountProfiles.compactMap(\.credentialSource.keychainAccount)
         guard !accounts.isEmpty else {
@@ -29,20 +94,27 @@ extension Store {
         configDirectoryPath: String? = nil,
         apiKey: String? = nil,
         profileID: String? = nil
-    ) async -> AccountProfile? {
+    ) async -> Result<AccountProfile, AccountProfileCreationError> {
         let canonical = QuotaParser.canonicalKey(for: providerKey)
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !canonical.isEmpty, !trimmedLabel.isEmpty else { return nil }
+        guard !canonical.isEmpty, !trimmedLabel.isEmpty else {
+            return .failure(.invalidInput)
+        }
 
         let resolvedID = profileID.map(AccountProfile.sanitizedProfileID)
             ?? UUID().uuidString.lowercased()
-        guard let resolvedCredential = await resolveCredentialSourceForNewProfile(
+        let credentialResult = await resolveCredentialSourceForNewProfile(
             canonicalProviderKey: canonical,
             profileID: resolvedID,
             configDirectoryPath: configDirectoryPath,
             apiKey: apiKey
-        ) else {
-            return nil
+        )
+        let resolvedCredential: ResolvedProfileCredential
+        switch credentialResult {
+        case let .success(resolved):
+            resolvedCredential = resolved
+        case let .failure(error):
+            return .failure(error)
         }
 
         let profile = AccountProfile(
@@ -60,7 +132,7 @@ extension Store {
         }
         maybeFetchQuota(force: true)
         onUpdate?()
-        return profile
+        return .success(profile)
     }
 
     private func resolveCredentialSourceForNewProfile(
@@ -68,7 +140,7 @@ extension Store {
         profileID: String,
         configDirectoryPath: String?,
         apiKey: String?
-    ) async -> (source: AccountProfileCredentialSource, savedKeychainSlot: String?)? {
+    ) async -> Result<ResolvedProfileCredential, AccountProfileCreationError> {
         if AccountProfile.supportsKeychainSlot(for: canonicalProviderKey) {
             let slot = KeychainStore.glmAccount(forProfileID: profileID)
             var savedSlot: String?
@@ -82,21 +154,17 @@ extension Store {
                     }
                 }
                 guard saved else {
-                    profileStatusNotices[profileID] = QuotaStatusNotice(
-                        kind: .error,
-                        message: L("Failed to save API key to Keychain")
-                    )
-                    return nil
+                    return .failure(.keychainSaveFailed)
                 }
                 savedSlot = slot
             }
-            return (.keychainSlot(slot), savedSlot)
+            return .success(ResolvedProfileCredential(source: .keychainSlot(slot), savedKeychainSlot: savedSlot))
         }
         if AccountProfile.supportsConfigDirectory(for: canonicalProviderKey) {
             let path = (configDirectoryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return (.configDirectoryPath(path), nil)
+            return .success(ResolvedProfileCredential(source: .configDirectoryPath(path), savedKeychainSlot: nil))
         }
-        return (.defaultEnvironment, nil)
+        return .success(ResolvedProfileCredential(source: .defaultEnvironment, savedKeychainSlot: nil))
     }
 
     func renameAccountProfile(id: String, label: String) {
@@ -240,9 +308,14 @@ extension Store {
                         )
                     }
                 case let .failure(error):
+                    let keySource: APIKeySource = profile.credentialSource.keychainAccount != nil ? .keychain : .none
                     self.profileStatusNotices[id] = QuotaStatusNotice(
                         kind: .error,
-                        message: Self.conciseQuotaErrorMessage(from: error, apiKeySource: .keychain)
+                        message: Self.conciseQuotaErrorMessage(
+                            from: error,
+                            apiKeySource: keySource,
+                            credentialSource: profile.credentialSource
+                        )
                     )
                 }
                 self.persistSnapshotCache()

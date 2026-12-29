@@ -130,6 +130,17 @@ public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendab
         }
     }
 
+    public static func configFolderLabel(for providerKey: String, chinese: Bool = prefersChinese) -> String {
+        switch QuotaParser.canonicalKey(for: providerKey) {
+        case "claude":
+            L("Claude config folder", chinese: chinese)
+        case "codex":
+            L("Codex config folder", chinese: chinese)
+        default:
+            L("Config folder", chinese: chinese)
+        }
+    }
+
     public static func sanitizedProfileID(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleaned = trimmed
@@ -196,5 +207,43 @@ public enum AccountProfilePersistence {
             result.append(clean)
         }
         return result
+    }
+}
+
+public enum AccountProfileQuotaError: Error, Equatable, Sendable {
+    case missingConfigFolder(providerKey: String)
+    case configFolderNotFound(providerKey: String)
+    case configFolderUnreadable(providerKey: String)
+    case missingAPIKey
+
+    public func localizedDescription(chinese: Bool) -> String {
+        switch self {
+        case let .missingConfigFolder(providerKey):
+            let name = QuotaParser.displayName(forProvider: providerKey)
+            return String(
+                format: L("No config folder selected — choose a valid %@ folder.", chinese: chinese),
+                name
+            )
+        case let .configFolderNotFound(providerKey):
+            let name = QuotaParser.displayName(forProvider: providerKey)
+            return String(
+                format: L("Config folder not found — choose a valid %@ folder.", chinese: chinese),
+                name
+            )
+        case let .configFolderUnreadable(providerKey):
+            let name = QuotaParser.displayName(forProvider: providerKey)
+            return String(
+                format: L("Config folder cannot be read — check permissions for your %@ folder.", chinese: chinese),
+                name
+            )
+        case .missingAPIKey:
+            return L("No API key saved in Keychain", chinese: chinese)
+        }
+    }
+}
+
+extension AccountProfileQuotaError: LocalizedError {
+    public var errorDescription: String? {
+        localizedDescription(chinese: prefersChinese)
     }
 }

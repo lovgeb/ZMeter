@@ -112,7 +112,7 @@ final class AccountProfilesTests: XCTestCase {
             apiKey: secret,
             profileID: "ent"
         )
-        let profile = try XCTUnwrap(created)
+        let profile = try created.get()
         XCTAssertTrue(store.hasKeychainAPIKey(forProfile: profile))
         XCTAssertEqual(keychain.readKey(account: KeychainStore.glmAccount(forProfileID: "ent")), secret)
 

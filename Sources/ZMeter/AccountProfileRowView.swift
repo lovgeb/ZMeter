@@ -6,8 +6,13 @@ import ZMeterCore
 struct AccountProfileRowView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let profile: AccountProfile
+    let isPendingDelete: Bool
+    let onArmDelete: () -> Void
+    let onConfirmDelete: () -> Void
+    let onCancelDelete: () -> Void
 
     @State private var isRenaming = false
     @State private var renameDraft = ""
@@ -17,10 +22,15 @@ struct AccountProfileRowView: View {
     var body: some View {
         let isTesting = store.testingProfileID == profile.id
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let criticalColor = ZColor.critical(for: colorScheme)
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 6) {
-                if isRenaming {
+                if isPendingDelete {
+                    profileIdentity
+                    Spacer(minLength: 4)
+                    deleteConfirmationControls(criticalColor: criticalColor)
+                } else if isRenaming {
                     renameEditor(shape: shape)
                 } else {
                     profileIdentity
@@ -29,17 +39,38 @@ struct AccountProfileRowView: View {
                 }
             }
 
-            if isEditingKey {
+            if isEditingKey, !isPendingDelete {
                 profileKeyEditor
             }
 
-            if let notice = store.profileStatusNotices[profile.id] {
+            if let notice = store.profileStatusNotices[profile.id], !isPendingDelete {
                 profileNoticeView(notice)
             }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 4)
+        .background(
+            isPendingDelete
+                ? criticalColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                : Color.clear,
+            in: shape
+        )
+        .overlay {
+            if isPendingDelete {
+                shape.strokeBorder(
+                    criticalColor.opacity(colorScheme == .dark ? 0.34 : 0.24),
+                    lineWidth: 0.5
+                )
+            }
+        }
         .hoverRowHighlight()
+        .onChange(of: isPendingDelete) { pending in
+            if pending {
+                isRenaming = false
+                isEditingKey = false
+                profileKeyDraft = ""
+            }
+        }
     }
 
     private var profileIdentity: some View {
@@ -66,39 +97,13 @@ struct AccountProfileRowView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-        }
-    }
-
-    @ViewBuilder
-    private func renameEditor(shape: RoundedRectangle) -> some View {
-        TextField(L("Profile label"), text: $renameDraft)
-            .textFieldStyle(.plain)
-            .font(ZType.captionMedium)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.05),
-                in: shape
-            )
-            .onSubmit {
-                commitRename()
+            if isPendingDelete, store.hasKeychainAPIKey(forProfile: profile) {
+                Text(L("Deletes profile and Keychain key"))
+                    .font(ZType.micro)
+                    .foregroundStyle(ZColor.critical(for: colorScheme))
+                    .lineLimit(1)
             }
-        Button {
-            commitRename()
-        } label: {
-            Text(L("Save"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(Color.accentColor)
         }
-        .buttonStyle(.plain)
-        Button {
-            isRenaming = false
-        } label: {
-            Text(L("Cancel"))
-                .font(ZType.micro)
-                .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
     }
 
     private func profileControls(isTesting: Bool) -> some View {
@@ -142,8 +147,10 @@ struct AccountProfileRowView: View {
             .accessibleIconButton(L("Choose Folder…"))
         } else if AccountProfile.supportsKeychainSlot(for: profile.providerKey) {
             Button {
-                isEditingKey.toggle()
-                profileKeyDraft = ""
+                withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                    isEditingKey.toggle()
+                    profileKeyDraft = ""
+                }
             } label: {
                 Image(systemName: "key")
                     .font(.system(size: 9.5, weight: .medium))
@@ -152,7 +159,7 @@ struct AccountProfileRowView: View {
             .buttonStyle(
                 HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.05)
             )
-            .accessibleIconButton(L("Save Key"))
+            .accessibleIconButton(L("Edit API Key"))
         }
     }
 
@@ -192,7 +199,7 @@ struct AccountProfileRowView: View {
 
     private var deleteButton: some View {
         Button {
-            store.deleteAccountProfile(id: profile.id)
+            onArmDelete()
         } label: {
             Image(systemName: "trash")
                 .font(.system(size: 9.5, weight: .medium))
@@ -203,8 +210,80 @@ struct AccountProfileRowView: View {
         )
         .accessibleIconButton(L("Delete"))
     }
+}
 
-    private var profileKeyEditor: some View {
+extension AccountProfileRowView {
+    static func cancelKeyEdit(draft: inout String, isEditing: inout Bool) {
+        draft = ""
+        isEditing = false
+    }
+}
+
+private extension AccountProfileRowView {
+    func deleteConfirmationControls(criticalColor: Color) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                onCancelDelete()
+            } label: {
+                Text(L("Cancel"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+
+            Button {
+                onConfirmDelete()
+            } label: {
+                Text(L("Delete"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(criticalColor, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .layoutPriority(1)
+    }
+
+    @ViewBuilder
+    func renameEditor(shape: RoundedRectangle) -> some View {
+        TextField(L("Profile label"), text: $renameDraft)
+            .textFieldStyle(.plain)
+            .font(ZType.captionMedium)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.05),
+                in: shape
+            )
+            .onSubmit {
+                commitRename()
+            }
+        Button {
+            commitRename()
+        } label: {
+            Text(L("Save"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(Color.accentColor)
+        }
+        .buttonStyle(.plain)
+        Button {
+            isRenaming = false
+        } label: {
+            Text(L("Cancel"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    var profileKeyEditor: some View {
         let trimmed = profileKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSaving = store.savingProfileKeyIDs.contains(profile.id)
         let canSave = !trimmed.isEmpty && !isSaving
@@ -220,6 +299,17 @@ struct AccountProfileRowView: View {
                     saveProfileKey()
                 }
             Button {
+                cancelKeyEdit()
+            } label: {
+                Text(L("Cancel"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(horizontalPadding: 6, verticalPadding: 3.5, cornerRadius: 6, baseOpacity: 0.07)
+            )
+            .disabled(isSaving)
+            Button {
                 saveProfileKey()
             } label: {
                 Text(L("Save Key"))
@@ -233,9 +323,7 @@ struct AccountProfileRowView: View {
             .disabled(!canSave)
         }
     }
-}
 
-private extension AccountProfileRowView {
     func profileNoticeView(_ notice: Store.QuotaStatusNotice) -> some View {
         let tint: Color = switch notice.kind {
         case .success: ZColor.positive(for: colorScheme)
@@ -253,11 +341,11 @@ private extension AccountProfileRowView {
         case .defaultEnvironment:
             return L("Default environment")
         case let .configDirectoryPath(path):
-            let envVar = AccountProfile.configEnvironmentVariable(for: profile.providerKey) ?? ""
+            let folderLabel = AccountProfile.configFolderLabel(for: profile.providerKey)
             let displayPath = path.isEmpty
                 ? L("No folder selected")
                 : AccountProfilesSectionView.abbreviateHomePath(path)
-            return envVar.isEmpty ? displayPath : "\(envVar): \(displayPath)"
+            return "\(folderLabel): \(displayPath)"
         case .keychainSlot:
             return store.hasKeychainAPIKey(forProfile: profile)
                 ? L("Saved in Keychain")
@@ -269,6 +357,12 @@ private extension AccountProfileRowView {
         store.renameAccountProfile(id: profile.id, label: renameDraft)
         isRenaming = false
         renameDraft = ""
+    }
+
+    func cancelKeyEdit() {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            Self.cancelKeyEdit(draft: &profileKeyDraft, isEditing: &isEditingKey)
+        }
     }
 
     func saveProfileKey() {

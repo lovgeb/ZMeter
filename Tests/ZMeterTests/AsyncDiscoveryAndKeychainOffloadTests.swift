@@ -164,7 +164,7 @@ final class AsyncDiscoveryAndKeychainOffloadTests: XCTestCase {
             apiKey: "new-secret",
             profileID: "new-one"
         )
-        let created = try XCTUnwrap(added)
+        let created = try added.get()
         XCTAssertTrue(store.hasKeychainAPIKey(forProfile: created))
         let rotated = await store.saveAccountProfileAPIKey("rotated-secret", forProfileID: created.id)
         XCTAssertTrue(rotated)
