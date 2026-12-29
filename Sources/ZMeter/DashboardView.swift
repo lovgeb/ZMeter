@@ -1537,14 +1537,12 @@ struct DashboardView: View {
         if let pace = item.pace, let forecast = QuotaPaceFormatter.forecastLine(for: pace) {
             parts.append(forecast)
         }
-        if let resetsAt = item.resetsAt,
-           let label = SharedDateFormatter.resetsLabel(
-               for: resetsAt,
-               style: store.quotaSettings.resetTimeDisplayStyle,
-               detailed: true,
-               capitalized: true
-           )
-        {
+        if let label = SharedDateFormatter.resetsLabel(
+            for: item.resetsAt,
+            style: store.quotaSettings.resetTimeDisplayStyle,
+            detailed: true,
+            capitalized: true
+        ) {
             parts.append(label)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -1713,18 +1711,16 @@ struct DashboardView: View {
                 }
                 pieces.append("· \(summary)")
             }
-            if let resetsAt = metric.resetsAt,
-               let resetText = SharedDateFormatter.resetsLabel(
-                   for: resetsAt,
-                   style: resetTimeDisplayStyle,
-                   now: now,
-                   detailed: true,
-                   capitalized: false,
-                   calendar: calendar,
-                   locale: locale,
-                   chinese: chinese
-               )
-            {
+            if let resetText = SharedDateFormatter.resetsLabel(
+                for: metric.resetsAt,
+                style: resetTimeDisplayStyle,
+                now: now,
+                detailed: true,
+                capitalized: false,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            ) {
                 pieces.append("· \(resetText)")
             }
             lines.append(pieces.joined(separator: " "))

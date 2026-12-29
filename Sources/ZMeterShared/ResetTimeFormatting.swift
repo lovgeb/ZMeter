@@ -85,12 +85,10 @@ public extension SharedDateFormatter {
         chinese: Bool = prefersChinese
     ) -> String? {
         guard let date, date.timeIntervalSince(now).isFinite else { return nil }
-        let enPrefix = capitalized ? L("Resets", chinese: false) : L("resets", chinese: false)
-        let zhSuffix = L(capitalized ? "Resets" : "resets", chinese: true)
         switch style {
         case .countdown:
             guard let countdown = Fmt.resetCountdown(until: date, now: now) else { return nil }
-            return chinese ? "\(countdown) 后\(zhSuffix)" : "\(enPrefix) in \(countdown)"
+            return formatCountdownPhrase(countdown, clock: nil, capitalized: capitalized, chinese: chinese)
         case .clockTime:
             let clock = resetClockStamp(
                 for: date,
@@ -100,21 +98,39 @@ public extension SharedDateFormatter {
                 locale: locale,
                 chinese: chinese
             )
-            return chinese ? "\(clock) \(zhSuffix)" : "\(enPrefix) \(clock)"
+            return formatClockPhrase(clock, capitalized: capitalized, chinese: chinese)
         case .countdownAndClock:
             guard let countdown = Fmt.resetCountdown(until: date, now: now) else { return nil }
-            if date <= now {
-                return chinese ? "\(countdown) 后\(zhSuffix)" : "\(enPrefix) in \(countdown)"
-            }
-            let clock = resetClockStamp(
-                for: date,
-                now: now,
-                detailed: detailed,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            )
-            return chinese ? "\(countdown) 后\(zhSuffix) (\(clock))" : "\(enPrefix) in \(countdown) (\(clock))"
+            let clock = date <= now
+                ? nil
+                : resetClockStamp(
+                    for: date,
+                    now: now,
+                    detailed: detailed,
+                    calendar: calendar,
+                    locale: locale,
+                    chinese: chinese
+                )
+            return formatCountdownPhrase(countdown, clock: clock, capitalized: capitalized, chinese: chinese)
         }
+    }
+
+    private static func formatClockPhrase(_ clock: String, capitalized: Bool, chinese: Bool) -> String {
+        let word = L(capitalized ? "Resets" : "resets", chinese: chinese)
+        return chinese ? "\(clock) \(word)" : "\(word) \(clock)"
+    }
+
+    private static func formatCountdownPhrase(
+        _ countdown: String,
+        clock: String?,
+        capitalized: Bool,
+        chinese: Bool
+    ) -> String {
+        let word = L(capitalized ? "Resets" : "resets", chinese: chinese)
+        let base = chinese ? "\(countdown) 后\(word)" : "\(word) in \(countdown)"
+        if let clock {
+            return "\(base) (\(clock))"
+        }
+        return base
     }
 }

@@ -65,18 +65,16 @@ enum LimitingQuotaFormatter {
         if let paceNote = paceDetail(for: selection, chinese: chinese) {
             segments.append(paceNote)
         }
-        if let resetsAt = selection.resetsAt,
-           let resetText = SharedDateFormatter.resetsLabel(
-               for: resetsAt,
-               style: resetTimeDisplayStyle,
-               now: now,
-               detailed: false,
-               capitalized: false,
-               calendar: calendar,
-               locale: locale ?? Locale(identifier: chinese ? "zh_CN" : "en_US_POSIX"),
-               chinese: chinese
-           )
-        {
+        if let resetText = SharedDateFormatter.resetsLabel(
+            for: selection.resetsAt,
+            style: resetTimeDisplayStyle,
+            now: now,
+            detailed: false,
+            capitalized: false,
+            calendar: calendar,
+            locale: locale ?? Locale(identifier: chinese ? "zh_CN" : "en_US_POSIX"),
+            chinese: chinese
+        ) {
             segments.append(resetText)
         }
         let body = segments.joined(separator: " · ")
