@@ -314,4 +314,44 @@ final class SettingsWindowUXAndTeardownTests: XCTestCase {
         XCTAssertNil(store.quotaSettings.customStyle(forProvider: "codex"))
         XCTAssertEqual(store.quotaSettings.resolvedStyle(forProvider: "codex"), .monochromeBars)
     }
+
+    @MainActor
+    func testZaiSettingsAPIKeyInputSyncsBidirectionallyWithProviderDraftMap() {
+        let store = makeIsolatedStore()
+        XCTAssertFalse(store.hasUnsavedProviderKeyDraft(forProvider: "z.ai"))
+        XCTAssertFalse(store.hasUnsavedProviderOrExtensionDrafts)
+
+        store.settingsAPIKeyInput = "sk-z-ai-first"
+        XCTAssertEqual(store.settingsProviderKeyDrafts["z.ai"], "sk-z-ai-first")
+        XCTAssertEqual(store.providerKeyDraft(forProvider: "z.ai"), "sk-z-ai-first")
+        XCTAssertTrue(store.hasUnsavedProviderKeyDraft(forProvider: "z.ai"))
+        XCTAssertTrue(store.hasUnsavedProviderOrExtensionDrafts)
+
+        store.setProviderKeyDraft("sk-z-ai-second", forProvider: "Z.ai")
+        XCTAssertEqual(store.settingsAPIKeyInput, "sk-z-ai-second")
+        XCTAssertEqual(store.settingsProviderKeyDrafts["z.ai"], "sk-z-ai-second")
+
+        store.clearProviderKeyDraft(forProvider: "z.ai")
+        XCTAssertEqual(store.settingsAPIKeyInput, "")
+        XCTAssertNil(store.settingsProviderKeyDrafts["z.ai"])
+        XCTAssertFalse(store.hasUnsavedProviderOrExtensionDrafts)
+
+        store.settingsAPIKeyInput = "sk-z-ai-third"
+        store.settingsAPIKeyInput = ""
+        XCTAssertNil(store.settingsProviderKeyDrafts["z.ai"])
+        XCTAssertFalse(store.hasUnsavedProviderKeyDraft(forProvider: "z.ai"))
+    }
+
+    @MainActor
+    func testWhitespaceOnlyDraftsDoNotTriggerUnsavedIndicators() {
+        let store = makeIsolatedStore()
+        store.setProviderKeyDraft("   \n\t ", forProvider: "kimi")
+        store.setExtensionSecretDraft("   ", extensionID: "acme", secretID: "token")
+
+        XCTAssertEqual(store.providerKeyDraft(forProvider: "kimi"), "   \n\t ")
+        XCTAssertEqual(store.extensionSecretDraft(extensionID: "acme", secretID: "token"), "   ")
+        XCTAssertFalse(store.hasUnsavedProviderKeyDraft(forProvider: "kimi"))
+        XCTAssertFalse(store.hasUnsavedExtensionSecretDraft(extensionID: "acme", secretID: "token"))
+        XCTAssertFalse(store.hasUnsavedProviderOrExtensionDrafts)
+    }
 }

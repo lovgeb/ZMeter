@@ -79,6 +79,7 @@ struct DashboardView: View {
                     SettingsNavigationHeader(
                         selectedTab: $store.selectedSettingsTab,
                         isRecordingShortcut: store.isRecordingGlobalHotkey,
+                        hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
                         onBack: {
                             withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                                 store.closeSettings()
@@ -119,17 +120,14 @@ struct DashboardView: View {
                                 .frame(height: 0)
                                 .id("dashboard-top")
                             if store.isShowingSettings {
-                                QuotaSettingsView(
-                                    selectedTab: store.selectedSettingsTab,
-                                    apiKeyInputBinding: $store.settingsAPIKeyInput
-                                )
-                                .padding(.horizontal, ZMetrics.contentPadding)
-                                .padding(.top, 10)
-                                .padding(.bottom, 14)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .onAppear {
-                                    store.refreshLaunchAtLoginStatus()
-                                }
+                                QuotaSettingsView(selectedTab: store.selectedSettingsTab)
+                                    .padding(.horizontal, ZMetrics.contentPadding)
+                                    .padding(.top, 10)
+                                    .padding(.bottom, 14)
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                                    .onAppear {
+                                        store.refreshLaunchAtLoginStatus()
+                                    }
                             } else {
                                 scrollableBody(period: activePeriod, periodSummary: periodSummary)
                             }

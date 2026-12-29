@@ -703,7 +703,9 @@ private let zhMap: [String: String] = [
     "High pace": "消耗偏快",
     "Near cap": "接近上限",
     "Cap": "上限",
-    "Partial API pricing · USD estimates only": "部分 API 定价 · 仅统计美元估算"
+    "Partial API pricing · USD estimates only": "部分 API 定价 · 仅统计美元估算",
+    "Unsaved draft": "未保存草稿",
+    "%@, unsaved draft": "%@，有未保存草稿"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

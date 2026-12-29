@@ -299,7 +299,33 @@ final class Store: ObservableObject {
     @Published var isRecordingGlobalHotkey = false
     @Published var isShowingSettings = false
     @Published var selectedSettingsTab: SettingsTab = .general
-    @Published var settingsAPIKeyInput = ""
+    @Published var settingsAPIKeyInput = "" {
+        didSet {
+            guard !isSyncingSettingsAPIKeyDraft else { return }
+            isSyncingSettingsAPIKeyDraft = true
+            if settingsAPIKeyInput.isEmpty {
+                settingsProviderKeyDrafts.removeValue(forKey: "z.ai")
+            } else if settingsProviderKeyDrafts["z.ai"] != settingsAPIKeyInput {
+                settingsProviderKeyDrafts["z.ai"] = settingsAPIKeyInput
+            }
+            isSyncingSettingsAPIKeyDraft = false
+        }
+    }
+
+    @Published var settingsProviderKeyDrafts: [String: String] = [:] {
+        didSet {
+            guard !isSyncingSettingsAPIKeyDraft else { return }
+            let zAiDraft = settingsProviderKeyDrafts["z.ai"] ?? ""
+            if settingsAPIKeyInput != zAiDraft {
+                isSyncingSettingsAPIKeyDraft = true
+                settingsAPIKeyInput = zAiDraft
+                isSyncingSettingsAPIKeyDraft = false
+            }
+        }
+    }
+
+    @Published var settingsExtensionSecretDrafts: [String: String] = [:]
+    @Published var settingsExpandedProviderKey: String?
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 
     let statusBarState = StatusBarState()
@@ -337,6 +363,7 @@ final class Store: ObservableObject {
     }
 
     private var isSyncingError = false
+    private var isSyncingSettingsAPIKeyDraft = false
     private var quotaBatchDepth = 0
     private var pendingStatusBarSync = false
     private var pendingLocalAPISync = false
@@ -1149,6 +1176,10 @@ final class Store: ObservableObject {
     func removeAddedProviderKey(_ rawKey: String) {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return }
+        clearProviderKeyDraft(forProvider: key)
+        if settingsExpandedProviderKey == key {
+            settingsExpandedProviderKey = nil
+        }
         var next = quotaSettings
         next.removeAddedProviderKey(key)
         applyQuotaSettings(next)
@@ -1169,12 +1200,94 @@ final class Store: ObservableObject {
     func removeCustomProvider(key rawKey: String) {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return }
+        clearProviderKeyDraft(forProvider: key)
+        if settingsExpandedProviderKey == key {
+            settingsExpandedProviderKey = nil
+        }
         var next = quotaSettings
         next.removeCustomProvider(key: key)
         applyQuotaSettings(next)
         if hasKeychainKey(forProvider: key) {
             clearSavedAPIKey(forProvider: key)
         }
+    }
+
+    private static func normalizedDraftProviderKey(_ providerKey: String) -> String {
+        let normalized = ProviderCatalog.normalizeProviderKey(providerKey)
+        return normalized.isEmpty ? providerKey : normalized
+    }
+
+    func providerKeyDraft(forProvider providerKey: String) -> String {
+        let key = Self.normalizedDraftProviderKey(providerKey)
+        return settingsProviderKeyDrafts[key] ?? ""
+    }
+
+    func setProviderKeyDraft(_ value: String, forProvider providerKey: String) {
+        let key = Self.normalizedDraftProviderKey(providerKey)
+        guard !key.isEmpty else { return }
+        if value.isEmpty {
+            settingsProviderKeyDrafts.removeValue(forKey: key)
+        } else if settingsProviderKeyDrafts[key] != value {
+            settingsProviderKeyDrafts[key] = value
+        }
+    }
+
+    func clearProviderKeyDraft(forProvider providerKey: String) {
+        let key = Self.normalizedDraftProviderKey(providerKey)
+        guard !key.isEmpty else { return }
+        settingsProviderKeyDrafts.removeValue(forKey: key)
+    }
+
+    func hasUnsavedProviderKeyDraft(forProvider providerKey: String) -> Bool {
+        !providerKeyDraft(forProvider: providerKey)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+    }
+
+    func extensionSecretDraft(extensionID: String, secretID: String) -> String {
+        extensionSecretDraft(forSlotKey: Self.extensionSecretKey(extensionID: extensionID, secretID: secretID))
+    }
+
+    func extensionSecretDraft(forSlotKey slotKey: String) -> String {
+        settingsExtensionSecretDrafts[slotKey] ?? ""
+    }
+
+    func setExtensionSecretDraft(_ value: String, extensionID: String, secretID: String) {
+        setExtensionSecretDraft(
+            value,
+            forSlotKey: Self.extensionSecretKey(extensionID: extensionID, secretID: secretID)
+        )
+    }
+
+    func setExtensionSecretDraft(_ value: String, forSlotKey slotKey: String) {
+        guard !slotKey.isEmpty else { return }
+        if value.isEmpty {
+            settingsExtensionSecretDrafts.removeValue(forKey: slotKey)
+        } else if settingsExtensionSecretDrafts[slotKey] != value {
+            settingsExtensionSecretDrafts[slotKey] = value
+        }
+    }
+
+    func clearExtensionSecretDraft(extensionID: String, secretID: String) {
+        clearExtensionSecretDraft(forSlotKey: Self.extensionSecretKey(extensionID: extensionID, secretID: secretID))
+    }
+
+    func clearExtensionSecretDraft(forSlotKey slotKey: String) {
+        guard !slotKey.isEmpty else { return }
+        settingsExtensionSecretDrafts.removeValue(forKey: slotKey)
+    }
+
+    func hasUnsavedExtensionSecretDraft(extensionID: String, secretID: String) -> Bool {
+        !extensionSecretDraft(extensionID: extensionID, secretID: secretID)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+    }
+
+    var hasUnsavedProviderOrExtensionDrafts: Bool {
+        settingsProviderKeyDrafts.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            || settingsExtensionSecretDrafts.values.contains {
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
     }
 
     func isTestingKeyTarget(_ targetID: String) -> Bool {
@@ -1311,6 +1424,9 @@ final class Store: ObservableObject {
         if saved {
             providerKeySources[targetKey] = state.source
             providerKeychainPresence[targetKey] = state.hasKeychainKey
+            if providerKeyDraft(forProvider: targetKey).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+                clearProviderKeyDraft(forProvider: targetKey)
+            }
             providerStatusNotices[targetKey] = QuotaStatusNotice(kind: .success, message: L("Saved in Keychain"))
         } else {
             providerStatusNotices[targetKey] = QuotaStatusNotice(
@@ -1346,7 +1462,13 @@ final class Store: ObservableObject {
                 continuation.resume(returning: (saved, state))
             }
         }
-        return handleSaveAPIKeyResult(saved: saved, state: state, context: context)
+        let handled = handleSaveAPIKeyResult(saved: saved, state: state, context: context)
+        if handled,
+           providerKeyDraft(forProvider: targetKey).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        {
+            clearProviderKeyDraft(forProvider: targetKey)
+        }
+        return handled
     }
 
     private func handleSaveAPIKeyResult(
@@ -1381,6 +1503,7 @@ final class Store: ObservableObject {
     func clearSavedAPIKey(forProvider providerKey: String = "z.ai") {
         let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
         let targetKey = canonical.isEmpty ? providerKey : canonical
+        clearProviderKeyDraft(forProvider: targetKey)
         apiKeyStateRevision &+= 1
         let revision = apiKeyStateRevision
         quotaFetchGeneration &+= 1
@@ -1427,13 +1550,17 @@ final class Store: ObservableObject {
                 continuation.resume(returning: saved)
             }
         }
-        return handleSaveExtensionSecretResult(
+        let handled = handleSaveExtensionSecretResult(
             saved: saved,
             extensionID: extensionID,
             targetID: targetID,
             slot: slot,
             revision: revision
         )
+        if handled, extensionSecretDraft(forSlotKey: slot).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+            clearExtensionSecretDraft(forSlotKey: slot)
+        }
+        return handled
     }
 
     private func handleSaveExtensionSecretResult(
@@ -1516,6 +1643,7 @@ final class Store: ObservableObject {
     }
 
     func clearSavedExtensionSecret(extensionID: String, secretID: String) {
+        clearExtensionSecretDraft(extensionID: extensionID, secretID: secretID)
         apiKeyStateRevision &+= 1
         let revision = apiKeyStateRevision
         quotaFetchGeneration &+= 1

@@ -6,8 +6,6 @@ struct LocalExtensionsSectionView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var extensionInputs: [String: String] = [:]
-
     var body: some View {
         SettingsGroupCard(L("LOCAL EXTENSIONS")) {
             HStack(spacing: 5) {
@@ -147,7 +145,7 @@ struct LocalExtensionsSectionView: View {
 
     private func extensionSecretEditor(extensionID: String, secret: ExtensionSecretDescriptor) -> some View {
         let slotKey = Store.extensionSecretKey(extensionID: extensionID, secretID: secret.id)
-        let inputValue = extensionInputs[slotKey] ?? ""
+        let inputValue = store.extensionSecretDraft(forSlotKey: slotKey)
         let trimmed = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let source = store.extensionSecretSource(extensionID: extensionID, secretID: secret.id)
         let hasKeychain = store.hasKeychainExtensionSecret(extensionID: extensionID, secretID: secret.id)
@@ -176,8 +174,8 @@ struct LocalExtensionsSectionView: View {
             KeychainSecretFieldView(
                 placeholder: placeholder,
                 text: Binding(
-                    get: { extensionInputs[slotKey] ?? "" },
-                    set: { extensionInputs[slotKey] = $0 }
+                    get: { store.extensionSecretDraft(forSlotKey: slotKey) },
+                    set: { store.setExtensionSecretDraft($0, forSlotKey: slotKey) }
                 ),
                 onSubmit: {
                     guard canSave else { return }
@@ -190,7 +188,7 @@ struct LocalExtensionsSectionView: View {
                 canClear: canClear,
                 onSave: { submitExtensionSecret(extensionID: extensionID, secretID: secret.id, slotKey: slotKey) },
                 onClear: {
-                    extensionInputs[slotKey] = ""
+                    store.clearExtensionSecretDraft(forSlotKey: slotKey)
                     if hasKeychain {
                         store.clearSavedExtensionSecret(extensionID: extensionID, secretID: secret.id)
                     }
@@ -200,12 +198,14 @@ struct LocalExtensionsSectionView: View {
     }
 
     private func submitExtensionSecret(extensionID: String, secretID: String, slotKey: String) {
-        let value = (extensionInputs[slotKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = store.extensionSecretDraft(forSlotKey: slotKey).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task { @MainActor in
             let saved = await store.saveAndTestExtensionSecret(value, extensionID: extensionID, secretID: secretID)
-            if saved, (extensionInputs[slotKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == value {
-                extensionInputs[slotKey] = ""
+            if saved,
+               store.extensionSecretDraft(forSlotKey: slotKey).trimmingCharacters(in: .whitespacesAndNewlines) == value
+            {
+                store.clearExtensionSecretDraft(forSlotKey: slotKey)
             }
         }
     }

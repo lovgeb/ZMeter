@@ -72,6 +72,7 @@ final class SettingsWindowState: ObservableObject {
 struct SettingsNavigationHeader: View {
     @Binding var selectedTab: SettingsTab
     var isRecordingShortcut: Bool = false
+    var hasUnsavedProviderDrafts: Bool = false
     var onBack: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -141,6 +142,8 @@ struct SettingsNavigationHeader: View {
     private func tabButton(for tab: SettingsTab) -> some View {
         let isSelected = selectedTab == tab
         let title = tab.title()
+        let showsUnsavedDot = tab == .providers && hasUnsavedProviderDrafts
+        let accessibilityTitle = showsUnsavedDot ? String(format: L("%@, unsaved draft"), title) : title
         let shape = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
         return Button {
             let select = { selectedTab = tab }
@@ -150,34 +153,47 @@ struct SettingsNavigationHeader: View {
                 select()
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: tab.symbolName)
-                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                Text(title)
-                    .font(isSelected ? ZType.captionSemibold : ZType.captionMedium)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(tabFill(isSelected: isSelected), in: shape)
-            .overlay {
-                if isSelected {
-                    shape.strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10),
-                        lineWidth: 0.5
-                    )
+            tabLabel(for: tab, title: title, isSelected: isSelected, showsUnsavedDot: showsUnsavedDot)
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 5)
+                .background(tabFill(isSelected: isSelected), in: shape)
+                .overlay {
+                    if isSelected {
+                        shape.strokeBorder(
+                            Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                            lineWidth: 0.5
+                        )
+                    }
                 }
-            }
-            .contentShape(shape)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .keyboardShortcut(tab.shortcutKey, modifiers: .command)
         .disabled(isRecordingShortcut)
-        .accessibilityLabel(title)
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    private func tabLabel(for tab: SettingsTab, title: String, isSelected: Bool, showsUnsavedDot: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: tab.symbolName)
+                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+            Text(title)
+                .font(isSelected ? ZType.captionSemibold : ZType.captionMedium)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            if showsUnsavedDot {
+                Circle()
+                    .fill(ZColor.warning(for: colorScheme))
+                    .frame(width: 5.5, height: 5.5)
+                    .help(L("Unsaved draft"))
+                    .accessibilityHidden(true)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+        }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: showsUnsavedDot)
     }
 
     private func tabFill(isSelected: Bool) -> Color {
@@ -204,20 +220,18 @@ struct SettingsWindowView: View {
                 SettingsNavigationHeader(
                     selectedTab: $state.selectedTab,
                     isRecordingShortcut: store.isRecordingGlobalHotkey,
+                    hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
                     onBack: onBack
                 )
                 CardHairline()
             }
 
             ScrollView {
-                QuotaSettingsView(
-                    selectedTab: state.selectedTab,
-                    apiKeyInputBinding: $state.apiKeyInput
-                )
-                .padding(.horizontal, ZMetrics.contentPadding)
-                .padding(.top, 10)
-                .padding(.bottom, 14)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                QuotaSettingsView(selectedTab: state.selectedTab)
+                    .padding(.horizontal, ZMetrics.contentPadding)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
         .frame(width: ZMetrics.popoverWidth)
