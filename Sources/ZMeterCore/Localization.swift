@@ -735,7 +735,18 @@ private let zhMap: [String: String] = [
     "Currency": "货币",
     "API est.": "API 估算",
     "Unsaved draft": "未保存草稿",
-    "%@, unsaved draft": "%@，有未保存草稿"
+    "%@, unsaved draft": "%@，有未保存草稿",
+    "CUSTOM PRICING": "自定义定价",
+    "Override file": "费率覆盖文件",
+    "Active": "已启用",
+    "Default": "默认",
+    "Fallback": "回退",
+    "Auto-price local models at $0": "本地模型自动按 $0 定价",
+    "Applies to ollama, LM Studio, llama.cpp, and open-weight models": "适用于 ollama、LM Studio、llama.cpp 及开源权重模型",
+    "Open custom-pricing.json": "打开 custom-pricing.json",
+    "Create or open custom-pricing.json in Application Support": "在 Application Support 中创建或打开 custom-pricing.json",
+    "Reload custom-pricing.json and recalculate costs": "重新加载 custom-pricing.json 并重算费用",
+    "Local $0 pricing": "本地 $0 定价"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

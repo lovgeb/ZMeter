@@ -286,6 +286,7 @@ final class Store: ObservableObject {
     @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []
+    @Published var localPricingResolver: LocalPricingResolver
     @Published var extensionSecretSources: [String: APIKeySource] = [:]
     @Published var extensionSecretKeychainPresence: [String: Bool] = [:]
     @Published var extensionStatusNotices: [String: QuotaStatusNotice] = [:]
@@ -538,6 +539,8 @@ final class Store: ObservableObject {
     let service: TokscaleService
     let providerStatusService: ProviderStatusService
     let defaults: UserDefaults
+    let customPricingDirectoryURL: URL
+    let customPricingFileURL: URL
     private let installedAgentDetector: InstalledAgentDetector
     private let ompReader: OmpReader
     let now: () -> Date
@@ -547,7 +550,7 @@ final class Store: ObservableObject {
     /// not trigger `@Published quotaHistory` invalidation or disk writes.
     private var latestQuotaCaptureTimestamps: [String: Date] = [:]
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
-    private let snapshotBuilder: SnapshotBuildHandler
+    private let customSnapshotBuilder: SnapshotBuildHandler?
     private let widgetSnapshotStore: WidgetSnapshotStore
     private let widgetReloader: DebouncedWidgetReloader
     private var lastSyncedWidgetFingerprint: WidgetSnapshot.RenderFingerprint?
@@ -638,16 +641,29 @@ final class Store: ObservableObject {
         now: @escaping () -> Date = Date.init,
         snapshotCache: SnapshotCache = .shared,
         quotaHistoryStore: QuotaHistoryStore = .shared,
-        snapshotBuilder: @escaping SnapshotBuildHandler = Store.buildDefaultSnapshot,
+        snapshotBuilder: SnapshotBuildHandler? = nil,
         widgetSnapshotStore: WidgetSnapshotStore = .shared,
         widgetReloader: DebouncedWidgetReloader? = nil,
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
         powerAssertionManager: PowerAssertionManaging? = nil,
-        exchangeRateStore: ExchangeRateStore? = nil
+        exchangeRateStore: ExchangeRateStore? = nil,
+        customPricingFileURL: URL? = nil,
+        customPricingDirectoryURL: URL? = nil
     ) {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
+        let resolvedPricingDir = customPricingDirectoryURL ?? LocalPricingResolver.defaultDirectoryURL
+        let resolvedPricingFile = customPricingFileURL
+            ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
+        self.customPricingDirectoryURL = resolvedPricingDir
+        self.customPricingFileURL = resolvedPricingFile
+        let autoPriceLocal = LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
+        localPricingResolver = LocalPricingResolver.load(
+            from: resolvedPricingFile,
+            allowedDirectory: resolvedPricingDir,
+            autoPriceLocalModels: autoPriceLocal
+        )
         let resolvedFXStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
         self.exchangeRateStore = resolvedFXStore
         exchangeRates = resolvedFXStore.loadCached()
@@ -665,7 +681,7 @@ final class Store: ObservableObject {
         self.snapshotCache = snapshotCache
         self.quotaHistoryStore = quotaHistoryStore
         quotaHistory = quotaHistoryStore.load()
-        self.snapshotBuilder = snapshotBuilder
+        customSnapshotBuilder = snapshotBuilder
         lastActiveSeen = initialNow
         self.widgetSnapshotStore = widgetSnapshotStore
         self.widgetReloader = widgetReloader ?? DebouncedWidgetReloader()
@@ -683,22 +699,6 @@ final class Store: ObservableObject {
         }
         syncKeepAwake()
         syncStatusBarState()
-    }
-
-    private nonisolated static func buildDefaultSnapshot(
-        from baseJSON: GraphJSON,
-        autoclaw: AutoClawSummary?,
-        deveco: DevecoSummary?,
-        t3: T3Summary?,
-        antigravity: AntigravitySummary?
-    ) -> UsageSnapshot {
-        SnapshotBuilder.build(
-            from: baseJSON,
-            autoclaw: autoclaw,
-            deveco: deveco,
-            t3: t3,
-            antigravity: antigravity
-        )
     }
 
     deinit {
@@ -2209,6 +2209,14 @@ final class Store: ObservableObject {
         }
     }
 
+    func rebuildSnapshotForPricingChange() {
+        guard baseJSON != nil else { return }
+        pendingSnapshotRebuild = true
+        if !snapshotRebuildInflight {
+            startSnapshotRebuild()
+        }
+    }
+
     /// Re-applies the AutoClaw / DevEco / T3 / Antigravity merges over the
     /// last tokscale payload on a serial background queue; single-flight
     /// coalescing guarantees at most one build runs at a time and any inputs
@@ -2235,10 +2243,22 @@ final class Store: ObservableObject {
         let deveco = deveco
         let t3 = t3
         let antigravity = antigravity
-        let builder = snapshotBuilder
+        let customBuilder = customSnapshotBuilder
+        let pricingResolver = localPricingResolver
 
         snapshotQueue.async { [weak self] in
-            let built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
+            let built: UsageSnapshot = if let customBuilder {
+                customBuilder(baseJSON, autoclaw, deveco, t3, antigravity)
+            } else {
+                SnapshotBuilder.build(
+                    from: baseJSON,
+                    autoclaw: autoclaw,
+                    deveco: deveco,
+                    t3: t3,
+                    antigravity: antigravity,
+                    pricingResolver: pricingResolver
+                )
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 completeSnapshotRebuild(built, revision: revision, dayKey: buildDayKey)

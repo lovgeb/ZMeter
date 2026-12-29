@@ -162,7 +162,7 @@ struct SubscriptionSectionView: View {
 
         if store.subscriptions.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                if period.hasEstimatedCost {
+                if period.hasEstimatedCost || period.hasPricedUsage {
                     MetricWell(horizontalPadding: 10, verticalPadding: 8, cornerRadius: 9) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -236,7 +236,7 @@ struct SubscriptionSectionView: View {
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 4)
-                            if period.hasEstimatedCost {
+                            if period.hasEstimatedCost || period.hasPricedUsage {
                                 VStack(alignment: .trailing, spacing: 1) {
                                     Text(Fmt.currency(
                                         period.estimatedCostUSD,
@@ -323,12 +323,13 @@ struct SubscriptionSectionView: View {
                             }
 
                             MetricWell(horizontalPadding: 9, verticalPadding: 7, cornerRadius: 8) {
+                                let hasPricedAPI = period.hasEstimatedCost || period.hasPricedUsage
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(L("Est. API Value"))
                                         .font(ZType.microMedium)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
-                                    Text(period.hasEstimatedCost
+                                    Text(hasPricedAPI
                                         ? Fmt.currency(
                                             period.estimatedCostUSD,
                                             currency: displayCurrency,
@@ -338,7 +339,7 @@ struct SubscriptionSectionView: View {
                                             ? "—"
                                             : Fmt.amount(0, currency: displayCurrency)))
                                         .font(ZType.cardHero)
-                                        .foregroundStyle(period.hasEstimatedCost ? Color.primary : Color.secondary)
+                                        .foregroundStyle(hasPricedAPI ? Color.primary : Color.secondary)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.75)
                                     if let subtitle = roi.headerSubtitle(
@@ -352,6 +353,11 @@ struct SubscriptionSectionView: View {
                                                 .positive(for: colorScheme) : Color.secondary)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.82)
+                                    } else if period.hasPricedUsage {
+                                        Text(L("Local $0 pricing"))
+                                            .font(ZType.micro)
+                                            .foregroundStyle(Color.secondary.opacity(0.85))
+                                            .lineLimit(1)
                                     } else if period.bucket.tokens > 0 {
                                         Text(L("No API pricing"))
                                             .font(ZType.micro)

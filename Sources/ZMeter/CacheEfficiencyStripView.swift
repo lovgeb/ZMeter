@@ -68,7 +68,8 @@ enum CacheEfficiencyFormatter {
         _ summary: PromptCacheSummary,
         chinese: Bool = prefersChinese
     ) -> String? {
-        guard summary.hasPartialCoverage else { return nil }
+        guard summary.hasPartialCoverage,
+              summary.hasEstimatedSavings || summary.unpricedAgentCount > 0 else { return nil }
         let unpriced = summary.unpricedAgentCount
         if unpriced > 0 {
             return chinese

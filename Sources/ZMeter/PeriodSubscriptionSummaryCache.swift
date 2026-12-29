@@ -69,6 +69,7 @@ final class PeriodSubscriptionSummaryCache {
         let calendarStartDate: Date
         let calendarEndDate: Date
         let estimatedCostUSD: Double
+        let pricedTokens: Int
         let hasPartialCostCoverage: Bool
         let unpricedAgentCount: Int
         let bucketTokens: Int
@@ -94,6 +95,7 @@ final class PeriodSubscriptionSummaryCache {
             calendarStartDate = period.calendarStartDate
             calendarEndDate = period.calendarEndDate
             estimatedCostUSD = period.estimatedCostUSD
+            pricedTokens = period.pricedTokens
             hasPartialCostCoverage = period.hasPartialCostCoverage
             unpricedAgentCount = period.unpricedAgentCount
             bucketTokens = period.bucket.tokens
