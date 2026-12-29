@@ -10203,7 +10203,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(usdTooltip.contains("Est. API Value $96.40"))
         XCTAssertTrue(usdTooltip.contains("+$56.40 saved (2.4x)"))
 
-        // Active CNY subscriptions show CNY total and USD API estimate side-by-side without FX conversion
+        // Active CNY subscriptions compute FX-converted ROI against USD API estimate using active FX rates
         let cnySubs: [String: [AgentSubscription]] = [
             "claude": [AgentSubscription(amount: 140, currency: .cny, cycle: .monthly, startDate: "2026-12-01")]
         ]
@@ -10217,7 +10217,7 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertTrue(cnyTooltip.contains("Total cost ¥140"))
         XCTAssertTrue(cnyTooltip.contains("Est. API Value $96.40"))
-        XCTAssertFalse(cnyTooltip.contains("saved"))
+        XCTAssertTrue(cnyTooltip.contains("saved (5.0x)"))
     }
 
     func testTimeIdleFooterPromptInvitesHoverAndSelection() throws {
