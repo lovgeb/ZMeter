@@ -3,6 +3,25 @@ import Foundation
 import ZMeterCore
 
 extension Store {
+    func refreshAccountProfileKeyStates() {
+        let accounts = accountProfiles.compactMap(\.credentialSource.keychainAccount)
+        guard !accounts.isEmpty else {
+            if !accountProfileKeychainPresence.isEmpty {
+                accountProfileKeychainPresence = [:]
+            }
+            return
+        }
+        let revision = accountProfileKeyStateRevision
+        service.loadAccountProfileKeychainPresence(accounts: accounts) { [weak self] presence in
+            DispatchQueue.main.async {
+                guard let self, revision == self.accountProfileKeyStateRevision else { return }
+                if self.accountProfileKeychainPresence != presence {
+                    self.accountProfileKeychainPresence = presence
+                }
+            }
+        }
+    }
+
     @discardableResult
     func addAccountProfile(
         providerKey: String,
@@ -10,31 +29,20 @@ extension Store {
         configDirectoryPath: String? = nil,
         apiKey: String? = nil,
         profileID: String? = nil
-    ) -> AccountProfile? {
+    ) async -> AccountProfile? {
         let canonical = QuotaParser.canonicalKey(for: providerKey)
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !canonical.isEmpty, !trimmedLabel.isEmpty else { return nil }
 
         let resolvedID = profileID.map(AccountProfile.sanitizedProfileID)
             ?? UUID().uuidString.lowercased()
-        let credentialSource: AccountProfileCredentialSource
-        if AccountProfile.supportsKeychainSlot(for: canonical) {
-            let slot = KeychainStore.glmAccount(forProfileID: resolvedID)
-            if let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty {
-                guard service.saveAPIKeyToKeychain(rawKey, account: slot) else {
-                    profileStatusNotices[resolvedID] = QuotaStatusNotice(
-                        kind: .error,
-                        message: L("Failed to save API key to Keychain")
-                    )
-                    return nil
-                }
-            }
-            credentialSource = .keychainSlot(slot)
-        } else if AccountProfile.supportsConfigDirectory(for: canonical) {
-            let path = (configDirectoryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            credentialSource = .configDirectoryPath(path)
-        } else {
-            credentialSource = .defaultEnvironment
+        guard let resolvedCredential = await resolveCredentialSourceForNewProfile(
+            canonicalProviderKey: canonical,
+            profileID: resolvedID,
+            configDirectoryPath: configDirectoryPath,
+            apiKey: apiKey
+        ) else {
+            return nil
         }
 
         let profile = AccountProfile(
@@ -42,13 +50,53 @@ extension Store {
             providerKey: canonical,
             label: trimmedLabel,
             isPaused: false,
-            credentialSource: credentialSource
+            credentialSource: resolvedCredential.source
         )
         accountProfiles = AccountProfilePersistence.sanitize(accountProfiles + [profile])
         AccountProfilePersistence.save(accountProfiles, to: defaults)
+        if let savedSlot = resolvedCredential.savedKeychainSlot {
+            accountProfileKeyStateRevision &+= 1
+            accountProfileKeychainPresence[savedSlot] = true
+        }
         maybeFetchQuota(force: true)
         onUpdate?()
         return profile
+    }
+
+    private func resolveCredentialSourceForNewProfile(
+        canonicalProviderKey: String,
+        profileID: String,
+        configDirectoryPath: String?,
+        apiKey: String?
+    ) async -> (source: AccountProfileCredentialSource, savedKeychainSlot: String?)? {
+        if AccountProfile.supportsKeychainSlot(for: canonicalProviderKey) {
+            let slot = KeychainStore.glmAccount(forProfileID: profileID)
+            var savedSlot: String?
+            if let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty {
+                isAddingAccountProfile = true
+                defer { isAddingAccountProfile = false }
+                accountProfileKeyStateRevision &+= 1
+                let saved = await withCheckedContinuation { continuation in
+                    service.saveAPIKeyToKeychain(rawKey, account: slot) { saved in
+                        continuation.resume(returning: saved)
+                    }
+                }
+                guard saved else {
+                    profileStatusNotices[profileID] = QuotaStatusNotice(
+                        kind: .error,
+                        message: L("Failed to save API key to Keychain")
+                    )
+                    return nil
+                }
+                savedSlot = slot
+            }
+            return (.keychainSlot(slot), savedSlot)
+        }
+        if AccountProfile.supportsConfigDirectory(for: canonicalProviderKey) {
+            let path = (configDirectoryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return (.configDirectoryPath(path), nil)
+        }
+        return (.defaultEnvironment, nil)
     }
 
     func renameAccountProfile(id: String, label: String) {
@@ -80,21 +128,32 @@ extension Store {
     }
 
     @discardableResult
-    func saveAccountProfileAPIKey(_ rawKey: String, forProfileID id: String) -> Bool {
+    func saveAccountProfileAPIKey(_ rawKey: String, forProfileID id: String) async -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let index = accountProfiles.firstIndex(where: { $0.id == id }),
-              AccountProfile.supportsKeychainSlot(for: accountProfiles[index].providerKey) else { return false }
-        let slot = accountProfiles[index].credentialSource.keychainAccount
+        guard !trimmed.isEmpty, let initialIndex = accountProfiles.firstIndex(where: { $0.id == id }),
+              AccountProfile.supportsKeychainSlot(for: accountProfiles[initialIndex].providerKey) else { return false }
+        let slot = accountProfiles[initialIndex].credentialSource.keychainAccount
             ?? KeychainStore.glmAccount(forProfileID: id)
-        guard service.saveAPIKeyToKeychain(trimmed, account: slot) else {
+        savingProfileKeyIDs.insert(id)
+        defer { savingProfileKeyIDs.remove(id) }
+        accountProfileKeyStateRevision &+= 1
+        let saved = await withCheckedContinuation { continuation in
+            service.saveAPIKeyToKeychain(trimmed, account: slot) { saved in
+                continuation.resume(returning: saved)
+            }
+        }
+        guard saved else {
             profileStatusNotices[id] = QuotaStatusNotice(
                 kind: .error,
                 message: L("Failed to save API key to Keychain")
             )
             return false
         }
+        guard let index = accountProfiles.firstIndex(where: { $0.id == id }) else { return false }
         accountProfiles[index].credentialSource = .keychainSlot(slot)
         AccountProfilePersistence.save(accountProfiles, to: defaults)
+        accountProfileKeyStateRevision &+= 1
+        accountProfileKeychainPresence[slot] = true
         profileStatusNotices[id] = QuotaStatusNotice(
             kind: .success,
             message: L("Saved in Keychain")
@@ -108,7 +167,7 @@ extension Store {
 
     func hasKeychainAPIKey(forProfile profile: AccountProfile) -> Bool {
         guard let slot = profile.credentialSource.keychainAccount else { return false }
-        return service.hasKeychainAPIKey(account: slot)
+        return accountProfileKeychainPresence[slot] ?? false
     }
 
     func setAccountProfilePaused(_ paused: Bool, id: String) {
@@ -135,7 +194,9 @@ extension Store {
         AccountProfilePersistence.save(accountProfiles, to: defaults)
 
         if let slot = removed.credentialSource.keychainAccount {
-            service.deleteAPIKeyFromKeychain(account: slot)
+            accountProfileKeyStateRevision &+= 1
+            accountProfileKeychainPresence.removeValue(forKey: slot)
+            service.deleteAPIKeyFromKeychain(account: slot) { _ in }
         }
 
         var nextSettings = quotaSettings

@@ -56,6 +56,7 @@ private struct T3ColdDaily: Codable, Equatable {
 
 private struct T3HotDaily: Codable, Equatable {
     var count: Int
+    var totalTurnCount: Int?
     var maxWatermark: String
     var completedCount: Int
     var finalizedUpToRowID: Int64
@@ -81,6 +82,7 @@ private struct T3LegacyCachedDaily: Decodable {
 
 private struct T3CachedDaily {
     var count: Int
+    var totalTurnCount: Int?
     var maxWatermark: String
     var completedCount: Int
     var finalizedUpToRowID: Int64
@@ -93,8 +95,15 @@ private struct T3CachedDaily {
     var hosted: [T3CachedHostedAgent]?
 }
 
+private struct T3HostedSession {
+    let provider: String
+    let model: String?
+    let updated: Date
+}
+
 private struct T3DailyWatermark {
     var count: Int = 0
+    var totalTurnCount: Int?
     var maxWatermark: String = ""
     var maxRowID: Int64 = 0
     var completedCount: Int = 0
@@ -105,6 +114,8 @@ private struct T3DailyQueryPlan {
     let sql: String
     let bind: ((OpaquePointer) -> Void)?
     let finalizedDaily: DailyUsageTable
+    let isIncremental: Bool
+    let hadPendingRows: Bool
 }
 
 private struct T3DailyFoldAccumulator {
@@ -112,6 +123,8 @@ private struct T3DailyFoldAccumulator {
     var pendingDaily: DailyUsageTable = [:]
     var fullDaily: DailyUsageTable = [:]
     var nextPendingRowIDs = Set<Int64>()
+    var finalizedDirty = false
+    var foldedRowCount = 0
 }
 
 public final class T3Reader {
@@ -156,6 +169,7 @@ public final class T3Reader {
     var timeZoneProvider: () -> TimeZone = { Calendar.current.timeZone }
     private(set) var databaseOpenCount = 0
     private(set) var dailyRecomputeCount = 0
+    private(set) var hostedFallbackQueryCount = 0
 
     public init(
         dbURL: URL? = nil,
@@ -199,18 +213,26 @@ public final class T3Reader {
 
         let previousDaily = dailyCache
         databaseOpenCount += 1
-        let refreshed: T3Summary? = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "t3") { database in
+        let refreshed: (summary: T3Summary, finalizedChanged: Bool)? = try? ReadOnlySQLite.withDatabase(
+            at: path,
+            tempPrefix: "t3"
+        ) { database in
             let hosted = try queryHosted(using: database)
-            let daily = try queryDaily(using: database)
-            return T3Summary(hosted: hosted, daily: daily)
+            let dailyResult = try queryDaily(using: database)
+            return (T3Summary(hosted: hosted, daily: dailyResult.daily), dailyResult.finalizedChanged)
         }
 
         guard let refreshed else {
             return T3Summary(hosted: [], daily: dailyCache?.daily ?? [:])
         }
 
-        commitSignature(currentSignature, hosted: refreshed.hosted, previous: previousDaily)
-        return refreshed
+        commitSignature(
+            currentSignature,
+            hosted: refreshed.summary.hosted,
+            previous: previousDaily,
+            finalizedChanged: refreshed.finalizedChanged
+        )
+        return refreshed.summary
     }
 
     // MARK: - Working card
@@ -219,89 +241,23 @@ public final class T3Reader {
     /// freshest turn names the moment. A pair last touched outside the
     /// active window is a parked session, not a running model — yesterday's
     /// claude-haiku must not trail today's antigravity on the card.
-    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {
+    private func queryHosted(using database: ReadOnlySQLite) throws -> [HostedAgent] {
         let now = nowProvider()
         // Subtract a 1-second buffer because fractional-second ISO-8601 strings
         // (".998Z") sort before whole-second strings ("Z") in ASCII.
         let cutoff = dates.iso8601String(from: now.addingTimeInterval(-(Self.activeWindow + 1)))
-        var sessions: [(provider: String, model: String?, updated: Date)] = []
-        try db.query("""
-        SELECT provider, updated_at, json_extract(payload_json, '$.model')
-        FROM orchestration_v2_projection_provider_sessions
-        WHERE updated_at >= ?1
-        """, bind: { stmt in
-            sqlite3_bind_text(stmt, 1, cutoff, -1, ReadOnlySQLite.transient)
-        }) { stmt in
-            guard let provider = ReadOnlySQLite.text(stmt, 0),
-                  let updated = date(stmt, 1) else { return }
-            sessions.append((provider, ReadOnlySQLite.text(stmt, 2), updated))
-        }
-
-        var turns: [String: Date] = [:]
-        try db.query("""
-        SELECT pth.provider, MAX(t.completed_at), MAX(t.started_at)
-        FROM orchestration_v2_projection_provider_turns t
-        JOIN orchestration_v2_projection_provider_threads pth
-          ON t.provider_thread_id = pth.provider_thread_id
-        WHERE t.completed_at >= ?1 OR t.started_at >= ?1
-        GROUP BY pth.provider
-        """, bind: { stmt in
-            sqlite3_bind_text(stmt, 1, cutoff, -1, ReadOnlySQLite.transient)
-        }) { stmt in
-            guard let provider = ReadOnlySQLite.text(stmt, 0) else { return }
-            let latest = [date(stmt, 1), date(stmt, 2)].compactMap { $0 }.max()
-            if let latest { turns[provider] = latest }
-        }
+        var sessions = try queryRecentSessions(cutoff: cutoff, using: database)
+        let turns = try queryActiveTurns(cutoff: cutoff, using: database)
 
         // If a provider has an active turn whose session's updated_at froze
         // outside the active window, fetch its newest session to resolve the model.
         let recentProviders = Set(sessions.map(\.provider))
-        for provider in turns.keys where !recentProviders.contains(provider) {
-            try db.query("""
-            SELECT updated_at, json_extract(payload_json, '$.model')
-            FROM orchestration_v2_projection_provider_sessions
-            WHERE provider = ?1
-            ORDER BY updated_at DESC
-            LIMIT 1
-            """, bind: { stmt in
-                sqlite3_bind_text(stmt, 1, provider, -1, ReadOnlySQLite.transient)
-            }) { stmt in
-                guard let updated = date(stmt, 0) else { return }
-                sessions.append((provider, ReadOnlySQLite.text(stmt, 1), updated))
-            }
+        let missingProviders = turns.keys.filter { !recentProviders.contains($0) }.sorted()
+        if !missingProviders.isEmpty {
+            try sessions.append(contentsOf: fetchLatestSessions(for: missingProviders, using: database))
         }
 
-        // newest session per provider+model pair
-        var pairs: [String: (provider: String, model: String?, updated: Date)] = [:]
-        for session in sessions {
-            let key = session.provider + "\u{0}" + (session.model ?? "")
-            if let known = pairs[key], known.updated >= session.updated { continue }
-            pairs[key] = (session.provider, session.model, session.updated)
-        }
-        // per provider, the pair a running turn would be executing on
-        var newestPair: [String: String] = [:]
-        for (key, pair) in pairs {
-            if let current = newestPair[pair.provider],
-               pairs[current]!.updated >= pair.updated { continue }
-            newestPair[pair.provider] = key
-        }
-
-        var hosted: [HostedAgent] = []
-        for (key, pair) in pairs {
-            var last = pair.updated
-            // the newest pair rides its provider's freshest turn, since the
-            // session's updated_at freezes while turns keep running
-            if newestPair[pair.provider] == key, let turn = turns[pair.provider], turn > last {
-                last = turn
-            }
-            guard now.timeIntervalSince(last) < Self.activeWindow else { continue }
-            hosted.append(HostedAgent(
-                agentID: agentID(for: pair.provider),
-                model: pair.model,
-                lastActivity: last
-            ))
-        }
-        return hosted.sorted { $0.lastActivity > $1.lastActivity }
+        return resolveHostedAgents(sessions: sessions, turns: turns, now: now)
     }
 
     private func agentID(for provider: String) -> String {
@@ -361,29 +317,31 @@ public final class T3Reader {
 
     /// Watermarked & incremental: idle databases skip row scans entirely, and
     /// active refreshes seek only new or previously pending `rowid`s.
-    private func queryDaily(using database: ReadOnlySQLite) throws -> DailyUsageTable {
+    private func queryDaily(using database: ReadOnlySQLite) throws -> (daily: DailyUsageTable, finalizedChanged: Bool) {
         let watermark = try queryDailyWatermark(using: database)
         let timeZoneID = dates.timeZoneIdentifier
-        if let cached = dailyCache,
-           cached.timeZoneID == timeZoneID,
-           cached.count == watermark.count,
-           cached.maxWatermark == watermark.maxWatermark,
-           cached.completedCount == watermark.completedCount,
-           !watermark.supportsRowID || cached.finalizedUpToRowID == watermark.maxRowID
-        {
-            return cached.daily
+        if let cached = dailyCache, isDailyCacheFresh(cached, watermark: watermark, timeZoneID: timeZoneID) {
+            return (cached.daily, false)
         }
 
-        dailyRecomputeCount += 1
         let plan = prepareDailyQuery(watermark: watermark, timeZoneID: timeZoneID)
         var accumulator = T3DailyFoldAccumulator(finalizedDaily: plan.finalizedDaily)
-        try database.query(plan.sql, bind: plan.bind) { stmt in
-            foldTurnRow(stmt, supportsRowID: watermark.supportsRowID, into: &accumulator)
+        try database.query(
+            plan.sql,
+            bind: plan.bind,
+            row: { stmt in
+                foldTurnRow(stmt, supportsRowID: watermark.supportsRowID, into: &accumulator)
+            }
+        )
+
+        if !plan.isIncremental || accumulator.foldedRowCount > 0 || plan.hadPendingRows {
+            dailyRecomputeCount += 1
         }
 
         let updated = buildCachedDaily(watermark: watermark, timeZoneID: timeZoneID, accumulator: accumulator)
         dailyCache = updated
-        return updated.daily
+        let finalizedChanged = !plan.isIncremental || accumulator.finalizedDirty
+        return (updated.daily, finalizedChanged)
     }
 
     private static func isTokscaleVisible(_ provider: String) -> Bool {
@@ -446,6 +404,7 @@ private extension T3Reader {
             guard let cold = loaded.cold, let hot = loaded.hot else { return }
             dailyCache = T3CachedDaily(
                 count: hot.count,
+                totalTurnCount: hot.totalTurnCount,
                 maxWatermark: hot.maxWatermark,
                 completedCount: hot.completedCount,
                 finalizedUpToRowID: hot.finalizedUpToRowID,
@@ -478,6 +437,7 @@ private extension T3Reader {
         }
         dailyCache = T3CachedDaily(
             count: legacy.count,
+            totalTurnCount: nil,
             maxWatermark: legacy.maxWatermark,
             completedCount: legacy.completedCount,
             finalizedUpToRowID: legacy.finalizedUpToRowID,
@@ -505,6 +465,7 @@ private extension T3Reader {
         let coldPayload: T3ColdDaily? = writeCold ? T3ColdDaily(finalizedDaily: cached.finalizedDaily) : nil
         let hotPayload = T3HotDaily(
             count: cached.count,
+            totalTurnCount: cached.totalTurnCount,
             maxWatermark: cached.maxWatermark,
             completedCount: cached.completedCount,
             finalizedUpToRowID: cached.finalizedUpToRowID,
@@ -541,24 +502,141 @@ private extension T3Reader {
         )
     }
 
+    func queryRecentSessions(cutoff: String, using database: ReadOnlySQLite) throws -> [T3HostedSession] {
+        var sessions: [T3HostedSession] = []
+        try database.query(
+            """
+            SELECT provider, updated_at, json_extract(payload_json, '$.model')
+            FROM orchestration_v2_projection_provider_sessions
+            WHERE updated_at >= ?1
+            """,
+            bind: { stmt in
+                sqlite3_bind_text(stmt, 1, cutoff, -1, ReadOnlySQLite.transient)
+            },
+            row: { stmt in
+                guard let provider = ReadOnlySQLite.text(stmt, 0),
+                      let updated = date(stmt, 1) else { return }
+                sessions.append(T3HostedSession(
+                    provider: provider,
+                    model: ReadOnlySQLite.text(stmt, 2),
+                    updated: updated
+                ))
+            }
+        )
+        return sessions
+    }
+
+    func queryActiveTurns(cutoff: String, using database: ReadOnlySQLite) throws -> [String: Date] {
+        var turns: [String: Date] = [:]
+        try database.query(
+            """
+            SELECT pth.provider, MAX(t.completed_at), MAX(t.started_at)
+            FROM orchestration_v2_projection_provider_turns t
+            JOIN orchestration_v2_projection_provider_threads pth
+              ON t.provider_thread_id = pth.provider_thread_id
+            WHERE t.completed_at >= ?1 OR t.started_at >= ?1
+            GROUP BY pth.provider
+            """,
+            bind: { stmt in
+                sqlite3_bind_text(stmt, 1, cutoff, -1, ReadOnlySQLite.transient)
+            },
+            row: { stmt in
+                guard let provider = ReadOnlySQLite.text(stmt, 0) else { return }
+                let latest = [date(stmt, 1), date(stmt, 2)].compactMap { $0 }.max()
+                if let latest { turns[provider] = latest }
+            }
+        )
+        return turns
+    }
+
+    func fetchLatestSessions(for providers: [String], using database: ReadOnlySQLite) throws -> [T3HostedSession] {
+        var sessions: [T3HostedSession] = []
+        var offset = 0
+        while offset < providers.count {
+            let end = min(offset + Self.maxPendingBindParams, providers.count)
+            let chunk = Array(providers[offset ..< end])
+            offset = end
+            let placeholders = (1 ... chunk.count).map { "?\($0)" }.joined(separator: ", ")
+            hostedFallbackQueryCount += 1
+            try database.query(
+                """
+                SELECT provider, MAX(updated_at), json_extract(payload_json, '$.model')
+                FROM orchestration_v2_projection_provider_sessions
+                WHERE provider IN (\(placeholders))
+                GROUP BY provider
+                """,
+                bind: { stmt in
+                    for (index, provider) in chunk.enumerated() {
+                        sqlite3_bind_text(stmt, Int32(index + 1), provider, -1, ReadOnlySQLite.transient)
+                    }
+                },
+                row: { stmt in
+                    guard let provider = ReadOnlySQLite.text(stmt, 0),
+                          let updated = date(stmt, 1) else { return }
+                    sessions.append(T3HostedSession(
+                        provider: provider,
+                        model: ReadOnlySQLite.text(stmt, 2),
+                        updated: updated
+                    ))
+                }
+            )
+        }
+        return sessions
+    }
+
+    func resolveHostedAgents(
+        sessions: [T3HostedSession],
+        turns: [String: Date],
+        now: Date
+    ) -> [HostedAgent] {
+        // newest session per provider+model pair
+        var pairs: [String: T3HostedSession] = [:]
+        for session in sessions {
+            let key = session.provider + "\u{0}" + (session.model ?? "")
+            if let known = pairs[key], known.updated >= session.updated { continue }
+            pairs[key] = session
+        }
+        // per provider, the pair a running turn would be executing on
+        var newestPair: [String: String] = [:]
+        for (key, pair) in pairs {
+            if let current = newestPair[pair.provider],
+               let currentPair = pairs[current],
+               currentPair.updated >= pair.updated { continue }
+            newestPair[pair.provider] = key
+        }
+
+        var hosted: [HostedAgent] = []
+        for (key, pair) in pairs {
+            var last = pair.updated
+            // the newest pair rides its provider's freshest turn, since the
+            // session's updated_at freezes while turns keep running
+            if newestPair[pair.provider] == key, let turn = turns[pair.provider], turn > last {
+                last = turn
+            }
+            guard now.timeIntervalSince(last) < Self.activeWindow else { continue }
+            hosted.append(HostedAgent(
+                agentID: agentID(for: pair.provider),
+                model: pair.model,
+                lastActivity: last
+            ))
+        }
+        return hosted.sorted { $0.lastActivity > $1.lastActivity }
+    }
+
     func queryDailyWatermark(using database: ReadOnlySQLite) throws -> T3DailyWatermark {
         var watermark = T3DailyWatermark()
         do {
             try database.query("""
-            SELECT COUNT(*),
-                   COALESCE(MAX(COALESCE(NULLIF(t.completed_at, ''), t.started_at)), ''),
-                   COALESCE(MAX(t.rowid), 0),
-                   COUNT(NULLIF(t.completed_at, ''))
-            FROM orchestration_v2_projection_provider_turns t
-            JOIN orchestration_v2_projection_provider_threads pth
-              ON t.provider_thread_id = pth.provider_thread_id
-            WHERE \(Self.includedProviderSQL)
+            SELECT COUNT(*), COALESCE(MAX(rowid), 0)
+            FROM orchestration_v2_projection_provider_turns
             """) { stmt in
+                let totalCount = Int(sqlite3_column_int64(stmt, 0))
                 watermark = T3DailyWatermark(
-                    count: Int(sqlite3_column_int64(stmt, 0)),
-                    maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
-                    maxRowID: ReadOnlySQLite.int64(stmt, 2),
-                    completedCount: Int(sqlite3_column_int64(stmt, 3)),
+                    count: totalCount,
+                    totalTurnCount: totalCount,
+                    maxWatermark: "",
+                    maxRowID: ReadOnlySQLite.int64(stmt, 1),
+                    completedCount: 0,
                     supportsRowID: true
                 )
             }
@@ -576,6 +654,7 @@ private extension T3Reader {
             """) { stmt in
                 watermark = T3DailyWatermark(
                     count: Int(sqlite3_column_int64(stmt, 0)),
+                    totalTurnCount: nil,
                     maxWatermark: ReadOnlySQLite.text(stmt, 1) ?? "",
                     maxRowID: 0,
                     completedCount: Int(sqlite3_column_int64(stmt, 2)),
@@ -586,17 +665,36 @@ private extension T3Reader {
         }
     }
 
+    func isDailyCacheFresh(
+        _ cached: T3CachedDaily,
+        watermark: T3DailyWatermark,
+        timeZoneID: String
+    ) -> Bool {
+        guard cached.timeZoneID == timeZoneID else { return false }
+        if watermark.supportsRowID {
+            return cached.totalTurnCount == watermark.totalTurnCount
+                && cached.finalizedUpToRowID == watermark.maxRowID
+                && cached.pendingRowIDs.isEmpty
+        }
+        return cached.count == watermark.count
+            && cached.maxWatermark == watermark.maxWatermark
+            && cached.completedCount == watermark.completedCount
+    }
+
     func canIncrementalDaily(
         _ cached: T3CachedDaily,
         watermark: T3DailyWatermark,
         timeZoneID: String
     ) -> Bool {
-        guard watermark.supportsRowID, cached.timeZoneID == timeZoneID else { return false }
-        let withinBounds = watermark.count >= cached.count
+        guard watermark.supportsRowID,
+              cached.timeZoneID == timeZoneID,
+              let cachedTotal = cached.totalTurnCount,
+              let watermarkTotal = watermark.totalTurnCount else { return false }
+        let withinBounds = watermarkTotal >= cachedTotal
             && watermark.maxRowID >= cached.finalizedUpToRowID
             && cached.pendingRowIDs.count <= Self.maxPendingBindParams
         guard withinBounds else { return false }
-        let hasBaseline = cached.finalizedUpToRowID > 0 || cached.count == 0
+        let hasBaseline = cached.finalizedUpToRowID > 0 || cachedTotal == 0
         let hasDelta = watermark.maxRowID > cached.finalizedUpToRowID || !cached.pendingRowIDs.isEmpty
         return hasBaseline && hasDelta
     }
@@ -620,13 +718,17 @@ private extension T3Reader {
                         sqlite3_bind_int64(stmt, Int32(index + 2), rowID)
                     }
                 },
-                finalizedDaily: cached.finalizedDaily
+                finalizedDaily: cached.finalizedDaily,
+                isIncremental: true,
+                hadPendingRows: !pendingIDs.isEmpty
             )
         }
         return T3DailyQueryPlan(
             sql: Self.turnSelectSQL(includeRowID: watermark.supportsRowID),
             bind: nil,
-            finalizedDaily: [:]
+            finalizedDaily: [:],
+            isIncremental: false,
+            hadPendingRows: false
         )
     }
 
@@ -637,6 +739,7 @@ private extension T3Reader {
     ) {
         guard let provider = ReadOnlySQLite.text(stmt, 2),
               !Self.isTokscaleVisible(provider) else { return }
+        accumulator.foldedRowCount += 1
         let rowID = ReadOnlySQLite.int64(stmt, 0)
         let completedAt = ReadOnlySQLite.text(stmt, 1)
         let isCompleted = completedAt.map { !$0.isEmpty } ?? false
@@ -661,6 +764,7 @@ private extension T3Reader {
         if supportsRowID {
             if isCompleted {
                 accumulator.finalizedDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
+                accumulator.finalizedDirty = true
             } else {
                 accumulator.pendingDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
             }
@@ -678,6 +782,7 @@ private extension T3Reader {
             let merged = Self.mergedDaily(finalized: accumulator.finalizedDaily, pending: accumulator.pendingDaily)
             return T3CachedDaily(
                 count: watermark.count,
+                totalTurnCount: watermark.totalTurnCount,
                 maxWatermark: watermark.maxWatermark,
                 completedCount: watermark.completedCount,
                 finalizedUpToRowID: watermark.maxRowID,
@@ -690,6 +795,7 @@ private extension T3Reader {
         }
         return T3CachedDaily(
             count: watermark.count,
+            totalTurnCount: nil,
             maxWatermark: watermark.maxWatermark,
             completedCount: watermark.completedCount,
             finalizedUpToRowID: 0,
@@ -704,6 +810,7 @@ private extension T3Reader {
     func shouldPersistCache(previous: T3CachedDaily?, updated: T3CachedDaily) -> Bool {
         guard let previous else { return true }
         return updated.count != previous.count
+            || updated.totalTurnCount != previous.totalTurnCount
             || updated.maxWatermark != previous.maxWatermark
             || updated.completedCount != previous.completedCount
             || updated.finalizedUpToRowID != previous.finalizedUpToRowID
@@ -717,7 +824,8 @@ private extension T3Reader {
     func commitSignature(
         _ signature: SQLiteFileSignature?,
         hosted: [HostedAgent],
-        previous: T3CachedDaily?
+        previous: T3CachedDaily?,
+        finalizedChanged: Bool
     ) {
         guard var updated = dailyCache else { return }
         updated.fileSignature = signature
@@ -725,7 +833,7 @@ private extension T3Reader {
         dailyCache = updated
         let writeCold = pendingLegacyRemoval
             || previous == nil
-            || previous?.finalizedDaily != updated.finalizedDaily
+            || finalizedChanged
             || previous?.timeZoneID != updated.timeZoneID
         if writeCold || shouldPersistCache(previous: previous, updated: updated), let cacheName {
             persistDailyCache(updated, writeCold: writeCold, name: cacheName)

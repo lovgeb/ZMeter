@@ -39,6 +39,20 @@ extension PartitionedDictionaryCache where Entry: CachedTranscriptEntry {
         return resolved.entry
     }
 
+    mutating func removeValue(forKey key: String) -> Bool {
+        var removed = false
+        if hot.removeValue(forKey: key) != nil {
+            hotDirty = true
+            removed = true
+        }
+        if cold.removeValue(forKey: key) != nil {
+            coldDirty = true
+            forceColdWrite = true
+            removed = true
+        }
+        return removed
+    }
+
     mutating func finishTranscriptSync(
         keeping activeKeys: Set<String>,
         updatedKeys: Set<String>,

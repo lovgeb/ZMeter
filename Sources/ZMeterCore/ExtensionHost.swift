@@ -16,6 +16,7 @@ public final class LocalExtensionHost {
     private let userDefaults: UserDefaults
     let isExecutableFile: (String) -> Bool
     private let readManifestData: (URL, Int) -> Data?
+    let enumerateDirectory: (URL) -> [URL]
     let cacheLock = NSLock()
     var cachedDiscovery: CachedDiscovery?
 
@@ -28,18 +29,23 @@ public final class LocalExtensionHost {
         self.userDefaults = userDefaults
         self.isExecutableFile = isExecutableFile
         readManifestData = { BoundedFileReader.readData(at: $0, maxBytes: $1, followSymlinks: false) }
+        enumerateDirectory = Self.defaultEnumerateDirectory
     }
 
     init(
         extensionsDirectoryURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
         isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
-        readManifestData: @escaping (URL, Int) -> Data?
+        readManifestData: @escaping (URL, Int) -> Data? = {
+            BoundedFileReader.readData(at: $0, maxBytes: $1, followSymlinks: false)
+        },
+        enumerateDirectory: @escaping (URL) -> [URL] = LocalExtensionHost.defaultEnumerateDirectory
     ) {
         self.extensionsDirectoryURL = extensionsDirectoryURL ?? Self.defaultExtensionsDirectoryURL
         self.userDefaults = userDefaults
         self.isExecutableFile = isExecutableFile
         self.readManifestData = readManifestData
+        self.enumerateDirectory = enumerateDirectory
     }
 
     public func isExtensionEnabled(_ extensionID: String) -> Bool {
@@ -65,24 +71,18 @@ public final class LocalExtensionHost {
 
     public func discoverExtensions(forceRefresh: Bool = false) -> [DiscoveredExtension] {
         let enabled = enabledExtensionIDs()
-        let cached = snapshotCachedDiscovery()
-        let currentFingerprint = computeDiscoveryFingerprint(
-            enabled: enabled,
-            cachedExtensions: cached?.extensions
-        )
-        let canReuseCache = !forceRefresh
-            && cached?.extensions.allSatisfy(\.isValid) == true
-            && cached?.fingerprint == currentFingerprint
-        if canReuseCache, let cached {
-            return cached.extensions
+        if !forceRefresh, let cached = snapshotCachedDiscovery() {
+            let currentFingerprint = computeDiscoveryFingerprint(
+                enabled: enabled,
+                cachedFingerprint: cached.fingerprint
+            )
+            if cached.fingerprint == currentFingerprint {
+                return cached.extensions
+            }
         }
-        let discovered = scanExtensions(enabled: enabled)
-        let updatedFingerprint = computeDiscoveryFingerprint(
-            enabled: enabled,
-            cachedExtensions: discovered
-        )
-        storeCachedDiscovery(CachedDiscovery(fingerprint: updatedFingerprint, extensions: discovered))
-        return discovered
+        let scanned = scanExtensionsWithFingerprint(enabled: enabled)
+        storeCachedDiscovery(scanned)
+        return scanned.extensions
     }
 
     public func validateManifest(
@@ -186,29 +186,33 @@ public final class LocalExtensionHost {
         Set(userDefaults.stringArray(forKey: Self.enabledExtensionsDefaultsKey) ?? [])
     }
 
+    struct LoadedExtension {
+        let discovered: DiscoveredExtension
+        let candidateExecutablePath: String?
+    }
+
     func loadExtension(
         in directoryURL: URL,
         manifestURL: URL,
         enabled: Set<String>
-    ) -> DiscoveredExtension {
+    ) -> LoadedExtension {
         let folderID = directoryURL.lastPathComponent
         guard let dirPath = canonicalExtensionDirectoryPath(for: directoryURL) else {
-            let errText = ZMeterLogger.redact(ExtensionValidationError.executableEscapesDirectory.localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText)
+            return invalidLoaded(id: folderID, directoryURL: directoryURL, error: .executableEscapesDirectory)
         }
         let resolvedManifestPath = manifestURL.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
         guard !Self.isSymbolicLink(at: manifestURL), resolvedManifestPath.hasPrefix(dirPath + "/") else {
-            let errText = ZMeterLogger.redact(ExtensionValidationError.manifestEscapesDirectory.localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText)
+            return invalidLoaded(id: folderID, directoryURL: directoryURL, error: .manifestEscapesDirectory)
         }
         guard let data = readManifestData(manifestURL, Self.maxManifestBytes) else {
-            let errText = ZMeterLogger.redact(ExtensionValidationError.manifestTooLarge.localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: errText)
+            return invalidLoaded(id: folderID, directoryURL: directoryURL, error: .manifestTooLarge)
         }
+        var candidatePath: String?
         do {
             let manifest = try JSONDecoder().decode(ExtensionManifest.self, from: data)
+            candidatePath = candidateExecutablePath(for: manifest.command, in: directoryURL)
             let resolved = try validateManifest(manifest, in: directoryURL)
-            return DiscoveredExtension(
+            let discovered = DiscoveredExtension(
                 id: manifest.id,
                 directoryURL: directoryURL,
                 manifest: manifest,
@@ -217,29 +221,44 @@ public final class LocalExtensionHost {
                 validationError: nil,
                 isEnabled: enabled.contains(manifest.id)
             )
+            return LoadedExtension(
+                discovered: discovered,
+                candidateExecutablePath: candidatePath ?? resolved.executablePath
+            )
         } catch let validationError as ExtensionValidationError {
-            let redacted = ZMeterLogger.redact(validationError.localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: redacted)
+            return invalidLoaded(
+                id: folderID,
+                directoryURL: directoryURL,
+                error: validationError,
+                candidateExecutablePath: candidatePath
+            )
         } catch {
             let detail = ZMeterLogger.redact(error.localizedDescription)
-            let message = ZMeterLogger.redact(ExtensionValidationError.malformedManifest(detail).localizedDescription)
-            return invalidExtension(id: folderID, directoryURL: directoryURL, error: message)
+            return invalidLoaded(
+                id: folderID,
+                directoryURL: directoryURL,
+                error: .malformedManifest(detail),
+                candidateExecutablePath: candidatePath
+            )
         }
     }
 
-    private func invalidExtension(
+    private func invalidLoaded(
         id: String,
         directoryURL: URL,
-        error: String
-    ) -> DiscoveredExtension {
-        DiscoveredExtension(
+        error: ExtensionValidationError,
+        candidateExecutablePath: String? = nil
+    ) -> LoadedExtension {
+        let redacted = ZMeterLogger.redact(error.localizedDescription)
+        let discovered = DiscoveredExtension(
             id: id,
             directoryURL: directoryURL,
             manifest: nil,
             executablePath: nil,
             arguments: [],
-            validationError: error,
+            validationError: redacted,
             isEnabled: false
         )
+        return LoadedExtension(discovered: discovered, candidateExecutablePath: candidateExecutablePath)
     }
 }

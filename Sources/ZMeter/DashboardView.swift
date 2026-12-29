@@ -4,18 +4,11 @@ import ZMeterCore
 
 struct DashboardView: View {
     @EnvironmentObject var store: Store
+    @ObservedObject var state: DashboardViewState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    // Debug hook: ZMETER_PERIOD=day|week|month|year selects the initial time period.
-    @State private var selectedPeriod: TimePeriod
-    @State private var periodOffset: Int
-    @State private var selectedModelAgent: String?
-    @State private var scrollContentHeight: CGFloat = ZMetrics.defaultScrollContentHeight
-    @State private var headerHeight: CGFloat = ZMetrics.defaultHeaderHeight
-    @State private var footerHeight: CGFloat = ZMetrics.defaultFooterHeight
     @State private var scrollToAgentTrigger: Int = 0
     @State private var scrollToSubscriptionsTrigger: Int = 0
-    @State private var expandedQuotaProviders: Set<String> = []
 
     private let unclipped: Bool
     private let isSnapshot: Bool
@@ -23,31 +16,33 @@ struct DashboardView: View {
     private let overrideQuotas: [ProviderQuota]?
     private let initialEditingSubs: Bool
     private let previewHoveredTimeModel: String?
+    private let onBodyEvaluation: (@MainActor () -> Void)?
 
     init(
+        state: DashboardViewState? = nil,
         unclipped: Bool = ProcessInfo.processInfo.environment["ZMETER_UNCLIPPED"] == "1",
         isSnapshot: Bool = false,
         initialPeriod: TimePeriod = TimePeriod.fromEnv(ProcessInfo.processInfo.environment["ZMETER_PERIOD"]),
         initialPeriodOffset: Int = 0,
-        initialSelectedAgent: String? = {
-            let raw = ProcessInfo.processInfo.environment["ZMETER_AGENT"]?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return (raw?.isEmpty == false) ? raw : nil
-        }(),
+        initialSelectedAgent: String? = DashboardViewState.defaultSelectedAgent(),
         overrideLiveAgents: [LiveAgent]? = nil,
         overrideQuotas: [ProviderQuota]? = nil,
         initialEditingSubs: Bool = ProcessInfo.processInfo.environment["ZMETER_SUBS"] == "1",
-        previewHoveredTimeModel: String? = nil
+        previewHoveredTimeModel: String? = nil,
+        onBodyEvaluation: (@MainActor () -> Void)? = nil
     ) {
-        _selectedPeriod = State(initialValue: initialPeriod)
-        _periodOffset = State(initialValue: min(0, initialPeriodOffset))
-        _selectedModelAgent = State(initialValue: initialSelectedAgent)
+        self.state = state ?? DashboardViewState(
+            selectedPeriod: initialPeriod,
+            periodOffset: initialPeriodOffset,
+            selectedModelAgent: initialSelectedAgent
+        )
         self.unclipped = unclipped
         self.isSnapshot = isSnapshot
         self.overrideLiveAgents = overrideLiveAgents
         self.overrideQuotas = overrideQuotas
         self.initialEditingSubs = initialEditingSubs
         self.previewHoveredTimeModel = previewHoveredTimeModel
+        self.onBodyEvaluation = onBodyEvaluation
     }
 
     private static let integerFormatter: NumberFormatter = {
@@ -68,16 +63,17 @@ struct DashboardView: View {
     }
 
     var body: some View {
+        onBodyEvaluation?()
         let extraQuotas = resolvedExtraQuotas
         let activePeriod = activePeriodSnapshot
         let periodSummary = store.periodSubscriptionSummary(for: activePeriod)
-        let pinnedHeaderHeight: CGFloat = headerHeight > 0 ? ceil(headerHeight + 0.5) : 0
-        let pinnedFooterHeight: CGFloat = (!store.isShowingSettings && footerHeight > 0)
-            ? ceil(footerHeight + 0.5)
+        let pinnedHeaderHeight: CGFloat = state.headerHeight > 0 ? ceil(state.headerHeight + 0.5) : 0
+        let pinnedFooterHeight: CGFloat = (!store.isShowingSettings && state.footerHeight > 0)
+            ? ceil(state.footerHeight + 0.5)
             : 0
         let pinnedHeight = pinnedHeaderHeight + pinnedFooterHeight
 
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             Group {
                 if store.isShowingSettings {
                     SettingsNavigationHeader(
@@ -170,9 +166,9 @@ struct DashboardView: View {
                 BottomDockBarView(
                     activePeriod: activePeriod,
                     periodSummary: periodSummary,
-                    selectedPeriod: selectedPeriod,
-                    periodOffset: periodOffset,
-                    selectedModelAgent: selectedModelAgent,
+                    selectedPeriod: state.selectedPeriod,
+                    periodOffset: state.periodOffset,
+                    selectedModelAgent: state.selectedModelAgent,
                     overrideLiveAgents: overrideLiveAgents,
                     onFocusAgentFromLive: { agentID, target in
                         focusAgentFromLive(agentID, target: target)
@@ -193,23 +189,37 @@ struct DashboardView: View {
         .frame(
             height: (isSnapshot && unclipped && !store.isShowingSettings)
                 ? nil
-                : (min(max(scrollContentHeight, ZMetrics.minScrollHeight), ZMetrics.maxScrollHeight) + pinnedHeight)
+                :
+                (min(max(state.scrollContentHeight, ZMetrics.minScrollHeight), ZMetrics.maxScrollHeight) +
+                    pinnedHeight)
         )
-        .onPreferenceChange(ContentHeightKey.self) { if $0 > 0 { scrollContentHeight = $0 } }
-        .onPreferenceChange(HeaderHeightKey.self) { if $0 > 0 { headerHeight = $0 } }
-        .onPreferenceChange(FooterHeightKey.self) { if $0 > 0 { footerHeight = $0 } }
-        .onChange(of: selectedPeriod) { newPeriod in
-            resetSelectionsAfterPeriodChange(period: newPeriod, offset: periodOffset)
+        .onPreferenceChange(ContentHeightKey.self) {
+            if $0 > 0, state.scrollContentHeight != $0 {
+                state.scrollContentHeight = $0
+            }
         }
-        .onChange(of: periodOffset) { newOffset in
-            resetSelectionsAfterPeriodChange(period: selectedPeriod, offset: newOffset)
+        .onPreferenceChange(HeaderHeightKey.self) {
+            if $0 > 0, state.headerHeight != $0 {
+                state.headerHeight = $0
+            }
+        }
+        .onPreferenceChange(FooterHeightKey.self) {
+            if $0 > 0, state.footerHeight != $0 {
+                state.footerHeight = $0
+            }
+        }
+        .onChange(of: state.selectedPeriod) { newPeriod in
+            resetSelectionsAfterPeriodChange(period: newPeriod, offset: state.periodOffset)
+        }
+        .onChange(of: state.periodOffset) { newOffset in
+            resetSelectionsAfterPeriodChange(period: state.selectedPeriod, offset: newOffset)
         }
         .onChange(of: store.installedAgentInventory) { inventory in
-            if let agent = selectedModelAgent,
+            if let agent = state.selectedModelAgent,
                let inventory,
                !inventory.isInstalled(agent)
             {
-                selectedModelAgent = nil
+                state.selectedModelAgent = nil
             }
         }
         .onExitCommand {
@@ -232,30 +242,30 @@ struct DashboardView: View {
         guard !store.isShowingSettings, !store.isRecordingGlobalHotkey,
               !KeyboardShortcutGuard.isTextInputActive() else { return }
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            selectedPeriod = period
-            periodOffset = 0
+            state.selectedPeriod = period
+            state.periodOffset = 0
         }
     }
 
     private func resetSelectionsAfterPeriodChange(period: TimePeriod, offset: Int) {
-        if let agent = selectedModelAgent,
+        if let agent = state.selectedModelAgent,
            let snapshot = store.snapshot,
            snapshot.period(period, offset: offset).modelsByAgent[agent] == nil
         {
-            selectedModelAgent = nil
+            state.selectedModelAgent = nil
         }
     }
 
     private var activePeriodSnapshot: PeriodSnapshot {
         if let snapshot = store.snapshot {
-            return snapshot.period(selectedPeriod, offset: periodOffset)
+            return snapshot.period(state.selectedPeriod, offset: state.periodOffset)
         }
-        return SnapshotBuilder.buildPeriodSnapshot(period: selectedPeriod, offset: periodOffset, days: [])
+        return SnapshotBuilder.buildPeriodSnapshot(period: state.selectedPeriod, offset: state.periodOffset, days: [])
     }
 
     private func topPeriodNavigator(period: PeriodSnapshot, extraTopEmpty: Bool) -> some View {
         let canGoBack = canStepBackward(from: period)
-        let canGoForward = periodOffset < 0
+        let canGoForward = state.periodOffset < 0
 
         return HStack(alignment: .center, spacing: 6) {
             Button {
@@ -273,7 +283,7 @@ struct DashboardView: View {
             CapsuleSegmentedPicker(
                 options: TimePeriod.allCases,
                 title: \.shortLabel,
-                selection: $selectedPeriod,
+                selection: $state.selectedPeriod,
                 expandEqually: true,
                 onSelect: { _ in
                     jumpToCurrentPeriod()
@@ -336,17 +346,17 @@ struct DashboardView: View {
     }
 
     private func stepPeriod(_ delta: Int) {
-        let next = min(0, periodOffset + delta)
-        guard next != periodOffset else { return }
+        let next = min(0, state.periodOffset + delta)
+        guard next != state.periodOffset else { return }
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            periodOffset = next
+            state.periodOffset = next
         }
     }
 
     private func jumpToCurrentPeriod() {
-        guard periodOffset != 0 else { return }
+        guard state.periodOffset != 0 else { return }
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            periodOffset = 0
+            state.periodOffset = 0
         }
     }
 
@@ -397,7 +407,7 @@ struct DashboardView: View {
                     period: period,
                     installedAgentInventory: store.installedAgentInventory,
                     previewHoveredTimeModel: previewHoveredTimeModel,
-                    selectedModelAgent: $selectedModelAgent,
+                    selectedModelAgent: $state.selectedModelAgent,
                     onJumpToCurrentPeriod: { jumpToCurrentPeriod() }
                 )
                 .id("card-by-agent")
@@ -651,9 +661,9 @@ struct DashboardView: View {
 
     private func focusAgentFromLive(_ agentID: String, target: (TimePeriod, Int)) {
         withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-            selectedPeriod = target.0
-            periodOffset = target.1
-            selectedModelAgent = agentID
+            state.selectedPeriod = target.0
+            state.periodOffset = target.1
+            state.selectedModelAgent = agentID
             scrollToAgentTrigger += 1
         }
     }
@@ -1264,10 +1274,10 @@ struct DashboardView: View {
 
     private func toggleQuotaBurndown(for providerKey: String) {
         withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-            if expandedQuotaProviders.contains(providerKey) {
-                expandedQuotaProviders.remove(providerKey)
+            if state.expandedQuotaProviders.contains(providerKey) {
+                state.expandedQuotaProviders.remove(providerKey)
             } else {
-                expandedQuotaProviders.insert(providerKey)
+                state.expandedQuotaProviders.insert(providerKey)
             }
         }
     }
@@ -1283,7 +1293,7 @@ struct DashboardView: View {
             now: now,
             schedule: store.quotaSettings.paceSchedule
         )
-        let isExpanded = expandedQuotaProviders.contains(quota.canonicalKey)
+        let isExpanded = state.expandedQuotaProviders.contains(quota.canonicalKey)
         let hasBurndownWindow = items.contains { $0.window != nil && $0.percent != nil }
         return VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {

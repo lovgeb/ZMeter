@@ -209,7 +209,7 @@ final class AccountProfilesPollingTests: XCTestCase {
     }
 
     @MainActor
-    func testStoreProfileRenamePauseAndDeleteLifecycle() throws {
+    func testStoreProfileRenamePauseAndDeleteLifecycle() async throws {
         let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -225,15 +225,17 @@ final class AccountProfilesPollingTests: XCTestCase {
         )
         let store = Store(service: service, defaults: defaults)
 
-        let profile = try XCTUnwrap(store.addAccountProfile(
+        let added = await store.addAccountProfile(
             providerKey: "z.ai",
             label: "Personal",
             apiKey: "zai-personal-key",
             profileID: "personal"
-        ))
+        )
+        let profile = try XCTUnwrap(added)
 
         let slot = KeychainStore.glmAccount(forProfileID: "personal")
         XCTAssertTrue(keychain.hasKey(account: slot))
+        XCTAssertTrue(store.hasKeychainAPIKey(forProfile: profile))
 
         let quota = ProviderQuota(
             provider: "Z.ai",
@@ -262,8 +264,18 @@ final class AccountProfilesPollingTests: XCTestCase {
 
         store.deleteAccountProfile(id: profile.id)
         XCTAssertTrue(store.accountProfiles.isEmpty)
-        XCTAssertFalse(keychain.hasKey(account: slot))
+        XCTAssertFalse(store.hasKeychainAPIKey(forProfile: profile))
         XCTAssertFalse(store.quotaSettings.statusBarProviderKeys.contains(profile.accountKey))
         XCTAssertNil(store.quotaSettings.providerStyles[profile.accountKey])
+        try await waitUntilKeyDeleted(keychain: keychain, slot: slot)
+    }
+
+    @MainActor
+    private func waitUntilKeyDeleted(keychain: InMemoryProfileKeyStore, slot: String) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while keychain.hasKey(account: slot), Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertFalse(keychain.hasKey(account: slot))
     }
 }

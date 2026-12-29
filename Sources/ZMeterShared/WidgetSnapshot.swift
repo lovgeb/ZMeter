@@ -29,39 +29,6 @@ public struct WidgetTokenTotals: Codable, Equatable, Sendable {
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
 
-    /// Equatable fingerprint covering all fields read and rendered by ZMeterWidget
-    /// across small, medium, large, and provider-pinned configurations.
-    public struct RenderFingerprint: Equatable, Sendable {
-        public let statusBarQuotaMode: StatusBarQuotaMode
-        public let quotas: [ProviderQuota]
-        public let hiddenProviderKeys: [String]
-        public let providerStyles: [String: StatusBarProviderStyle]
-        public let quotaOrientation: StatusBarQuotaOrientation
-        public let paceSchedule: QuotaPaceSchedule
-        public let isQuotaStale: Bool
-        public let tokenTotals: WidgetTokenTotals?
-
-        public init(
-            statusBarQuotaMode: StatusBarQuotaMode,
-            quotas: [ProviderQuota],
-            hiddenProviderKeys: [String],
-            providerStyles: [String: StatusBarProviderStyle],
-            quotaOrientation: StatusBarQuotaOrientation = .remaining,
-            paceSchedule: QuotaPaceSchedule = .default,
-            isQuotaStale: Bool,
-            tokenTotals: WidgetTokenTotals?
-        ) {
-            self.statusBarQuotaMode = statusBarQuotaMode
-            self.quotas = quotas
-            self.hiddenProviderKeys = hiddenProviderKeys
-            self.providerStyles = providerStyles
-            self.quotaOrientation = quotaOrientation
-            self.paceSchedule = paceSchedule.sanitized
-            self.isQuotaStale = isQuotaStale
-            self.tokenTotals = tokenTotals
-        }
-    }
-
     public let schemaVersion: Int
     public let generatedAt: Date
     public let tokenTotals: WidgetTokenTotals?
@@ -113,17 +80,31 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    public var statusBarQuotaMode: StatusBarQuotaMode {
+    public func statusBarQuotaMode(now: Date) -> StatusBarQuotaMode {
         StatusBarQuotaMode.resolve(
             from: quotas,
             settings: displaySettings,
-            context: quotaDefaultContext
+            context: quotaDefaultContext,
+            now: now
         )
     }
 
+    public var statusBarQuotaMode: StatusBarQuotaMode {
+        statusBarQuotaMode(now: Date())
+    }
+
     public var renderFingerprint: RenderFingerprint {
-        RenderFingerprint(
-            statusBarQuotaMode: statusBarQuotaMode,
+        let resolvedMode = statusBarQuotaMode(now: generatedAt)
+        let normalizedMode = StatusBarQuotaMode(
+            items: resolvedMode.items,
+            placeholderStyle: resolvedMode.placeholderStyle,
+            quotaOrientation: resolvedMode.quotaOrientation,
+            paceSchedule: resolvedMode.paceSchedule,
+            limitingSelection: nil
+        )
+        return RenderFingerprint(
+            statusBarSourceMode: displaySettings.statusBarSourceMode,
+            statusBarQuotaMode: normalizedMode,
             quotas: quotas,
             hiddenProviderKeys: displaySettings.hiddenProviderKeys,
             providerStyles: displaySettings.providerStyles,
@@ -298,6 +279,44 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
                 )
             ]
         )
+    }
+}
+
+public extension WidgetSnapshot {
+    /// Equatable fingerprint covering all fields read and rendered by ZMeterWidget
+    /// across small, medium, large, and provider-pinned configurations.
+    struct RenderFingerprint: Equatable, Sendable {
+        public let statusBarSourceMode: StatusBarQuotaSourceMode
+        public let statusBarQuotaMode: StatusBarQuotaMode
+        public let quotas: [ProviderQuota]
+        public let hiddenProviderKeys: [String]
+        public let providerStyles: [String: StatusBarProviderStyle]
+        public let quotaOrientation: StatusBarQuotaOrientation
+        public let paceSchedule: QuotaPaceSchedule
+        public let isQuotaStale: Bool
+        public let tokenTotals: WidgetTokenTotals?
+
+        public init(
+            statusBarSourceMode: StatusBarQuotaSourceMode = .pinned,
+            statusBarQuotaMode: StatusBarQuotaMode,
+            quotas: [ProviderQuota],
+            hiddenProviderKeys: [String],
+            providerStyles: [String: StatusBarProviderStyle],
+            quotaOrientation: StatusBarQuotaOrientation = .remaining,
+            paceSchedule: QuotaPaceSchedule = .default,
+            isQuotaStale: Bool,
+            tokenTotals: WidgetTokenTotals?
+        ) {
+            self.statusBarSourceMode = statusBarSourceMode
+            self.statusBarQuotaMode = statusBarQuotaMode
+            self.quotas = quotas
+            self.hiddenProviderKeys = hiddenProviderKeys
+            self.providerStyles = providerStyles
+            self.quotaOrientation = quotaOrientation
+            self.paceSchedule = paceSchedule.sanitized
+            self.isQuotaStale = isQuotaStale
+            self.tokenTotals = tokenTotals
+        }
     }
 }
 

@@ -559,6 +559,7 @@ public final class TokscaleService {
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
+    private let extensionQueue = DispatchQueue(label: "zmeter.tokscale.extensions", qos: .utility)
     let pathLock = NSLock()
     let keychain: APIKeyStoring
     let localConfigURL: URL
@@ -575,9 +576,28 @@ public final class TokscaleService {
     private let maxStdoutBytes: Int
     private let maxStderrBytes: Int
     private let killGracePeriod: TimeInterval
+    private final class InFlightLookup {
+        let group = DispatchGroup()
+        let generation: UInt64
+        var result: String?
+
+        init(generation: UInt64) {
+            self.generation = generation
+        }
+    }
+
+    private enum LookupPlan {
+        case cached(String)
+        case negativelyCached
+        case join(InFlightLookup)
+        case own(InFlightLookup)
+    }
+
     let extensionHost: LocalExtensionHost
     var cachedBinaries: [CLITool: String] = [:]
     private var negativeLookupTimestamps: [CLITool: Date] = [:]
+    private var inFlightLookups: [CLITool: InFlightLookup] = [:]
+    private var lookupGenerations: [CLITool: UInt64] = [:]
 
     public var extensionsDirectoryURL: URL {
         extensionHost.extensionsDirectoryURL
@@ -1161,6 +1181,30 @@ public final class TokscaleService {
         keychain.readKey(account: account) != nil
     }
 
+    public func hasKeychainAPIKey(
+        account: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(hasKeychainAPIKey(account: account))
+        }
+    }
+
+    public func loadAccountProfileKeychainPresence(
+        accounts: [String],
+        completion: @escaping ([String: Bool]) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            var presence: [String: Bool] = [:]
+            for rawAccount in accounts {
+                let account = rawAccount.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !account.isEmpty, presence[account] == nil else { continue }
+                presence[account] = hasKeychainAPIKey(account: account)
+            }
+            completion(presence)
+        }
+    }
+
     public func hasKeychainAPIKey() -> Bool {
         hasKeychainAPIKey(forProvider: "z.ai")
     }
@@ -1178,6 +1222,16 @@ public final class TokscaleService {
             ZMeterLogger.registerSensitiveValue(value, forKey: account)
         }
         return saved
+    }
+
+    public func saveAPIKeyToKeychain(
+        _ value: String,
+        account: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(saveAPIKeyToKeychain(value, account: account))
+        }
     }
 
     @discardableResult
@@ -1215,6 +1269,15 @@ public final class TokscaleService {
             }
         }
         return deleted
+    }
+
+    public func deleteAPIKeyFromKeychain(
+        account: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(deleteAPIKeyFromKeychain(account: account))
+        }
     }
 
     @discardableResult
@@ -1294,6 +1357,15 @@ public final class TokscaleService {
 
     public func discoverExtensions(forceRefresh: Bool = false) -> [DiscoveredExtension] {
         extensionHost.discoverExtensions(forceRefresh: forceRefresh)
+    }
+
+    public func discoverExtensions(
+        forceRefresh: Bool = false,
+        completion: @escaping ([DiscoveredExtension]) -> Void
+    ) {
+        extensionQueue.async { [self] in
+            completion(extensionHost.discoverExtensions(forceRefresh: forceRefresh))
+        }
     }
 
     public func isExtensionEnabled(_ extensionID: String) -> Bool {
@@ -1391,9 +1463,24 @@ public final class TokscaleService {
             invalidateBinaryCaches()
             (keychain as? KeychainStore)?.invalidateCache()
         }
-        let tokscale = resolveBinary(for: .tokscale)
-        let omp = resolveBinary(for: .omp)
+        let group = DispatchGroup()
+        let concurrent = DispatchQueue.global(qos: .utility)
+        var tokscale: String?
+        var omp: String?
+
+        group.enter()
+        concurrent.async { [self] in
+            defer { group.leave() }
+            tokscale = resolveBinary(for: .tokscale)
+        }
+        group.enter()
+        concurrent.async { [self] in
+            defer { group.leave() }
+            omp = resolveBinary(for: .omp)
+        }
         let keyState = resolveAPIKeyState()
+        group.wait()
+
         return PrerequisiteStatus(
             tokscalePath: tokscale,
             hasNpx: false,
@@ -1423,8 +1510,9 @@ public final class TokscaleService {
         pathLock.lock()
         cachedBinaries[.tokscale] = trimmed
         negativeLookupTimestamps.removeValue(forKey: .tokscale)
-        pathLock.unlock()
+        bumpLookupGenerationLocked(for: .tokscale)
         userDefaults.set(trimmed, forKey: CLITool.tokscale.defaultsKey)
+        pathLock.unlock()
         return true
     }
 
@@ -1435,6 +1523,7 @@ public final class TokscaleService {
                 cachedBinaries.removeValue(forKey: tool)
                 userDefaults.removeObject(forKey: tool.defaultsKey)
             }
+            bumpLookupGenerationLocked(for: tool)
         }
         negativeLookupTimestamps.removeAll()
         pathLock.unlock()
@@ -1724,26 +1813,75 @@ public final class TokscaleService {
             pathLock.unlock()
             return saved
         }
-
-        let found: String?
         if let candidate = candidatePaths(for: tool).first(where: { isExecutableFile($0) }) {
-            found = candidate
-        } else if isNegativelyCached(tool) {
-            return nil
-        } else {
-            found = shellWhichProvider(tool.command)
+            pathLock.lock()
+            cachedBinaries[tool] = candidate
+            negativeLookupTimestamps.removeValue(forKey: tool)
+            userDefaults.set(candidate, forKey: tool.defaultsKey)
+            pathLock.unlock()
+            return candidate
         }
-        guard let found else {
-            recordNegativeLookup(tool)
-            return nil
-        }
+        return resolveViaShellWhich(for: tool)
+    }
 
+    private func resolveViaShellWhich(for tool: CLITool) -> String? {
+        let currentTime = negativeCacheTTL > 0 ? now() : nil
+        switch acquireLookupPlan(for: tool, now: currentTime) {
+        case let .cached(cached):
+            return cached
+        case .negativelyCached:
+            return nil
+        case let .join(existing):
+            existing.group.wait()
+            return existing.result
+        case let .own(lookup):
+            let found = shellWhichProvider(tool.command)
+            completeLookup(lookup, for: tool, found: found)
+            return found
+        }
+    }
+
+    private func acquireLookupPlan(for tool: CLITool, now currentTime: Date?) -> LookupPlan {
         pathLock.lock()
-        cachedBinaries[tool] = found
-        negativeLookupTimestamps.removeValue(forKey: tool)
+        defer { pathLock.unlock() }
+        if let cached = cachedBinaries[tool], isExecutableFile(cached) {
+            return .cached(cached)
+        }
+        if let currentTime, isNegativelyCachedLocked(tool, now: currentTime) {
+            return .negativelyCached
+        }
+        if let existing = inFlightLookups[tool] {
+            return .join(existing)
+        }
+        let lookup = InFlightLookup(generation: lookupGenerations[tool, default: 0])
+        lookup.group.enter()
+        inFlightLookups[tool] = lookup
+        return .own(lookup)
+    }
+
+    private func completeLookup(_ lookup: InFlightLookup, for tool: CLITool, found: String?) {
+        let failedTimestamp = (found == nil && negativeCacheTTL > 0) ? now() : nil
+        pathLock.lock()
+        lookup.result = found
+        if inFlightLookups[tool] === lookup {
+            inFlightLookups.removeValue(forKey: tool)
+        }
+        if lookupGenerations[tool, default: 0] == lookup.generation {
+            if let found {
+                cachedBinaries[tool] = found
+                negativeLookupTimestamps.removeValue(forKey: tool)
+                userDefaults.set(found, forKey: tool.defaultsKey)
+            } else if let failedTimestamp {
+                negativeLookupTimestamps[tool] = failedTimestamp
+            }
+        }
         pathLock.unlock()
-        userDefaults.set(found, forKey: tool.defaultsKey)
-        return found
+        lookup.group.leave()
+    }
+
+    private func bumpLookupGenerationLocked(for tool: CLITool) {
+        lookupGenerations[tool, default: 0] &+= 1
+        inFlightLookups.removeValue(forKey: tool)
     }
 
     func isNegativelyCached(_ tool: CLITool) -> Bool {
@@ -1751,6 +1889,10 @@ public final class TokscaleService {
         let currentTime = now()
         pathLock.lock()
         defer { pathLock.unlock() }
+        return isNegativelyCachedLocked(tool, now: currentTime)
+    }
+
+    private func isNegativelyCachedLocked(_ tool: CLITool, now currentTime: Date) -> Bool {
         guard let failedAt = negativeLookupTimestamps[tool] else { return false }
         let elapsed = currentTime.timeIntervalSince(failedAt)
         if elapsed >= 0, elapsed < negativeCacheTTL {
@@ -1760,19 +1902,12 @@ public final class TokscaleService {
         return false
     }
 
-    private func recordNegativeLookup(_ tool: CLITool) {
-        guard negativeCacheTTL > 0 else { return }
-        let timestamp = now()
-        pathLock.lock()
-        negativeLookupTimestamps[tool] = timestamp
-        pathLock.unlock()
-    }
-
     private func invalidateBinary(for tool: CLITool) {
-        userDefaults.removeObject(forKey: tool.defaultsKey)
         pathLock.lock()
         cachedBinaries[tool] = nil
         negativeLookupTimestamps.removeValue(forKey: tool)
+        bumpLookupGenerationLocked(for: tool)
+        userDefaults.removeObject(forKey: tool.defaultsKey)
         pathLock.unlock()
     }
 

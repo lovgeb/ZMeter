@@ -1,5 +1,26 @@
 import Foundation
 
+public struct DevecoSummary: Equatable, Sendable {
+    /// day key ("yyyy-MM-dd", local) → model id (lowercased) → usage
+    public var daily: DailyUsageTable
+    public var lastActivity: Date?
+    public var revision: UUID?
+
+    public init(
+        daily: DailyUsageTable = [:],
+        lastActivity: Date? = nil,
+        revision: UUID? = nil
+    ) {
+        self.daily = daily
+        self.lastActivity = lastActivity
+        self.revision = revision
+    }
+
+    public static func == (lhs: DevecoSummary, rhs: DevecoSummary) -> Bool {
+        lhs.daily == rhs.daily && lhs.lastActivity == rhs.lastActivity
+    }
+}
+
 struct DevecoCachedMessage: Codable, Equatable {
     var day: String
     var model: String

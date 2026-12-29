@@ -1,6 +1,15 @@
 import Foundation
 
 extension LocalExtensionHost {
+    struct ExecutableFingerprint: Equatable {
+        let candidatePath: String
+        let exists: Bool
+        let isSymlink: Bool
+        let resolvedPath: String
+        let mtime: Date?
+        let isRunnable: Bool
+    }
+
     struct ExtensionEntryFingerprint: Equatable {
         let folderName: String
         let directoryMtime: Date?
@@ -8,10 +17,7 @@ extension LocalExtensionHost {
         let manifestIsSymlink: Bool
         let manifestMtime: Date?
         let manifestSize: UInt64?
-        let executablePath: String?
-        let executableIsSymlink: Bool?
-        let executableMtime: Date?
-        let executableIsRunnable: Bool?
+        let executable: ExecutableFingerprint?
     }
 
     struct DiscoveryFingerprint: Equatable {
@@ -26,6 +32,14 @@ extension LocalExtensionHost {
         var extensions: [DiscoveredExtension]
     }
 
+    static func defaultEnumerateDirectory(_ url: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(
+            at: url,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+    }
+
     func snapshotCachedDiscovery() -> CachedDiscovery? {
         cacheLock.lock()
         defer { cacheLock.unlock() }
@@ -38,38 +52,68 @@ extension LocalExtensionHost {
         cacheLock.unlock()
     }
 
-    func scanExtensions(enabled: Set<String>) -> [DiscoveredExtension] {
+    func scanExtensionsWithFingerprint(enabled: Set<String>) -> CachedDiscovery {
         let fileManager = FileManager.default
         let basePath = extensionsDirectoryURL.path(percentEncoded: false)
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: basePath, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return []
+            let emptyFingerprint = DiscoveryFingerprint(
+                directoryExists: false,
+                directoryMtime: nil,
+                enabledIDs: enabled,
+                entries: []
+            )
+            return CachedDiscovery(fingerprint: emptyFingerprint, extensions: [])
         }
-        let children = (try? fileManager.contentsOfDirectory(
-            at: extensionsDirectoryURL,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
+        let dirAttrs = try? fileManager.attributesOfItem(atPath: basePath)
+        let dirMtime = dirAttrs?[.modificationDate] as? Date
+        let sortedChildren = enumerateDirectory(extensionsDirectoryURL)
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
         var discovered: [DiscoveredExtension] = []
-        for childURL in children {
-            guard !Self.isSymbolicLink(at: childURL) else {
+        var entries: [ExtensionEntryFingerprint] = []
+        for childURL in sortedChildren {
+            guard let scannedChild = scanChildDirectory(childURL, enabled: enabled, fileManager: fileManager) else {
                 continue
             }
-            var childIsDir: ObjCBool = false
-            let childPath = childURL.path(percentEncoded: false)
-            guard fileManager.fileExists(atPath: childPath, isDirectory: &childIsDir), childIsDir.boolValue else {
-                continue
+            if let ext = scannedChild.discovered {
+                discovered.append(ext)
             }
-            let manifestURL = childURL.appending(component: "manifest.json", directoryHint: .notDirectory)
-            let manifestPath = manifestURL.path(percentEncoded: false)
-            guard fileManager.fileExists(atPath: manifestPath) || Self.isSymbolicLink(at: manifestURL) else {
-                continue
-            }
-            discovered.append(loadExtension(in: childURL, manifestURL: manifestURL, enabled: enabled))
+            entries.append(scannedChild.entry)
         }
 
-        return Self.deduplicateDiscoveredExtensions(discovered).sorted { $0.id < $1.id }
+        let fingerprint = DiscoveryFingerprint(
+            directoryExists: true,
+            directoryMtime: dirMtime,
+            enabledIDs: enabled,
+            entries: entries
+        )
+        let sortedExtensions = Self.deduplicateDiscoveredExtensions(discovered).sorted { $0.id < $1.id }
+        return CachedDiscovery(fingerprint: fingerprint, extensions: sortedExtensions)
+    }
+
+    private func scanChildDirectory(
+        _ childURL: URL,
+        enabled: Set<String>,
+        fileManager: FileManager
+    ) -> (discovered: DiscoveredExtension?, entry: ExtensionEntryFingerprint)? {
+        guard !Self.isSymbolicLink(at: childURL) else { return nil }
+        var childIsDir: ObjCBool = false
+        let childPath = childURL.path(percentEncoded: false)
+        guard fileManager.fileExists(atPath: childPath, isDirectory: &childIsDir), childIsDir.boolValue else {
+            return nil
+        }
+        let manifestURL = childURL.appending(component: "manifest.json", directoryHint: .notDirectory)
+        let manifestPath = manifestURL.path(percentEncoded: false)
+        let manifestExists = fileManager.fileExists(atPath: manifestPath) || Self.isSymbolicLink(at: manifestURL)
+        let loaded = manifestExists ? loadExtension(in: childURL, manifestURL: manifestURL, enabled: enabled) : nil
+        let entry = entryFingerprint(
+            for: childURL,
+            childPath: childPath,
+            candidateExecutablePath: loaded?.candidateExecutablePath,
+            fileManager: fileManager
+        )
+        return (loaded?.discovered, entry)
     }
 
     func updateCachedEnabledIDs(_ enabled: Set<String>) {
@@ -98,7 +142,7 @@ extension LocalExtensionHost {
 
     func computeDiscoveryFingerprint(
         enabled: Set<String>,
-        cachedExtensions: [DiscoveredExtension]?
+        cachedFingerprint: DiscoveryFingerprint
     ) -> DiscoveryFingerprint {
         let fileManager = FileManager.default
         let basePath = extensionsDirectoryURL.path(percentEncoded: false)
@@ -113,25 +157,19 @@ extension LocalExtensionHost {
         }
         let dirAttrs = try? fileManager.attributesOfItem(atPath: basePath)
         let dirMtime = dirAttrs?[.modificationDate] as? Date
-        let children = (try? fileManager.contentsOfDirectory(
-            at: extensionsDirectoryURL,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
+        let sortedChildren = enumerateDirectory(extensionsDirectoryURL)
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-        var cachedByFolder: [String: DiscoveredExtension] = [:]
-        if let cachedExtensions {
-            for ext in cachedExtensions {
-                cachedByFolder[ext.directoryURL.lastPathComponent] = ext
+        var candidateByFolder: [String: String] = [:]
+        for entry in cachedFingerprint.entries {
+            if let candidatePath = entry.executable?.candidatePath {
+                candidateByFolder[entry.folderName] = candidatePath
             }
         }
 
-        let sortedChildren = children.sorted { $0.lastPathComponent < $1.lastPathComponent }
         var entries: [ExtensionEntryFingerprint] = []
         for childURL in sortedChildren {
-            guard !Self.isSymbolicLink(at: childURL) else {
-                continue
-            }
+            guard !Self.isSymbolicLink(at: childURL) else { continue }
             let childPath = childURL.path(percentEncoded: false)
             var childIsDir: ObjCBool = false
             guard fileManager.fileExists(atPath: childPath, isDirectory: &childIsDir), childIsDir.boolValue else {
@@ -141,7 +179,7 @@ extension LocalExtensionHost {
                 entryFingerprint(
                     for: childURL,
                     childPath: childPath,
-                    cachedExtension: cachedByFolder[childURL.lastPathComponent],
+                    candidateExecutablePath: candidateByFolder[childURL.lastPathComponent],
                     fileManager: fileManager
                 )
             )
@@ -158,7 +196,7 @@ extension LocalExtensionHost {
     private func entryFingerprint(
         for childURL: URL,
         childPath: String,
-        cachedExtension: DiscoveredExtension?,
+        candidateExecutablePath: String?,
         fileManager: FileManager
     ) -> ExtensionEntryFingerprint {
         let childAttrs = try? fileManager.attributesOfItem(atPath: childPath)
@@ -170,13 +208,9 @@ extension LocalExtensionHost {
             ? (try? fileManager.attributesOfItem(atPath: manifestPath))
             : nil
         let manifestSize = (manifestAttrs?[.size] as? NSNumber)?.uint64Value
-
-        let execPath = cachedExtension?.executablePath
-        let execIsSymlink = execPath.map { Self.isSymbolicLink(at: URL(filePath: $0, directoryHint: .notDirectory)) }
-        let execAttrs = (execIsSymlink == false)
-            ? execPath.flatMap { try? fileManager.attributesOfItem(atPath: $0) }
-            : nil
-        let execRunnable = (execIsSymlink == false) ? execPath.map { isExecutableFile($0) } : nil
+        let executable = candidateExecutablePath.map {
+            executableFingerprint(for: $0, fileManager: fileManager)
+        }
 
         return ExtensionEntryFingerprint(
             folderName: childURL.lastPathComponent,
@@ -185,10 +219,31 @@ extension LocalExtensionHost {
             manifestIsSymlink: manifestIsSymlink,
             manifestMtime: manifestAttrs?[.modificationDate] as? Date,
             manifestSize: manifestSize,
-            executablePath: execPath,
-            executableIsSymlink: execIsSymlink,
-            executableMtime: execAttrs?[.modificationDate] as? Date,
-            executableIsRunnable: execRunnable
+            executable: executable
+        )
+    }
+
+    private func executableFingerprint(
+        for candidatePath: String,
+        fileManager: FileManager
+    ) -> ExecutableFingerprint {
+        let candidateURL = URL(filePath: candidatePath, directoryHint: .notDirectory)
+        let isSymlink = Self.isSymbolicLink(at: candidateURL)
+        let resolvedPath = candidateURL.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+        var targetIsDir: ObjCBool = false
+        let targetFileExists = fileManager.fileExists(atPath: resolvedPath, isDirectory: &targetIsDir)
+            && !targetIsDir.boolValue
+        let exists = targetFileExists || isSymlink
+        let attrs = targetFileExists ? (try? fileManager.attributesOfItem(atPath: resolvedPath)) : nil
+        let isRunnable = targetFileExists ? isExecutableFile(resolvedPath) : false
+
+        return ExecutableFingerprint(
+            candidatePath: candidatePath,
+            exists: exists,
+            isSymlink: isSymlink,
+            resolvedPath: resolvedPath,
+            mtime: attrs?[.modificationDate] as? Date,
+            isRunnable: isRunnable
         )
     }
 }

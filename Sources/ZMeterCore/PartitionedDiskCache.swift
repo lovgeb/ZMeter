@@ -163,13 +163,13 @@ public extension ReaderDiskCache {
 /// Manages a disjoint cold + hot dictionary in memory with 24h hot classification,
 /// periodic compaction, bounded cold write throttling, and legacy single-file migration.
 struct PartitionedDictionaryCache<Entry: Codable> {
-    private(set) var cold: [String: Entry] = [:]
-    private(set) var hot: [String: Entry] = [:]
+    var cold: [String: Entry] = [:]
+    var hot: [String: Entry] = [:]
     private var throttle: ReaderDiskCache.ColdWriteThrottle
     private let hotWindow: TimeInterval
-    private var coldDirty = false
-    private var hotDirty = false
-    private var forceColdWrite = false
+    var coldDirty = false
+    var hotDirty = false
+    var forceColdWrite = false
     var loaded = false
     private var pendingLegacyName: String?
 
