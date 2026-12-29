@@ -615,7 +615,9 @@ final class Store: ObservableObject {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
-        quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+        let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
+        AppLanguage.setUserPreference(loadedSettings.appLanguage)
+        quotaSettings = loadedSettings
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
@@ -1822,6 +1824,12 @@ final class Store: ObservableObject {
         applyQuotaSettings(next)
     }
 
+    func setAppLanguage(_ language: AppLanguagePreference) {
+        var next = quotaSettings
+        next.setAppLanguage(language)
+        applyQuotaSettings(next)
+    }
+
     func setRefreshInterval(_ interval: RefreshInterval) {
         var next = quotaSettings
         next.setRefreshInterval(interval)
@@ -1914,6 +1922,11 @@ final class Store: ObservableObject {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
         let previous = quotaSettings
+        let languageChanged = previous.appLanguage != sanitized.appLanguage
+        if languageChanged {
+            AppLanguage.setUserPreference(sanitized.appLanguage)
+            SharedDateFormatter.invalidateFormatterCache()
+        }
         quotaSettings = sanitized
         QuotaDisplayPersistence.save(sanitized, to: defaults)
         syncKeepAwake()
@@ -1937,6 +1950,7 @@ final class Store: ObservableObject {
             || previous.providerStyles != sanitized.providerStyles
             || previous.defaultProviderStyle != sanitized.defaultProviderStyle
             || previous.paceSchedule != sanitized.paceSchedule
+            || languageChanged
         if widgetDisplayChanged {
             syncWidgetSnapshot(immediateReload: true)
         }
@@ -2793,7 +2807,13 @@ final class Store: ObservableObject {
         stagedPortablePreferencesImport = nil
         do {
             _ = try PortablePreferencesStore.applyBundle(previous, into: defaults)
-            quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+            let reloadedSettings = QuotaDisplayPersistence.load(from: defaults)
+            let languageChanged = reloadedSettings.appLanguage != quotaSettings.appLanguage
+            AppLanguage.setUserPreference(reloadedSettings.appLanguage)
+            if languageChanged {
+                SharedDateFormatter.invalidateFormatterCache()
+            }
+            quotaSettings = reloadedSettings
             subscriptions = SubscriptionPersistence.load(from: defaults)
             syncKeepAwake()
             scheduleNextRefresh()
@@ -2837,7 +2857,13 @@ final class Store: ObservableObject {
             let applied = try PortablePreferencesStore.applyBundle(bundle, into: defaults)
             lastImportUndoSnapshot = previousBundle
             stagedPortablePreferencesImport = nil
-            quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+            let reloadedSettings = QuotaDisplayPersistence.load(from: defaults)
+            let languageChanged = reloadedSettings.appLanguage != quotaSettings.appLanguage
+            AppLanguage.setUserPreference(reloadedSettings.appLanguage)
+            if languageChanged {
+                SharedDateFormatter.invalidateFormatterCache()
+            }
+            quotaSettings = reloadedSettings
             subscriptions = SubscriptionPersistence.load(from: defaults)
             syncKeepAwake()
             scheduleNextRefresh()

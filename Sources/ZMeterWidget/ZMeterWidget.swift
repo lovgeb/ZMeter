@@ -44,6 +44,7 @@ struct ZMeterWidgetTimelineLoader {
         now: Date = Date()
     ) -> ZMeterWidgetEntry {
         if let stored = store.load() {
+            AppLanguage.setUserPreference(stored.displaySettings.appLanguage)
             return ZMeterWidgetEntry(
                 date: now,
                 snapshot: stored,
@@ -68,6 +69,9 @@ struct ZMeterWidgetTimelineLoader {
         now: Date = Date()
     ) -> Timeline<ZMeterWidgetEntry> {
         let stored = store.load()
+        if let stored {
+            AppLanguage.setUserPreference(stored.displaySettings.appLanguage)
+        }
         let entries = ZMeterWidgetTimelineProvider.makeEntries(
             for: stored,
             selectedProviderKey: selectedProviderKey,

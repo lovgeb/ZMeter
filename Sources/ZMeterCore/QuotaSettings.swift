@@ -236,6 +236,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var todayCardProviderKeys: [String] = []
     public var hiddenProviderKeys: [String] = []
     public var hasCustomized: Bool = false
+    public var appLanguage: AppLanguagePreference = .system
     public var refreshInterval: RefreshInterval = .auto
     public var keepAwakeMode: KeepAwakeMode = .off
     public var keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes
@@ -265,6 +266,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         todayCardProviderKeys: [String] = [],
         hiddenProviderKeys: [String] = [],
         hasCustomized: Bool = false,
+        appLanguage: AppLanguagePreference = .system,
         refreshInterval: RefreshInterval = .auto,
         keepAwakeMode: KeepAwakeMode = .off,
         keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes,
@@ -299,6 +301,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             limit: nil
         )
         self.hasCustomized = hasCustomized
+        self.appLanguage = appLanguage
         self.refreshInterval = refreshInterval
         self.keepAwakeMode = keepAwakeMode
         self.keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes)
@@ -327,6 +330,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case todayCardProviderKeys
         case hiddenProviderKeys
         case hasCustomized
+        case appLanguage
         case refreshInterval
         case keepAwakeMode
         case keepAwakeCooldownMinutes
@@ -378,6 +382,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             limit: nil
         )
         hasCustomized = try container.decodeIfPresent(Bool.self, forKey: .hasCustomized) ?? false
+        appLanguage = try container.decodeIfPresent(AppLanguagePreference.self, forKey: .appLanguage) ?? .system
         refreshInterval = try container.decodeIfPresent(
             RefreshInterval.self,
             forKey: .refreshInterval
@@ -459,6 +464,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         )
         try container.encode(cleanedHidden, forKey: .hiddenProviderKeys)
         try container.encode(hasCustomized, forKey: .hasCustomized)
+        try container.encode(appLanguage, forKey: .appLanguage)
         try container.encode(refreshInterval, forKey: .refreshInterval)
         try container.encode(keepAwakeMode, forKey: .keepAwakeMode)
         try container.encode(
@@ -797,6 +803,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         refreshInterval = interval
     }
 
+    public mutating func setAppLanguage(_ language: AppLanguagePreference) {
+        appLanguage = language
+    }
+
     public mutating func setKeepAwakeMode(_ mode: KeepAwakeMode) {
         keepAwakeMode = mode
     }
@@ -877,6 +887,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             todayCardProviderKeys: todayCardProviderKeys,
             hiddenProviderKeys: hiddenProviderKeys,
             hasCustomized: hasCustomized,
+            appLanguage: appLanguage,
             refreshInterval: refreshInterval,
             keepAwakeMode: keepAwakeMode,
             keepAwakeCooldownMinutes: keepAwakeCooldownMinutes,

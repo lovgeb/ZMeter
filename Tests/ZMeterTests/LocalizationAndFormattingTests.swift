@@ -206,6 +206,50 @@ final class LocalizationAndFormattingTests: XCTestCase {
         XCTAssertFalse(zhTranslations.values.contains { $0.contains("智能体") })
     }
 
+    func testAppLanguagePreferenceDisplayTitlesUseNativeFixedNames() {
+        XCTAssertEqual(AppLanguagePreference.system.displayTitle(chinese: false), "System")
+        XCTAssertEqual(AppLanguagePreference.system.displayTitle(chinese: true), "跟随系统")
+        XCTAssertEqual(AppLanguagePreference.english.displayTitle(chinese: false), "English")
+        XCTAssertEqual(AppLanguagePreference.english.displayTitle(chinese: true), "English")
+        XCTAssertEqual(AppLanguagePreference.simplifiedChinese.displayTitle(chinese: false), "简体中文")
+        XCTAssertEqual(AppLanguagePreference.simplifiedChinese.displayTitle(chinese: true), "简体中文")
+        XCTAssertEqual(L("Language", chinese: false), "Language")
+        XCTAssertEqual(L("Language", chinese: true), "语言")
+        XCTAssertEqual(
+            L("Overridden by ZMETER_LANG environment variable", chinese: true),
+            "当前由 ZMETER_LANG 环境变量覆盖"
+        )
+    }
+
+    func testQuotaDisplaySettingsAppLanguagePersistenceAndLegacyDecoding() throws {
+        // Legacy JSON without appLanguage decodes cleanly with default .system
+        let legacyJSON = Data(#"{"statusBarStyle":"rings","refreshInterval":"auto"}"#.utf8)
+        let legacyDecoded = try JSONDecoder().decode(QuotaDisplaySettings.self, from: legacyJSON)
+        XCTAssertEqual(legacyDecoded.appLanguage, .system)
+
+        // Round-trip encoding/decoding and sanitized preserve every preference case
+        for preference in AppLanguagePreference.allCases {
+            var settings = QuotaDisplaySettings.default
+            settings.setAppLanguage(preference)
+            XCTAssertEqual(settings.sanitized.appLanguage, preference)
+
+            let encoded = try JSONEncoder().encode(settings)
+            let decoded = try JSONDecoder().decode(QuotaDisplaySettings.self, from: encoded)
+            XCTAssertEqual(decoded.appLanguage, preference)
+        }
+
+        // PortablePreferencesImportPreview counts appLanguage changes
+        let incomingSettings = QuotaDisplaySettings(appLanguage: .simplifiedChinese)
+        let bundle = PortablePreferencesBundle(quotaSettings: incomingSettings, subscriptions: [:])
+        let preview = PortablePreferencesImportPreview(
+            fileURL: URL(filePath: "/tmp/zmeter-preferences.json"),
+            bundle: bundle,
+            currentSettings: .default,
+            currentSubscriptions: [:]
+        )
+        XCTAssertEqual(preview.displayChangeCount, 1)
+    }
+
     private func makeUTCDate(year: Int, month: Int, day: Int, hour: Int, minute: Int) -> Date {
         let calendar = utcCalendar
         let components = DateComponents(
