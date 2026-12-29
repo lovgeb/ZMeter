@@ -136,13 +136,15 @@ final class AppLanguagePreferenceCacheTests: XCTestCase {
 
         let enGB = Locale(identifier: "en_GB")
         let zhTW = Locale(identifier: "zh_Hant_TW")
+        let enUS = Locale(identifier: "en_US")
+        let zhHansCN = Locale(identifier: "zh_Hans_CN")
 
         AppLanguage.setUserPreference(.english)
-        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: enGB).identifier, "en_GB")
-        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: zhTW).identifier, "en_US")
+        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: enGB).identifier, enGB.identifier)
+        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: zhTW).identifier, enUS.identifier)
 
         AppLanguage.setUserPreference(.simplifiedChinese)
-        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: enGB).identifier, "zh_Hans_CN")
-        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: zhTW).identifier, "zh_Hant_TW")
+        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: enGB).identifier, zhHansCN.identifier)
+        XCTAssertEqual(SharedDateFormatter.resolvedLocale(currentLocale: zhTW).identifier, zhTW.identifier)
     }
 }
