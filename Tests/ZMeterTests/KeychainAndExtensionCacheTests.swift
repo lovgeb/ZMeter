@@ -320,7 +320,8 @@ final class LocalExtensionHostCacheTests: XCTestCase {
         let firstPoll = expectation(description: "first quota poll completes")
         service.fetchQuota { _ in firstPoll.fulfill() }
         wait(for: [firstPoll], timeout: 5)
-        XCTAssertEqual(mock.readCount(), 13)
+        let expectedFirstPollReads = 13 + ProviderCredentialRegistry.extraProviderEnvironmentVariables.count
+        XCTAssertEqual(mock.readCount(), expectedFirstPollReads)
 
         mock.resetReadCount()
         let secondPoll = expectation(description: "second quota poll completes")
