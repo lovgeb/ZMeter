@@ -10,10 +10,25 @@ final class DashboardViewState: ObservableObject {
     @Published var selectedPeriod: TimePeriod
     @Published var periodOffset: Int
     @Published var selectedModelAgent: String?
+    @Published var sankeyPinnedTarget: SankeyInteractionTarget?
+    @Published var sankeyAnchorNode: SankeyInteractionTarget?
     @Published var expandedQuotaProviders: Set<String>
     @Published var scrollContentHeight: CGFloat
     @Published var headerHeight: CGFloat
     @Published var footerHeight: CGFloat
+
+    var hasPinnedSankeyFocus: Bool {
+        sankeyPinnedTarget != nil || sankeyAnchorNode != nil || selectedModelAgent != nil
+    }
+
+    @discardableResult
+    func clearSankeyFocus() -> Bool {
+        guard hasPinnedSankeyFocus else { return false }
+        sankeyPinnedTarget = nil
+        sankeyAnchorNode = nil
+        selectedModelAgent = nil
+        return true
+    }
 
     nonisolated static func defaultSelectedAgent(
         environment: [String: String] = ProcessInfo.processInfo.environment

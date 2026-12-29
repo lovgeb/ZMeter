@@ -9,13 +9,23 @@ struct UsageFlowCardView: View {
     let installedAgentInventory: InstalledAgentInventory?
     let previewHoveredTimeModel: String?
     @Binding var selectedModelAgent: String?
+    @Binding var sankeyPinnedTarget: SankeyInteractionTarget?
+    @Binding var sankeyAnchorNode: SankeyInteractionTarget?
     let onJumpToCurrentPeriod: () -> Void
     var chinese: Bool = prefersChinese
 
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selection = SankeySelectionState()
+    @State private var hoveredTarget: SankeyInteractionTarget?
     @StateObject private var flowCache = SankeyFlowCache()
+
+    private var currentSelection: SankeySelectionState {
+        SankeySelectionState(
+            hovered: hoveredTarget,
+            pinned: sankeyPinnedTarget,
+            anchorNode: sankeyAnchorNode
+        )
+    }
 
     private var innerCardWidth: CGFloat {
         ZMetrics.popoverWidth - ZMetrics.contentPadding * 2 - ZMetrics.cardPadding * 2
@@ -43,6 +53,7 @@ struct UsageFlowCardView: View {
             chinese: chinese,
             isAgentInstalled: { isAgentInstalled($0) }
         ))
+        let selection = currentSelection
         let activeTarget = selection.activeTarget(
             in: memoized.graph,
             selectedAgentID: activeAgent,
@@ -78,11 +89,15 @@ struct UsageFlowCardView: View {
                     layout: memoized.layout,
                     modelColors: memoized.modelColors,
                     activeTarget: activeTarget,
-                    pinnedTarget: selection.pinned,
+                    pinnedTarget: sankeyPinnedTarget,
                     selectedAgentID: activeAgent,
                     chinese: chinese,
-                    onHover: { selection.hover($0) },
-                    onEndHover: { selection.endHover($0) },
+                    onHover: { hoveredTarget = $0 },
+                    onEndHover: { target in
+                        if hoveredTarget == target {
+                            hoveredTarget = nil
+                        }
+                    },
                     onTapAgent: { handleTapAgent($0, activeAgent: activeAgent) },
                     onTapModel: { handleTapModel($0, activeAgent: activeAgent) },
                     onTapFlow: { handleTapFlow($0, activeAgent: activeAgent) },
@@ -95,14 +110,18 @@ struct UsageFlowCardView: View {
                     graph: memoized.graph,
                     modelColors: memoized.modelColors,
                     activeTarget: activeTarget,
+                    pinnedTarget: sankeyPinnedTarget,
                     pinnedNodeTarget: pinnedNodeTarget,
                     isPinned: showingPinned,
                     chinese: chinese,
                     onHoverFlow: { flow in
-                        selection.hover(.flow(agentID: flow.agentID, modelID: flow.modelID))
+                        hoveredTarget = .flow(agentID: flow.agentID, modelID: flow.modelID)
                     },
                     onEndHoverFlow: { flow in
-                        selection.endHover(.flow(agentID: flow.agentID, modelID: flow.modelID))
+                        let target = SankeyInteractionTarget.flow(agentID: flow.agentID, modelID: flow.modelID)
+                        if hoveredTarget == target {
+                            hoveredTarget = nil
+                        }
                     },
                     onTapFlow: { handleTapFlow($0, activeAgent: activeAgent) },
                     onUnpin: { handleClearFocus(activeAgent: activeAgent) }
@@ -111,42 +130,46 @@ struct UsageFlowCardView: View {
         }
         .cardSurface()
         .onChange(of: period.period) { _ in
-            selection.clear()
+            clearLocalAndPinnedSelection()
         }
         .onChange(of: period.offset) { _ in
-            selection.clear()
+            clearLocalAndPinnedSelection()
+        }
+    }
+
+    private func clearLocalAndPinnedSelection() {
+        hoveredTarget = nil
+        sankeyPinnedTarget = nil
+        sankeyAnchorNode = nil
+    }
+
+    private func applySelectionMutation(_ mutate: (inout SankeySelectionState) -> String?) {
+        var next = currentSelection
+        let nextAgent = mutate(&next)
+        sankeyPinnedTarget = next.pinned
+        sankeyAnchorNode = next.anchorNode
+        if nextAgent != selectedModelAgent {
+            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                selectedModelAgent = nextAgent
+            }
         }
     }
 
     private func handleTapAgent(_ node: SankeyNode, activeAgent: String?) {
-        let nextAgent = selection.tapAgent(node, currentSelectedAgentID: activeAgent)
-        if nextAgent != selectedModelAgent {
-            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                selectedModelAgent = nextAgent
-            }
-        }
+        applySelectionMutation { $0.tapAgent(node, currentSelectedAgentID: activeAgent) }
     }
 
     private func handleTapModel(_ node: SankeyNode, activeAgent: String?) {
-        let nextAgent = selection.tapModel(node, currentSelectedAgentID: activeAgent)
-        if nextAgent != selectedModelAgent {
-            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                selectedModelAgent = nextAgent
-            }
-        }
+        applySelectionMutation { $0.tapModel(node, currentSelectedAgentID: activeAgent) }
     }
 
     private func handleTapFlow(_ flow: SankeyFlow, activeAgent: String?) {
-        let nextAgent = selection.tapFlow(flow, currentSelectedAgentID: activeAgent)
-        if nextAgent != selectedModelAgent {
-            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                selectedModelAgent = nextAgent
-            }
-        }
+        applySelectionMutation { $0.tapFlow(flow, currentSelectedAgentID: activeAgent) }
     }
 
     private func handleClearFocus(activeAgent: String?) {
-        selection.unpin()
+        sankeyPinnedTarget = nil
+        sankeyAnchorNode = nil
         if activeAgent != nil || selectedModelAgent != nil {
             withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                 selectedModelAgent = nil

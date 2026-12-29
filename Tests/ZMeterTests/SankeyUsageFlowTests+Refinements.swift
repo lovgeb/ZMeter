@@ -256,14 +256,16 @@ extension SankeySelectionAndCacheTests {
         XCTAssertEqual(selectedAgent, "claude")
         XCTAssertNil(state.pinned)
 
-        // Pinning a flow clears selectedAgent; tapping the same flow unpins it cleanly.
+        // Pinning a flow belonging to the selected agent keeps the agent anchored; tapping again returns to it.
         selectedAgent = state.tapFlow(flow, currentSelectedAgentID: selectedAgent)
-        XCTAssertNil(selectedAgent)
+        XCTAssertEqual(selectedAgent, "claude")
         XCTAssertEqual(state.pinned, .flow(agentID: "claude", modelID: "sonnet"))
+        XCTAssertEqual(state.anchorNode, .agent("claude"))
 
         selectedAgent = state.tapFlow(flow, currentSelectedAgentID: selectedAgent)
-        XCTAssertNil(selectedAgent)
+        XCTAssertEqual(selectedAgent, "claude")
         XCTAssertNil(state.pinned)
+        XCTAssertNil(state.anchorNode)
     }
 
     func testPinnedNodeTargetIgnoresHoverAndStaysStableOnRowHover() {
