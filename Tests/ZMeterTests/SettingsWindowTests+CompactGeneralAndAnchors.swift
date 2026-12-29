@@ -5,7 +5,7 @@ import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
 
-final class SettingsWindowCompactGeneralAndAnchorsTests: XCTestCase {
+final class SettingsWindowAnchorTests: XCTestCase {
     private var suiteName: String?
 
     override func tearDown() {
