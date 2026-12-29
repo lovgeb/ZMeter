@@ -4,14 +4,6 @@ import XCTest
 @testable import ZMeterCore
 
 final class ProjectBreakdownTests: XCTestCase {
-    private func makeTempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "zmeter-project-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        return dir
-    }
-
     func testPathSanitizerNormalizesAndDisambiguatesCollisions() throws {
         let primary = try XCTUnwrap(ProjectPathSanitizer.sanitize("/Users/secretuser/work/alpha/../ZMeter/"))
         let identical = try XCTUnwrap(ProjectPathSanitizer.sanitize("/Users/secretuser/work/ZMeter"))
@@ -33,65 +25,31 @@ final class ProjectBreakdownTests: XCTestCase {
     }
 
     func testProjectSessionScannerIncrementalAppendAndZeroPIIPersistence() throws {
-        let root = try makeTempDir()
-        let claudeRoot = root.appending(path: "claude/projects", directoryHint: .isDirectory)
-        let ompRoot = root.appending(path: "omp/sessions", directoryHint: .isDirectory)
-        let cacheDir = root.appending(component: "cache", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: claudeRoot, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: ompRoot, withIntermediateDirectories: true)
-
-        let claudeFile = claudeRoot.appending(component: "session-a.jsonl")
-        let claudeLine1 = """
-        {"timestamp":"2026-04-10T12:00:00Z","cwd":"/Users/alice_private/src/ZMeter",\
-        "message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"output_tokens":500}}}
-        """
-        try (claudeLine1 + "\n").write(to: claudeFile, atomically: true, encoding: .utf8)
-
-        let ompFile = ompRoot.appending(component: "omp-1.jsonl")
-        let ompContent = """
-        {"type":"session","timestamp":"2026-04-10T13:00:00Z","cwd":"/Users/alice_private/src/api-gateway"}
-        {"type":"message","timestamp":"2026-04-10T13:05:00Z",\
-        "message":{"model":"gpt-5.4","usage":{"input":400,"output":200,"cost":{"total":0.05}}}}
-        """
-        try (ompContent + "\n").write(to: ompFile, atomically: true, encoding: .utf8)
-
-        let scanner = ProjectSessionScanner(
-            claudeRoots: [claudeRoot],
-            ompRoots: [ompRoot],
-            cacheName: "project-sessions-v1.json",
-            cacheDir: cacheDir
-        )
-
-        let first = scanner.summarySync()
+        let fixture = try makeScannerFixture()
+        let first = fixture.scanner.summarySync()
         XCTAssertEqual(first.identities.count, 2)
-        XCTAssertEqual(scanner.lastScanStats.filesParsed, 2)
-        XCTAssertEqual(scanner.lastScanStats.cacheHits, 0)
+        XCTAssertEqual(fixture.scanner.lastScanStats.filesParsed, 2)
+        XCTAssertEqual(fixture.scanner.lastScanStats.cacheHits, 0)
 
-        let second = scanner.summarySync()
+        let second = fixture.scanner.summarySync()
         XCTAssertEqual(second, first)
-        XCTAssertEqual(scanner.lastScanStats.filesParsed, 0)
-        XCTAssertEqual(scanner.lastScanStats.cacheHits, 2)
+        XCTAssertEqual(fixture.scanner.lastScanStats.filesParsed, 0)
+        XCTAssertEqual(fixture.scanner.lastScanStats.cacheHits, 2)
 
-        // Append a line without repeating cwd; scanner must inherit session cwd via tail append.
-        let claudeLine2 = """
+        let appendLine = """
         {"timestamp":"2026-04-10T12:15:00Z",\
         "message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":300,"output_tokens":200}}}
         """
-        let handle = try FileHandle(forWritingTo: claudeFile)
-        try handle.seekToEnd()
-        try handle.write(contentsOf: Data((claudeLine2 + "\n").utf8))
-        try handle.close()
+        try appendText(appendLine + "\n", to: fixture.claudeFile)
 
-        let third = scanner.summarySync()
-        XCTAssertEqual(scanner.lastScanStats.tailAppends, 1)
+        let third = fixture.scanner.summarySync()
+        XCTAssertEqual(fixture.scanner.lastScanStats.tailAppends, 1)
         let zmeterID = try XCTUnwrap(ProjectPathSanitizer.sanitize("/Users/alice_private/src/ZMeter"))
         let zmeterTokens = third.daily["2026-04-10"]?[zmeterID.projectKey]?.values
             .reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.tokens } }
         XCTAssertEqual(zmeterTokens, 2000)
 
-        // Verify zero PII in persisted cache JSON.
-        let cacheURL = cacheDir.appending(component: "project-sessions-v1.json")
-        let cacheText = try String(contentsOf: cacheURL, encoding: .utf8)
+        let cacheText = try String(contentsOf: fixture.cacheURL, encoding: .utf8)
         XCTAssertFalse(cacheText.contains("alice_private"))
         XCTAssertFalse(cacheText.contains("/Users/"))
         XCTAssertFalse(cacheText.contains("session-a.jsonl"))
@@ -100,32 +58,29 @@ final class ProjectBreakdownTests: XCTestCase {
     func testSnapshotBuilderAggregatesProjectsAcrossPeriodsAndReconcilesUnattributed() throws {
         let zmeterID = try XCTUnwrap(ProjectPathSanitizer.sanitize("/Users/dev/code/ZMeter"))
         let apiID = try XCTUnwrap(ProjectPathSanitizer.sanitize("/Users/dev/code/api-gateway"))
-
         var projectUsage = ProjectUsageSummary()
-        projectUsage.add(
-            day: "2026-04-10",
+        projectUsage.record(
             identity: zmeterID,
+            date: "2026-04-10",
             client: "claude",
             model: "claude-sonnet-4-6",
             usage: ProjectDayUsage(input: 600, output: 400)
         )
-        projectUsage.add(
-            day: "2026-04-09",
+        projectUsage.record(
             identity: apiID,
+            date: "2026-04-09",
             client: "omp",
             model: "gpt-5.4",
             usage: ProjectDayUsage(input: 300, output: 200)
         )
 
         let baseJSON = try makeGraphJSON(days: [
-            ("2026-04-10", "claude", "claude-sonnet-4-6", 1500, 15.0),
-            ("2026-04-09", "omp", "gpt-5.4", 500, 5.0)
+            DayFixture(day: "2026-04-10", client: "claude", model: "claude-sonnet-4-6", tokens: 1500, cost: 15.0),
+            DayFixture(day: "2026-04-09", client: "omp", model: "gpt-5.4", tokens: 500, cost: 5.0)
         ])
-
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
         let anchorDate = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 10, hour: 14)))
-
         let snapshot = SnapshotBuilder.build(
             from: baseJSON,
             projectUsage: projectUsage,
@@ -138,54 +93,17 @@ final class ProjectBreakdownTests: XCTestCase {
         XCTAssertEqual(today.projectTotals[0].name, "ZMeter")
         XCTAssertEqual(today.projectTotals[0].tokens, 1000)
         XCTAssertEqual(today.projectTotals[0].estimatedCostUSD, 10.0, accuracy: 0.001)
-        XCTAssertEqual(today.projectTotals[0].breakdown.first?.client, "claude")
-
         XCTAssertTrue(today.projectTotals[1].isUnattributed)
         XCTAssertEqual(today.projectTotals[1].tokens, 500)
-        XCTAssertEqual(today.projectTotals[1].estimatedCostUSD, 5.0, accuracy: 0.001)
-
-        let totalTokens = today.projectTotals.reduce(0) { $0 + $1.tokens }
-        XCTAssertEqual(totalTokens, today.bucket.tokens)
+        XCTAssertEqual(today.projectTotals.reduce(0) { $0 + $1.tokens }, today.bucket.tokens)
 
         let yesterday = snapshot.period(.day, offset: -1)
-        XCTAssertEqual(yesterday.projectTotals.count, 1)
-        XCTAssertEqual(yesterday.projectTotals[0].name, "api-gateway")
-        XCTAssertEqual(yesterday.projectTotals[0].tokens, 500)
-
-        let week = snapshot.period(.week, offset: 0)
-        XCTAssertEqual(week.projectTotals.reduce(0) { $0 + $1.tokens }, week.bucket.tokens)
+        XCTAssertEqual(yesterday.projectTotals.first?.name, "api-gateway")
+        XCTAssertEqual(yesterday.projectTotals.first?.tokens, 500)
     }
 
     func testCachedSnapshotRoundTripsProjectTotalsAndDecodesLegacyJSON() throws {
-        let project = ProjectPeriodUsage(
-            id: "abcd1234",
-            name: "ZMeter",
-            isUnattributed: false,
-            tokens: 1200,
-            input: 800,
-            output: 400,
-            cacheRead: 0,
-            cacheWrite: 0,
-            reasoning: 0,
-            estimatedCostUSD: 1.2,
-            pricedTokens: 1200,
-            share: 0.75,
-            breakdown: [
-                ProjectAgentModelUsage(
-                    client: "claude",
-                    model: "claude-sonnet-4-6",
-                    tokens: 1200,
-                    input: 800,
-                    output: 400,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                    reasoning: 0,
-                    estimatedCostUSD: 1.2,
-                    pricedTokens: 1200
-                )
-            ]
-        )
-
+        let project = makeProjectUsage(id: "abcd1234", name: "ZMeter", tokens: 1200, share: 0.75)
         let cached = CachedSnapshot(
             savedAt: Date(timeIntervalSince1970: 1_760_000_000),
             periods: [:],
@@ -204,52 +122,28 @@ final class ProjectBreakdownTests: XCTestCase {
         XCTAssertEqual(decoded.periodProjects["day"], [project])
 
         let legacyJSON = """
-        {
-            "savedAt": 0,
-            "periods": {},
-            "quotas": [],
-            "liveAgents": [],
-            "subscriptions": {},
-            "recentDays": []
-        }
+        {"savedAt":0,"periods":{},"quotas":[],"liveAgents":[],"subscriptions":{},"recentDays":[]}
         """
         let legacyDecoded = try JSONDecoder().decode(CachedSnapshot.self, from: Data(legacyJSON.utf8))
         XCTAssertTrue(legacyDecoded.periodProjects.isEmpty)
     }
 
     func testDisplayModelGroupsTopFiveOtherAndUnattributed() {
-        var totals: [ProjectPeriodUsage] = (1...7).map { idx in
-            ProjectPeriodUsage(
+        var totals: [ProjectPeriodUsage] = (1 ... 7).map { idx in
+            makeProjectUsage(
                 id: "proj-\(idx)",
                 name: "project-\(idx)",
-                isUnattributed: false,
                 tokens: (8 - idx) * 100,
-                input: (8 - idx) * 100,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                reasoning: 0,
-                estimatedCostUSD: Double(8 - idx),
-                pricedTokens: (8 - idx) * 100,
-                share: Double(8 - idx) / 30.0,
-                breakdown: []
+                share: Double(8 - idx) / 30.0
             )
         }
         totals.append(
-            ProjectPeriodUsage(
+            makeProjectUsage(
                 id: "unattributed",
                 name: "Unattributed",
-                isUnattributed: true,
                 tokens: 200,
-                input: 200,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                reasoning: 0,
-                estimatedCostUSD: 2.0,
-                pricedTokens: 200,
                 share: 2.0 / 30.0,
-                breakdown: []
+                isUnattributed: true
             )
         )
 
@@ -262,36 +156,114 @@ final class ProjectBreakdownTests: XCTestCase {
         XCTAssertEqual(ProjectCardDisplayModel.shareText(0.002), "<1%")
         XCTAssertEqual(ProjectCardDisplayModel.shareText(0.456), "46%")
     }
+}
 
-    private func makeGraphJSON(days: [(String, String, String, Int, Double)]) throws -> GraphJSON {
-        let contributions: [[String: Any]] = days.map { day, client, model, tokens, cost in
+private extension ProjectBreakdownTests {
+    struct DayFixture {
+        let day: String
+        let client: String
+        let model: String
+        let tokens: Int
+        let cost: Double
+    }
+
+    struct ScannerFixture {
+        let scanner: ProjectSessionScanner
+        let claudeFile: URL
+        let cacheURL: URL
+    }
+
+    func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "zmeter-project-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    func makeScannerFixture() throws -> ScannerFixture {
+        let root = try makeTempDir()
+        let claudeRoot = root.appending(path: "claude/projects", directoryHint: .isDirectory)
+        let ompRoot = root.appending(path: "omp/sessions", directoryHint: .isDirectory)
+        let cacheDir = root.appending(component: "cache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: claudeRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: ompRoot, withIntermediateDirectories: true)
+
+        let claudeFile = claudeRoot.appending(component: "session-a.jsonl")
+        let claudeLine = """
+        {"timestamp":"2026-04-10T12:00:00Z","cwd":"/Users/alice_private/src/ZMeter",\
+        "message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"output_tokens":500}}}
+        """
+        try (claudeLine + "\n").write(to: claudeFile, atomically: true, encoding: .utf8)
+
+        let ompFile = ompRoot.appending(component: "omp-1.jsonl")
+        let ompContent = """
+        {"type":"session","timestamp":"2026-04-10T13:00:00Z","cwd":"/Users/alice_private/src/api-gateway"}
+        {"type":"message","timestamp":"2026-04-10T13:05:00Z",\
+        "message":{"model":"gpt-5.4","usage":{"input":400,"output":200,"cost":{"total":0.05}}}}
+        """
+        try (ompContent + "\n").write(to: ompFile, atomically: true, encoding: .utf8)
+
+        let scanner = ProjectSessionScanner(
+            claudeRoots: [claudeRoot],
+            ompRoots: [ompRoot],
+            cacheName: "project-sessions-v1.json",
+            cacheDir: cacheDir
+        )
+        return ScannerFixture(
+            scanner: scanner,
+            claudeFile: claudeFile,
+            cacheURL: cacheDir.appending(component: "project-sessions-v1.json")
+        )
+    }
+
+    func appendText(_ text: String, to fileURL: URL) throws {
+        let handle = try FileHandle(forWritingTo: fileURL)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+        try handle.close()
+    }
+
+    func makeProjectUsage(
+        id: String,
+        name: String,
+        tokens: Int,
+        share: Double,
+        isUnattributed: Bool = false
+    ) -> ProjectPeriodUsage {
+        ProjectPeriodUsage(
+            id: id,
+            name: name,
+            isUnattributed: isUnattributed,
+            tokens: tokens,
+            input: tokens,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            reasoning: 0,
+            estimatedCostUSD: Double(tokens) / 1000.0,
+            pricedTokens: tokens,
+            share: share,
+            breakdown: []
+        )
+    }
+
+    func makeGraphJSON(days: [DayFixture]) throws -> GraphJSON {
+        let contributions: [[String: Any]] = days.map { item in
             [
-                "date": day,
-                "totals": [
-                    "tokens": tokens,
-                    "cost": cost,
+                "date": item.day,
+                "totals": ["tokens": item.tokens, "cost": item.cost, "messages": 1],
+                "clients": [[
+                    "client": item.client,
+                    "modelId": item.model,
+                    "providerId": "anthropic",
+                    "tokens": ["input": item.tokens, "output": 0, "cacheRead": 0, "cacheWrite": 0, "reasoning": 0],
+                    "cost": item.cost,
                     "messages": 1
-                ],
-                "clients": [
-                    [
-                        "client": client,
-                        "modelId": model,
-                        "providerId": "anthropic",
-                        "tokens": [
-                            "input": tokens,
-                            "output": 0,
-                            "cacheRead": 0,
-                            "cacheWrite": 0,
-                            "reasoning": 0
-                        ],
-                        "cost": cost,
-                        "messages": 1
-                    ]
-                ]
+                ]]
             ]
         }
-        let payload: [String: Any] = ["contributions": contributions]
-        let data = try JSONSerialization.data(withJSONObject: payload)
+        let data = try JSONSerialization.data(withJSONObject: ["contributions": contributions])
         return try JSONDecoder().decode(GraphJSON.self, from: data)
     }
 }

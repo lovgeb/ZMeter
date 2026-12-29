@@ -181,7 +181,6 @@ private let zhMap: [String: String] = [
     "%d project": "%d 个项目",
     "%d projects": "%d 个项目",
     "Other (%d)": "其他 (%d)",
-    "Show less": "收起",
     "USAGE FLOW": "用量流向",
     "Agents": "Agent",
     "Models": "模型",

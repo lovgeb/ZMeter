@@ -146,8 +146,10 @@ struct ProjectsBreakdownCardView: View {
         expandedProjectIDs.removeAll()
         isOtherExpanded = false
     }
+}
 
-    private func headerRow(attributedCount: Int) -> some View {
+private extension ProjectsBreakdownCardView {
+    func headerRow(attributedCount: Int) -> some View {
         HStack(alignment: .center, spacing: 6) {
             Text(L("BY PROJECT", chinese: chinese))
                 .font(ZType.section)

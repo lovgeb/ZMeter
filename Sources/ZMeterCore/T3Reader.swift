@@ -106,9 +106,9 @@ private struct T3CachedDaily {
     var finalizedDaily: DailyUsageTable
     var pendingDaily: DailyUsageTable
     var daily: DailyUsageTable
-    var finalizedProjectUsage: ProjectUsageSummary = ProjectUsageSummary()
-    var pendingProjectUsage: ProjectUsageSummary = ProjectUsageSummary()
-    var projectUsage: ProjectUsageSummary = ProjectUsageSummary()
+    var finalizedProjectUsage: ProjectUsageSummary = .init()
+    var pendingProjectUsage: ProjectUsageSummary = .init()
+    var projectUsage: ProjectUsageSummary = .init()
     var timeZoneID: String
     var fileSignature: SQLiteFileSignature?
     var hosted: [T3CachedHostedAgent]?
@@ -351,15 +351,25 @@ public final class T3Reader {
         """
     }
 
+    private struct T3DailyQueryResult {
+        let daily: DailyUsageTable
+        let projectUsage: ProjectUsageSummary
+        let finalizedChanged: Bool
+    }
+
     /// Watermarked & incremental: idle databases skip row scans entirely, and
     /// active refreshes seek only new or previously pending `rowid`s.
     private func queryDaily(
         using database: ReadOnlySQLite
-    ) throws -> (daily: DailyUsageTable, projectUsage: ProjectUsageSummary, finalizedChanged: Bool) {
+    ) throws -> T3DailyQueryResult {
         let watermark = try queryDailyWatermark(using: database)
         let timeZoneID = dates.timeZoneIdentifier
         if let cached = dailyCache, isDailyCacheFresh(cached, watermark: watermark, timeZoneID: timeZoneID) {
-            return (cached.daily, cached.projectUsage, false)
+            return T3DailyQueryResult(
+                daily: cached.daily,
+                projectUsage: cached.projectUsage,
+                finalizedChanged: false
+            )
         }
 
         let plan = prepareDailyQuery(watermark: watermark, timeZoneID: timeZoneID)
@@ -382,7 +392,11 @@ public final class T3Reader {
         let updated = buildCachedDaily(watermark: watermark, timeZoneID: timeZoneID, accumulator: accumulator)
         dailyCache = updated
         let finalizedChanged = !plan.isIncremental || accumulator.finalizedDirty
-        return (updated.daily, updated.projectUsage, finalizedChanged)
+        return T3DailyQueryResult(
+            daily: updated.daily,
+            projectUsage: updated.projectUsage,
+            finalizedChanged: finalizedChanged
+        )
     }
 
     private static func isTokscaleVisible(_ provider: String) -> Bool {
@@ -828,9 +842,32 @@ private extension T3Reader {
             cacheWrite: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 8)),
             reasoning: SafeNumerics.clampNonNegative(ReadOnlySQLite.int(stmt, 9))
         )
-        let day = dates.dayKey(for: date)
-        let model = (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown"
-        let projectIdentity = ProjectPathSanitizer.sanitize(ReadOnlySQLite.text(stmt, 10))
+        let context = TurnFoldContext(
+            day: dates.dayKey(for: date),
+            model: (ReadOnlySQLite.text(stmt, 3)?.lowercased()) ?? "unknown",
+            projectIdentity: ProjectPathSanitizer.sanitize(ReadOnlySQLite.text(stmt, 10)),
+            supportsRowID: supportsRowID,
+            isCompleted: isCompleted
+        )
+        recordTurnUsage(usage, context: context, into: &accumulator)
+    }
+
+    struct TurnFoldContext {
+        let day: String
+        let model: String
+        let projectIdentity: ProjectIdentity?
+        let supportsRowID: Bool
+        let isCompleted: Bool
+    }
+
+    func recordTurnUsage(
+        _ usage: DayModelUsage,
+        context: TurnFoldContext,
+        into accumulator: inout T3DailyFoldAccumulator
+    ) {
+        let day = context.day
+        let model = context.model
+        let projectIdentity = context.projectIdentity
         let projectUsage = ProjectDayUsage(
             input: usage.input,
             output: usage.output,
@@ -838,8 +875,8 @@ private extension T3Reader {
             cacheWrite: usage.cacheWrite,
             reasoning: usage.reasoning
         )
-        if supportsRowID {
-            if isCompleted {
+        if context.supportsRowID {
+            if context.isCompleted {
                 accumulator.finalizedDaily[day, default: [:]][model, default: DayModelUsage()].add(usage)
                 if let projectIdentity {
                     accumulator.finalizedProjectUsage.record(

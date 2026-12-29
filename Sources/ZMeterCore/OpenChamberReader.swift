@@ -79,23 +79,29 @@ public final class OpenChamberReader {
         return summary
     }
 
+    private struct SessionRow {
+        let model: String?
+        let updated: Date
+        let workspace: String?
+    }
+
     /// Newest sessions within the live window, one entry per model (recency
     /// order): parallel sessions on one model collapse into a single line.
     private func queryHosted(
-        using db: ReadOnlySQLite
+        using database: ReadOnlySQLite
     ) throws -> (hosted: [HostedAgent], projects: [ProjectIdentity]) {
-        let workspaceColumn = detectWorkspaceColumn(using: db)
+        let workspaceColumn = detectWorkspaceColumn(using: database)
         let selectCols = workspaceColumn.map { "json_extract(model, '$.id'), time_updated, \($0)" }
             ?? "json_extract(model, '$.id'), time_updated"
-        var sessions: [(model: String?, updated: Date, workspace: String?)] = []
-        try db.query("""
+        var sessions: [SessionRow] = []
+        try database.query("""
         SELECT \(selectCols)
         FROM session_v2
         ORDER BY time_updated DESC LIMIT 25
         """) { stmt in
             let updated = Date(timeIntervalSince1970: Double(ReadOnlySQLite.int64(stmt, 1)) / 1000)
             let workspace = workspaceColumn != nil ? ReadOnlySQLite.text(stmt, 2) : nil
-            sessions.append((ReadOnlySQLite.text(stmt, 0), updated, workspace))
+            sessions.append(SessionRow(model: ReadOnlySQLite.text(stmt, 0), updated: updated, workspace: workspace))
         }
         guard let newest = sessions.first?.updated else { return ([], []) }
 
@@ -116,9 +122,9 @@ public final class OpenChamberReader {
         return (hosted, projects)
     }
 
-    private func detectWorkspaceColumn(using db: ReadOnlySQLite) -> String? {
+    private func detectWorkspaceColumn(using database: ReadOnlySQLite) -> String? {
         var columns = Set<String>()
-        try? db.query("PRAGMA table_info(session_v2)") { stmt in
+        try? database.query("PRAGMA table_info(session_v2)") { stmt in
             if let name = ReadOnlySQLite.text(stmt, 1) {
                 columns.insert(name.lowercased())
             }

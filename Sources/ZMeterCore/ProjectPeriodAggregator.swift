@@ -217,8 +217,10 @@ enum ProjectPeriodAggregator {
         }
         return rows
     }
+}
 
-    private static func resolvedDisplayNames(
+private extension ProjectPeriodAggregator {
+    static func resolvedDisplayNames(
         for keys: [String],
         identities: [String: ProjectIdentity]
     ) -> [String: String] {

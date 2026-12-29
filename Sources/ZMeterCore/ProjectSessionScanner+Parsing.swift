@@ -1,6 +1,12 @@
 import Foundation
 
 extension ProjectSessionScanner {
+    struct ParsedUsageRecord {
+        let date: Date
+        let model: String
+        let usage: ProjectDayUsage
+    }
+
     static func mightContainProjectOrUsage(_ lineData: Data) -> Bool {
         lineData.range(of: usageNeedle) != nil
             || lineData.range(of: cwdNeedle) != nil
@@ -26,11 +32,8 @@ extension ProjectSessionScanner {
     func extractUsageRecord(
         from json: [String: Any],
         kind: SourceKind
-    ) -> (date: Date, model: String, usage: ProjectDayUsage)? {
-        guard let stamp = json["timestamp"] as? String,
-              let date = dates.parseISO8601(stamp) else {
-            return nil
-        }
+    ) -> ParsedUsageRecord? {
+        guard let stamp = json["timestamp"] as? String, let date = dates.parseISO8601(stamp) else { return nil }
         let message = json["message"] as? [String: Any]
         guard let usageDict = (message?["usage"] as? [String: Any]) ?? (json["usage"] as? [String: Any]) else {
             return nil
@@ -43,10 +46,8 @@ extension ProjectSessionScanner {
             }
         }
 
-        guard let model = (message?["model"] as? String) ?? (json["model"] as? String),
-              !model.isEmpty else {
-            return nil
-        }
+        let rawModel = (message?["model"] as? String) ?? (json["model"] as? String)
+        guard let model = rawModel, !model.isEmpty else { return nil }
 
         let input = Self.intValue(usageDict, keys: ["input_tokens", "inputTokens", "input"])
         let output = Self.intValue(usageDict, keys: ["output_tokens", "outputTokens", "output"])
@@ -72,7 +73,7 @@ extension ProjectSessionScanner {
                 : 0
         )
         guard usage.tokens > 0 else { return nil }
-        return (date, model, usage)
+        return ParsedUsageRecord(date: date, model: model, usage: usage)
     }
 
     private static func intValue(_ dict: [String: Any], keys: [String]) -> Int {

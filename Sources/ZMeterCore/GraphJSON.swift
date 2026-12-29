@@ -2552,11 +2552,10 @@ public enum SnapshotBuilder {
         for i in months.indices {
             months[i].colorOrder = yearOrder[String(months[i].key.prefix(4))] ?? []
         }
-        let mergedProjectUsage: ProjectUsageSummary?
-        if let t3Projects = t3?.projectUsage, !t3Projects.isEmpty {
-            mergedProjectUsage = (projectUsage ?? ProjectUsageSummary()).merging(t3Projects)
+        let mergedProjectUsage: ProjectUsageSummary? = if let t3Projects = t3?.projectUsage, !t3Projects.isEmpty {
+            (projectUsage ?? ProjectUsageSummary()).merging(t3Projects)
         } else {
-            mergedProjectUsage = projectUsage
+            projectUsage
         }
         let periods = Dictionary(uniqueKeysWithValues: periodAccumulators.map { acc in
             let finalized = acc.finalize()

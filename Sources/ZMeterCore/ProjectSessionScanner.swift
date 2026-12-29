@@ -204,8 +204,7 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         stats: inout ProjectSessionScanStats
     ) {
         let rootPath = root.path(percentEncoded: false)
-        guard FileManager.default.fileExists(atPath: rootPath) else { return }
-        guard let enumerator = FileManager.default.enumerator(
+        guard FileManager.default.fileExists(atPath: rootPath), let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
@@ -214,8 +213,7 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         }
 
         for case let item as URL in enumerator {
-            guard item.pathExtension == "jsonl" else { continue }
-            guard let values = try? item.resourceValues(
+            guard item.pathExtension == "jsonl", let values = try? item.resourceValues(
                 forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
             ), values.isRegularFile == true else {
                 continue
@@ -277,8 +275,10 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         updatedKeys.insert(file.cacheKey)
         return true
     }
+}
 
-    private func parseSessionFile(
+private extension ProjectSessionScanner {
+    func parseSessionFile(
         _ file: DiscoveredFile,
         existing: CachedSessionFile?
     ) -> CachedSessionFile? {
@@ -300,8 +300,8 @@ public final class ProjectSessionScanner: @unchecked Sendable {
                     activeProject = extractedProject
                     identities[extractedProject.projectKey] = extractedProject
                 }
-                guard let project = activeProject else { return true }
-                guard let record = extractUsageRecord(from: json, kind: file.kind) else { return true }
+                guard let project = activeProject,
+                      let record = extractUsageRecord(from: json, kind: file.kind) else { return true }
 
                 let dayKey = dates.dayKey(for: record.date)
                 let modelKey = record.model.lowercased()
