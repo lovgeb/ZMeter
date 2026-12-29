@@ -9,6 +9,8 @@ struct DashboardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var scrollToAgentTrigger: Int = 0
     @State private var scrollToSubscriptionsTrigger: Int = 0
+    @State private var highlightedSettingsAnchor: SettingsSectionAnchor?
+    @State private var highlightClearTask: Task<Void, Never>?
 
     private let unclipped: Bool
     private let isSnapshot: Bool
@@ -120,14 +122,20 @@ struct DashboardView: View {
                                 .frame(height: 0)
                                 .id("dashboard-top")
                             if store.isShowingSettings {
-                                QuotaSettingsView(selectedTab: store.selectedSettingsTab)
-                                    .padding(.horizontal, ZMetrics.contentPadding)
-                                    .padding(.top, 10)
-                                    .padding(.bottom, 14)
-                                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                                    .onAppear {
-                                        store.refreshLaunchAtLoginStatus()
+                                QuotaSettingsView(
+                                    selectedTab: store.selectedSettingsTab,
+                                    highlightedSection: highlightedSettingsAnchor
+                                )
+                                .padding(.horizontal, ZMetrics.contentPadding)
+                                .padding(.top, 10)
+                                .padding(.bottom, 14)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                                .onAppear {
+                                    store.refreshLaunchAtLoginStatus()
+                                    if let anchor = store.pendingSettingsSectionAnchor {
+                                        scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
                                     }
+                                }
                             } else {
                                 scrollableBody(period: activePeriod, periodSummary: periodSummary)
                             }
@@ -138,13 +146,33 @@ struct DashboardView: View {
                             }
                         }
                     }
-                    .onChange(of: store.isShowingSettings) { _ in
-                        scrollProxy.scrollTo("dashboard-top", anchor: .top)
-                    }
-                    .onChange(of: store.selectedSettingsTab) { _ in
-                        if store.isShowingSettings {
+                    .onChange(of: store.isShowingSettings) { isShowing in
+                        switch Self.resolveSettingsScrollTarget(
+                            isShowingSettings: isShowing,
+                            pendingAnchor: store.pendingSettingsSectionAnchor
+                        ) {
+                        case let .section(anchor):
+                            scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                        case .top:
+                            clearHighlightedSettingsAnchor()
                             scrollProxy.scrollTo("dashboard-top", anchor: .top)
                         }
+                    }
+                    .onChange(of: store.selectedSettingsTab) { _ in
+                        guard store.isShowingSettings else { return }
+                        if let anchor = store.pendingSettingsSectionAnchor {
+                            scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                        } else {
+                            clearHighlightedSettingsAnchor()
+                            scrollProxy.scrollTo("dashboard-top", anchor: .top)
+                        }
+                    }
+                    .onChange(of: store.pendingSettingsSectionAnchor) { anchor in
+                        guard store.isShowingSettings, let anchor else { return }
+                        scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                    }
+                    .onDisappear {
+                        clearHighlightedSettingsAnchor()
                     }
                     .onChange(of: scrollToAgentTrigger) { _ in
                         withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
@@ -223,6 +251,68 @@ struct DashboardView: View {
         .onExitCommand {
             handleEscapeCommand()
         }
+    }
+
+    enum SettingsScrollTarget: Equatable {
+        case top
+        case section(SettingsSectionAnchor)
+    }
+
+    static func resolveSettingsScrollTarget(
+        isShowingSettings: Bool,
+        pendingAnchor: SettingsSectionAnchor?
+    ) -> SettingsScrollTarget {
+        if isShowingSettings, let pendingAnchor {
+            return .section(pendingAnchor)
+        }
+        return .top
+    }
+
+    private func scheduleScrollToSettingsAnchor(
+        _ anchor: SettingsSectionAnchor,
+        using scrollProxy: ScrollViewProxy
+    ) {
+        Task { @MainActor in
+            guard store.isShowingSettings,
+                  let pending = store.consumePendingSettingsSectionAnchor(),
+                  pending == anchor else { return }
+            if let animation = ZMotion.state(reduceMotion: reduceMotion) {
+                withAnimation(animation) {
+                    scrollProxy.scrollTo(pending.id, anchor: .top)
+                }
+            } else {
+                scrollProxy.scrollTo(pending.id, anchor: .top)
+            }
+            highlightSettingsAnchor(pending)
+        }
+    }
+
+    private func highlightSettingsAnchor(_ anchor: SettingsSectionAnchor) {
+        highlightClearTask?.cancel()
+        if let animation = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(animation) {
+                highlightedSettingsAnchor = anchor
+            }
+        } else {
+            highlightedSettingsAnchor = anchor
+        }
+        highlightClearTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            if let animation = ZMotion.state(reduceMotion: reduceMotion) {
+                withAnimation(animation) {
+                    highlightedSettingsAnchor = nil
+                }
+            } else {
+                highlightedSettingsAnchor = nil
+            }
+        }
+    }
+
+    private func clearHighlightedSettingsAnchor() {
+        highlightClearTask?.cancel()
+        highlightClearTask = nil
+        highlightedSettingsAnchor = nil
     }
 
     private func handleEscapeCommand() {

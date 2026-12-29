@@ -56,6 +56,20 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
     }
 }
 
+/// Typed scroll anchors for deep-linking to specific cards within embedded Settings tabs.
+enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case keepAwake = "settings-section-keep-awake"
+
+    var id: String { rawValue }
+
+    var tab: SettingsTab {
+        switch self {
+        case .keepAwake:
+            .general
+        }
+    }
+}
+
 /// Observable state helper for standalone previews/snapshots of Settings tabs.
 @MainActor
 final class SettingsWindowState: ObservableObject {

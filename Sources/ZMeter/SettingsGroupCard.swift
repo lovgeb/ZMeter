@@ -5,6 +5,7 @@ struct SettingsGroupCard<Accessory: View, Content: View>: View {
     let title: String
     var prominence: CardProminence = .standard
     var verticalPadding: CGFloat? = 12
+    var isHighlighted: Bool = false
     @ViewBuilder let accessory: () -> Accessory
     @ViewBuilder let content: () -> Content
 
@@ -12,12 +13,14 @@ struct SettingsGroupCard<Accessory: View, Content: View>: View {
         _ title: String,
         prominence: CardProminence = .standard,
         verticalPadding: CGFloat? = 12,
+        isHighlighted: Bool = false,
         @ViewBuilder accessory: @escaping () -> Accessory = { EmptyView() },
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.prominence = prominence
         self.verticalPadding = verticalPadding
+        self.isHighlighted = isHighlighted
         self.accessory = accessory
         self.content = content
     }
@@ -41,6 +44,12 @@ struct SettingsGroupCard<Accessory: View, Content: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardSurface(prominence, verticalPadding: verticalPadding)
+            .overlay {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: ZMetrics.cardRadius, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1.25)
+                }
+            }
         }
     }
 }

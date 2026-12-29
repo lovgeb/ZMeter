@@ -260,8 +260,11 @@ private struct KeepAwakeQuickMenuPopover: View {
 
     private var settingsButton: some View {
         Button {
+            let targetStore = store
             isPresented = false
-            store.openSettings(tab: .general)
+            Task { @MainActor in
+                targetStore.openSettings(tab: .general, section: .keepAwake)
+            }
         } label: {
             HStack(alignment: .center, spacing: 6) {
                 Text(L("Keep Awake Settings…"))

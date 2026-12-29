@@ -35,6 +35,7 @@ struct LocalAPISettingsSection: View {
     }
 
     var body: some View {
+        let isEnabled = store.quotaSettings.localAPIEnabled
         let presentation = statusPresentation()
         SettingsGroupCard(L("LOCAL API & MCP")) {
             HStack(spacing: 5) {
@@ -48,16 +49,19 @@ struct LocalAPISettingsSection: View {
             }
         } content: {
             enableToggleRow()
-            CardHairline()
-            portConfigRow()
+            if isEnabled {
+                CardHairline()
+                portConfigRow()
 
-            if let warningText = inlineWarningText() {
-                warningBanner(warningText)
+                if let warningText = inlineWarningText() {
+                    warningBanner(warningText)
+                }
+
+                CardHairline()
+                clientSetupArea()
             }
-
-            CardHairline()
-            clientSetupArea()
         }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: isEnabled)
         .onAppear {
             if portInput.isEmpty {
                 portInput = String(store.quotaSettings.localAPIPort)

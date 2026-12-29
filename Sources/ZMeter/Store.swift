@@ -300,6 +300,7 @@ final class Store: ObservableObject {
     @Published var isRecordingGlobalHotkey = false
     @Published var isShowingSettings = false
     @Published var selectedSettingsTab: SettingsTab = .general
+    @Published var pendingSettingsSectionAnchor: SettingsSectionAnchor?
     @Published var settingsAPIKeyInput = "" {
         didSet {
             guard !isSyncingSettingsAPIKeyDraft else { return }
@@ -524,15 +525,24 @@ final class Store: ObservableObject {
         onOpenSubscriptionLedger?(resolvedYear)
     }
 
-    func openSettings(tab: SettingsTab? = nil) {
+    func openSettings(tab: SettingsTab? = nil, section: SettingsSectionAnchor? = nil) {
         if let tab {
             selectedSettingsTab = tab
+        } else if let section {
+            selectedSettingsTab = section.tab
         }
+        pendingSettingsSectionAnchor = section
         isShowingSettings = true
         onOpenSettings?(tab)
     }
 
+    func consumePendingSettingsSectionAnchor() -> SettingsSectionAnchor? {
+        defer { pendingSettingsSectionAnchor = nil }
+        return pendingSettingsSectionAnchor
+    }
+
     func closeSettings() {
+        pendingSettingsSectionAnchor = nil
         isShowingSettings = false
     }
 
