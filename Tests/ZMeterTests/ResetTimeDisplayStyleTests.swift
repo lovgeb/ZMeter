@@ -11,7 +11,13 @@ final class ResetTimeDisplayStyleTests: XCTestCase {
         return calendar
     }
 
-    private func makeFixture() throws -> (now: Date, sessionReset: Date, quota: ProviderQuota) {
+    private struct Fixture {
+        let now: Date
+        let sessionReset: Date
+        let quota: ProviderQuota
+    }
+
+    private func makeFixture() throws -> Fixture {
         let baseNow = try XCTUnwrap(
             utcCalendar.date(from: DateComponents(year: 2026, month: 5, day: 15, hour: 9, minute: 0))
         )
@@ -29,7 +35,7 @@ final class ResetTimeDisplayStyleTests: XCTestCase {
                 QuotaMetricItem(label: "Weekly", remainingPercent: 54, remainingLabel: nil, resetsAt: weeklyReset)
             ]
         )
-        return (baseNow, sessionReset, quota)
+        return Fixture(now: baseNow, sessionReset: sessionReset, quota: quota)
     }
 
     func testLegacyDecodingAndPortablePreferencesRoundTrip() throws {

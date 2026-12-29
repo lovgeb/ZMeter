@@ -1262,12 +1262,9 @@ struct DashboardView: View {
             return nil
         }
         if !items.isEmpty {
+            let resetStyle = store.quotaSettings.resetTimeDisplayStyle
             let tooltip = Self.otherQuotaTooltip(
-                quota,
-                orientation: orientation,
-                paceSchedule: paceSchedule,
-                resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
-                now: now
+                quota, orientation: orientation, paceSchedule: paceSchedule, resetTimeDisplayStyle: resetStyle, now: now
             )
             let hasWindowBar = items.contains { $0.percent != nil && ($0.pace != nil || $0.resetsAt != nil) }
             if hasWindowBar {
