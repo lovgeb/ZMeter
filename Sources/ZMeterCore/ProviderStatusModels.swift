@@ -123,7 +123,7 @@ public struct ProviderServiceStatus: Codable, Equatable, Identifiable, Sendable 
 }
 
 /// Tracks a user-dismissed incident banner so it automatically re-appears on escalation or a new incident ID.
-public struct DismissedProviderIncident: Equatable, Sendable {
+public struct DismissedProviderIncident: Codable, Equatable, Sendable {
     public let severity: ProviderServiceSeverity
     public let incidentID: String?
 

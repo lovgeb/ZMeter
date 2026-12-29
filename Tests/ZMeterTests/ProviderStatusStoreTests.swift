@@ -94,10 +94,14 @@ final class ProviderStatusStoreTests: XCTestCase {
         XCTAssertEqual(store.activeProviderIncidents, [outage])
         XCTAssertEqual(store.statusBarState.content.providerStatuses["claude"]?.severity, .majorOutage)
 
-        // Simulating an offline/empty status poll preserves local quotas and never marks local quota stale.
+        // Simulating an offline/empty status poll preserves local quotas and cached outage without marking quota stale.
         store.applyProviderStatuses([:])
         XCTAssertFalse(store.quotaHealth.isStale)
         XCTAssertEqual(store.quotas, [claudeQuota])
+        XCTAssertEqual(store.activeProviderIncidents, [outage])
+
+        let operational = try makeStatus(providerKey: "claude", severity: .operational, summary: "Operational")
+        store.applyProviderStatuses(["claude": operational])
         XCTAssertTrue(store.activeProviderIncidents.isEmpty)
     }
 
@@ -155,24 +159,20 @@ final class ProviderStatusStoreTests: XCTestCase {
     func testDisablingProviderStatusChecksClearsOutagesAndBadges() throws {
         let store = try makeStore()
         store.quotas = [makeQuota(provider: "Claude")]
-        let url = try XCTUnwrap(URL(string: "https://status.claude.com"))
-        let outage = ProviderServiceStatus(
-            providerKey: "claude",
-            severity: .partialOutage,
-            incidentID: "inc-1",
-            summary: "Partial outage",
-            checkedAt: anchorDate,
-            statusPageURL: url
-        )
+        let outage = try makeStatus(providerKey: "claude", severity: .partialOutage, summary: "Partial outage")
         store.applyProviderStatuses(["claude": outage])
+        store.dismissProviderIncident(for: "claude")
         XCTAssertEqual(store.activeProviderIncidents.count, 1)
         XCTAssertEqual(store.statusBarState.content.providerStatuses.count, 1)
+        XCTAssertFalse(store.dismissedProviderIncidents.isEmpty)
 
         store.setProviderStatusChecksEnabled(false)
         XCTAssertFalse(store.quotaSettings.providerStatusChecksEnabled)
         XCTAssertTrue(store.providerStatuses.isEmpty)
         XCTAssertTrue(store.activeProviderIncidents.isEmpty)
+        XCTAssertTrue(store.dismissedProviderIncidents.isEmpty)
         XCTAssertTrue(store.statusBarState.content.providerStatuses.isEmpty)
+        XCTAssertNil(testDefaults?.object(forKey: DismissedProviderIncidentPersistence.defaultsKey))
     }
 
     func testAccessibilityTextIncludesActiveIncidentsAndOmitsOperational() throws {
@@ -278,7 +278,7 @@ extension ProviderStatusStoreTests {
         return ProviderServiceStatus(
             providerKey: providerKey,
             severity: severity,
-            incidentID: "inc-\(providerKey)",
+            incidentID: severity.isIncident ? "inc-\(providerKey)" : nil,
             summary: summary,
             checkedAt: anchorDate,
             statusPageURL: url

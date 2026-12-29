@@ -221,9 +221,62 @@ final class ProviderStatusDiffingTests: XCTestCase {
         )
         XCTAssertTrue(store.applyProviderStatuses(["claude": urlChanged]))
 
+        // Empty poll preserves cached status while provider remains tracked.
+        XCTAssertFalse(store.applyProviderStatuses([:]))
+        XCTAssertEqual(store.providerStatuses["claude"], urlChanged)
+
+        // Removing the provider from tracked quotas prunes cached status.
+        store.quotas = []
         XCTAssertTrue(store.applyProviderStatuses([:]))
         XCTAssertTrue(store.providerStatuses.isEmpty)
         XCTAssertFalse(store.applyProviderStatuses([:]))
+    }
+
+    @MainActor
+    func testFailedPollsPreserveCachedOutageAndDoNotAdvanceLastFetchOnZeroStatuses() async throws {
+        let claudeEndpoint = try XCTUnwrap(ProviderStatusEndpoint.endpoint(for: "claude"))
+        let codexEndpoint = try XCTUnwrap(ProviderStatusEndpoint.endpoint(for: "codex"))
+        let degradedBody = Data(#"{"status":{"indicator":"major","description":"API outage"}}"#.utf8)
+        let operationalBody = Data(#"{"status":{"indicator":"none","description":"All Systems Operational"}}"#.utf8)
+        let invalidJSON = Data("{not-valid-json".utf8)
+        let transport = DiffingTestStatusTransport(queued: [
+            claudeEndpoint.feedURL.absoluteString: [
+                ProviderStatusHTTPResponse(statusCode: 200, etag: "\"c1\"", body: degradedBody),
+                ProviderStatusHTTPResponse(statusCode: 503, etag: nil, body: Data()),
+                ProviderStatusHTTPResponse(statusCode: 200, etag: "\"c2\"", body: invalidJSON)
+            ],
+            codexEndpoint.feedURL.absoluteString: [
+                ProviderStatusHTTPResponse(statusCode: 200, etag: "\"x1\"", body: degradedBody),
+                ProviderStatusHTTPResponse(statusCode: 200, etag: "\"x2\"", body: operationalBody)
+            ]
+        ])
+
+        let clock = DiffingTestClock(anchorDate)
+        let statusService = ProviderStatusService(transport: transport, requestTimeout: 10) { clock.now() }
+        let defaults = try XCTUnwrap(testDefaults)
+        let store = Store(providerStatusService: statusService, defaults: defaults, now: { clock.now() })
+        store.quotas = [makeQuota(provider: "Claude"), makeQuota(provider: "Codex")]
+
+        store.maybeFetchProviderStatuses(force: true)
+        await store.providerStatusTask?.value
+        store.dismissProviderIncident(for: "claude")
+        XCTAssertEqual(store.lastProviderStatusFetch, anchorDate)
+
+        // Poll 2: Claude 503 fails, Codex succeeds as operational.
+        clock.advance(by: 300)
+        store.maybeFetchProviderStatuses(force: true)
+        await store.providerStatusTask?.value
+        XCTAssertEqual(store.providerStatuses["claude"]?.severity, .partialOutage)
+        XCTAssertTrue(store.visibleProviderIncidents.isEmpty)
+        XCTAssertEqual(store.providerStatuses["codex"]?.severity, .operational)
+        XCTAssertEqual(store.lastProviderStatusFetch, anchorDate.addingTimeInterval(300))
+
+        // Poll 3: Claude returns invalid JSON and Codex hits network error -> zero statuses.
+        clock.advance(by: 300)
+        store.maybeFetchProviderStatuses(force: true)
+        await store.providerStatusTask?.value
+        XCTAssertEqual(store.providerStatuses["claude"]?.severity, .partialOutage)
+        XCTAssertEqual(store.lastProviderStatusFetch, anchorDate.addingTimeInterval(300))
     }
 
     @MainActor

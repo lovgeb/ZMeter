@@ -618,6 +618,7 @@ final class Store: ObservableObject {
         quotaSettings = QuotaDisplayPersistence.load(from: defaults)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
+        dismissedProviderIncidents = DismissedProviderIncidentPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
         self.now = now
