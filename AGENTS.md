@@ -1,12 +1,13 @@
 # ZMeter Project Rules
 
-## 构建后自动启动
+## 合回与构建后自动安装重启
 
-- 每次完成本项目的大版本 / Release 构建（例如 `make bundle`、`swift build -c release` 后重新打包，或重大功能/重构收敛阶段）时，**必须主动启动新构建的 ZMeter.app**，不得只停留在构建完成状态。
+- 每次完成本项目的大版本 / Release 构建（例如 `make bundle`、`swift build -c release` 后重新打包，或重大功能/重构收敛阶段），**以及每次将改动或 PR 验收分支合回 `main` 并推送 `lovgeb` 后**，**必须主动完成签名打包、安装并重启新版 `/Applications/ZMeter.app`**，不得只停留在构建或合并完成状态（也不得停下来反问用户是否安装/重启）。
+- **签名约束**：安装到 `/Applications/ZMeter.app` 前**必须使用带 Apple 签名的 `make bundle`（默认 `SIGNING_MODE=auto`；或显式 `SIGNING_MODE=signed`）产物**，严禁用 `SIGNING_MODE=adhoc` 产物覆盖 `/Applications/ZMeter.app`，以免剥离 WidgetKit 所需的 App Group entitlements。若本机未检测到有效签名身份，停止覆盖 `/Applications/ZMeter.app` 并如实报告。
 - 启动步骤：
   1. 先终止正在运行的旧 `ZMeter` 进程（例如 `pkill -x ZMeter || true`），避免菜单栏出现重复图标或仍停留在旧版本进程。
   2. 将 `.build/ZMeter.app` 同步安装到 `/Applications/ZMeter.app`（如 `rm -rf /Applications/ZMeter.app && cp -R .build/ZMeter.app /Applications/ZMeter.app`），保持与登录启动项一致。
-  3. 执行 `open /Applications/ZMeter.app` 启动新版，并校验进程已存活（如 `pgrep -fl ZMeter`）。
+  3. 执行 `open /Applications/ZMeter.app` 启动新版，并校验进程已存活且签名完整（如 `pgrep -fl ZMeter` 与 `codesign -dv /Applications/ZMeter.app 2>&1 | grep TeamIdentifier`）。
 
 ## 本地发布打包
 
@@ -71,7 +72,7 @@
   1. 先看快速 `ubuntu-latest` 检查结果（`SwiftFormat`、`SwiftLint`、`Validate version metadata`）；
   2. 若 `Build and test (macOS)` 正常完成且通过，可直接按常规流程合入；若 GitHub macOS runner 排队阻塞或超时取消，在本地 Apple Silicon Mac 上拉取 PR（如 `git fetch lovgeb --no-tags pull/<N>/head:refs/remotes/pr/<N>`），在隔离分支/worktree 合入待验收 PR；
   3. 批量验收多 PR 时注意排查跨 PR 文件与语义冲突（如删除旧 API 与新增测试之间的编译冲突），以及 `.swiftlint-baseline.json` 需在最终合并态通过 `make lint-baseline` 重生成；
-  4. 按下方本地校验链串行验证通过后，再合回 `main` 并推送 `lovgeb`（**纯 PR 验收期间不要用 `SIGNING_MODE=adhoc` 产物覆盖 `/Applications/ZMeter.app`**，以免剥离 App Group entitlements）。
+  4. 按下方本地校验链串行验证通过后，合回 `main` 并推送 `lovgeb`（验收验证期间勿用 `SIGNING_MODE=adhoc` 产物覆盖 `/Applications/ZMeter.app`）；**合回推送完成后立即按上方「合回与构建后自动安装重启」执行带签名的 `make bundle`、替换 `/Applications/ZMeter.app`、重启并校验进程与签名**。
 
 ## 提交前构建与测试校验
 
