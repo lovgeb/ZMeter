@@ -292,6 +292,7 @@ final class Store: ObservableObject {
     @Published var portablePreferencesNotice: PortablePreferencesNotice?
     @Published var stagedPortablePreferencesImport: PortablePreferencesImportPreview?
     @Published var exportNotice: ExportNotice?
+    @Published private(set) var isExporting = false
     @Published var lastRefresh: Date?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published private(set) var keepAwakeStatus: KeepAwakeStatus = .inactive
@@ -597,6 +598,7 @@ final class Store: ObservableObject {
     private var installedScanArrived = false
     private var flushWorkItem: DispatchWorkItem?
     private var exportNoticeWorkItem: DispatchWorkItem?
+    private var activeExportCount = 0
     private var portablePreferencesNoticeWorkItem: DispatchWorkItem?
     private var lastImportUndoSnapshot: PortablePreferencesBundle?
     var exportNoticeDismissDelay: TimeInterval = 4
@@ -1832,6 +1834,29 @@ final class Store: ObservableObject {
         exportNoticeWorkItem?.cancel()
         exportNoticeWorkItem = nil
         exportNotice = nil
+    }
+
+    func beginExport() {
+        activeExportCount += 1
+        if !isExporting {
+            isExporting = true
+        }
+    }
+
+    func endExport() {
+        guard activeExportCount > 0 else { return }
+        activeExportCount -= 1
+        if activeExportCount == 0, isExporting {
+            isExporting = false
+        }
+    }
+
+    func setExporting(_ exporting: Bool) {
+        if exporting {
+            beginExport()
+        } else {
+            endExport()
+        }
     }
 
     func dismissSetupNotice() {
