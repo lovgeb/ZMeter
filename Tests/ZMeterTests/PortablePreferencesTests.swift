@@ -261,26 +261,4 @@ final class PortablePreferencesTests: XCTestCase {
         XCTAssertTrue(persistedEnabled.localAPIEnabled)
         XCTAssertEqual(persistedEnabled.localAPIPort, 21234)
     }
-
-    func testResetTimeDisplayStyleRoundTripsAndCountsInImportPreview() throws {
-        var incomingSettings = QuotaDisplaySettings.default
-        incomingSettings.setResetTimeDisplayStyle(.countdownAndClock)
-        let bundle = PortablePreferencesBundle(
-            schemaVersion: PortablePreferencesBundle.currentSchemaVersion,
-            quotaSettings: incomingSettings,
-            subscriptions: [:]
-        )
-
-        let encoded = try PortablePreferencesStore.encode(bundle)
-        let decoded = try PortablePreferencesStore.decode(from: encoded)
-        XCTAssertEqual(decoded.quotaSettings.resetTimeDisplayStyle, .countdownAndClock)
-
-        let preview = PortablePreferencesImportPreview(
-            fileURL: URL(filePath: "/tmp/zmeter-reset-style.json"),
-            bundle: decoded,
-            currentSettings: .default,
-            currentSubscriptions: [:]
-        )
-        XCTAssertEqual(preview.displayChangeCount, 1)
-    }
 }

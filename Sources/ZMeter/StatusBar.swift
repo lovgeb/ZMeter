@@ -400,10 +400,10 @@ struct StatusBarView: View {
     private static func primaryResetText(
         for primary: StatusBarQuotaItem?,
         style: ResetTimeDisplayStyle,
-        now: Date,
-        calendar: Calendar,
-        locale: Locale?,
-        chinese: Bool
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
     ) -> String? {
         let resetDate: Date? = if primary?.limitingWindow == .weekly {
             primary?.quota.weeklyResetsAt ?? primary?.quota.sessionResetsAt
