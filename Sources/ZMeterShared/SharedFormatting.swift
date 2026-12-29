@@ -87,6 +87,123 @@ public enum SharedDateFormatter {
         )
     }
 
+    /// Formats a reset clock timestamp with localized weekday + time for resets 2 to 6 days away,
+    /// time-only on the same day, and month/day (plus time when `detailed` is `true`) otherwise.
+    public static func resetClockStamp(
+        for date: Date,
+        now: Date = Date(),
+        detailed: Bool = false,
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let template: String
+        if calendar.isDate(date, inSameDayAs: now) {
+            template = "jm"
+        } else {
+            let startOfNow = calendar.startOfDay(for: now)
+            let startOfDate = calendar.startOfDay(for: date)
+            let dayDiff = calendar.dateComponents([.day], from: startOfNow, to: startOfDate).day ?? 0
+            if (2 ... 6).contains(dayDiff) {
+                template = "Ejm"
+            } else {
+                template = detailed ? "Mdjm" : "MMMd"
+            }
+        }
+        return format(
+            date,
+            template: template,
+            calendar: calendar,
+            locale: resolvedLocale(chinese: chinese, locale: locale)
+        )
+    }
+
+    /// Formats a compact reset string without a `"Resets"` prefix (suitable for menu bar readouts
+    /// and compact widget stamps), returning `nil` for missing or non-finite timestamps.
+    public static func compactResetText(
+        for date: Date?,
+        style: ResetTimeDisplayStyle,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        guard let date, date.timeIntervalSince(now).isFinite else { return nil }
+        switch style {
+        case .countdown:
+            return Fmt.resetCountdown(until: date, now: now)
+        case .clockTime:
+            return resetClockStamp(
+                for: date,
+                now: now,
+                detailed: false,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            )
+        case .countdownAndClock:
+            guard let countdown = Fmt.resetCountdown(until: date, now: now) else { return nil }
+            if date <= now {
+                return countdown
+            }
+            let clock = resetClockStamp(
+                for: date,
+                now: now,
+                detailed: false,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            )
+            return "\(countdown) (\(clock))"
+        }
+    }
+
+    /// Formats a localized `"Resets ..."` phrase honoring `style`, returning `nil` for missing
+    /// or non-finite timestamps.
+    public static func resetsLabel(
+        for date: Date?,
+        style: ResetTimeDisplayStyle,
+        now: Date = Date(),
+        detailed: Bool = false,
+        capitalized: Bool = true,
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        guard let date, date.timeIntervalSince(now).isFinite else { return nil }
+        let enPrefix = capitalized ? L("Resets", chinese: false) : L("resets", chinese: false)
+        let zhSuffix = L(capitalized ? "Resets" : "resets", chinese: true)
+        switch style {
+        case .countdown:
+            guard let countdown = Fmt.resetCountdown(until: date, now: now) else { return nil }
+            return chinese ? "\(countdown) 后\(zhSuffix)" : "\(enPrefix) in \(countdown)"
+        case .clockTime:
+            let clock = resetClockStamp(
+                for: date,
+                now: now,
+                detailed: detailed,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            )
+            return chinese ? "\(clock) \(zhSuffix)" : "\(enPrefix) \(clock)"
+        case .countdownAndClock:
+            guard let countdown = Fmt.resetCountdown(until: date, now: now) else { return nil }
+            if date <= now {
+                return chinese ? "\(countdown) 后\(zhSuffix)" : "\(enPrefix) in \(countdown)"
+            }
+            let clock = resetClockStamp(
+                for: date,
+                now: now,
+                detailed: detailed,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            )
+            return chinese ? "\(countdown) 后\(zhSuffix) (\(clock))" : "\(enPrefix) in \(countdown) (\(clock))"
+        }
+    }
+
     /// Formats an exported report timestamp using locale-aware year, month, day, and time.
     public static func exportTimestamp(
         for date: Date,
@@ -241,13 +358,44 @@ public enum WidgetResetFormatter {
         )
     }
 
+    public static func shortStamp(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese,
+        style: ResetTimeDisplayStyle
+    ) -> String {
+        SharedDateFormatter.compactResetText(
+            for: date,
+            style: style,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        ) ?? shortStamp(for: date, now: now, calendar: calendar, locale: locale, chinese: chinese)
+    }
+
     public static func resetsLabel(
         for date: Date,
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        style: ResetTimeDisplayStyle = .clockTime
     ) -> String {
+        if let label = SharedDateFormatter.resetsLabel(
+            for: date,
+            style: style,
+            now: now,
+            detailed: false,
+            capitalized: true,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        ) {
+            return label
+        }
         let stamp = shortStamp(for: date, now: now, calendar: calendar, locale: locale, chinese: chinese)
         return chinese
             ? "\(stamp) \(L("Resets", chinese: true))"

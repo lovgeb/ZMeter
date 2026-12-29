@@ -87,6 +87,7 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
             current.ringStyle != incoming.ringStyle,
             current.readoutMode != incoming.readoutMode,
             current.quotaOrientation != incoming.quotaOrientation,
+            current.resetTimeDisplayStyle != incoming.resetTimeDisplayStyle,
             current.providerStyles != incoming.providerStyles,
             current.statusBarProviderKeys != incoming.statusBarProviderKeys,
             current.todayCardProviderKeys != incoming.todayCardProviderKeys,

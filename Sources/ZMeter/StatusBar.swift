@@ -1,5 +1,6 @@
 import SwiftUI
 import ZMeterCore
+import ZMeterShared
 
 extension StatusBarProviderStyle {
     var shortTitle: String {
@@ -163,6 +164,7 @@ struct StatusBarContent: Equatable {
     let formattedTodayTokens: String
     let readoutMode: StatusBarReadoutMode
     let quotaOrientation: StatusBarQuotaOrientation
+    let resetTimeDisplayStyle: ResetTimeDisplayStyle
     let paceSchedule: QuotaPaceSchedule
     let readoutText: String?
     let accessibilityText: String
@@ -176,6 +178,7 @@ struct StatusBarContent: Equatable {
         formattedTodayTokens: String,
         readoutMode: StatusBarReadoutMode = .tokens,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
         paceSchedule: QuotaPaceSchedule? = nil,
         statusBarNow: Date = .distantPast,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
@@ -186,6 +189,7 @@ struct StatusBarContent: Equatable {
         self.formattedTodayTokens = formattedTodayTokens
         self.readoutMode = readoutMode
         self.quotaOrientation = quotaOrientation
+        self.resetTimeDisplayStyle = resetTimeDisplayStyle
         let resolvedSchedule = (paceSchedule ?? mode.paceSchedule).sanitized
         self.paceSchedule = resolvedSchedule
         paceReferenceDate = statusBarNow
@@ -214,6 +218,7 @@ struct StatusBarContent: Equatable {
             tokens: formattedTodayTokens,
             readoutMode: readoutMode,
             quotaOrientation: quotaOrientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
             now: statusBarNow
         )
         accessibilityText = StatusBarView.accessibilityText(
@@ -233,6 +238,7 @@ struct StatusBarContent: Equatable {
             && lhs.formattedTodayTokens == rhs.formattedTodayTokens
             && lhs.readoutMode == rhs.readoutMode
             && lhs.quotaOrientation == rhs.quotaOrientation
+            && lhs.resetTimeDisplayStyle == rhs.resetTimeDisplayStyle
             && lhs.paceSchedule == rhs.paceSchedule
             && lhs.readoutText == rhs.readoutText
             && lhs.accessibilityText == rhs.accessibilityText
@@ -278,6 +284,7 @@ final class StatusBarState: ObservableObject {
             formattedTodayTokens: snapshot.map { Fmt.tokens($0.today.tokens) } ?? "—",
             readoutMode: quotaSettings.readoutMode,
             quotaOrientation: quotaSettings.quotaOrientation,
+            resetTimeDisplayStyle: quotaSettings.resetTimeDisplayStyle,
             paceSchedule: quotaSettings.paceSchedule,
             statusBarNow: statusBarNow,
             quotaHealth: quotaHealth,
@@ -311,6 +318,7 @@ struct StatusBarView: View {
                 Text(readout)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .fixedSize()
             }
         }
@@ -319,6 +327,7 @@ struct StatusBarView: View {
         .animation(nil, value: content.mode)
         .animation(nil, value: content.readoutMode)
         .animation(nil, value: content.quotaOrientation)
+        .animation(nil, value: content.resetTimeDisplayStyle)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(content.accessibilityText)
     }
@@ -328,7 +337,11 @@ struct StatusBarView: View {
         tokens: String,
         readoutMode: StatusBarReadoutMode,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
-        now: Date = Date()
+        resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
     ) -> String? {
         switch readoutMode {
         case .iconOnly:
@@ -338,11 +351,25 @@ struct StatusBarView: View {
         case .percent:
             return primaryPercentText(for: mode.items.first, quotaOrientation: quotaOrientation) ?? "—"
         case .resetCountdown:
-            return primaryResetCountdownText(for: mode.items.first, now: now) ?? "—"
+            return primaryResetText(
+                for: mode.items.first,
+                style: resetTimeDisplayStyle,
+                now: now,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            ) ?? "—"
         case .percentAndReset:
             let primary = mode.items.first
             let percentPart = primaryPercentText(for: primary, quotaOrientation: quotaOrientation)
-            let resetPart = primaryResetCountdownText(for: primary, now: now)
+            let resetPart = primaryResetText(
+                for: primary,
+                style: resetTimeDisplayStyle,
+                now: now,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            )
             switch (percentPart, resetPart) {
             case let (pct?, reset?):
                 return "\(pct) · \(reset)"
@@ -370,16 +397,27 @@ struct StatusBarView: View {
             .map { "\($0)%" }
     }
 
-    private static func primaryResetCountdownText(
+    private static func primaryResetText(
         for primary: StatusBarQuotaItem?,
-        now: Date
+        style: ResetTimeDisplayStyle,
+        now: Date,
+        calendar: Calendar,
+        locale: Locale?,
+        chinese: Bool
     ) -> String? {
         let resetDate: Date? = if primary?.limitingWindow == .weekly {
             primary?.quota.weeklyResetsAt ?? primary?.quota.sessionResetsAt
         } else {
             primary?.quota.sessionResetsAt ?? primary?.quota.weeklyResetsAt
         }
-        return Fmt.resetCountdown(until: resetDate, now: now)
+        return SharedDateFormatter.compactResetText(
+            for: resetDate,
+            style: style,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
     }
 
     static func accessibilityText(

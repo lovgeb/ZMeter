@@ -265,6 +265,26 @@ struct QuotaSettingsView: View {
 
                 CardHairline()
 
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("Reset time"))
+                        .font(ZType.rowTitle)
+                        .foregroundStyle(.primary)
+                    CapsuleSegmentedPicker(
+                        options: ResetTimeDisplayStyle.allCases,
+                        title: { $0.shortTitle },
+                        selection: Binding(
+                            get: { store.quotaSettings.resetTimeDisplayStyle },
+                            set: { store.setResetTimeDisplayStyle($0) }
+                        ),
+                        expandEqually: true
+                    )
+                    Text(L("Applies to menu bar, popover, and widgets"))
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                }
+
+                CardHairline()
+
                 defaultStyleRow(settings: settings)
 
                 CardHairline()
@@ -1801,6 +1821,7 @@ private struct QuotaSettingsPreviewWell: View {
             tokens: tokens,
             readoutMode: settings.readoutMode,
             quotaOrientation: settings.quotaOrientation,
+            resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
             now: previewNow
         )
         MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
@@ -1824,6 +1845,7 @@ private struct QuotaSettingsPreviewWell: View {
             .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
             .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
             .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.resetTimeDisplayStyle)
         }
         .fixedSize()
         .help(tooltip)

@@ -112,6 +112,19 @@ final class WidgetPersistenceThrottlingTests: XCTestCase {
             lastSuccessfulQuotaFetch: base.lastSuccessfulQuotaFetch
         )
         XCTAssertNotEqual(base.renderFingerprint, orientationVariant.renderFingerprint)
+
+        // Reset time display style IS rendered by widgets, so changing it must invalidate the fingerprint.
+        var clockSettings = base.displaySettings
+        clockSettings.setResetTimeDisplayStyle(.clockTime)
+        let clockVariant = WidgetSnapshot(
+            generatedAt: baseDate,
+            tokenTotals: base.tokenTotals,
+            quotas: base.quotas,
+            displaySettings: clockSettings,
+            isQuotaStale: base.isQuotaStale,
+            lastSuccessfulQuotaFetch: base.lastSuccessfulQuotaFetch
+        )
+        XCTAssertNotEqual(base.renderFingerprint, clockVariant.renderFingerprint)
     }
 
     func testRenderFingerprintChangesOnVisibleWidgetFieldMutations() {

@@ -43,8 +43,10 @@ enum LimitingQuotaFormatter {
     static func tooltipHeaderLine(
         for selection: LimitingQuotaSelection,
         orientation: StatusBarQuotaOrientation = .remaining,
+        resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
         now: Date = Date(),
         calendar: Calendar = .current,
+        locale: Locale? = nil,
         chinese: Bool = prefersChinese
     ) -> String {
         let prefix = L("Limiting", chinese: chinese)
@@ -63,14 +65,19 @@ enum LimitingQuotaFormatter {
         if let paceNote = paceDetail(for: selection, chinese: chinese) {
             segments.append(paceNote)
         }
-        if let resetsAt = selection.resetsAt {
-            let stamp = SharedDateFormatter.shortResetStamp(
-                for: resetsAt,
-                now: now,
-                calendar: calendar,
-                locale: Locale(identifier: chinese ? "zh_CN" : "en_US_POSIX")
-            )
-            segments.append(chinese ? "\(stamp) 重置" : "resets \(stamp)")
+        if let resetsAt = selection.resetsAt,
+           let resetText = SharedDateFormatter.resetsLabel(
+               for: resetsAt,
+               style: resetTimeDisplayStyle,
+               now: now,
+               detailed: false,
+               capitalized: false,
+               calendar: calendar,
+               locale: locale ?? Locale(identifier: chinese ? "zh_CN" : "en_US_POSIX"),
+               chinese: chinese
+           )
+        {
+            segments.append(resetText)
         }
         let body = segments.joined(separator: " · ")
         if chinese {

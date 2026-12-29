@@ -96,10 +96,18 @@ struct ZMeterSmallWidgetView: View {
                     colorScheme: colorScheme
                 )
             } else if let nextReset {
-                Text(WidgetResetFormatter.shortStamp(for: nextReset))
-                    .font(.system(size: 10, weight: .regular).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Text(
+                    WidgetResetFormatter.shortStamp(
+                        for: nextReset,
+                        now: now,
+                        style: snapshot.displaySettings.resetTimeDisplayStyle
+                    )
+                )
+                .font(.system(size: 10, weight: .regular).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.85)
             }
         }
     }
@@ -165,10 +173,18 @@ struct ZMeterSmallWidgetView: View {
             }
 
             if let nextReset {
-                Text(WidgetResetFormatter.resetsLabel(for: nextReset, now: now))
-                    .font(.system(size: 10, weight: .regular).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Text(
+                    WidgetResetFormatter.resetsLabel(
+                        for: nextReset,
+                        now: now,
+                        style: snapshot.displaySettings.resetTimeDisplayStyle
+                    )
+                )
+                .font(.system(size: 10, weight: .regular).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.85)
             }
         }
     }
@@ -225,6 +241,7 @@ struct ZMeterMediumWidgetView: View {
                     item: singleItem,
                     isStale: isStale,
                     orientation: orientation,
+                    resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                     paceSchedule: snapshot.displaySettings.paceSchedule,
                     now: now
                 )
@@ -308,7 +325,11 @@ struct ZMeterMediumWidgetView: View {
                 compactPercent(label: L("Wk"), remainingPercent: weekly, orientation: orientation)
             }
             if let nextReset {
-                ZMeterWidgetResetStampView(resetDate: nextReset, now: now)
+                ZMeterWidgetResetStampView(
+                    resetDate: nextReset,
+                    now: now,
+                    style: snapshot.displaySettings.resetTimeDisplayStyle
+                )
             }
         }
     }
