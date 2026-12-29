@@ -169,43 +169,34 @@ public struct LocalPricingResolver: Equatable, Sendable {
         useBundledFallback: Bool = true
     ) -> LocalPricingResolver {
         let expectedDirectory = allowedDirectory ?? defaultDirectoryURL
-        guard isContainedInDirectory(fileURL: fileURL, allowedDirectory: expectedDirectory) else {
-            logWarning(
-                "Rejected custom-pricing.json outside allowed directory",
-                path: fileURL.path(percentEncoded: false)
-            )
-            return LocalPricingResolver(
-                customRates: [:],
-                autoPriceLocalModels: autoPriceLocalModels,
-                overlayStatus: .invalid("Path outside allowed directory"),
-                useBundledFallback: useBundledFallback
-            )
-        }
-
         let filePath = POSIXFileSecurity.trimmedTrailingSlash(fileURL.path(percentEncoded: false))
-        guard FileManager.default.fileExists(atPath: filePath) else {
-            return LocalPricingResolver(
-                customRates: [:],
+        guard isContainedInDirectory(fileURL: fileURL, allowedDirectory: expectedDirectory) else {
+            logWarning("Rejected custom-pricing.json outside allowed directory", path: filePath)
+            return emptyResolver(
+                status: .invalid("Path outside allowed directory"),
                 autoPriceLocalModels: autoPriceLocalModels,
-                overlayStatus: .missing,
                 useBundledFallback: useBundledFallback
             )
         }
-
+        guard FileManager.default.fileExists(atPath: filePath) else {
+            return emptyResolver(
+                status: .missing,
+                autoPriceLocalModels: autoPriceLocalModels,
+                useBundledFallback: useBundledFallback
+            )
+        }
         guard let data = BoundedFileReader.readData(
             at: fileURL,
             maxBytes: maxCustomPricingBytes,
             followSymlinks: false
         ) else {
             logWarning("Rejected unreadable, oversized, or symlinked custom-pricing.json", path: filePath)
-            return LocalPricingResolver(
-                customRates: [:],
+            return emptyResolver(
+                status: .invalid("Unreadable or disallowed file"),
                 autoPriceLocalModels: autoPriceLocalModels,
-                overlayStatus: .invalid("Unreadable or disallowed file"),
                 useBundledFallback: useBundledFallback
             )
         }
-
         let parsed = parseOverlay(from: data, sourcePath: filePath)
         return LocalPricingResolver(
             customRates: parsed.rates,
@@ -267,32 +258,18 @@ public struct LocalPricingResolver: Equatable, Sendable {
         let normalizedProvider = Self.normalizeKey(providerId ?? "")
         let normalizedClient = Self.normalizeKey(client)
 
-        if !normalizedProvider.isEmpty {
-            if let rate = customRates["\(normalizedProvider)/\(normalizedRaw)"] {
-                return rate
-            }
-            if let rate = customRates["\(normalizedProvider)/\(normalizedCanonical)"] {
-                return rate
-            }
-        }
-
-        if normalizedRaw.contains("/"), let rate = customRates[normalizedRaw] {
-            return rate
-        }
-
-        if !normalizedClient.isEmpty {
-            if let rate = customRates["\(normalizedClient)/\(normalizedRaw)"] {
-                return rate
-            }
-            if let rate = customRates["\(normalizedClient)/\(normalizedCanonical)"] {
+        let candidates = candidateKeys(
+            provider: normalizedProvider,
+            client: normalizedClient,
+            rawModel: normalizedRaw,
+            canonicalModel: normalizedCanonical
+        )
+        for key in candidates {
+            if let rate = customRates[key] {
                 return rate
             }
         }
-
-        if let rate = customRates[normalizedRaw] {
-            return rate
-        }
-        return customRates[normalizedCanonical]
+        return nil
     }
 
     /// Returns `true` when the row comes from a local inference provider or recognized open-weight family.
@@ -303,284 +280,54 @@ public struct LocalPricingResolver: Equatable, Sendable {
         canonicalModel: String
     ) -> Bool {
         let normalizedProvider = Self.normalizeKey(providerId ?? "")
-        if Self.isLocalProvider(normalizedProvider) {
-            return true
-        }
         let normalizedClient = Self.normalizeKey(client)
-        if Self.isLocalProvider(normalizedClient) {
+        let normalizedRaw = Self.normalizeKey(rawModelId)
+        let normalizedCanonical = Self.normalizeKey(canonicalModel)
+
+        if Self.isLocalProvider(normalizedProvider) || Self.isLocalProvider(normalizedClient) {
             return true
         }
-        let normalizedRaw = Self.normalizeKey(rawModelId)
-        if let slashIndex = normalizedRaw.firstIndex(of: "/") {
-            let prefix = String(normalizedRaw[..<slashIndex])
-            if Self.isLocalProvider(prefix) {
-                return true
-            }
+        if let slashIndex = normalizedRaw.firstIndex(of: "/"),
+           Self.isLocalProvider(String(normalizedRaw[..<slashIndex]))
+        {
+            return true
         }
-        let normalizedCanonical = Self.normalizeKey(canonicalModel)
         return Self.isOpenWeightModelFamily(normalizedCanonical) || Self.isOpenWeightModelFamily(normalizedRaw)
     }
 
-    // MARK: - Overlay Parsing & Security
-
-    static func isContainedInDirectory(fileURL: URL, allowedDirectory: URL) -> Bool {
-        guard fileURL.isFileURL, allowedDirectory.isFileURL else { return false }
-        let expectedDir = POSIXFileSecurity.trimmedTrailingSlash(
-            allowedDirectory.resolvingSymlinksInPath().path(percentEncoded: false)
-        )
-        let actualParent = POSIXFileSecurity.trimmedTrailingSlash(
-            fileURL.deletingLastPathComponent().resolvingSymlinksInPath().path(percentEncoded: false)
-        )
-        return actualParent == expectedDir
-    }
-
-    static func parseOverlay(
-        from data: Data,
-        sourcePath: String = fileName
-    ) -> (rates: [String: TokenPricingRate], status: LocalPricingOverlayStatus) {
-        guard !data.isEmpty else {
-            return ([:], .loaded(count: 0, skippedCount: 0))
-        }
-        let rawObject: Any
-        do {
-            rawObject = try JSONSerialization.jsonObject(with: data, options: [])
-        } catch {
-            logWarning("Malformed JSON in custom-pricing.json: \(error.localizedDescription)", path: sourcePath)
-            return ([:], .invalid("Invalid JSON"))
-        }
-
-        guard let rootDict = rawObject as? [String: Any] else {
-            logWarning("Root of custom-pricing.json must be a JSON object", path: sourcePath)
-            return ([:], .invalid("Root must be a JSON object"))
-        }
-
-        let entriesDict: [String: Any] = if let wrapped = rootDict["models"] as? [String: Any] {
-            wrapped
-        } else {
-            rootDict
-        }
-
-        var rates: [String: TokenPricingRate] = [:]
-        var skipped = 0
-        for (rawKey, rawValue) in entriesDict {
-            if Self.ignoredMetadataKeys.contains(rawKey) {
-                continue
-            }
-            let normalizedKey = normalizeKey(rawKey)
-            guard !normalizedKey.isEmpty, let entryDict = rawValue as? [String: Any] else {
-                skipped += 1
-                logWarning("Ignoring invalid pricing entry for key '\(rawKey)'", path: sourcePath)
-                continue
-            }
-            if let rate = parseRateEntry(entryDict, key: rawKey, sourcePath: sourcePath) {
-                rates[normalizedKey] = rate
-            } else {
-                skipped += 1
-            }
-        }
-        return (rates, .loaded(count: rates.count, skippedCount: skipped))
-    }
-
-    private static let ignoredMetadataKeys: Set<String> = [
-        "$schema", "comment", "_comment", "version", "description"
-    ]
-
-    private static func parseRateEntry(
-        _ entry: [String: Any],
-        key: String,
-        sourcePath: String
-    ) -> TokenPricingRate? {
-        let inputResult = extractRateField(entry, keys: ["input", "inputPerMillion", "input_per_million"])
-        let outputResult = extractRateField(entry, keys: ["output", "outputPerMillion", "output_per_million"])
-        let cacheReadResult = extractRateField(
-            entry,
-            keys: ["cacheRead", "cache_read", "cacheReadPerMillion", "cache_read_per_million"]
-        )
-        let cacheWriteResult = extractRateField(
-            entry,
-            keys: ["cacheWrite", "cache_write", "cacheWritePerMillion", "cache_write_per_million"]
-        )
-
-        guard inputResult.isValid, outputResult.isValid, cacheReadResult.isValid, cacheWriteResult.isValid else {
-            logWarning("Ignoring entry '\(key)' with negative or non-finite rate", path: sourcePath)
-            return nil
-        }
-
-        let hasAnyField = inputResult.value != nil
-            || outputResult.value != nil
-            || cacheReadResult.value != nil
-            || cacheWriteResult.value != nil
-        guard hasAnyField else {
-            logWarning("Ignoring entry '\(key)' with no recognized rate fields", path: sourcePath)
-            return nil
-        }
-
-        return TokenPricingRate(
-            inputPerMillionUSD: inputResult.value ?? 0,
-            outputPerMillionUSD: outputResult.value ?? 0,
-            cacheReadPerMillionUSD: cacheReadResult.value ?? 0,
-            cacheWritePerMillionUSD: cacheWriteResult.value ?? 0
+    private static func emptyResolver(
+        status: LocalPricingOverlayStatus,
+        autoPriceLocalModels: Bool,
+        useBundledFallback: Bool
+    ) -> LocalPricingResolver {
+        LocalPricingResolver(
+            customRates: [:],
+            autoPriceLocalModels: autoPriceLocalModels,
+            overlayStatus: status,
+            useBundledFallback: useBundledFallback
         )
     }
 
-    private static func extractRateField(
-        _ entry: [String: Any],
-        keys: [String]
-    ) -> (value: Double?, isValid: Bool) {
-        for candidateKey in keys {
-            guard let rawValue = entry[candidateKey] else { continue }
-            guard let number = rawValue as? NSNumber else {
-                return (nil, false)
-            }
-            if CFGetTypeID(number) == CFBooleanGetTypeID() {
-                return (nil, false)
-            }
-            let doubleValue = number.doubleValue
-            guard TokenPricingRate.isValidRate(doubleValue) else {
-                return (nil, false)
-            }
-            return (doubleValue, true)
+    private func candidateKeys(
+        provider: String,
+        client: String,
+        rawModel: String,
+        canonicalModel: String
+    ) -> [String] {
+        var keys: [String] = []
+        if !provider.isEmpty {
+            keys.append("\(provider)/\(rawModel)")
+            keys.append("\(provider)/\(canonicalModel)")
         }
-        return (nil, true)
-    }
-
-    // MARK: - Local Zero-Cost Rules
-
-    private static let localProviderNames: Set<String> = [
-        "ollama", "ollama_launch", "ollama-launch",
-        "lmstudio", "lm-studio", "lm_studio",
-        "llamacpp", "llama.cpp", "llama-cpp", "llama_cpp",
-        "vllm", "mlx", "mlx-lm", "local", "localhost", "127.0.0.1"
-    ]
-
-    private static let openWeightModelPrefixes: [String] = [
-        "qwen", "llama", "codellama", "gemma",
-        "mistral", "mixtral", "phi3", "phi4", "phi-",
-        "starcoder", "olmo", "granite", "smollm"
-    ]
-
-    static func isLocalProvider(_ normalizedProvider: String) -> Bool {
-        guard !normalizedProvider.isEmpty else { return false }
-        if localProviderNames.contains(normalizedProvider) {
-            return true
+        if rawModel.contains("/") {
+            keys.append(rawModel)
         }
-        return normalizedProvider.hasPrefix("ollama:")
-            || normalizedProvider.hasPrefix("lmstudio:")
-            || normalizedProvider.hasPrefix("llamacpp:")
-    }
-
-    static func isOpenWeightModelFamily(_ normalizedModel: String) -> Bool {
-        guard !normalizedModel.isEmpty else { return false }
-        return openWeightModelPrefixes.contains { normalizedModel.hasPrefix($0) }
-    }
-
-    public static func bundledFallbackRate(forCanonicalModel model: String) -> TokenPricingRate? {
-        BundledFallbackPricingTable.rate(forNormalizedModel: normalizeKey(model))
-    }
-
-    private static func normalizeKey(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private static func logWarning(_ message: String, path: String) {
-        ZMeterLogger.shared.warning(
-            message,
-            category: "pricing",
-            stage: "load",
-            metadata: ["path": path]
-        )
-    }
-}
-
-/// Offline bundled USD per-million-token fallback table for common cloud models.
-private enum BundledFallbackPricingTable {
-    private struct Entry {
-        let prefix: String
-        let rate: TokenPricingRate
-    }
-
-    private static func entry(
-        _ prefix: String,
-        _ input: Double,
-        _ output: Double,
-        _ cacheRead: Double,
-        _ cacheWrite: Double = 0
-    ) -> Entry {
-        Entry(
-            prefix: prefix,
-            rate: TokenPricingRate(
-                inputPerMillionUSD: input,
-                outputPerMillionUSD: output,
-                cacheReadPerMillionUSD: cacheRead,
-                cacheWritePerMillionUSD: cacheWrite
-            )
-        )
-    }
-
-    private static let entries: [Entry] = [
-        // Anthropic Claude
-        entry("claude-opus-4-6", 5.0, 25.0, 0.50, 6.25),
-        entry("claude-opus-4.6", 5.0, 25.0, 0.50, 6.25),
-        entry("claude-opus-4-5", 5.0, 25.0, 0.50, 6.25),
-        entry("claude-opus-4.5", 5.0, 25.0, 0.50, 6.25),
-        entry("claude-opus-4", 15.0, 75.0, 1.50, 18.75),
-        entry("claude-3-opus", 15.0, 75.0, 1.50, 18.75),
-        entry("claude-sonnet-4", 3.0, 15.0, 0.30, 3.75),
-        entry("claude-3-7-sonnet", 3.0, 15.0, 0.30, 3.75),
-        entry("claude-3.7-sonnet", 3.0, 15.0, 0.30, 3.75),
-        entry("claude-3-5-sonnet", 3.0, 15.0, 0.30, 3.75),
-        entry("claude-3.5-sonnet", 3.0, 15.0, 0.30, 3.75),
-        entry("claude-haiku-4", 1.0, 5.0, 0.10, 1.25),
-        entry("claude-3-5-haiku", 0.80, 4.0, 0.08, 1.0),
-        entry("claude-3.5-haiku", 0.80, 4.0, 0.08, 1.0),
-        // OpenAI GPT & o-series
-        entry("gpt-5-nano", 0.05, 0.40, 0.005),
-        entry("gpt-5-mini", 0.25, 2.0, 0.025),
-        entry("gpt-5", 1.25, 10.0, 0.125),
-        entry("codex", 1.25, 10.0, 0.125),
-        entry("gpt-4.1-nano", 0.10, 0.40, 0.025),
-        entry("gpt-4.1-mini", 0.40, 1.60, 0.10),
-        entry("gpt-4.1", 2.0, 8.0, 0.50),
-        entry("gpt-4o-mini", 0.15, 0.60, 0.075),
-        entry("gpt-4o", 2.50, 10.0, 1.25),
-        entry("o4-mini", 1.10, 4.40, 0.275),
-        entry("o3-mini", 1.10, 4.40, 0.275),
-        entry("o3", 2.0, 8.0, 0.50),
-        entry("o1-mini", 1.10, 4.40, 0.55),
-        entry("o1", 15.0, 60.0, 7.50),
-        // Google Gemini
-        entry("gemini-2.5-flash-lite", 0.10, 0.40, 0.01),
-        entry("gemini-2.5-flash", 0.30, 2.50, 0.03),
-        entry("gemini-2.5-pro", 1.25, 10.0, 0.125),
-        entry("gemini-3-flash", 0.30, 2.50, 0.03),
-        entry("gemini-3.0-flash", 0.30, 2.50, 0.03),
-        entry("gemini-3", 1.25, 10.0, 0.125),
-        entry("gemini-2.0-flash", 0.10, 0.40, 0.025),
-        entry("gemini-1.5-pro", 1.25, 5.0, 0.3125),
-        entry("gemini-1.5-flash", 0.075, 0.30, 0.01875),
-        // DeepSeek
-        entry("deepseek-reasoner", 0.55, 2.19, 0.14),
-        entry("deepseek-r1", 0.55, 2.19, 0.14),
-        entry("deepseek-chat", 0.27, 1.10, 0.07),
-        entry("deepseek-v3", 0.27, 1.10, 0.07),
-        // Z.ai / GLM
-        entry("glm-4.5-air", 0.20, 1.10, 0.03),
-        entry("glm-4.5-flash", 0.20, 1.10, 0.03),
-        entry("glm-4-flash", 0.20, 1.10, 0.03),
-        entry("glm-4.7", 0.60, 2.20, 0.11),
-        entry("glm-4.6", 0.60, 2.20, 0.11),
-        entry("glm-4.5", 0.60, 2.20, 0.11),
-        entry("glm-5", 0.60, 2.20, 0.11),
-        // Moonshot Kimi & MiniMax
-        entry("kimi-k2", 0.60, 2.50, 0.15),
-        entry("minimax-m", 0.40, 1.60, 0.04)
-    ]
-
-    static func rate(forNormalizedModel normalized: String) -> TokenPricingRate? {
-        guard !normalized.isEmpty else { return nil }
-        for item in entries where normalized.hasPrefix(item.prefix) {
-            return item.rate
+        if !client.isEmpty {
+            keys.append("\(client)/\(rawModel)")
+            keys.append("\(client)/\(canonicalModel)")
         }
-        return nil
+        keys.append(rawModel)
+        keys.append(canonicalModel)
+        return keys
     }
 }
