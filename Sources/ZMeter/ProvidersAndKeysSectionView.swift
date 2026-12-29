@@ -188,9 +188,12 @@ struct ProvidersAndKeysSectionView: View {
         let key = item.key
         let binding = inputBinding(for: key)
         let inputValue = binding.wrappedValue
+        let source = store.keySource(forProvider: key)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
         let canSave = !inputValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isTestingAPIKey
         let canClear = (hasKeychain || !inputValue.isEmpty) && !store.isTestingAPIKey
+        let canTest = source != .none && !store.isTestingAPIKey
+        let supportsProbe = ProviderConnectionProbe.supportsConnectionProbe(for: key)
         let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
         return VStack(alignment: .leading, spacing: 6) {
@@ -199,7 +202,7 @@ struct ProvidersAndKeysSectionView: View {
                 submitProviderKey(for: item)
             }
             KeychainActionRowView(
-                saveTitle: item.isBuiltInCredentialProvider ? L("Save & Test") : L("Save"),
+                saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
                 isTesting: store.isTestingKeyTarget("provider:\(key)"),
                 canSave: canSave,
                 canClear: canClear,
@@ -208,6 +211,9 @@ struct ProvidersAndKeysSectionView: View {
                     binding.wrappedValue = ""
                     if hasKeychain { store.clearSavedAPIKey(forProvider: key) }
                 },
+                canTest: canTest,
+                isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
+                onTest: { store.testProviderConnection(forProvider: key) },
                 onRemove: item.isRemovable ? { removeProvider(item) } : nil
             )
             if let notice = store.statusNotice(forProvider: key) {
@@ -361,7 +367,7 @@ struct ProvidersAndKeysSectionView: View {
         let value = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task { @MainActor in
-            let saved: Bool = if item.isBuiltInCredentialProvider {
+            let saved: Bool = if ProviderConnectionProbe.supportsConnectionProbe(for: item.key) {
                 await store.saveAndTestAPIKey(value, forProvider: item.key)
             } else {
                 await store.saveAPIKeyOnly(value, forProvider: item.key)

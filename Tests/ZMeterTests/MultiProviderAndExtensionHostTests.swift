@@ -348,6 +348,24 @@ final class LocalExtensionHostTests: XCTestCase {
         XCTAssertNil(store.statusNotice(forProvider: "z.ai"))
     }
 
+    func testNonBuiltInProviderEnvironmentInjectionInResolvedTokscaleEnvironment() throws {
+        let rootDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let keychain = FakeAPIKeyStore()
+        XCTAssertTrue(
+            keychain.saveKey("or-keychain-secret", account: KeychainStore.providerAccount(for: "openrouter"))
+        )
+        let injected = ProviderCredentialRegistry.resolvedTokscaleEnvironment(
+            keychain: keychain,
+            environment: ["DEEPSEEK_API_KEY": "ds-env-secret", "OPENROUTER_API_KEY": "or-env-loses"],
+            localConfigURL: rootDir.appending(component: "missing.json")
+        )
+        XCTAssertEqual(injected["OPENROUTER_API_KEY"], "or-keychain-secret")
+        XCTAssertEqual(injected["DEEPSEEK_API_KEY"], "ds-env-secret")
+        XCTAssertNil(injected["MISTRAL_API_KEY"])
+    }
+
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "zmeter-ext-tests-\(UUID().uuidString)", directoryHint: .isDirectory)

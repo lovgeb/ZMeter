@@ -321,7 +321,7 @@ final class Store: ObservableObject {
     private var pendingStatusBarSync = false
     private var pendingLocalAPISync = false
     private var pendingCountdownTimerSchedule = false
-    private var apiKeyStateRevision: UInt64 = 0
+    var apiKeyStateRevision: UInt64 = 0
     var accountProfileKeyStateRevision: UInt64 = 0
     private var extensionDiscoveryGeneration: UInt64 = 0
 
@@ -511,7 +511,7 @@ final class Store: ObservableObject {
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var inflight = false
     private var quotaFetchGeneration: UInt64 = 0
-    private var quotaNoticeGeneration: UInt64 = 0
+    var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
     var localAPIServerStatusGeneration: UInt64 = 0
@@ -1177,7 +1177,7 @@ final class Store: ObservableObject {
         quotaHealth.sources.first { $0.source == .localExtension(id: extensionID) }
     }
 
-    private func applyAPIKeyState(_ state: APIKeyState) {
+    func applyAPIKeyState(_ state: APIKeyState) {
         if apiKeySource != state.source {
             apiKeySource = state.source
         }
@@ -1256,7 +1256,7 @@ final class Store: ObservableObject {
         }
     }
 
-    private struct APIKeyTestContext: Sendable {
+    struct APIKeyTestContext: Sendable {
         let targetKey: String
         let targetID: String
         let revision: UInt64
@@ -1309,8 +1309,8 @@ final class Store: ObservableObject {
     ) async -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
-        let targetKey = canonical.isEmpty ? providerKey : canonical
+        let normalized = ProviderCatalog.normalizeProviderKey(providerKey)
+        let targetKey = normalized.isEmpty ? providerKey : normalized
         let targetID = "provider:\(targetKey)"
         apiKeyStateRevision &+= 1
         let context = APIKeyTestContext(targetKey: targetKey, targetID: targetID, revision: apiKeyStateRevision)
@@ -1353,64 +1353,9 @@ final class Store: ObservableObject {
         if context.targetKey == "z.ai" {
             applyAPIKeyState(state)
         }
-        quotaFetchGeneration &+= 1
         quotaNoticeGeneration &+= 1
-        var fetchContext = context
-        fetchContext.generation = quotaFetchGeneration
-        isQuotaRefreshing = true
-        service.fetchQuota(profiles: accountProfiles) { [weak self] result, fetchedKeyState in
-            DispatchQueue.main.async {
-                self?.handleSaveAndTestQuotaResult(result, keyState: fetchedKeyState, context: fetchContext)
-            }
-        }
+        runProviderConnectionProbe(context: context, fromSave: true)
         return true
-    }
-
-    private func handleSaveAndTestQuotaResult(
-        _ result: Result<QuotaFetchResult, Error>,
-        keyState: APIKeyState,
-        context: APIKeyTestContext
-    ) {
-        guard context.revision == apiKeyStateRevision, context.generation == quotaFetchGeneration else { return }
-        isQuotaRefreshing = false
-        isTestingAPIKey = false
-        if testingKeyTargetID == context.targetID {
-            testingKeyTargetID = nil
-        }
-        lastQuotaFetch = now()
-        applyAPIKeyState(keyState)
-        let notice: QuotaStatusNotice
-        switch result {
-        case let .success(payload):
-            applyQuotaFetchResult(.success(payload))
-            if payload.quotas.contains(where: { $0.accountKey == context.targetKey }) {
-                notice = QuotaStatusNotice(kind: .success, message: L("Connected — live quota updated"))
-            } else if context.targetKey == "z.ai" {
-                notice = QuotaStatusNotice(kind: .warning, message: L("Key saved — no Z.ai quota returned yet"))
-            } else {
-                let providerName = providerDisplayName(for: context.targetKey)
-                notice = QuotaStatusNotice(
-                    kind: .warning,
-                    message: String(format: L("Key saved — no %@ quota returned yet"), providerName)
-                )
-            }
-        case let .failure(error):
-            applyQuotaFetchResult(.failure(error))
-            notice = QuotaStatusNotice(
-                kind: .error,
-                message: Self.conciseQuotaErrorMessage(
-                    from: error,
-                    apiKeySource: keySource(forProvider: context.targetKey)
-                )
-            )
-        }
-        providerStatusNotices[context.targetKey] = notice
-        if context.targetKey == "z.ai" {
-            quotaStatusNotice = notice
-        }
-        persistSnapshotCache()
-        syncWidgetSnapshot(immediateReload: true)
-        onUpdate?()
     }
 
     func clearSavedAPIKey(forProvider providerKey: String = "z.ai") {

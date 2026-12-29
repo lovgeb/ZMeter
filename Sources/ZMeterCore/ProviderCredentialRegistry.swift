@@ -88,7 +88,26 @@ public enum ProviderCredentialRegistry {
         )
     ]
 
-    public static let allEnvironmentVariables: [String] = builtInProviders.flatMap(\.environmentVariables)
+    /// Standard environment variable mappings for non-built-in catalog API providers.
+    public static let extraProviderEnvironmentVariables: [String: [String]] = [
+        "deepseek": ["DEEPSEEK_API_KEY"],
+        "openrouter": ["OPENROUTER_API_KEY"],
+        "mistral": ["MISTRAL_API_KEY"],
+        "cohere": ["COHERE_API_KEY", "CO_API_KEY"],
+        "perplexity": ["PERPLEXITY_API_KEY", "PPLX_API_KEY"],
+        "doubao": ["ARK_API_KEY", "DOUBAO_API_KEY"],
+        "hunyuan": ["HUNYUAN_API_KEY"],
+        "wenxin": ["QIANFAN_API_KEY", "WENXIN_API_KEY"],
+        "stepfun": ["STEPFUN_API_KEY"],
+        "nvidia": ["NVIDIA_API_KEY"],
+        "meta": ["META_API_KEY", "LLAMA_API_KEY"],
+        "grok": ["XAI_API_KEY", "GROK_API_KEY"],
+        "qwen": ["DASHSCOPE_API_KEY", "QWEN_API_KEY"]
+    ]
+
+    public static let allEnvironmentVariables: [String] =
+        builtInProviders.flatMap(\.environmentVariables)
+            + extraProviderEnvironmentVariables.keys.sorted().flatMap { extraProviderEnvironmentVariables[$0] ?? [] }
 
     public static func descriptor(for rawProviderKey: String) -> ProviderCredentialDescriptor? {
         let canonical = SubscriptionAttribution.canonicalKey(for: rawProviderKey)
@@ -100,14 +119,14 @@ public enum ProviderCredentialRegistry {
         if let existing = descriptor(for: rawProviderKey) {
             return existing
         }
-        let canonical = SubscriptionAttribution.canonicalKey(for: rawProviderKey)
-        let key = canonical.isEmpty
+        let normalized = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        let key = normalized.isEmpty
             ? rawProviderKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            : canonical
+            : normalized
         return ProviderCredentialDescriptor(
             canonicalKey: key,
             keychainAccount: KeychainStore.providerAccount(for: key),
-            environmentVariables: []
+            environmentVariables: extraProviderEnvironmentVariables[key] ?? []
         )
     }
 
@@ -143,8 +162,45 @@ public enum ProviderCredentialRegistry {
         return (nil, .none)
     }
 
-    /// Collects all resolved built-in provider credentials into the environment
-    /// variables injected into `tokscale usage --json`.
+    /// Resolved single-provider credential and its isolated environment variable mapping.
+    public struct ResolvedProviderEnvironment: Equatable, Sendable {
+        public let environment: [String: String]
+        public let key: String?
+        public let source: APIKeySource
+
+        public init(environment: [String: String], key: String?, source: APIKeySource) {
+            self.environment = environment
+            self.key = key
+            self.source = source
+        }
+    }
+
+    /// Resolves a single provider's credential and builds its isolated environment variable mapping.
+    public static func resolvedEnvironment(
+        for rawProviderKey: String,
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL
+    ) -> ResolvedProviderEnvironment {
+        let descriptor = resolvedDescriptor(for: rawProviderKey)
+        let resolved = resolveCredential(
+            for: descriptor.canonicalKey,
+            keychain: keychain,
+            environment: environment,
+            localConfigURL: localConfigURL
+        )
+        guard let key = resolved.key, !key.isEmpty else {
+            return ResolvedProviderEnvironment(environment: [:], key: nil, source: resolved.source)
+        }
+        var injected: [String: String] = [:]
+        for envVar in descriptor.environmentVariables {
+            injected[envVar] = key
+        }
+        return ResolvedProviderEnvironment(environment: injected, key: key, source: resolved.source)
+    }
+
+    /// Collects all resolved built-in and mapped non-built-in provider credentials into the
+    /// environment variables injected into `tokscale usage --json`.
     public static func resolvedTokscaleEnvironment(
         keychain: APIKeyStoring,
         environment: [String: String],
@@ -152,19 +208,19 @@ public enum ProviderCredentialRegistry {
         excludingProvider: String? = nil
     ) -> [String: String] {
         var injected: [String: String] = [:]
-        for descriptor in builtInProviders {
-            if let excludingProvider, descriptor.canonicalKey == excludingProvider {
+        let allProviderKeys = builtInProviders.map(\.canonicalKey) + extraProviderEnvironmentVariables.keys.sorted()
+        for providerKey in allProviderKeys {
+            if let excludingProvider, providerKey == excludingProvider {
                 continue
             }
-            let resolved = resolveCredential(
-                for: descriptor.canonicalKey,
+            let resolved = resolvedEnvironment(
+                for: providerKey,
                 keychain: keychain,
                 environment: environment,
                 localConfigURL: localConfigURL
             )
-            guard let key = resolved.key, !key.isEmpty else { continue }
-            for envVar in descriptor.environmentVariables {
-                injected[envVar] = key
+            for (envVar, value) in resolved.environment {
+                injected[envVar] = value
             }
         }
         return injected

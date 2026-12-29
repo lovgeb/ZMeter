@@ -113,9 +113,107 @@ public extension TokscaleService {
             }
         }
     }
+
+    func testProviderConnection(
+        forProvider rawProviderKey: String,
+        completion: @escaping (Result<ProviderConnectionProbeResult, Error>) -> Void
+    ) {
+        quotaQueue.async { [self] in
+            let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+            guard !targetKey.isEmpty else {
+                completion(.failure(ProviderConnectionTestError.missingCredential))
+                return
+            }
+
+            let resolved = ProviderCredentialRegistry.resolvedEnvironment(
+                for: targetKey,
+                keychain: keychain,
+                environment: environmentProvider(),
+                localConfigURL: localConfigURL
+            )
+            guard let apiKey = resolved.key, !apiKey.isEmpty, resolved.source != .none else {
+                completion(.failure(ProviderConnectionTestError.missingCredential))
+                return
+            }
+
+            if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
+                completion(runIsolatedBuiltInProbe(
+                    providerKey: targetKey,
+                    source: resolved.source,
+                    extraEnv: resolved.environment
+                ))
+                return
+            }
+
+            if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
+                completion(runHTTPProviderProbe(
+                    endpoint: endpoint,
+                    apiKey: apiKey,
+                    source: resolved.source
+                ))
+                return
+            }
+
+            completion(.success(ProviderConnectionProbeResult(
+                providerKey: targetKey,
+                source: resolved.source,
+                status: .credentialVerifiedNoEndpoint
+            )))
+        }
+    }
 }
 
 private extension TokscaleService {
+    func runIsolatedBuiltInProbe(
+        providerKey: String,
+        source: APIKeySource,
+        extraEnv: [String: String]
+    ) -> Result<ProviderConnectionProbeResult, Error> {
+        do {
+            let output = try run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15)
+            let trimmed = trimmingLeadingNoise(output)
+            guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
+                throw TokscaleError.invalidOutput
+            }
+            let matched = QuotaParser.buildAll(from: entries)
+                .filter { ProviderCatalog.normalizeProviderKey($0.canonicalKey) == providerKey }
+            let status: ProviderConnectionProbeResult.Status = matched.isEmpty
+                ? .connectedWithoutQuota
+                : .connectedWithQuota
+            return .success(ProviderConnectionProbeResult(
+                providerKey: providerKey,
+                source: source,
+                status: status,
+                quotas: matched
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func runHTTPProviderProbe(
+        endpoint: ProviderConnectionProbeEndpoint,
+        apiKey: String,
+        source: APIKeySource
+    ) -> Result<ProviderConnectionProbeResult, Error> {
+        let request = ProviderConnectionProbe.makeRequest(for: endpoint, apiKey: apiKey)
+        do {
+            let statusCode = try connectionProbeRunner?(request)
+                ?? ProviderConnectionProbe.performHTTPProbe(request: request)
+            return ProviderConnectionProbe.evaluateHTTPStatus(
+                statusCode,
+                providerKey: endpoint.providerKey,
+                source: source
+            )
+        } catch let probeError as ProviderConnectionTestError {
+            return .failure(probeError)
+        } catch {
+            return .failure(ProviderConnectionTestError.networkError(
+                ZMeterLogger.redact(error.localizedDescription)
+            ))
+        }
+    }
+
     func resolvedDefaultTokscaleEnvironment(apiKey: String?) -> [String: String] {
         guard resolveBinary(for: .tokscale) != nil else {
             return Self.quotaExtraEnvironment(for: apiKey)

@@ -573,6 +573,7 @@ public final class TokscaleService {
     let shellWhichProvider: (String) -> String?
     let isExecutableFile: (String) -> Bool
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
+    let connectionProbeRunner: (@Sendable (URLRequest) throws -> Int)?
     private let maxStdoutBytes: Int
     private let maxStderrBytes: Int
     private let killGracePeriod: TimeInterval
@@ -617,6 +618,7 @@ public final class TokscaleService {
         shellWhichProvider: ((String) -> String?)? = nil,
         isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
         commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil,
+        connectionProbeRunner: (@Sendable (URLRequest) throws -> Int)? = nil,
         maxStdoutBytes: Int = TokscaleService.defaultMaxStdoutBytes,
         maxStderrBytes: Int = TokscaleService.defaultMaxStderrBytes,
         killGracePeriod: TimeInterval = TokscaleService.defaultKillGracePeriod
@@ -652,6 +654,7 @@ public final class TokscaleService {
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
         self.isExecutableFile = isExecutableFile
         self.commandRunner = commandRunner
+        self.connectionProbeRunner = connectionProbeRunner
         self.maxStdoutBytes = maxStdoutBytes
         self.maxStderrBytes = maxStderrBytes
         self.killGracePeriod = killGracePeriod
