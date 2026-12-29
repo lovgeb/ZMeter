@@ -266,14 +266,28 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             to next: StatusBarProviderStyle
         ) -> CGFloat {
             if previous.quotaStyle == .rings, next.quotaStyle == .rings {
-                return 2.5
+                return 3.5
             }
             return 3.5
         }
 
         public var body: some View {
+            let overflowSummary = Self.unpinnedIncidentSummary(
+                mode: mode,
+                providerSeverities: providerSeverities
+            )
+            if let overflowSummary {
+                HStack(alignment: .center, spacing: Self.overflowIndicatorSpacing) {
+                    pinnedGaugesWithStaleDot
+                    unpinnedOverflowBadge(for: overflowSummary, colorScheme: colorScheme)
+                }
+            } else {
+                pinnedGaugesWithStaleDot
+            }
+        }
+
+        private var pinnedGaugesWithStaleDot: some View {
             gaugeContent
-                .opacity(isStale ? (showsStaleBadge ? 0.45 : 0.65) : 1.0)
                 .overlay(alignment: .bottomTrailing) {
                     if isStale, showsStaleBadge {
                         Circle()
@@ -319,27 +333,18 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             compact: Bool,
             showMonogram: Bool
         ) -> some View {
-            let severity = quota.flatMap { providerSeverities[$0.canonicalKey] }
+            let severity = Self.badgeSeverity(
+                for: quota,
+                mode: mode,
+                providerSeverities: providerSeverities
+            )
             singleGaugeBase(quota: quota, style: style, compact: compact, showMonogram: showMonogram)
+                .opacity(Self.gaugeBaseOpacity(isStale: isStale, showsStaleBadge: showsStaleBadge))
                 .overlay(alignment: .topTrailing) {
                     if let severity, severity.isIncident {
-                        outageBadge(for: severity)
+                        outageBadge(for: severity, colorScheme: colorScheme)
                     }
                 }
-        }
-
-        private func outageBadge(for severity: ProviderServiceSeverity) -> some View {
-            let fill = SharedQuotaColors.outageColor(for: severity, colorScheme: colorScheme)
-            let stroke = colorScheme == .dark ? Color.black.opacity(0.8) : Color.white.opacity(0.95)
-            return RoundedRectangle(cornerRadius: 1.1, style: .continuous)
-                .fill(fill)
-                .frame(width: 5.5, height: 5.5)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 1.1, style: .continuous)
-                        .stroke(stroke, lineWidth: 0.9)
-                }
-                .rotationEffect(.degrees(45))
-                .offset(x: 1.8, y: -1.8)
         }
 
         @ViewBuilder
