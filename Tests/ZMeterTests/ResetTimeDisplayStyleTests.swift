@@ -1,9 +1,10 @@
 import Foundation
 import XCTest
 @testable import ZMeter
-import ZMeterCore
+@testable import ZMeterCore
 import ZMeterShared
 
+@MainActor
 final class ResetTimeDisplayStyleTests: XCTestCase {
     private var utcCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -181,7 +182,7 @@ final class ResetTimeDisplayStyleTests: XCTestCase {
 
         let baseSnapshot = WidgetSnapshot(
             generatedAt: fixture.now,
-            tokenTotals: WidgetTokenTotals(today: 100, week: 500, month: 2000),
+            tokenTotals: WidgetTokenTotals(todayTokens: 100, weekTokens: 500),
             quotas: [fixture.quota],
             displaySettings: baseSettings,
             isQuotaStale: false,
