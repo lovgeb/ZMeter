@@ -21,6 +21,14 @@ struct LocalAPISettingsSection: View {
     @State private var snippetMode: SnippetMode = .mcp
     @State private var copiedSnippet = false
 
+    private var hasUnsavedPortChanges: Bool {
+        Self.hasPendingPortChange(portInput: portInput, savedPort: store.quotaSettings.localAPIPort)
+    }
+
+    private var canCopySnippet: Bool {
+        Self.isSnippetCopyAvailable(for: store.localAPIServerStatus)
+    }
+
     private var activeOrConfiguredPort: Int {
         store.localAPIServerStatus.activePort ?? store.quotaSettings.localAPIPort
     }
@@ -35,7 +43,10 @@ struct LocalAPISettingsSection: View {
     }
 
     var body: some View {
-        let presentation = statusPresentation()
+        let presentation = Self.statusPresentation(
+            for: store.localAPIServerStatus,
+            colorScheme: colorScheme
+        )
         SettingsGroupCard(L("LOCAL API & MCP")) {
             HStack(spacing: 5) {
                 Circle()
@@ -48,15 +59,21 @@ struct LocalAPISettingsSection: View {
             }
         } content: {
             enableToggleRow()
-            CardHairline()
-            portConfigRow()
+            if store.quotaSettings.localAPIEnabled {
+                CardHairline()
+                portConfigRow()
 
-            if let warningText = inlineWarningText() {
-                warningBanner(warningText)
+                if let warningText = inlineWarningText() {
+                    warningBanner(warningText)
+                }
+
+                CardHairline()
+                clientSetupArea()
+            } else if let portValidationError {
+                CardHairline()
+                portConfigRow()
+                warningBanner(portValidationError)
             }
-
-            CardHairline()
-            clientSetupArea()
         }
         .onAppear {
             if portInput.isEmpty {
@@ -66,6 +83,11 @@ struct LocalAPISettingsSection: View {
         .onChange(of: store.quotaSettings.localAPIPort) { newPort in
             portInput = String(newPort)
             portValidationError = nil
+        }
+        .onChange(of: store.localAPIServerStatus) { newStatus in
+            if !Self.isSnippetCopyAvailable(for: newStatus) {
+                copiedSnippet = false
+            }
         }
     }
 }
@@ -77,7 +99,7 @@ private extension LocalAPISettingsSection {
                 Text(L("Local HTTP & MCP Server"))
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
-                Text(L("Read-only loopback API for scripts and coding agents"))
+                Text(L("Read-only access on this Mac for scripts and coding tools"))
                     .font(ZType.micro)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -86,10 +108,7 @@ private extension LocalAPISettingsSection {
             Toggle("", isOn: Binding(
                 get: { store.quotaSettings.localAPIEnabled },
                 set: { enabled in
-                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                        portValidationError = nil
-                        store.setLocalAPIEnabled(enabled)
-                    }
+                    handleEnableToggle(enabled)
                 }
             ))
             .labelsHidden()
@@ -100,62 +119,109 @@ private extension LocalAPISettingsSection {
         .accessibilityElement(children: .combine)
     }
 
+    private func handleEnableToggle(_ enabled: Bool) {
+        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+            guard enabled else {
+                portValidationError = nil
+                store.setLocalAPIEnabled(false)
+                return
+            }
+
+            switch Self.resolvePortForEnable(
+                portInput: portInput,
+                savedPort: store.quotaSettings.localAPIPort
+            ) {
+            case .useExistingPort:
+                portValidationError = nil
+                store.setLocalAPIEnabled(true)
+            case let .applyAndStart(port):
+                portValidationError = nil
+                portInput = String(port)
+                _ = store.setLocalAPIPort(port)
+                store.setLocalAPIEnabled(true)
+            case .invalidPort:
+                portValidationError = L("Port must be between 1024 and 65535.")
+            }
+        }
+    }
+
     private func portConfigRow() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let isDirty = hasUnsavedPortChanges
         return HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("Loopback Port"))
+                Text(L("Port"))
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
-                Text(L("Bound strictly to 127.0.0.1"))
+                Text(L("Only accessible on this Mac"))
                     .font(ZType.micro)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
             HStack(spacing: 6) {
-                TextField(String(QuotaDisplaySettings.defaultLocalAPIPort), text: $portInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, weight: .regular, design: .monospaced).monospacedDigit())
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 72)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        colorScheme == .dark
-                            ? Color.black.opacity(0.32)
-                            : Color.primary.opacity(0.05),
-                        in: shape
-                    )
-                    .overlay {
-                        shape.strokeBorder(
-                            Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                            lineWidth: 0.5
-                        )
-                    }
-                    .onSubmit {
-                        applyPortInput()
-                    }
-
-                Button {
-                    applyPortInput()
-                } label: {
-                    Text(L("Apply"))
+                if isDirty {
+                    Text(L("Unsaved"))
                         .font(ZType.microSemibold)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(ZColor.warning(for: colorScheme))
+                        .fixedSize()
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 9,
-                    verticalPadding: 4,
-                    cornerRadius: 999,
-                    baseOpacity: 0.10
-                ))
+                portInputField()
+                applyPortButton(isDirty: isDirty)
             }
         }
         .hoverRowHighlight()
     }
 
+    private func portInputField() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return TextField(String(QuotaDisplaySettings.defaultLocalAPIPort), text: $portInput)
+            .textFieldStyle(.plain)
+            .font(.system(size: 11.5, weight: .regular, design: .monospaced).monospacedDigit())
+            .multilineTextAlignment(.trailing)
+            .frame(width: 72)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                colorScheme == .dark
+                    ? Color.black.opacity(0.32)
+                    : Color.primary.opacity(0.05),
+                in: shape
+            )
+            .overlay {
+                shape.strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                    lineWidth: 0.5
+                )
+            }
+            .onSubmit {
+                if hasUnsavedPortChanges {
+                    applyPortInput()
+                }
+            }
+    }
+
+    private func applyPortButton(isDirty: Bool) -> some View {
+        let applyFill: Color = isDirty
+            ? Color.accentColor
+            : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
+        return Button {
+            applyPortInput()
+        } label: {
+            Text(L("Apply"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(isDirty ? Color.white : Color.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(applyFill, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isDirty)
+        .opacity(isDirty ? 1.0 : 0.6)
+    }
+
     private func clientSetupArea() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let copyEnabled = canCopySnippet
+        let unavailableHint = L("Copy is available once the server is running.")
+        return VStack(alignment: .leading, spacing: 6) {
             CapsuleSegmentedToggle(
                 leftTitle: "HTTP",
                 rightTitle: "MCP",
@@ -173,35 +239,53 @@ private extension LocalAPISettingsSection {
                     ScrollView(.horizontal, showsIndicators: false) {
                         Text(currentSnippet)
                             .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                            .foregroundStyle(Color.primary.opacity(0.90))
+                            .foregroundStyle(Color.primary.opacity(copyEnabled ? 0.90 : 0.40))
                             .textSelection(.enabled)
+                            .allowsHitTesting(copyEnabled)
                             .padding(.trailing, 54)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    Button {
-                        store.copyToPasteboard(currentSnippet)
-                        copiedSnippet = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                            copiedSnippet = false
-                        }
-                    } label: {
-                        Text(copiedSnippet ? L("Copied") : L("Copy"))
-                            .font(ZType.microSemibold)
-                            .foregroundStyle(
-                                copiedSnippet ? ZColor.positive(for: colorScheme) : Color.primary
-                            )
-                    }
-                    .buttonStyle(HoverPillButtonStyle(
-                        horizontalPadding: 8,
-                        verticalPadding: 3,
-                        cornerRadius: 999,
-                        baseOpacity: 0.12
-                    ))
-                    .fixedSize()
+                    snippetCopyButton(copyEnabled: copyEnabled, unavailableHint: unavailableHint)
                 }
             }
+
+            if !copyEnabled {
+                Text(unavailableHint)
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private func snippetCopyButton(copyEnabled: Bool, unavailableHint: String) -> some View {
+        Button {
+            guard canCopySnippet else { return }
+            store.copyToPasteboard(currentSnippet)
+            copiedSnippet = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                copiedSnippet = false
+            }
+        } label: {
+            Text(copiedSnippet ? L("Copied") : L("Copy"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(
+                    copiedSnippet
+                        ? ZColor.positive(for: colorScheme)
+                        : (copyEnabled ? Color.primary : Color.secondary)
+                )
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 8,
+            verticalPadding: 3,
+            cornerRadius: 999,
+            baseOpacity: 0.12
+        ))
+        .disabled(!copyEnabled)
+        .opacity(copyEnabled ? 1.0 : 0.45)
+        .help(copyEnabled ? "" : unavailableHint)
+        .fixedSize()
     }
 
     private func warningBanner(_ message: String) -> some View {
@@ -254,50 +338,6 @@ private extension LocalAPISettingsSection {
             )
         case .stopped, .starting, .listening:
             return nil
-        }
-    }
-
-    private struct StatusPresentation {
-        let label: String
-        let dotColor: Color
-        let textColor: Color
-    }
-
-    private func statusPresentation() -> StatusPresentation {
-        switch store.localAPIServerStatus {
-        case let .listening(port):
-            let positive = ZColor.positive(for: colorScheme)
-            return StatusPresentation(
-                label: "\(L("Listening")) · 127.0.0.1:\(port)",
-                dotColor: positive,
-                textColor: positive
-            )
-        case let .starting(port):
-            return StatusPresentation(
-                label: "\(L("Starting")) · 127.0.0.1:\(port)",
-                dotColor: Color.secondary.opacity(0.6),
-                textColor: .secondary
-            )
-        case let .portConflict(port):
-            let warning = ZColor.warning(for: colorScheme)
-            return StatusPresentation(
-                label: String(format: L("Port %d in use"), port),
-                dotColor: warning,
-                textColor: warning
-            )
-        case let .failed(port, _):
-            let critical = ZColor.critical(for: colorScheme)
-            return StatusPresentation(
-                label: "\(L("Error")) · :\(port)",
-                dotColor: critical,
-                textColor: critical
-            )
-        case .stopped:
-            return StatusPresentation(
-                label: L("Stopped"),
-                dotColor: Color.secondary.opacity(0.45),
-                textColor: .secondary
-            )
         }
     }
 }

@@ -169,7 +169,7 @@ final class LocalAPIHTTPTests: XCTestCase {
 
         XCTAssertEqual(
             LocalAPISnippets.httpCurlSnippet(port: 19850),
-            "curl -s http://127.0.0.1:19850/v1/quota | jq ."
+            "curl -s http://127.0.0.1:19850/v1/quota"
         )
         let mcpSnippet = LocalAPISnippets.mcpConfigJSON(port: 19850)
         XCTAssertTrue(mcpSnippet.contains("\"url\": \"http://127.0.0.1:19850/mcp\""))
