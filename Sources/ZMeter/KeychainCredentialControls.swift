@@ -66,6 +66,9 @@ struct KeychainActionRowView: View {
     let canClear: Bool
     let onSave: () -> Void
     let onClear: () -> Void
+    var canTest: Bool = false
+    var isTestingConnection: Bool = false
+    var onTest: (() -> Void)?
     var onRemove: (() -> Void)?
 
     var body: some View {
@@ -89,6 +92,10 @@ struct KeychainActionRowView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSave)
+
+            if let onTest {
+                testConnectionButton(action: onTest)
+            }
 
             Button(action: onClear) {
                 Text(L("Clear"))
@@ -124,6 +131,31 @@ struct KeychainActionRowView: View {
                 ))
             }
         }
+    }
+
+    private func testConnectionButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if isTestingConnection {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.65)
+                }
+                Text(isTestingConnection ? L("Testing…") : L("Test"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(
+                        canTest || isTestingConnection ? Color.accentColor : Color.secondary.opacity(0.6)
+                    )
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 9,
+            verticalPadding: 4.5,
+            cornerRadius: 6,
+            baseOpacity: 0.10
+        ))
+        .disabled(!canTest || isTestingConnection)
     }
 }
 

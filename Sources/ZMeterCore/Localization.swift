@@ -666,7 +666,15 @@ private let zhMap: [String: String] = [
     "Detected": "已探测",
     "Added": "已添加",
     "Custom": "自定义",
-    "Terminal": "终端"
+    "Terminal": "终端",
+    "Connected — credentials verified": "已连接 — 凭据验证通过",
+    "Credential found — no test endpoint for this provider": "已检测到凭据 — 该服务商暂无在线测试接口",
+    "No %@ quota returned yet": "暂未返回 %@ 配额",
+    "No API key found for this provider": "未找到该服务商的 API 密钥",
+    "Authentication failed — check your API key": "认证失败 — 请检查你的 API 密钥",
+    "Connection test timed out": "连接测试超时",
+    "Connection test failed (HTTP %d)": "连接测试失败（HTTP %d）",
+    "Connection test failed — check network and try again": "连接测试失败 — 请检查网络后重试"
 ]
 
 /// Typed errors surfaced when rendering or encoding an exported report image fails.
