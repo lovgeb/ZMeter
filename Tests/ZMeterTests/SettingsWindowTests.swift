@@ -102,7 +102,7 @@ final class SettingsWindowTests: XCTestCase {
     }
 
     @MainActor
-    func testApplicationShouldHandleReopenOpensEmbeddedSettingsAndPreservesTab() throws {
+    func testApplicationShouldHandleReopenShowsDashboardWhenCleanAndPreservesDraft() {
         let app = NSApplication.shared
         let store = makeIsolatedStore()
         let delegate = AppDelegate(store: store, activateApp: {})
@@ -119,23 +119,34 @@ final class SettingsWindowTests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
 
-        delegate.store.selectedSettingsTab = .providers
-
-        let button = try XCTUnwrap(delegate.statusItem?.button)
-        delegate.presentPopover(relativeTo: button)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        delegate.openSettings(tab: .providers)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertTrue(delegate.popover.isShown)
+        XCTAssertTrue(delegate.store.isShowingSettings)
 
         let handledWithoutVisibleWindows = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertFalse(handledWithoutVisibleWindows)
         XCTAssertTrue(delegate.popover.isShown)
-        XCTAssertTrue(delegate.store.isShowingSettings)
-        XCTAssertEqual(delegate.store.selectedSettingsTab, .providers)
+        XCTAssertFalse(delegate.store.isShowingSettings)
 
         let handledWithVisibleWindows = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: true)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertFalse(handledWithVisibleWindows)
+        XCTAssertTrue(delegate.popover.isShown)
+        XCTAssertFalse(delegate.store.isShowingSettings)
+
+        // When an unsaved draft exists, reopen preserves embedded Settings and its active tab.
+        delegate.openSettings(tab: .providers)
+        delegate.store.settingsAPIKeyInput = "sk-unsaved-draft"
+        delegate.dismissPopover()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertFalse(delegate.popover.isShown)
+        XCTAssertTrue(delegate.store.isShowingSettings)
+
+        let handledWithDraft = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertFalse(handledWithDraft)
         XCTAssertTrue(delegate.popover.isShown)
         XCTAssertTrue(delegate.store.isShowingSettings)
         XCTAssertEqual(delegate.store.selectedSettingsTab, .providers)

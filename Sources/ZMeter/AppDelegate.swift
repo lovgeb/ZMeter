@@ -194,7 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        openSettings()
+        resetCleanSettingsIfNeeded()
+        presentInteractivePopover()
         return false
     }
 
@@ -799,6 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     func popoverDidClose(_: Notification) {
         store.isPopoverOpen = false
+        resetCleanSettingsIfNeeded()
         removeOutsideClickMonitor()
         removePopoverKeyMonitor()
         popoverAnchorWindow?.orderOut(nil)
@@ -857,8 +859,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     @discardableResult
     func handlePopoverKeyEvent(_ event: NSEvent) -> NSEvent? {
-        if !popover.isShown || store.isRecordingGlobalHotkey || isForeignWindow(event.window) {
+        if !popover.isShown
+            || store.isRecordingGlobalHotkey
+            || activeModalPanelCount > 0
+            || isForeignWindow(event.window)
+        {
             return event
+        }
+        if isPopoverCloseShortcut(event) {
+            guard !event.isARepeat else { return nil }
+            dismissPopover()
+            return nil
+        }
+        if isPopoverEscapeEvent(event) {
+            guard !event.isARepeat else { return nil }
+            handlePopoverEscapeKey(event: event)
+            return nil
         }
         guard let command = AppShortcutCommand.match(event: event) else {
             return event
