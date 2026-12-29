@@ -80,31 +80,31 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
         }
     }
 
-    extension StatusBarQuotaGauge {
-        public static let outageBadgeSize: CGFloat = 4.7
-        public static let outageBadgeStrokeWidth: CGFloat = 0.8
-        public static let outageBadgeOffset = CGSize(width: 0.6, height: -1.0)
-        public static let outageBadgeOpacity: Double = 1.0
-        public static let overflowBadgeSize: CGFloat = 6.0
-        public static let overflowIndicatorSpacing: CGFloat = 4.0
+    public extension StatusBarQuotaGauge {
+        static let outageBadgeSize: CGFloat = 4.7
+        static let outageBadgeStrokeWidth: CGFloat = 0.8
+        static let outageBadgeOffset = CGSize(width: 0.6, height: -1.0)
+        static let outageBadgeOpacity: Double = 1.0
+        static let overflowBadgeSize: CGFloat = 6.0
+        static let overflowIndicatorSpacing: CGFloat = 4.0
 
-        public static var outageBadgeVisualEnvelope: CGFloat {
+        static var outageBadgeVisualEnvelope: CGFloat {
             outageBadgeSize + outageBadgeStrokeWidth
         }
 
-        public static var outageBadgeTrailingProtrusion: CGFloat {
+        static var outageBadgeTrailingProtrusion: CGFloat {
             max(0, outageBadgeOffset.width + outageBadgeStrokeWidth / 2)
         }
 
-        public static var outageBadgeTopProtrusion: CGFloat {
+        static var outageBadgeTopProtrusion: CGFloat {
             max(0, -outageBadgeOffset.height + outageBadgeStrokeWidth / 2)
         }
 
-        public static func gaugeBaseOpacity(isStale: Bool, showsStaleBadge: Bool) -> Double {
+        static func gaugeBaseOpacity(isStale: Bool, showsStaleBadge: Bool) -> Double {
             isStale ? (showsStaleBadge ? 0.45 : 0.65) : 1.0
         }
 
-        public static func outageBadgeShape(for severity: ProviderServiceSeverity) -> OutageBadgeShapeKind? {
+        static func outageBadgeShape(for severity: ProviderServiceSeverity) -> OutageBadgeShapeKind? {
             switch severity {
             case .operational:
                 nil
@@ -119,7 +119,7 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
             }
         }
 
-        public static func placeholderIncidentSeverity(
+        static func placeholderIncidentSeverity(
             mode: StatusBarQuotaMode,
             providerSeverities: [String: ProviderServiceSeverity]
         ) -> ProviderServiceSeverity? {
@@ -127,7 +127,7 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
             return normalizedActiveIncidents(from: providerSeverities).values.max()
         }
 
-        public static func unpinnedIncidentSummary(
+        static func unpinnedIncidentSummary(
             mode: StatusBarQuotaMode,
             providerSeverities: [String: ProviderServiceSeverity]
         ) -> UnpinnedIncidentSummary? {
@@ -140,7 +140,7 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
             return UnpinnedIncidentSummary(highestSeverity: highest, count: unpinned.count)
         }
 
-        public static func badgeSeverity(
+        static func badgeSeverity(
             for quota: ProviderQuota?,
             mode: StatusBarQuotaMode,
             providerSeverities: [String: ProviderServiceSeverity]
@@ -152,7 +152,7 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
             return placeholderIncidentSeverity(mode: mode, providerSeverities: providerSeverities)
         }
 
-        static func normalizedActiveIncidents(
+        internal static func normalizedActiveIncidents(
             from providerSeverities: [String: ProviderServiceSeverity]
         ) -> [String: ProviderServiceSeverity] {
             var incidents: [String: ProviderServiceSeverity] = [:]
@@ -168,7 +168,7 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
         }
 
         @ViewBuilder
-        func outageBadge(for severity: ProviderServiceSeverity, colorScheme: ColorScheme) -> some View {
+        internal func outageBadge(for severity: ProviderServiceSeverity, colorScheme: ColorScheme) -> some View {
             if let shapeKind = Self.outageBadgeShape(for: severity) {
                 let fill = SharedQuotaColors.outageColor(for: severity, colorScheme: colorScheme)
                 let stroke = colorScheme == .dark ? Color.black.opacity(0.8) : Color.white.opacity(0.95)
@@ -188,7 +188,7 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
         }
 
         @ViewBuilder
-        func unpinnedOverflowBadge(
+        internal func unpinnedOverflowBadge(
             for summary: UnpinnedIncidentSummary,
             colorScheme: ColorScheme
         ) -> some View {
