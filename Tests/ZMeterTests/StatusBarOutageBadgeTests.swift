@@ -197,6 +197,7 @@ final class StatusBarOutageBadgeTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testUnpinnedIncidentsAlignWithAccessibilityAndTooltip() {
         let mode = StatusBarQuotaMode.rings([
             makeQuota("Claude"),

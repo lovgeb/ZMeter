@@ -185,8 +185,8 @@ final class ProviderMonogramAndCopyTests: XCTestCase {
 
         let host = NSHostingView(rootView: StatusBarQuotaGauge(mode: mode))
         host.layoutSubtreeIfNeeded()
-        // Two 16pt rings + 2.5pt spacing = 34.5pt width, 16pt height
-        XCTAssertEqual(host.fittingSize.width, 34.5, accuracy: 0.5)
+        // Two 16pt rings + 3.5pt spacing = 35.5pt width (rounded to 36pt), 16pt height
+        XCTAssertEqual(host.fittingSize.width, 35.5, accuracy: 0.5)
         XCTAssertEqual(host.fittingSize.height, 16.0, accuracy: 0.5)
     }
 
