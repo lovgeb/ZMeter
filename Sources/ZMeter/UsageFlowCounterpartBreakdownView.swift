@@ -7,7 +7,9 @@ struct UsageFlowCounterpartBreakdownView: View {
     let rows: [SankeyCounterpartRow]
     let modelColors: [String: Color]
     let activeTarget: SankeyInteractionTarget?
+    var pinnedTarget: SankeyInteractionTarget?
     var pinnedContextLabel: String?
+    var isPreviewingOther: Bool = false
     var chinese: Bool = prefersChinese
     let onHoverFlow: (SankeyFlow) -> Void
     let onEndHoverFlow: (SankeyFlow) -> Void
@@ -17,7 +19,6 @@ struct UsageFlowCounterpartBreakdownView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let isPreviewingOther = pinnedContextLabel != nil
         VStack(alignment: .leading, spacing: 3) {
             if let pinnedContextLabel {
                 HStack(alignment: .center, spacing: 4) {
@@ -48,11 +49,18 @@ struct UsageFlowCounterpartBreakdownView: View {
     @ViewBuilder
     private func rowView(_ row: SankeyCounterpartRow) -> some View {
         if let flow = row.flow {
-            let isHovered = activeTarget == .flow(agentID: flow.agentID, modelID: flow.modelID)
+            let flowTarget = SankeyInteractionTarget.flow(agentID: flow.agentID, modelID: flow.modelID)
+            let isPinned = pinnedTarget == flowTarget
+            let isHovered = activeTarget == flowTarget
+            let descriptor = SankeyAccessibility.counterpartRowDescriptor(
+                row: row,
+                isSelected: isPinned,
+                chinese: chinese
+            )
             Button {
                 onTapFlow(flow)
             } label: {
-                rowContent(row, isHovered: isHovered)
+                rowContent(row, isHovered: isHovered, isPinned: isPinned)
             }
             .buttonStyle(.plain)
             .onHover { inside in
@@ -62,23 +70,37 @@ struct UsageFlowCounterpartBreakdownView: View {
                     onEndHoverFlow(flow)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(descriptor.label)
+            .accessibilityValue(descriptor.value)
+            .accessibilityHint(descriptor.hint)
+            .accessibilityAddTraits(isPinned ? [.isButton, .isSelected] : [.isButton])
         } else {
-            rowContent(row, isHovered: false)
+            let descriptor = SankeyAccessibility.overflowRowDescriptor(row: row, chinese: chinese)
+            rowContent(row, isHovered: false, isPinned: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(descriptor.label)
+                .accessibilityValue(descriptor.value)
         }
     }
 
-    private func rowContent(_ row: SankeyCounterpartRow, isHovered: Bool) -> some View {
+    private func rowContent(_ row: SankeyCounterpartRow, isHovered: Bool, isPinned: Bool) -> some View {
         let accent = rowColor(for: row)
         let clampedShare = min(max(row.share, 0), 1)
         let trackFill = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
-        let hoverFill = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+        let barOpacity: Double = isPinned ? 1.0 : (isHovered ? 0.95 : 0.78)
+        let labelFont = isPinned ? ZType.microSemibold : (isHovered ? ZType.microMedium : ZType.micro)
 
         return HStack(alignment: .center, spacing: 5) {
             if showsRowBadge(for: row) {
                 rowBadge(for: row, color: accent)
+            } else if isPinned {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 5, height: 5)
             }
             Text(row.label)
-                .font(isHovered ? ZType.microMedium : ZType.micro)
+                .font(labelFont)
                 .foregroundStyle(row.flow == nil ? Color.secondary : Color.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -87,7 +109,7 @@ struct UsageFlowCounterpartBreakdownView: View {
                 Capsule()
                     .fill(trackFill)
                 Capsule()
-                    .fill(accent.opacity(isHovered ? 0.95 : 0.78))
+                    .fill(accent.opacity(barOpacity))
                     .frame(width: max(2, 50 * clampedShare))
             }
             .frame(width: 50, height: 3.5)
@@ -98,17 +120,34 @@ struct UsageFlowCounterpartBreakdownView: View {
                 .fixedSize()
             Text(SankeyFlowReadout.formatShare(row.share))
                 .font(ZType.microMedium.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isPinned ? accent : .secondary)
                 .frame(minWidth: 26, alignment: .trailing)
                 .fixedSize()
         }
         .padding(.horizontal, 4)
-        .padding(.vertical, 1.5)
+        .padding(.vertical, isPinned ? 2.5 : 1.5)
         .background {
+            rowBackground(accent: accent, isHovered: isHovered, isPinned: isPinned)
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func rowBackground(accent: Color, isHovered: Bool, isPinned: Bool) -> some View {
+        let hoverFill = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+        let activeFill = accent.opacity(colorScheme == .dark ? 0.16 : 0.11)
+        let activeBorder = accent.opacity(colorScheme == .dark ? 0.34 : 0.28)
+        if isPinned {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(activeFill)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(activeBorder, lineWidth: 0.75)
+                }
+        } else {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(isHovered ? hoverFill : Color.clear)
         }
-        .contentShape(Rectangle())
     }
 
     private var hasAgentRows: Bool {

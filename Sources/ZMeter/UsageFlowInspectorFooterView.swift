@@ -10,6 +10,7 @@ struct UsageFlowInspectorFooterView: View {
     let graph: SankeyGraph
     let modelColors: [String: Color]
     let activeTarget: SankeyInteractionTarget?
+    let pinnedTarget: SankeyInteractionTarget?
     let pinnedNodeTarget: SankeyInteractionTarget?
     let isPinned: Bool
     let chinese: Bool
@@ -44,18 +45,21 @@ struct UsageFlowInspectorFooterView: View {
                     activeTarget,
                     relatedToPinned: pinnedNodeTarget
                 )
+                let showsAnchoredHeader = isPreviewingOther || isPinnedFlow
                 let pinnedLabel = pinnedNodeLabel(for: pinnedNodeTarget)
                 CardHairline()
                 UsageFlowCounterpartBreakdownView(
                     rows: counterpartRows,
                     modelColors: modelColors,
                     activeTarget: activeTarget,
-                    pinnedContextLabel: isPreviewingOther ? pinnedLabel : nil,
+                    pinnedTarget: pinnedTarget,
+                    pinnedContextLabel: showsAnchoredHeader ? pinnedLabel : nil,
+                    isPreviewingOther: isPreviewingOther,
                     chinese: chinese,
                     onHoverFlow: onHoverFlow,
                     onEndHoverFlow: onEndHoverFlow,
                     onTapFlow: onTapFlow,
-                    onUnpin: onUnpin
+                    onUnpin: isPreviewingOther ? onUnpin : nil
                 )
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -134,9 +138,50 @@ struct UsageFlowInspectorFooterView: View {
                 )
                 .fixedSize()
             if isPinned {
+                escapeKeyHintView
                 TreemapUnpinButton(action: onUnpin)
             }
         }
+    }
+
+    private var escapeKeyHintView: some View {
+        Text("Esc")
+            .font(ZType.microMedium)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                in: RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.12),
+                        lineWidth: 0.75
+                    )
+            }
+            .fixedSize()
+            .help(L("Press Esc to unpin", chinese: chinese))
+            .accessibilityHidden(true)
+    }
+
+    private var isPinnedFlow: Bool {
+        if case .flow = pinnedTarget {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func formatFlowShareText(
+        tokens: Int,
+        totalTokens: Int,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let fraction = (totalTokens > 0 && tokens > 0) ? Double(tokens) / Double(totalTokens) : 0
+        let share = SankeyFlowReadout.formatShare(fraction)
+        let denominator = L("of total", chinese: chinese)
+        return chinese ? "\(denominator) \(share)" : "\(share) \(denominator)"
     }
 
     @ViewBuilder
@@ -282,7 +327,11 @@ private extension UsageFlowInspectorFooterView {
                 showsBadge: true,
                 dotColor: isTailAgent ? .secondary : AgentStyle.color(for: agentID),
                 tokens: flow.tokens,
-                shareText: DashboardView.shareText(flow.tokens, of: graph.totalTokens),
+                shareText: Self.formatFlowShareText(
+                    tokens: flow.tokens,
+                    totalTokens: graph.totalTokens,
+                    chinese: chinese
+                ),
                 breakdown: flow.breakdown
             )
         }

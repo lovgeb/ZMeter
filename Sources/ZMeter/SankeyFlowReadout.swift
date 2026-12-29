@@ -209,8 +209,9 @@ extension SankeyFlowReadout {
         )
     }
 
-    /// Computes non-overlapping `<tokens> · <shareOfAgent>` inline readouts positioned beside each
-    /// connected right Model bar when a left-column Agent node or single Flow is focused.
+    /// Computes non-overlapping inline readouts positioned beside each connected right Model bar:
+    /// `<tokens> · <shareOfAgent>` when a left-column Agent node is focused, and
+    /// `<tokens> · <shareOfTotal>` when a single Flow is focused (matching the inspector footer).
     static func inlineModelReadouts(
         for activeTarget: SankeyInteractionTarget?,
         layout: SankeyLayoutResult,
@@ -220,13 +221,19 @@ extension SankeyFlowReadout {
         guard let activeTarget else { return [] }
         let matchedAgentID: String
         let restrictedModelID: String?
+        let shareForFlow: (SankeyFlow) -> Double
         switch activeTarget {
         case let .agent(agentID):
             matchedAgentID = agentID
             restrictedModelID = nil
+            shareForFlow = \.shareOfAgent
         case let .flow(agentID, modelID):
             matchedAgentID = agentID
             restrictedModelID = modelID
+            let totalTokens = layout.graph.totalTokens
+            shareForFlow = { flow in
+                totalTokens > 0 ? Double(flow.tokens) / Double(totalTokens) : 0
+            }
         case .model:
             return []
         }
@@ -238,7 +245,7 @@ extension SankeyFlowReadout {
                     if let restrictedModelID, geom.node.id != restrictedModelID { return nil }
                     return layout.graph.flow(agentID: matchedAgentID, modelID: geom.node.id)
                 },
-                share: \.shareOfAgent,
+                share: shareForFlow,
                 ribbonAnchorY: { ($0.targetTopY + $0.targetBottomY) * 0.5 }
             ),
             layout: layout,

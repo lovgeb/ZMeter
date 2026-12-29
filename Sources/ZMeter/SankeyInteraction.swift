@@ -15,6 +15,7 @@ enum SankeyInteractionTarget: Equatable, Hashable {
 struct SankeySelectionState: Equatable {
     var hovered: SankeyInteractionTarget?
     var pinned: SankeyInteractionTarget?
+    var anchorNode: SankeyInteractionTarget?
 
     func activeTarget(
         in graph: SankeyGraph,
@@ -59,7 +60,7 @@ struct SankeySelectionState: Equatable {
             case .agent, .model:
                 return pinned
             case .flow:
-                return nil
+                return validAnchorNode(in: graph)
             }
         }
         if let selectedAgentID, graph.agent(id: selectedAgentID) != nil {
@@ -90,6 +91,7 @@ struct SankeySelectionState: Equatable {
     }
 
     mutating func togglePin(_ target: SankeyInteractionTarget) {
+        anchorNode = nil
         if pinned == target {
             pinned = nil
         } else {
@@ -100,6 +102,7 @@ struct SankeySelectionState: Equatable {
     /// Coordinates tapping an agent node with `selectedAgentID` so `pinned` and
     /// `selectedAgentID` never compete. Returns the next `selectedAgentID`.
     mutating func tapAgent(_ node: SankeyNode, currentSelectedAgentID: String?) -> String? {
+        anchorNode = nil
         if node.isTail {
             togglePin(.agent(node.id))
             return nil
@@ -113,18 +116,8 @@ struct SankeySelectionState: Equatable {
 
     /// Coordinates tapping a model node, clearing `selectedAgentID` when pinning a model.
     mutating func tapModel(_ node: SankeyNode, currentSelectedAgentID: String?) -> String? {
+        anchorNode = nil
         let target = SankeyInteractionTarget.model(node.id)
-        if pinned == target {
-            pinned = nil
-            return currentSelectedAgentID
-        }
-        pinned = target
-        return nil
-    }
-
-    /// Coordinates tapping a flow ribbon, clearing `selectedAgentID` when pinning a flow.
-    mutating func tapFlow(_ flow: SankeyFlow, currentSelectedAgentID: String?) -> String? {
-        let target = SankeyInteractionTarget.flow(agentID: flow.agentID, modelID: flow.modelID)
         if pinned == target {
             pinned = nil
             return currentSelectedAgentID
@@ -135,11 +128,13 @@ struct SankeySelectionState: Equatable {
 
     mutating func unpin() {
         pinned = nil
+        anchorNode = nil
     }
 
     mutating func clear() {
         hovered = nil
         pinned = nil
+        anchorNode = nil
     }
 
     /// Returns true when `active` is either `pinned` itself or a direct child flow of `pinned`,

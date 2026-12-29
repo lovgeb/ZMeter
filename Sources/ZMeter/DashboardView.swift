@@ -226,12 +226,23 @@ struct DashboardView: View {
     }
 
     private func handleEscapeCommand() {
-        guard !store.isRecordingGlobalHotkey, !KeyboardShortcutGuard.isTextInputActive() else { return }
-        if store.isShowingSettings {
+        switch Self.resolveEscapeAction(
+            isRecordingGlobalHotkey: store.isRecordingGlobalHotkey,
+            isTextInputActive: KeyboardShortcutGuard.isTextInputActive(),
+            isShowingSettings: store.isShowingSettings,
+            hasPinnedSankeyFocus: state.hasPinnedSankeyFocus
+        ) {
+        case .ignore:
+            return
+        case .closeSettings:
             withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                 store.closeSettings()
             }
-        } else {
+        case .clearSankeyFocus:
+            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                state.clearSankeyFocus()
+            }
+        case .dismissPopover:
             store.dismissPopover()
         }
     }
@@ -246,6 +257,8 @@ struct DashboardView: View {
     }
 
     private func resetSelectionsAfterPeriodChange(period: TimePeriod, offset: Int) {
+        state.sankeyPinnedTarget = nil
+        state.sankeyAnchorNode = nil
         if let agent = state.selectedModelAgent,
            let snapshot = store.snapshot,
            snapshot.period(period, offset: offset).modelsByAgent[agent] == nil
@@ -406,6 +419,8 @@ struct DashboardView: View {
                     installedAgentInventory: store.installedAgentInventory,
                     previewHoveredTimeModel: previewHoveredTimeModel,
                     selectedModelAgent: $state.selectedModelAgent,
+                    sankeyPinnedTarget: $state.sankeyPinnedTarget,
+                    sankeyAnchorNode: $state.sankeyAnchorNode,
                     onJumpToCurrentPeriod: { jumpToCurrentPeriod() },
                     currencyContext: store.currencyDisplayContext
                 )
@@ -688,6 +703,8 @@ struct DashboardView: View {
             state.selectedPeriod = target.0
             state.periodOffset = target.1
             state.selectedModelAgent = agentID
+            state.sankeyPinnedTarget = nil
+            state.sankeyAnchorNode = nil
             scrollToAgentTrigger += 1
         }
     }
