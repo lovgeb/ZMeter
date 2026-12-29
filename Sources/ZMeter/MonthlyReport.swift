@@ -1137,13 +1137,15 @@ enum ReportExporter {
     @discardableResult
     static func saveImage(
         _ data: some ReportData,
-        subscriptions: [String: [AgentSubscription]] = [:]
+        subscriptions: [String: [AgentSubscription]] = [:],
+        onExportStateChange: ((Bool) -> Void)? = nil
     ) async -> URL? {
         await saveImage(
             data,
             subscriptions: subscriptions,
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-\(data.key).png", type: .png) },
-            onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
+            onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) },
+            onExportStateChange: onExportStateChange
         )
     }
 
@@ -1153,19 +1155,22 @@ enum ReportExporter {
         subscriptions: [String: [AgentSubscription]] = [:],
         chooseURL: () -> URL?,
         writeData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) },
-        onError: (Error) -> Void
+        onError: (Error) -> Void,
+        onExportStateChange: ((Bool) -> Void)? = nil
     ) async -> URL? {
         await ExportPipeline.saveImage(
             chooseURL: chooseURL,
             captureImage: { await captureCGImage(for: data, subscriptions: subscriptions) },
             writeData: writeData,
-            onError: onError
+            onError: onError,
+            onExportStateChange: onExportStateChange
         )
     }
 
     @discardableResult
     static func saveCSV(_ months: [MonthReport], subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        ExportPipeline.save(
+        guard !months.isEmpty else { return nil }
+        return ExportPipeline.save(
             name: "ZMeter-monthly-\(months.first?.key ?? "export").csv",
             type: .commaSeparatedText,
             logPrefix: errorLogPrefix
@@ -1176,7 +1181,8 @@ enum ReportExporter {
 
     @discardableResult
     static func saveYearCSV(_ years: [YearReport], subscriptions: [String: [AgentSubscription]] = [:]) -> URL? {
-        ExportPipeline.save(
+        guard !years.isEmpty else { return nil }
+        return ExportPipeline.save(
             name: "ZMeter-yearly-\(years.first?.key ?? "export").csv",
             type: .commaSeparatedText,
             logPrefix: errorLogPrefix

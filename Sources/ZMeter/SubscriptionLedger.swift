@@ -1127,12 +1127,14 @@ enum SubscriptionLedgerExporter {
     static func saveImage(
         year: Int,
         subscriptions: [String: [AgentSubscription]],
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        onExportStateChange: ((Bool) -> Void)? = nil
     ) async -> URL? {
         await ExportPipeline.saveImage(
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) },
             captureImage: { await captureCGImage(year: year, subscriptions: subscriptions, calendar: calendar) },
-            onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
+            onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) },
+            onExportStateChange: onExportStateChange
         )
     }
 

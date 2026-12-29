@@ -160,4 +160,25 @@ final class ModalPanelAndNoticeTests: XCTestCase {
         store.dismissSetupNotice()
         XCTAssertNil(store.setupNotice)
     }
+
+    @MainActor
+    func testStoreTracksExportingStateWithReferenceCounting() throws {
+        let store = try makeTestStore()
+        XCTAssertFalse(store.isExporting)
+
+        store.endExport()
+        XCTAssertFalse(store.isExporting)
+
+        store.setExporting(true)
+        XCTAssertTrue(store.isExporting)
+
+        store.beginExport()
+        XCTAssertTrue(store.isExporting)
+
+        store.setExporting(false)
+        XCTAssertTrue(store.isExporting)
+
+        store.endExport()
+        XCTAssertFalse(store.isExporting)
+    }
 }

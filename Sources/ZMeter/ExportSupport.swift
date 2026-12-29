@@ -151,9 +151,12 @@ enum ExportPipeline {
         captureImage: () async -> Result<CGImage, ReportExportError>,
         encodeImage: @escaping @Sendable (CGImage) -> Result<Data, ReportExportError> = { encodePNG($0) },
         writeData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) },
-        onError: (Error) -> Void
+        onError: (Error) -> Void,
+        onExportStateChange: ((Bool) -> Void)? = nil
     ) async -> URL? {
         guard let url = chooseURL() else { return nil }
+        onExportStateChange?(true)
+        defer { onExportStateChange?(false) }
         let cgImage: CGImage
         switch await captureImage() {
         case let .success(captured):

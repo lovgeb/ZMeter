@@ -112,79 +112,109 @@ struct DashboardView: View {
             }
             CardHairline()
 
-            if isSnapshot, unclipped, !store.isShowingSettings {
-                scrollableBody(period: activePeriod, periodSummary: periodSummary)
-            } else {
-                ScrollViewReader { scrollProxy in
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            Color.clear
-                                .frame(height: 0)
-                                .id("dashboard-top")
-                            if store.isShowingSettings {
-                                QuotaSettingsView(
-                                    selectedTab: store.selectedSettingsTab,
-                                    highlightedSection: highlightedSettingsAnchor
-                                )
-                                .padding(.horizontal, ZMetrics.contentPadding)
-                                .padding(.top, 10)
-                                .padding(.bottom, 14)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .onAppear {
-                                    store.refreshLaunchAtLoginStatus()
-                                    if let anchor = store.pendingSettingsSectionAnchor {
-                                        scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+            Group {
+                if isSnapshot, unclipped, !store.isShowingSettings {
+                    scrollableBody(period: activePeriod, periodSummary: periodSummary)
+                } else {
+                    ScrollViewReader { scrollProxy in
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                Color.clear
+                                    .frame(height: 0)
+                                    .id("dashboard-top")
+                                if store.isShowingSettings {
+                                    QuotaSettingsView(
+                                        selectedTab: store.selectedSettingsTab,
+                                        highlightedSection: highlightedSettingsAnchor
+                                    )
+                                    .padding(.horizontal, ZMetrics.contentPadding)
+                                    .padding(.top, 10)
+                                    .padding(.bottom, 14)
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                                    .onAppear {
+                                        store.refreshLaunchAtLoginStatus()
+                                        if let anchor = store.pendingSettingsSectionAnchor {
+                                            scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                                        }
                                     }
+                                } else {
+                                    scrollableBody(period: activePeriod, periodSummary: periodSummary)
                                 }
+                            }
+                            .background {
+                                GeometryReader { geo in
+                                    Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
+                                }
+                            }
+                        }
+                        .onChange(of: store.isShowingSettings) { isShowing in
+                            switch Self.resolveSettingsScrollTarget(
+                                isShowingSettings: isShowing,
+                                pendingAnchor: store.pendingSettingsSectionAnchor
+                            ) {
+                            case let .section(anchor):
+                                scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                            case .top:
+                                clearHighlightedSettingsAnchor()
+                                scrollProxy.scrollTo("dashboard-top", anchor: .top)
+                            }
+                        }
+                        .onChange(of: store.selectedSettingsTab) { _ in
+                            guard store.isShowingSettings else { return }
+                            if let anchor = store.pendingSettingsSectionAnchor {
+                                scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
                             } else {
-                                scrollableBody(period: activePeriod, periodSummary: periodSummary)
+                                clearHighlightedSettingsAnchor()
+                                scrollProxy.scrollTo("dashboard-top", anchor: .top)
                             }
                         }
-                        .background {
-                            GeometryReader { geo in
-                                Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
+                        .onChange(of: store.pendingSettingsSectionAnchor) { anchor in
+                            guard store.isShowingSettings, let anchor else { return }
+                            scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                        }
+                        .onDisappear {
+                            clearHighlightedSettingsAnchor()
+                        }
+                        .onChange(of: scrollToAgentTrigger) { _ in
+                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                                scrollProxy.scrollTo("card-by-agent", anchor: .top)
                             }
                         }
-                    }
-                    .onChange(of: store.isShowingSettings) { isShowing in
-                        switch Self.resolveSettingsScrollTarget(
-                            isShowingSettings: isShowing,
-                            pendingAnchor: store.pendingSettingsSectionAnchor
-                        ) {
-                        case let .section(anchor):
-                            scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
-                        case .top:
-                            clearHighlightedSettingsAnchor()
-                            scrollProxy.scrollTo("dashboard-top", anchor: .top)
-                        }
-                    }
-                    .onChange(of: store.selectedSettingsTab) { _ in
-                        guard store.isShowingSettings else { return }
-                        if let anchor = store.pendingSettingsSectionAnchor {
-                            scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
-                        } else {
-                            clearHighlightedSettingsAnchor()
-                            scrollProxy.scrollTo("dashboard-top", anchor: .top)
-                        }
-                    }
-                    .onChange(of: store.pendingSettingsSectionAnchor) { anchor in
-                        guard store.isShowingSettings, let anchor else { return }
-                        scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
-                    }
-                    .onDisappear {
-                        clearHighlightedSettingsAnchor()
-                    }
-                    .onChange(of: scrollToAgentTrigger) { _ in
-                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                            scrollProxy.scrollTo("card-by-agent", anchor: .top)
-                        }
-                    }
-                    .onChange(of: scrollToSubscriptionsTrigger) { _ in
-                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                            scrollProxy.scrollTo("card-subscriptions", anchor: .top)
+                        .onChange(of: scrollToSubscriptionsTrigger) { _ in
+                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                                scrollProxy.scrollTo("card-subscriptions", anchor: .top)
+                            }
                         }
                     }
                 }
+            }
+            .overlay(alignment: .bottom) {
+                ZStack {
+                    if !store.isShowingSettings, let notice = store.exportNotice {
+                        ExportNoticeBanner(notice: notice) {
+                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                                store.dismissExportNotice()
+                            }
+                        }
+                        .background(
+                            .regularMaterial,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .shadow(
+                            color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14),
+                            radius: 8,
+                            y: 3
+                        )
+                        .padding(.horizontal, ZMetrics.contentPadding)
+                        .padding(.bottom, 8)
+                        .transition(
+                            ZMotion.shouldReduce(reduceMotion)
+                                ? .identity
+                                : .move(edge: .bottom).combined(with: .opacity)
+                        )
+                    }
+                }
+                .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.exportNotice?.id)
             }
 
             if !store.isShowingSettings {
@@ -476,14 +506,6 @@ struct DashboardView: View {
         periodSummary: PeriodSubscriptionSummary
     ) -> some View {
         VStack(spacing: ZMetrics.sectionSpacing) {
-            if let notice = store.exportNotice {
-                ExportNoticeBanner(notice: notice) {
-                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                        store.dismissExportNotice()
-                    }
-                }
-                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
-            }
             if store.isBinaryMissing {
                 SetupCardView()
             } else if store.snapshot != nil, let error = store.lastError {
@@ -2305,53 +2327,124 @@ struct BottomDockBarView: View {
         ZChromeInteraction.shortcutTooltip(L("Settings", chinese: chinese), shortcut: "⌘,")
     }
 
+    struct ExportMenuAvailability: Equatable {
+        let showMonthlyImage: Bool
+        let showYearlyImage: Bool
+        let showCSVDetail: Bool
+        let showMonthlyCSV: Bool
+        let showYearlyCSV: Bool
+        let showJSONData: Bool
+        let showMonthlyJSON: Bool
+        let showYearlyJSON: Bool
+        let showCopyImage: Bool
+        let showSubscriptionLedger: Bool
+        let isDisabled: Bool
+    }
+
+    static func exportMenuAvailability(
+        monthsCount: Int,
+        yearsCount: Int,
+        hasSubscriptions: Bool,
+        isExporting: Bool
+    ) -> ExportMenuAvailability {
+        let hasMonths = monthsCount > 0
+        let hasYears = yearsCount > 0
+        let hasUsageHistory = hasMonths || hasYears
+        let hasAnyExportableData = hasUsageHistory || hasSubscriptions
+        return ExportMenuAvailability(
+            showMonthlyImage: hasMonths,
+            showYearlyImage: hasYears,
+            showCSVDetail: hasUsageHistory,
+            showMonthlyCSV: hasMonths,
+            showYearlyCSV: hasYears,
+            showJSONData: hasUsageHistory,
+            showMonthlyJSON: hasMonths,
+            showYearlyJSON: hasYears,
+            showCopyImage: hasAnyExportableData,
+            showSubscriptionLedger: hasSubscriptions,
+            isDisabled: !hasAnyExportableData || isExporting
+        )
+    }
+
     private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {
         let activeYear = snapshot.calendar.component(.year, from: activePeriod.calendarStartDate)
+        let availability = Self.exportMenuAvailability(
+            monthsCount: snapshot.months.count,
+            yearsCount: snapshot.years.count,
+            hasSubscriptions: !store.subscriptions.isEmpty,
+            isExporting: store.isExporting
+        )
         return ChromeIconMenuContainer { isHovering in
-            Menu {
-                exportImageMenuSections(snapshot)
-                exportCopyImageSection(snapshot, activeYear: activeYear)
-                exportDataMenuSections(snapshot)
-                exportLedgerMenuSection(snapshot, activeYear: activeYear)
-            } label: {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: ZMetrics.dockIconFontSize, weight: .medium))
+            if store.isExporting {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
+                    .help(L("Export reports"))
+                    .accessibilityLabel(L("Export reports"))
+            } else {
+                Menu {
+                    exportImageMenuSections(snapshot, availability: availability)
+                    exportCopyImageSection(snapshot, activeYear: activeYear, availability: availability)
+                    exportDataMenuSections(snapshot, availability: availability)
+                    exportLedgerMenuSection(snapshot, activeYear: activeYear, availability: availability)
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: ZMetrics.dockIconFontSize, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .controlSize(.small)
+                .tint(isHovering ? .primary : .secondary)
+                .foregroundStyle(isHovering ? .primary : .secondary)
+                .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
+                .help(L("Export reports"))
+                .accessibilityLabel(L("Export reports"))
+                .disabled(availability.isDisabled)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .controlSize(.small)
-            .tint(isHovering ? .primary : .secondary)
-            .foregroundStyle(isHovering ? .primary : .secondary)
-            .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
-            .help(L("Export reports"))
-            .accessibilityLabel(L("Export reports"))
         }
-        .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
+        .disabled(availability.isDisabled && !store.isExporting)
     }
 }
 
 private extension BottomDockBarView {
     @ViewBuilder
-    func exportImageMenuSections(_ snapshot: UsageSnapshot) -> some View {
-        Section(L("Monthly image")) {
-            ForEach(Array(snapshot.months.prefix(12))) { month in
-                Button(month.title) {
-                    let subscriptions = store.subscriptions
-                    Task {
-                        if let url = await ReportExporter.saveImage(month, subscriptions: subscriptions) {
-                            store.notifyExported(url: url)
+    func exportImageMenuSections(
+        _ snapshot: UsageSnapshot,
+        availability: ExportMenuAvailability
+    ) -> some View {
+        if availability.showMonthlyImage {
+            Section(L("Monthly image")) {
+                ForEach(Array(snapshot.months.prefix(12))) { month in
+                    Button(month.title) {
+                        guard !store.isExporting else { return }
+                        let subscriptions = store.subscriptions
+                        Task {
+                            if let url = await ReportExporter.saveImage(
+                                month,
+                                subscriptions: subscriptions,
+                                onExportStateChange: { store.setExporting($0) }
+                            ) {
+                                store.notifyExported(url: url)
+                            }
                         }
                     }
                 }
             }
         }
-        Section(L("Yearly image")) {
-            ForEach(Array(snapshot.years.prefix(5))) { year in
-                Button(year.title) {
-                    let subscriptions = store.subscriptions
-                    Task {
-                        if let url = await ReportExporter.saveImage(year, subscriptions: subscriptions) {
-                            store.notifyExported(url: url)
+        if availability.showYearlyImage {
+            Section(L("Yearly image")) {
+                ForEach(Array(snapshot.years.prefix(5))) { year in
+                    Button(year.title) {
+                        guard !store.isExporting else { return }
+                        let subscriptions = store.subscriptions
+                        Task {
+                            if let url = await ReportExporter.saveImage(
+                                year,
+                                subscriptions: subscriptions,
+                                onExportStateChange: { store.setExporting($0) }
+                            ) {
+                                store.notifyExported(url: url)
+                            }
                         }
                     }
                 }
@@ -2359,50 +2452,62 @@ private extension BottomDockBarView {
         }
     }
 
-    func exportCopyImageSection(_ snapshot: UsageSnapshot, activeYear: Int) -> some View {
-        Section(L("Copy image")) {
-            if !snapshot.months.isEmpty {
-                Menu(L("Monthly image")) {
-                    ForEach(Array(snapshot.months.prefix(12))) { month in
-                        Button(month.title) {
-                            let subscriptions = store.subscriptions
-                            Task {
-                                if await ReportExporter.copyImage(month, subscriptions: subscriptions) {
-                                    store.notifyCopiedImage(label: month.title)
+    func runCopyImageTask(label: String, operation: @escaping @MainActor () async -> Bool) {
+        guard !store.isExporting else { return }
+        Task {
+            store.beginExport()
+            defer { store.endExport() }
+            if await operation() {
+                store.notifyCopiedImage(label: label)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func exportCopyImageSection(
+        _ snapshot: UsageSnapshot,
+        activeYear: Int,
+        availability: ExportMenuAvailability
+    ) -> some View {
+        if availability.showCopyImage {
+            Section(L("Copy image")) {
+                if availability.showMonthlyImage {
+                    Menu(L("Monthly image")) {
+                        ForEach(Array(snapshot.months.prefix(12))) { month in
+                            Button(month.title) {
+                                let subscriptions = store.subscriptions
+                                runCopyImageTask(label: month.title) {
+                                    await ReportExporter.copyImage(month, subscriptions: subscriptions)
                                 }
                             }
                         }
                     }
                 }
-            }
-            if !snapshot.years.isEmpty {
-                Menu(L("Yearly image")) {
-                    ForEach(Array(snapshot.years.prefix(5))) { year in
-                        Button(year.title) {
-                            let subscriptions = store.subscriptions
-                            Task {
-                                if await ReportExporter.copyImage(year, subscriptions: subscriptions) {
-                                    store.notifyCopiedImage(label: year.title)
+                if availability.showYearlyImage {
+                    Menu(L("Yearly image")) {
+                        ForEach(Array(snapshot.years.prefix(5))) { year in
+                            Button(year.title) {
+                                let subscriptions = store.subscriptions
+                                runCopyImageTask(label: year.title) {
+                                    await ReportExporter.copyImage(year, subscriptions: subscriptions)
                                 }
                             }
                         }
                     }
                 }
-            }
-            if !store.subscriptions.isEmpty {
-                let ledgerLabel = prefersChinese
-                    ? "\(activeYear)年 " + L("Subscription ledger")
-                    : "\(activeYear) " + L("Subscription ledger")
-                Button(ledgerLabel) {
-                    let subscriptions = store.subscriptions
-                    let calendar = snapshot.calendar
-                    Task {
-                        if await SubscriptionLedgerExporter.copyImage(
-                            year: activeYear,
-                            subscriptions: subscriptions,
-                            calendar: calendar
-                        ) {
-                            store.notifyCopiedImage(label: ledgerLabel)
+                if availability.showSubscriptionLedger {
+                    let ledgerLabel = prefersChinese
+                        ? "\(activeYear)年 " + L("Subscription ledger")
+                        : "\(activeYear) " + L("Subscription ledger")
+                    Button(ledgerLabel) {
+                        let subscriptions = store.subscriptions
+                        let calendar = snapshot.calendar
+                        runCopyImageTask(label: ledgerLabel) {
+                            await SubscriptionLedgerExporter.copyImage(
+                                year: activeYear,
+                                subscriptions: subscriptions,
+                                calendar: calendar
+                            )
                         }
                     }
                 }
@@ -2411,52 +2516,69 @@ private extension BottomDockBarView {
     }
 
     @ViewBuilder
-    func exportDataMenuSections(_ snapshot: UsageSnapshot) -> some View {
-        Section(L("CSV detail")) {
-            Button(L("All months")) {
-                if let url = ReportExporter.saveCSV(snapshot.months, subscriptions: store.subscriptions) {
-                    store.notifyExported(url: url)
+    func exportDataMenuSections(
+        _ snapshot: UsageSnapshot,
+        availability: ExportMenuAvailability
+    ) -> some View {
+        if availability.showCSVDetail {
+            Section(L("CSV detail")) {
+                if availability.showMonthlyCSV {
+                    Button(L("All months")) {
+                        if let url = ReportExporter.saveCSV(snapshot.months, subscriptions: store.subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
+                }
+                if availability.showYearlyCSV {
+                    Button(L("All years")) {
+                        if let url = ReportExporter.saveYearCSV(snapshot.years, subscriptions: store.subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
                 }
             }
-            .disabled(snapshot.months.isEmpty)
-            Button(L("All years")) {
-                if let url = ReportExporter.saveYearCSV(snapshot.years, subscriptions: store.subscriptions) {
-                    store.notifyExported(url: url)
-                }
-            }
-            .disabled(snapshot.years.isEmpty)
         }
-        Section(L("JSON data")) {
-            Button(L("All months")) {
-                if let url = ReportExporter.saveJSON(snapshot.months, subscriptions: store.subscriptions) {
-                    store.notifyExported(url: url)
+        if availability.showJSONData {
+            Section(L("JSON data")) {
+                if availability.showMonthlyJSON {
+                    Button(L("All months")) {
+                        if let url = ReportExporter.saveJSON(snapshot.months, subscriptions: store.subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
+                }
+                if availability.showYearlyJSON {
+                    Button(L("All years")) {
+                        if let url = ReportExporter.saveYearJSON(snapshot.years, subscriptions: store.subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
                 }
             }
-            .disabled(snapshot.months.isEmpty)
-            Button(L("All years")) {
-                if let url = ReportExporter.saveYearJSON(snapshot.years, subscriptions: store.subscriptions) {
-                    store.notifyExported(url: url)
-                }
-            }
-            .disabled(snapshot.years.isEmpty)
         }
     }
 
     @ViewBuilder
-    func exportLedgerMenuSection(_ snapshot: UsageSnapshot, activeYear: Int) -> some View {
-        if !store.subscriptions.isEmpty {
+    func exportLedgerMenuSection(
+        _ snapshot: UsageSnapshot,
+        activeYear: Int,
+        availability: ExportMenuAvailability
+    ) -> some View {
+        if availability.showSubscriptionLedger {
             Section(L("Subscription ledger")) {
                 let imageTitle = prefersChinese
                     ? "\(activeYear)年 " + L("Cost heatmap image (PNG)")
                     : "\(activeYear) " + L("Cost heatmap image (PNG)")
                 Button(imageTitle) {
+                    guard !store.isExporting else { return }
                     let subscriptions = store.subscriptions
                     let calendar = snapshot.calendar
                     Task {
                         if let url = await SubscriptionLedgerExporter.saveImage(
                             year: activeYear,
                             subscriptions: subscriptions,
-                            calendar: calendar
+                            calendar: calendar,
+                            onExportStateChange: { store.setExporting($0) }
                         ) {
                             store.notifyExported(url: url)
                         }
