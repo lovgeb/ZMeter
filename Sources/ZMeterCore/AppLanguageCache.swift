@@ -12,6 +12,7 @@ final class AppLanguageCache: @unchecked Sendable {
     static let shared = AppLanguageCache()
 
     private let lock = NSLock()
+    private var userPreference: AppLanguagePreference = .system
     private var cachedPrefersChinese: Bool?
     private var resolutions = 0
     private var localeObserver: NSObjectProtocol?
@@ -50,17 +51,31 @@ final class AppLanguageCache: @unchecked Sendable {
         cachedPrefersChinese = nil
     }
 
+    func setUserPreference(_ preference: AppLanguagePreference) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard userPreference != preference else { return }
+        userPreference = preference
+        cachedPrefersChinese = nil
+    }
+
     func prefersChinese() -> Bool {
         lock.lock()
         if let cached = cachedPrefersChinese {
             lock.unlock()
             return cached
         }
-        let resolved = Self.resolveFromCurrentProcess()
+        let preference = userPreference
+        let resolved = Self.resolveFromCurrentProcess(preference: preference)
         cachedPrefersChinese = resolved
         resolutions += 1
         lock.unlock()
         return resolved
+    }
+
+    static var hasEnvironmentOverride: Bool {
+        let envOverride = getenv("ZMETER_LANG").map { String(cString: $0) }
+        return parseOverride(envOverride) != nil
     }
 
     static func parseOverride(_ rawValue: String?) -> Bool? {
@@ -71,10 +86,13 @@ final class AppLanguageCache: @unchecked Sendable {
         return nil
     }
 
-    private static func resolveFromCurrentProcess() -> Bool {
+    private static func resolveFromCurrentProcess(preference: AppLanguagePreference) -> Bool {
         let envOverride = getenv("ZMETER_LANG").map { String(cString: $0) }
         if let override = parseOverride(envOverride) {
             return override
+        }
+        if let userOverride = preference.prefersChineseOverride {
+            return userOverride
         }
         return Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
     }

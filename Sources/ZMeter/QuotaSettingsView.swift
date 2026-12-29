@@ -66,6 +66,8 @@ struct QuotaSettingsView: View {
                 CardHairline()
                 GlobalHotkeyRecorderRow()
                 CardHairline()
+                languageSection()
+                CardHairline()
                 refreshCadenceSection()
                 CardHairline()
                 providerStatusChecksSection()
@@ -391,6 +393,41 @@ struct QuotaSettingsView: View {
             )
         }
         .hoverRowHighlight()
+    }
+
+    private func languageSection() -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(L("Language"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 6)
+                Picker(
+                    L("Language"),
+                    selection: Binding(
+                        get: { store.quotaSettings.appLanguage },
+                        set: { store.setAppLanguage($0) }
+                    )
+                ) {
+                    ForEach(AppLanguagePreference.allCases) { option in
+                        Text(option.displayTitle()).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            .hoverRowHighlight()
+            .accessibilityElement(children: .combine)
+
+            if AppLanguage.hasEnvironmentOverride {
+                Text(L("Overridden by ZMETER_LANG environment variable"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private func refreshCadenceSection() -> some View {

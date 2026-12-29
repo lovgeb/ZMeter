@@ -1,7 +1,7 @@
 import Foundation
 
-/// Resolves active UI language dynamically from `ZMETER_LANG` override or
-/// current `Locale.preferredLanguages`.
+/// Resolves active UI language dynamically from `ZMETER_LANG` override,
+/// persisted `AppLanguagePreference`, or current `Locale.preferredLanguages`.
 public enum AppLanguage {
     public static func prefersChinese() -> Bool {
         AppLanguageCache.shared.prefersChinese()
@@ -9,12 +9,24 @@ public enum AppLanguage {
 
     public static func prefersChinese(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        preferredLanguages: [String] = Locale.preferredLanguages
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        preference: AppLanguagePreference = .system
     ) -> Bool {
         if let override = AppLanguageCache.parseOverride(environment["ZMETER_LANG"]) {
             return override
         }
+        if let userOverride = preference.prefersChineseOverride {
+            return userOverride
+        }
         return preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    }
+
+    public static func setUserPreference(_ preference: AppLanguagePreference) {
+        AppLanguageCache.shared.setUserPreference(preference)
+    }
+
+    public static var hasEnvironmentOverride: Bool {
+        AppLanguageCache.hasEnvironmentOverride
     }
 
     public static func invalidateCache() {
@@ -98,6 +110,9 @@ private let zhMap: [String: String] = [
     "Month": "本月",
     "Scanning agent sessions…": "正在扫描 Agent 会话…",
     "Launch at Login": "登录时启动",
+    "Language": "语言",
+    "System": "跟随系统",
+    "Overridden by ZMETER_LANG environment variable": "当前由 ZMETER_LANG 环境变量覆盖",
     "Refresh": "刷新频率",
     "Auto": "自动",
     "1 min": "1 分钟",

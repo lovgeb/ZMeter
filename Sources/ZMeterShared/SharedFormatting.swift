@@ -112,7 +112,7 @@ public enum SharedDateFormatter {
         formatterCache.missCount
     }
 
-    static func invalidateFormatterCache() {
+    public static func invalidateFormatterCache() {
         formatterCache.clear()
     }
 

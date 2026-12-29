@@ -213,6 +213,7 @@ final class AppLanguageCacheTests: XCTestCase {
     override func setUp() {
         super.setUp()
         previousZMeterLang = ProcessInfo.processInfo.environment["ZMETER_LANG"]
+        AppLanguage.setUserPreference(.system)
         AppLanguage.invalidateCache()
     }
 
@@ -222,6 +223,7 @@ final class AppLanguageCacheTests: XCTestCase {
         } else {
             unsetenv("ZMETER_LANG")
         }
+        AppLanguage.setUserPreference(.system)
         AppLanguage.invalidateCache()
         super.tearDown()
     }

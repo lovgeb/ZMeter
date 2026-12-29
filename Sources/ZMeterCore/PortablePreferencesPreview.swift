@@ -93,6 +93,7 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
             current.todayCardProviderKeys != incoming.todayCardProviderKeys,
             current.hiddenProviderKeys != incoming.hiddenProviderKeys,
             current.hasCustomized != incoming.hasCustomized,
+            current.appLanguage != incoming.appLanguage,
             current.refreshInterval != incoming.refreshInterval,
             current.addedProviderKeys != incoming.addedProviderKeys,
             current.customProviders != incoming.customProviders,
