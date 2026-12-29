@@ -82,7 +82,8 @@ private let enMap: [String: String] = [
     "Clear agent filter": "Select to clear agent filter",
     "Color bars short": "Color Bars",
     "Monochrome bars short": "Mono Bars",
-    "Saved (cost)": "Saved"
+    "Saved (cost)": "Saved",
+    "Off (schedule)": "Off"
 ]
 
 private let zhMap: [String: String] = [
@@ -642,6 +643,10 @@ private let zhMap: [String: String] = [
     "Pace schedule": "工作时段",
     "Align quota pace and forecasts with your working days and hours.": "按您的工作日和工作时间计算配额节奏与耗尽预测。",
     "to": "至",
+    "Off (schedule)": "已关闭",
+    "Example": "示例",
+    "Weekly quota": "周配额",
+    "At least one work day is required.": "至少需要保留一个工作日。",
     "LOCAL API & MCP": "本地 API 与 MCP",
     "Local HTTP & MCP Server": "本地 HTTP 与 MCP 服务",
     "Read-only loopback API for scripts and coding agents": "面向脚本与编程代理的只读回环 API",

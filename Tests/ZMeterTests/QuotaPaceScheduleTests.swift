@@ -374,4 +374,24 @@ final class QuotaPaceScheduleIntegrationTests: XCTestCase {
         let offHoursText = QuotaPaceFormatter.summaryFragment(for: offHours, chinese: false)
         XCTAssertEqual(offHoursText, "On track · Lasts until reset · Work hours (off-hours)")
     }
+
+    func testMakePreviewReturnsNonNilTierForAllScheduleShapes() {
+        let cal = makeCalendar()
+        let tue = QuotaPaceSchedule(
+            isEnabled: true, activeWeekdays: [3, 4, 5, 6, 7], startMinutes: 1080, endMinutes: 1320
+        )
+        let tueRes = PaceScheduleSettingsSection.makePreview(schedule: tue, calendar: cal, chinese: false)
+        XCTAssertEqual(tueRes.tier, .onTrack)
+        XCTAssertEqual(tueRes.detailText, "Tue 22:00 · 20% used · 20% work time elapsed")
+
+        let eve = QuotaPaceSchedule(isEnabled: true, startMinutes: 1080, endMinutes: 1380)
+        let eveRes = PaceScheduleSettingsSection.makePreview(schedule: eve, calendar: cal, chinese: false)
+        XCTAssertEqual(eveRes.tier, .onTrack)
+        XCTAssertEqual(eveRes.detailText, "Mon 23:00 · 20% used · 20% work time elapsed")
+
+        let wed = QuotaPaceSchedule(isEnabled: true, activeWeekdays: [4], startMinutes: 540, endMinutes: 1020)
+        let wedRes = PaceScheduleSettingsSection.makePreview(schedule: wed, calendar: cal, chinese: false)
+        XCTAssertEqual(wedRes.tier, .roomToSpare)
+        XCTAssertEqual(wedRes.detailText, "Wed 17:00 · 20% used · 100% work time elapsed")
+    }
 }
