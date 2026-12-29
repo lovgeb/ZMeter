@@ -52,6 +52,18 @@ struct KeepAwakeAssertionFailureStrip: View {
     }
 }
 
+private struct KeepAwakeDockButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(ZChromeInteraction.effectiveOpacity(isEnabled: isEnabled, isPressed: configuration.isPressed))
+            .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
+            .chromeFocusBorder(in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(Rectangle())
+    }
+}
+
 /// Compact cup button embedded in `BottomDockBarView` that opens a non-destructive 3-mode popover.
 struct KeepAwakeDockButton: View {
     @EnvironmentObject var store: Store
@@ -75,7 +87,7 @@ struct KeepAwakeDockButton: View {
         } label: {
             dockIcon(visual: visual, accent: accent)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KeepAwakeDockButtonStyle())
         .onHover { inside in
             withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 hovering = inside
@@ -101,7 +113,7 @@ struct KeepAwakeDockButton: View {
         }
 
         return Image(systemName: isFilled ? "cup.and.saucer.fill" : "cup.and.saucer")
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.system(size: ZMetrics.dockIconFontSize, weight: .medium))
             .foregroundStyle(iconColor)
             .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
             .background {
@@ -115,7 +127,6 @@ struct KeepAwakeDockButton: View {
                         .offset(x: -1, y: 1)
                 }
             }
-            .contentShape(Circle())
     }
 
     @ViewBuilder

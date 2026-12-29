@@ -283,4 +283,21 @@ final class KeepAwakeQuickMenuTests: XCTestCase {
             XCTAssertNotEqual(L(key, chinese: false), L(key, chinese: true))
         }
     }
+
+    func testDockIconMetricsAndInteractionTokensAreUnified() {
+        XCTAssertEqual(ZMetrics.iconButtonSize, 20)
+        XCTAssertEqual(ZMetrics.dockIconFontSize, 11.5)
+        XCTAssertEqual(
+            ZChromeInteraction.effectiveOpacity(isEnabled: true, isPressed: true),
+            ZChromeInteraction.pressedOpacity,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            ZChromeInteraction.effectiveOpacity(isEnabled: false, isPressed: false),
+            ZChromeInteraction.disabledOpacity,
+            accuracy: 0.0001
+        )
+        XCTAssertTrue(ZChromeInteraction.showsFocusRing(isFocused: true, isEnabled: true))
+        XCTAssertFalse(ZChromeInteraction.showsFocusRing(isFocused: true, isEnabled: false))
+    }
 }

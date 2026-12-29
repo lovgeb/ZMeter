@@ -377,7 +377,6 @@ struct DashboardView: View {
             }
             .buttonStyle(ChromeIconButtonStyle())
             .disabled(!canGoBack)
-            .opacity(canGoBack ? 1.0 : 0.28)
             .help(L("Previous period"))
             .accessibilityLabel(L("Previous period"))
 
@@ -399,7 +398,6 @@ struct DashboardView: View {
             }
             .buttonStyle(ChromeIconButtonStyle())
             .disabled(!canGoForward)
-            .opacity(canGoForward ? 1.0 : 0.28)
             .help(L("Next period"))
             .accessibilityLabel(L("Next period"))
         }
@@ -2264,10 +2262,10 @@ struct BottomDockBarView: View {
                 store.openSettings()
             } label: {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: ZMetrics.dockIconFontSize, weight: .medium))
             }
             .buttonStyle(ChromeIconButtonStyle())
-            .help(L("Settings"))
+            .help(Self.settingsTooltip())
             .accessibilityLabel(L("Settings"))
         }
         .padding(.horizontal, ZMetrics.contentPadding)
@@ -2303,6 +2301,10 @@ struct BottomDockBarView: View {
         return lines.joined(separator: "\n")
     }
 
+    nonisolated static func settingsTooltip(chinese: Bool = prefersChinese) -> String {
+        ZChromeInteraction.shortcutTooltip(L("Settings", chinese: chinese), shortcut: "⌘,")
+    }
+
     private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {
         let activeYear = snapshot.calendar.component(.year, from: activePeriod.calendarStartDate)
         return ChromeIconMenuContainer { isHovering in
@@ -2313,7 +2315,7 @@ struct BottomDockBarView: View {
                 exportLedgerMenuSection(snapshot, activeYear: activeYear)
             } label: {
                 Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: ZMetrics.dockIconFontSize, weight: .medium))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -2323,8 +2325,8 @@ struct BottomDockBarView: View {
             .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
             .help(L("Export reports"))
             .accessibilityLabel(L("Export reports"))
-            .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
         }
+        .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
     }
 }
 

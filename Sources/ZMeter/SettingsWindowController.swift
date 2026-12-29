@@ -22,6 +22,21 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
         }
     }
 
+    var shortcutDigit: String {
+        switch self {
+        case .general:
+            "1"
+        case .menuBar:
+            "2"
+        case .providers:
+            "3"
+        }
+    }
+
+    var shortcutDisplay: String {
+        "⌘\(shortcutDigit)"
+    }
+
     var shortcutKey: KeyEquivalent {
         switch self {
         case .general:
@@ -42,6 +57,10 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
         case .providers:
             L("Providers", chinese: chinese)
         }
+    }
+
+    func tooltip(chinese: Bool = prefersChinese) -> String {
+        ZChromeInteraction.shortcutTooltip(title(chinese: chinese), shortcut: shortcutDisplay)
     }
 
     init(_ deepLinkTab: WidgetDeepLink.SettingsTab) {
@@ -82,14 +101,33 @@ final class SettingsWindowState: ObservableObject {
     }
 }
 
+private struct SettingsTabButtonStyle: ButtonStyle {
+    let isFocused: Bool
+    let shape: RoundedRectangle
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled && configuration.isPressed ? ZChromeInteraction.pressedOpacity : 1.0)
+            .chromeFocusBorder(in: shape, isFocused: isFocused)
+            .contentShape(shape)
+    }
+}
+
 /// Shared navigation header + segmented tab bar for embedded Settings inside the popover.
 struct SettingsNavigationHeader: View {
     @Binding var selectedTab: SettingsTab
     var isRecordingShortcut: Bool = false
     var hasUnsavedProviderDrafts: Bool = false
     var onBack: (() -> Void)?
+    @State private var hoveredTab: SettingsTab?
+    @FocusState private var focusedTab: SettingsTab?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    nonisolated static func backTooltip(chinese: Bool = prefersChinese) -> String {
+        ZChromeInteraction.shortcutTooltip(L("Back", chinese: chinese), shortcut: "Esc")
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -118,7 +156,7 @@ struct SettingsNavigationHeader: View {
                                 baseOpacity: 0.08
                             )
                         )
-                        .help(L("Back"))
+                        .help(Self.backTooltip())
                         .accessibilityLabel(L("Back"))
                         Spacer(minLength: 0)
                     }
@@ -155,6 +193,12 @@ struct SettingsNavigationHeader: View {
 
     private func tabButton(for tab: SettingsTab) -> some View {
         let isSelected = selectedTab == tab
+        let isHovered = ZChromeInteraction.effectiveHovering(
+            hoveredTab == tab,
+            isEnabled: !isRecordingShortcut,
+            isSelected: isSelected
+        )
+        let isFocused = focusedTab == tab
         let title = tab.title()
         let showsUnsavedDot = tab == .providers && hasUnsavedProviderDrafts
         let accessibilityTitle = showsUnsavedDot ? String(format: L("%@, unsaved draft"), title) : title
@@ -168,11 +212,11 @@ struct SettingsNavigationHeader: View {
             }
         } label: {
             tabLabel(for: tab, title: title, isSelected: isSelected, showsUnsavedDot: showsUnsavedDot)
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .foregroundStyle(tabForeground(isSelected: isSelected, isHovered: isHovered))
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 5)
-                .background(tabFill(isSelected: isSelected), in: shape)
+                .background(tabFill(isSelected: isSelected, isHovered: isHovered), in: shape)
                 .overlay {
                     if isSelected {
                         shape.strokeBorder(
@@ -181,13 +225,29 @@ struct SettingsNavigationHeader: View {
                         )
                     }
                 }
-                .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsTabButtonStyle(isFocused: isFocused, shape: shape))
+        .focused($focusedTab, equals: tab)
+        .onHover { inside in
+            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                hoveredTab = inside ? tab : (hoveredTab == tab ? nil : hoveredTab)
+            }
+        }
         .keyboardShortcut(tab.shortcutKey, modifiers: .command)
         .disabled(isRecordingShortcut)
+        .help(tab.tooltip())
         .accessibilityLabel(accessibilityTitle)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    private func tabForeground(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected {
+            return Color.primary
+        }
+        if isHovered {
+            return Color.primary.opacity(ZChromeInteraction.unselectedTabHoverLabelOpacity)
+        }
+        return Color.secondary
     }
 
     private func tabLabel(for tab: SettingsTab, title: String, isSelected: Bool, showsUnsavedDot: Bool) -> some View {
@@ -210,11 +270,16 @@ struct SettingsNavigationHeader: View {
         .animation(ZMotion.micro(reduceMotion: reduceMotion), value: showsUnsavedDot)
     }
 
-    private func tabFill(isSelected: Bool) -> Color {
-        guard isSelected else { return .clear }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.14)
-            : Color.white.opacity(0.92)
+    private func tabFill(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected {
+            return colorScheme == .dark
+                ? Color.white.opacity(0.14)
+                : Color.white.opacity(0.92)
+        }
+        if isHovered {
+            return Color.primary.opacity(ZChromeInteraction.unselectedTabHoverFillOpacity)
+        }
+        return .clear
     }
 }
 
