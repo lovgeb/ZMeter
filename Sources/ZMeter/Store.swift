@@ -2244,8 +2244,8 @@ final class Store: ObservableObject {
 
         snapshotQueue.async { [weak self] in
             var built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
-            if let projectUsage, !projectUsage.isEmpty {
-                let mergedProjects = projectUsage.merging(t3?.projectUsage)
+            let mergedProjects = (projectUsage ?? ProjectUsageSummary()).merging(t3?.projectUsage)
+            if !mergedProjects.isEmpty {
                 built = built.withProjectUsage(mergedProjects)
             }
             DispatchQueue.main.async { [weak self] in

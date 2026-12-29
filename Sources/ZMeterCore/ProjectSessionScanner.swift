@@ -278,7 +278,7 @@ public final class ProjectSessionScanner: @unchecked Sendable {
 }
 
 private extension ProjectSessionScanner {
-    func parseSessionFile(
+    private func parseSessionFile(
         _ file: DiscoveredFile,
         existing: CachedSessionFile?
     ) -> CachedSessionFile? {
@@ -291,7 +291,11 @@ private extension ProjectSessionScanner {
 
         let newOffset: UInt64
         do {
-            newOffset = try JSONLStream.forEachLine(in: file.url, fromOffset: startOffset) { lineData in
+            newOffset = try JSONLStream.forEachLine(
+                in: file.url,
+                fromOffset: startOffset,
+                followSymlinks: false
+            ) { lineData in
                 guard Self.mightContainProjectOrUsage(lineData) else { return true }
                 guard let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
                     return false

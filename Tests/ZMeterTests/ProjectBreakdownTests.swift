@@ -105,26 +105,47 @@ final class ProjectBreakdownTests: XCTestCase {
     func testCachedSnapshotRoundTripsProjectTotalsAndDecodesLegacyJSON() throws {
         let project = makeProjectUsage(id: "abcd1234", name: "ZMeter", tokens: 1200, share: 0.75)
         let cached = CachedSnapshot(
-            savedAt: Date(timeIntervalSince1970: 1_760_000_000),
-            periods: [:],
-            periodProjects: ["day": [project]],
-            quotas: [],
+            schemaVersion: CachedSnapshot.currentSchemaVersion,
+            generatedAt: Date(timeIntervalSince1970: 1_760_000_000),
+            quotaUpdatedAt: nil,
+            isQuotaStale: false,
+            activeDays: 1,
+            today: Bucket(tokens: 1200, messages: 1, input: 1200),
+            week: Bucket(tokens: 1200, messages: 1, input: 1200),
+            month: Bucket(tokens: 1200, messages: 1, input: 1200),
+            all: Bucket(tokens: 1200, messages: 1, input: 1200),
+            agents: [],
             liveAgents: [],
-            subscriptions: [:],
-            recentDays: []
+            quotas: [],
+            statusBarProviderKeys: [],
+            periodProjects: ["day": [project]]
         )
 
-        let encoded = try JSONEncoder().encode(cached)
+        let encoded = try SnapshotCache.makeEncoder().encode(cached)
         let jsonString = try XCTUnwrap(String(data: encoded, encoding: .utf8))
         XCTAssertFalse(jsonString.contains("/Users/"))
 
-        let decoded = try JSONDecoder().decode(CachedSnapshot.self, from: encoded)
+        let decoded = try SnapshotCache.makeDecoder().decode(CachedSnapshot.self, from: encoded)
         XCTAssertEqual(decoded.periodProjects["day"], [project])
 
         let legacyJSON = """
-        {"savedAt":0,"periods":{},"quotas":[],"liveAgents":[],"subscriptions":{},"recentDays":[]}
+        {
+          "schemaVersion": 1,
+          "generatedAt": "2026-04-10T12:00:00Z",
+          "isQuotaStale": false,
+          "activeDays": 0,
+          "today": {},
+          "week": {},
+          "month": {},
+          "all": {},
+          "agents": [],
+          "liveAgents": [],
+          "quotas": [],
+          "statusBarProviderKeys": []
+        }
         """
-        let legacyDecoded = try JSONDecoder().decode(CachedSnapshot.self, from: Data(legacyJSON.utf8))
+        let legacyDecoded = try SnapshotCache.makeDecoder().decode(CachedSnapshot.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.schemaVersion, 1)
         XCTAssertTrue(legacyDecoded.periodProjects.isEmpty)
     }
 
@@ -263,7 +284,13 @@ private extension ProjectBreakdownTests {
                 ]]
             ]
         }
-        let data = try JSONSerialization.data(withJSONObject: ["contributions": contributions])
+        let totalTokens = days.reduce(0) { $0 + $1.tokens }
+        let totalCost = days.reduce(0.0) { $0 + $1.cost }
+        let payload: [String: Any] = [
+            "summary": ["totalTokens": totalTokens, "totalCost": totalCost],
+            "contributions": contributions
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
         return try JSONDecoder().decode(GraphJSON.self, from: data)
     }
 }
