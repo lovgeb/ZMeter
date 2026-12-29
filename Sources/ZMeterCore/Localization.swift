@@ -115,10 +115,13 @@ private let zhMap: [String: String] = [
     "WORKING NOW": "正在工作",
     "All agents idle": "所有 Agent 空闲",
     "this hour": "本小时",
-    "Export reports": "导出报表（图片 / CSV）",
+    "Export reports": "导出报表（图片 / CSV / JSON）",
     "Monthly image": "月度图片报表",
     "Yearly image": "年度图片报表",
+    "Copy image": "复制图片到剪贴板",
+    "Copy PNG": "复制 PNG",
     "CSV detail": "CSV 明细表",
+    "JSON data": "JSON 数据",
     "All months": "全部月份",
     "All years": "全部年份",
     "Monthly usage report": "月度用量报表",
@@ -147,6 +150,7 @@ private let zhMap: [String: String] = [
     "Delete": "删除",
     "Export failed": "导出失败",
     "Saved": "已保存",
+    "Copied %@ to clipboard": "已复制 %@ 到剪贴板",
     "Reveal in Finder": "在 Finder 中显示",
     "Other": "其他",
     "Day": "日",
@@ -679,13 +683,19 @@ private let zhMap: [String: String] = [
     "Authentication failed — check your API key": "认证失败 — 请检查你的 API 密钥",
     "Connection test timed out": "连接测试超时",
     "Connection test failed (HTTP %d)": "连接测试失败（HTTP %d）",
-    "Connection test failed — check network and try again": "连接测试失败 — 请检查网络后重试"
+    "Connection test failed — check network and try again": "连接测试失败 — 请检查网络后重试",
+    "Could not encode the report image as TIFF. Please try exporting again.": "无法将报表图片编码为 TIFF，请重试。",
+    "Could not copy the report image to the clipboard. Please try again.": "无法将报表图片复制到剪贴板，请重试。",
+    "Could not encode the usage report as JSON. Please try exporting again.": "无法将用量报表编码为 JSON，请重试。"
 ]
 
-/// Typed errors surfaced when rendering or encoding an exported report image fails.
+/// Typed errors surfaced when rendering, encoding, or copying an exported report fails.
 public enum ReportExportError: LocalizedError, Equatable {
     case imageRenderFailed
     case pngEncodingFailed
+    case tiffEncodingFailed
+    case clipboardWriteFailed
+    case jsonEncodingFailed
 
     public var errorDescription: String? {
         localizedDescription(chinese: prefersChinese)
@@ -697,6 +707,12 @@ public enum ReportExportError: LocalizedError, Equatable {
             L("Could not render the report image. Please try exporting again.", chinese: chinese)
         case .pngEncodingFailed:
             L("Could not encode the report image as PNG. Please try exporting again.", chinese: chinese)
+        case .tiffEncodingFailed:
+            L("Could not encode the report image as TIFF. Please try exporting again.", chinese: chinese)
+        case .clipboardWriteFailed:
+            L("Could not copy the report image to the clipboard. Please try again.", chinese: chinese)
+        case .jsonEncodingFailed:
+            L("Could not encode the usage report as JSON. Please try exporting again.", chinese: chinese)
         }
     }
 }

@@ -63,12 +63,32 @@ struct SystemLaunchAtLoginManager: LaunchAtLoginManaging {
     }
 }
 
+enum ExportNoticeDestination: Equatable {
+    case file(URL)
+    case clipboard(String)
+}
+
 /// Main-thread state shared between the menu bar item and the dashboard UI.
 @MainActor
 final class Store: ObservableObject {
     struct ExportNotice: Equatable {
-        let id = UUID()
-        let url: URL
+        let id: UUID
+        let destination: ExportNoticeDestination
+
+        var url: URL? {
+            if case let .file(url) = destination { return url }
+            return nil
+        }
+
+        init(id: UUID = UUID(), url: URL) {
+            self.id = id
+            destination = .file(url)
+        }
+
+        init(id: UUID = UUID(), copiedLabel: String) {
+            self.id = id
+            destination = .clipboard(copiedLabel)
+        }
     }
 
     struct QuotaStatusNotice: Equatable {
@@ -1639,7 +1659,14 @@ final class Store: ObservableObject {
     }
 
     func notifyExported(url: URL) {
-        let notice = ExportNotice(url: url)
+        presentExportNotice(ExportNotice(url: url))
+    }
+
+    func notifyCopiedImage(label: String) {
+        presentExportNotice(ExportNotice(copiedLabel: label))
+    }
+
+    private func presentExportNotice(_ notice: ExportNotice) {
         exportNotice = notice
         exportNoticeWorkItem?.cancel()
         exportNoticeWorkItem = nil

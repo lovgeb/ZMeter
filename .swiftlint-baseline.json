@@ -735,42 +735,12 @@
     }
   },
   {
-    "text": "    private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2167
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 81 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "                        {",
-    "violation": {
-      "location": {
-        "character": 25,
-        "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2211
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "        let allKinds: [(id: String, color: Color, label: String, value: String, share: String?)] = {",
     "violation": {
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2463
+        "line": 2549
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -785,7 +755,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2464
+        "line": 2550
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -800,7 +770,7 @@
       "location": {
         "character": 25,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2478
+        "line": 2564
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -815,7 +785,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2479
+        "line": 2565
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -830,7 +800,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2501
+        "line": 2587
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -845,9 +815,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2874
+        "line": 2960
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2874",
+      "reason": "File should contain 1000 lines or less: currently contains 2960",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1430,9 +1400,9 @@
       "location": {
         "character": 7,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 68
+        "line": 73
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 2732 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 2749 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1445,7 +1415,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 75
+        "line": 95
       },
       "reason": "Types should be nested at most 1 level deep",
       "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
@@ -1460,7 +1430,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 537
+        "line": 557
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1475,7 +1445,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 633
+        "line": 653
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1490,7 +1460,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 944
+        "line": 964
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -1505,7 +1475,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2055
+        "line": 2082
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1520,7 +1490,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2385
+        "line": 2412
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 13",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -1535,7 +1505,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2385
+        "line": 2412
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 83 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1550,9 +1520,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 3063
+        "line": 3090
       },
-      "reason": "File should contain 1000 lines or less: currently contains 3063",
+      "reason": "File should contain 1000 lines or less: currently contains 3090",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1732,26 +1702,11 @@
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
         "line": 90
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 693 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 719 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
       "severity": "error"
-    }
-  },
-  {
-    "text": "    private func toolbarRow(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 214
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 71 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
     }
   },
   {
@@ -1760,7 +1715,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 416
+        "line": 444
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 122 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1775,7 +1730,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 587
+        "line": 615
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 102 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1790,9 +1745,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 848
+        "line": 876
       },
-      "reason": "File should contain 400 lines or less: currently contains 848",
+      "reason": "File should contain 400 lines or less: currently contains 876",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -2825,7 +2780,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 379
+        "line": 383
       },
       "reason": "Line should be 120 characters or less; currently it has 125 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -2840,9 +2795,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 702
+        "line": 718
       },
-      "reason": "File should contain 400 lines or less: currently contains 702",
+      "reason": "File should contain 400 lines or less: currently contains 718",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

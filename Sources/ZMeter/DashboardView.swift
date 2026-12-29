@@ -2168,70 +2168,10 @@ struct BottomDockBarView: View {
         let activeYear = snapshot.calendar.component(.year, from: activePeriod.calendarStartDate)
         return ChromeIconMenuContainer { isHovering in
             Menu {
-                Section(L("Monthly image")) {
-                    ForEach(Array(snapshot.months.prefix(12))) { month in
-                        Button(month.title) {
-                            let subscriptions = store.subscriptions
-                            Task {
-                                if let url = await ReportExporter.saveImage(month, subscriptions: subscriptions) {
-                                    store.notifyExported(url: url)
-                                }
-                            }
-                        }
-                    }
-                }
-                Section(L("Yearly image")) {
-                    ForEach(Array(snapshot.years.prefix(5))) { year in
-                        Button(year.title) {
-                            let subscriptions = store.subscriptions
-                            Task {
-                                if let url = await ReportExporter.saveImage(year, subscriptions: subscriptions) {
-                                    store.notifyExported(url: url)
-                                }
-                            }
-                        }
-                    }
-                }
-                Section(L("CSV detail")) {
-                    Button(L("All months")) {
-                        if let url = ReportExporter.saveCSV(snapshot.months, subscriptions: store.subscriptions) {
-                            store.notifyExported(url: url)
-                        }
-                    }
-                    Button(L("All years")) {
-                        if let url = ReportExporter.saveYearCSV(snapshot.years, subscriptions: store.subscriptions) {
-                            store.notifyExported(url: url)
-                        }
-                    }
-                }
-                if !store.subscriptions.isEmpty {
-                    Section(L("Subscription ledger")) {
-                        Button(prefersChinese ? "\(activeYear)年 " + L("Cost heatmap image (PNG)") : "\(activeYear) " +
-                            L("Cost heatmap image (PNG)"))
-                        {
-                            let subscriptions = store.subscriptions
-                            let calendar = snapshot.calendar
-                            Task {
-                                if let url = await SubscriptionLedgerExporter.saveImage(
-                                    year: activeYear,
-                                    subscriptions: subscriptions,
-                                    calendar: calendar
-                                ) {
-                                    store.notifyExported(url: url)
-                                }
-                            }
-                        }
-                        Button(L("Cost table (CSV)")) {
-                            if let url = SubscriptionLedgerExporter.saveCSV(
-                                year: nil,
-                                subscriptions: store.subscriptions,
-                                calendar: snapshot.calendar
-                            ) {
-                                store.notifyExported(url: url)
-                            }
-                        }
-                    }
-                }
+                exportImageMenuSections(snapshot)
+                exportCopyImageSection(snapshot, activeYear: activeYear)
+                exportDataMenuSections(snapshot)
+                exportLedgerMenuSection(snapshot, activeYear: activeYear)
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 11.5, weight: .medium))
@@ -2245,6 +2185,152 @@ struct BottomDockBarView: View {
             .help(L("Export reports"))
             .accessibilityLabel(L("Export reports"))
             .disabled(snapshot.months.isEmpty && store.subscriptions.isEmpty)
+        }
+    }
+}
+
+private extension BottomDockBarView {
+    @ViewBuilder
+    func exportImageMenuSections(_ snapshot: UsageSnapshot) -> some View {
+        Section(L("Monthly image")) {
+            ForEach(Array(snapshot.months.prefix(12))) { month in
+                Button(month.title) {
+                    let subscriptions = store.subscriptions
+                    Task {
+                        if let url = await ReportExporter.saveImage(month, subscriptions: subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
+                }
+            }
+        }
+        Section(L("Yearly image")) {
+            ForEach(Array(snapshot.years.prefix(5))) { year in
+                Button(year.title) {
+                    let subscriptions = store.subscriptions
+                    Task {
+                        if let url = await ReportExporter.saveImage(year, subscriptions: subscriptions) {
+                            store.notifyExported(url: url)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func exportCopyImageSection(_ snapshot: UsageSnapshot, activeYear: Int) -> some View {
+        Section(L("Copy image")) {
+            if !snapshot.months.isEmpty {
+                Menu(L("Monthly image")) {
+                    ForEach(Array(snapshot.months.prefix(12))) { month in
+                        Button(month.title) {
+                            let subscriptions = store.subscriptions
+                            Task {
+                                if await ReportExporter.copyImage(month, subscriptions: subscriptions) {
+                                    store.notifyCopiedImage(label: month.title)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !snapshot.years.isEmpty {
+                Menu(L("Yearly image")) {
+                    ForEach(Array(snapshot.years.prefix(5))) { year in
+                        Button(year.title) {
+                            let subscriptions = store.subscriptions
+                            Task {
+                                if await ReportExporter.copyImage(year, subscriptions: subscriptions) {
+                                    store.notifyCopiedImage(label: year.title)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !store.subscriptions.isEmpty {
+                let ledgerLabel = prefersChinese
+                    ? "\(activeYear)年 " + L("Subscription ledger")
+                    : "\(activeYear) " + L("Subscription ledger")
+                Button(ledgerLabel) {
+                    let subscriptions = store.subscriptions
+                    let calendar = snapshot.calendar
+                    Task {
+                        if await SubscriptionLedgerExporter.copyImage(
+                            year: activeYear,
+                            subscriptions: subscriptions,
+                            calendar: calendar
+                        ) {
+                            store.notifyCopiedImage(label: ledgerLabel)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    func exportDataMenuSections(_ snapshot: UsageSnapshot) -> some View {
+        Section(L("CSV detail")) {
+            Button(L("All months")) {
+                if let url = ReportExporter.saveCSV(snapshot.months, subscriptions: store.subscriptions) {
+                    store.notifyExported(url: url)
+                }
+            }
+            .disabled(snapshot.months.isEmpty)
+            Button(L("All years")) {
+                if let url = ReportExporter.saveYearCSV(snapshot.years, subscriptions: store.subscriptions) {
+                    store.notifyExported(url: url)
+                }
+            }
+            .disabled(snapshot.years.isEmpty)
+        }
+        Section(L("JSON data")) {
+            Button(L("All months")) {
+                if let url = ReportExporter.saveJSON(snapshot.months, subscriptions: store.subscriptions) {
+                    store.notifyExported(url: url)
+                }
+            }
+            .disabled(snapshot.months.isEmpty)
+            Button(L("All years")) {
+                if let url = ReportExporter.saveYearJSON(snapshot.years, subscriptions: store.subscriptions) {
+                    store.notifyExported(url: url)
+                }
+            }
+            .disabled(snapshot.years.isEmpty)
+        }
+    }
+
+    @ViewBuilder
+    func exportLedgerMenuSection(_ snapshot: UsageSnapshot, activeYear: Int) -> some View {
+        if !store.subscriptions.isEmpty {
+            Section(L("Subscription ledger")) {
+                let imageTitle = prefersChinese
+                    ? "\(activeYear)年 " + L("Cost heatmap image (PNG)")
+                    : "\(activeYear) " + L("Cost heatmap image (PNG)")
+                Button(imageTitle) {
+                    let subscriptions = store.subscriptions
+                    let calendar = snapshot.calendar
+                    Task {
+                        if let url = await SubscriptionLedgerExporter.saveImage(
+                            year: activeYear,
+                            subscriptions: subscriptions,
+                            calendar: calendar
+                        ) {
+                            store.notifyExported(url: url)
+                        }
+                    }
+                }
+                Button(L("Cost table (CSV)")) {
+                    if let url = SubscriptionLedgerExporter.saveCSV(
+                        year: nil,
+                        subscriptions: store.subscriptions,
+                        calendar: snapshot.calendar
+                    ) {
+                        store.notifyExported(url: url)
+                    }
+                }
+            }
         }
     }
 }

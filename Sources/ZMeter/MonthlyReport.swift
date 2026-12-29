@@ -1132,7 +1132,7 @@ enum ReportExporter {
         }
     #endif
 
-    private static let errorLogPrefix = "[ZMeter] export failed:"
+    static let errorLogPrefix = "[ZMeter] export failed:"
 
     @discardableResult
     static func saveImage(

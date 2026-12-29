@@ -1085,7 +1085,7 @@ struct SubscriptionLedgerCardView: View, ExportCardStyled {
 
 @MainActor
 enum SubscriptionLedgerExporter {
-    private static let errorLogPrefix = "[ZMeter] subscription export failed:"
+    static let errorLogPrefix = "[ZMeter] subscription export failed:"
 
     @discardableResult
     static func saveImage(
