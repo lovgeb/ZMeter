@@ -898,9 +898,9 @@ public struct GraphJSON: Decodable, Equatable {
             self.cost = cost
         }
 
-        /// Finite, non-negative USD cost reported by tokscale, or `nil` when unpriced.
+        /// Finite, non-negative USD cost (including `$0.00` for free/local models), or `nil` when unpriced.
         public var validCostUSD: Double? {
-            guard let cost, cost.isFinite, cost > 0 else { return nil }
+            guard let cost, cost.isFinite, cost >= 0 else { return nil }
             return cost
         }
     }
@@ -938,6 +938,7 @@ public protocol UsageCostAndCacheMetricsProviding: InputCacheMetricsProviding {
 public extension UsageCostAndCacheMetricsProviding {
     static var minimumDisplayableUSD: Double { 0.0001 }
     var hasEstimatedCost: Bool { estimatedCostUSD > Self.minimumDisplayableUSD }
+    var hasPricedUsage: Bool { pricedTokens > 0 }
     var hasPartialCostCoverage: Bool { hasEstimatedCost && pricedTokens < tokens }
 
     var hasEstimatedCacheSavings: Bool {
@@ -1501,6 +1502,7 @@ public extension PeriodSnapshot {
     var pricedTokens: Int { bucket.pricedTokens }
     var unpricedTokens: Int { bucket.unpricedTokens }
     var hasEstimatedCost: Bool { bucket.hasEstimatedCost }
+    var hasPricedUsage: Bool { bucket.hasPricedUsage }
     var hasPartialCostCoverage: Bool { bucket.hasPartialCostCoverage }
 
     /// Count of active agents in this period whose tokens lack tokscale API pricing.
@@ -1671,8 +1673,9 @@ public enum SnapshotBuilder {
         var agents: [String: ModelAgg] = [:]
 
         func add(client: String, row: GraphJSON.ClientRow, cacheEstimate: PromptCacheSavingsEstimate?) {
-            let rowCost = row.validCostUSD ?? 0
-            let rowPriced = rowCost > 0 ? row.tokens.total : 0
+            let validCost = row.validCostUSD
+            let rowCost = validCost ?? 0
+            let rowPriced = validCost != nil ? row.tokens.total : 0
             bucket.add(
                 tokens: row.tokens.total,
                 input: row.tokens.input,
@@ -1780,8 +1783,9 @@ public enum SnapshotBuilder {
             cacheEstimate: PromptCacheSavingsEstimate?,
             on date: String
         ) {
-            let rowCost = rawRow.validCostUSD ?? 0
-            let rowPriced = rowCost > 0 ? rawRow.tokens.total : 0
+            let validCost = rawRow.validCostUSD
+            let rowCost = validCost ?? 0
+            let rowPriced = validCost != nil ? rawRow.tokens.total : 0
             bucket.addBreakdown(
                 input: rawRow.tokens.input,
                 output: rawRow.tokens.output,
@@ -2054,7 +2058,8 @@ public enum SnapshotBuilder {
                              deveco: DevecoSummary? = nil, t3: T3Summary? = nil,
                              antigravity: AntigravitySummary? = nil,
                              now: Date = Date(),
-                             calendar: Calendar = .current) -> UsageSnapshot
+                             calendar: Calendar = .current,
+                             pricingResolver: LocalPricingResolver? = nil) -> UsageSnapshot
     {
         var json = json
         var indexByDate: [String: Int] = [:]
@@ -2119,8 +2124,9 @@ public enum SnapshotBuilder {
 
             func add(_ row: GraphJSON.ClientRow, cacheEstimate: PromptCacheSavingsEstimate?, on date: String) {
                 let tokens = row.tokens.total
-                let rowCost = row.validCostUSD ?? 0
-                let rowPriced = rowCost > 0 ? tokens : 0
+                let validCost = row.validCostUSD
+                let rowCost = validCost ?? 0
+                let rowPriced = validCost != nil ? tokens : 0
                 let rowSavings = cacheEstimate?.savingsUSD ?? 0
                 let rowPricedCache = cacheEstimate?.pricedCacheTokens ?? 0
                 if date == todayKey {
@@ -2231,13 +2237,8 @@ public enum SnapshotBuilder {
             normalizedRows.reserveCapacity(contribution.clients.count)
             var dayHadRowCost = false
 
-            for row in contribution.clients {
-                let client = row.client
-                let rowCost = row.validCostUSD ?? 0
-                let rowPriced = rowCost > 0 ? row.tokens.total : 0
-                if rowCost > 0 {
-                    dayHadRowCost = true
-                }
+            for rawRow in contribution.clients {
+                let client = rawRow.client
                 if agents[client] == nil {
                     agents[client] = AgentAccumulator(
                         todayKey: todayKey, weekStartKey: weekStartKey, monthKey: monthKey
@@ -2246,12 +2247,25 @@ public enum SnapshotBuilder {
                 // aggregate under the canonical name so provider variants
                 // (z-ai/glm-5.3-flash, gemini-3.8-flash-tiered, …) merge
                 let canonicalModel: String
-                if let cached = canonicalModelCache[row.modelId] {
+                if let cached = canonicalModelCache[rawRow.modelId] {
                     canonicalModel = cached
                 } else {
-                    let computed = ModelName.canonical(row.modelId)
-                    canonicalModelCache[row.modelId] = computed
+                    let computed = ModelName.canonical(rawRow.modelId)
+                    canonicalModelCache[rawRow.modelId] = computed
                     canonicalModel = computed
+                }
+                var row = rawRow
+                if let pricingResolver {
+                    row.cost = pricingResolver.resolveCostUSD(
+                        for: rawRow,
+                        canonicalModel: canonicalModel
+                    )
+                }
+                let validCost = row.validCostUSD
+                let rowCost = validCost ?? 0
+                let rowPriced = validCost != nil ? row.tokens.total : 0
+                if validCost != nil {
+                    dayHadRowCost = true
                 }
                 var namedRow = row
                 namedRow.modelId = canonicalModel
@@ -2281,7 +2295,7 @@ public enum SnapshotBuilder {
                     modelKey: canonicalModel,
                     normalized: true,
                     tokens: row.tokens,
-                    validCost: row.validCostUSD,
+                    validCost: validCost,
                     cache: &pricingRatioCache
                 )
                 let rowSavings = cacheEstimate?.savingsUSD ?? 0

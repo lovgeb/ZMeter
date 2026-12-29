@@ -83,6 +83,7 @@ struct QuotaSettingsView: View {
             providersAndKeysSection()
             AccountProfilesSectionView()
             LocalExtensionsSectionView()
+            CustomPricingSectionView()
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9.5, weight: .medium))

@@ -565,7 +565,7 @@ struct DashboardView: View {
                 dailyAvg: period.period == .day ? nil : precomputed.dailyAvg
             )
         }
-        if period.hasEstimatedCost {
+        if period.hasEstimatedCost || period.hasPricedUsage {
             return DockPeriodCostSummary(
                 tag: tag,
                 amount: Fmt.currency(
@@ -659,7 +659,7 @@ struct DashboardView: View {
             totalLine += " · \(L("Daily avg", chinese: chinese)) \(dailyAvg)"
         }
         lines.append(totalLine)
-        if summary.estimatedCostUSD > 0.0001 {
+        if summary.estimatedCostUSD > 0.0001 || activePeriod.hasPricedUsage {
             let roi = precomputedROI ?? SubscriptionROI.evaluate(
                 items: summary.entries.flatMap(\.items),
                 estimatedAPIUSD: summary.estimatedCostUSD,
