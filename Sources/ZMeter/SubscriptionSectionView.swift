@@ -139,6 +139,12 @@ struct SubscriptionSectionView: View {
         let partialNote = Self.partialCoverageText(for: period, chinese: prefersChinese)
         let cacheSavingsLine = Self.cacheSavingsSubline(for: period, chinese: prefersChinese)
         let compactCacheSavingsLine = Self.cacheSavingsSubline(for: period, compact: true, chinese: prefersChinese)
+        let periodBudget = SpendBudgetEvaluator.evaluatePeriod(
+            period,
+            settings: store.quotaSettings,
+            referenceDate: snapshot.generatedAt,
+            calendar: snapshot.calendar
+        )
 
         if store.subscriptions.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -175,6 +181,10 @@ struct SubscriptionSectionView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+
+                periodBudgetSection(periodBudget)
+
+                standaloneCappedAgentsList(excluding: [])
 
                 SubscriptionQuickAddFooterView(
                     snapshot: snapshot,
@@ -231,6 +241,10 @@ struct SubscriptionSectionView: View {
                         }
                     }
                 }
+
+                periodBudgetSection(periodBudget)
+
+                standaloneCappedAgentsList(excluding: [])
             } else {
                 if let periodTotal {
                     let isNetIncome = summary.isNetIncome
@@ -360,6 +374,8 @@ struct SubscriptionSectionView: View {
                                 totalTokens: period.bucket.tokens
                             )
                         }
+
+                        periodBudgetSection(periodBudget)
                     }
                     CardHairline()
                 }
@@ -404,6 +420,8 @@ struct SubscriptionSectionView: View {
                         ))
                     }
                 }
+
+                standaloneCappedAgentsList(excluding: activeEntries.map(\.key))
             }
 
             CardHairline()
@@ -690,29 +708,35 @@ struct SubscriptionSectionView: View {
         let metaLine = subscriptionMetaLine(for: sub, isProrated: isProrated)
         let rowROI = SubscriptionROI.evaluate(items: [item], estimatedAPIUSD: agentCostUSD)
         let roiDelta = rowROI.rowDeltaLabel(chinese: prefersChinese)
+        let agentBudget = SpendBudgetEvaluator.evaluateAgent(id, in: period, settings: store.quotaSettings)
 
-        return subscriptionRowHeader(
-            SubscriptionRowHeaderConfig(
-                clientID: id,
-                badgeText: nil,
-                usageText: usageLabel.text,
-                usageColor: usageLabel.color,
-                metricText: isProrated ? allocatedText : sub.formatted,
-                metricColor: item.allocatedAmount < -0.005 ? incomeColor : Color.primary,
-                trailingSpacing: 1,
-                metricMinScaleFactor: 0.85
-            )
-        ) {
-            if let roiDelta {
-                Text(roiDelta.text)
-                    .font(ZType.microMedium.monospacedDigit())
-                    .foregroundStyle(roiDelta.isPositive ? incomeColor : Color.secondary)
-                    .lineLimit(1)
-            } else if !metaLine.isEmpty {
-                Text(metaLine)
-                    .font(ZType.micro.monospacedDigit())
-                    .foregroundStyle(sub.isIncome && !isProrated ? incomeColor.opacity(0.9) : Color.secondary)
-                    .lineLimit(1)
+        return VStack(alignment: .leading, spacing: 0) {
+            subscriptionRowHeader(
+                SubscriptionRowHeaderConfig(
+                    clientID: id,
+                    badgeText: nil,
+                    usageText: usageLabel.text,
+                    usageColor: usageLabel.color,
+                    metricText: isProrated ? allocatedText : sub.formatted,
+                    metricColor: item.allocatedAmount < -0.005 ? incomeColor : Color.primary,
+                    trailingSpacing: 1,
+                    metricMinScaleFactor: 0.85
+                )
+            ) {
+                if let roiDelta {
+                    Text(roiDelta.text)
+                        .font(ZType.microMedium.monospacedDigit())
+                        .foregroundStyle(roiDelta.isPositive ? incomeColor : Color.secondary)
+                        .lineLimit(1)
+                } else if !metaLine.isEmpty {
+                    Text(metaLine)
+                        .font(ZType.micro.monospacedDigit())
+                        .foregroundStyle(sub.isIncome && !isProrated ? incomeColor.opacity(0.9) : Color.secondary)
+                        .lineLimit(1)
+                }
+            }
+            if let agentBudget {
+                AgentSpendBudgetSubbarView(evaluation: agentBudget)
             }
         }
     }
@@ -736,6 +760,7 @@ struct SubscriptionSectionView: View {
         )
         let groupROI = SubscriptionROI.evaluate(items: items, estimatedAPIUSD: agentCostUSD)
         let roiDelta = groupROI.rowDeltaLabel(chinese: prefersChinese)
+        let agentBudget = SpendBudgetEvaluator.evaluateAgent(id, in: period, settings: store.quotaSettings)
         let refYear = snapshot.calendar.component(.year, from: period.calendarStartDate)
 
         return VStack(alignment: .leading, spacing: 7) {
@@ -761,6 +786,10 @@ struct SubscriptionSectionView: View {
                         .foregroundStyle(roiDelta.isPositive ? incomeColor : Color.secondary)
                         .lineLimit(1)
                 }
+            }
+            if let agentBudget {
+                AgentSpendBudgetSubbarView(evaluation: agentBudget)
+                    .padding(.top, -4)
             }
 
             HStack(alignment: .top, spacing: 8) {

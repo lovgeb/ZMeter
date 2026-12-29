@@ -66,6 +66,7 @@ private let enMap: [String: String] = [
     "Readout percent": "%",
     "Readout reset": "Reset",
     "Readout percent and reset": "% · Reset",
+    "Readout spend": "Spend",
     "Readout icon only": "Icon",
     "Classic rings short": "Classic",
     "Mixed styles legend": "Custom per provider",
@@ -686,7 +687,23 @@ private let zhMap: [String: String] = [
     "Connection test failed — check network and try again": "连接测试失败 — 请检查网络后重试",
     "Could not encode the report image as TIFF. Please try exporting again.": "无法将报表图片编码为 TIFF，请重试。",
     "Could not copy the report image to the clipboard. Please try again.": "无法将报表图片复制到剪贴板，请重试。",
-    "Could not encode the usage report as JSON. Please try exporting again.": "无法将用量报表编码为 JSON，请重试。"
+    "Could not encode the usage report as JSON. Please try exporting again.": "无法将用量报表编码为 JSON，请重试。",
+    "Readout spend": "花费",
+    "SPEND BUDGET": "消费预算",
+    "Daily cap": "每日上限",
+    "Monthly cap": "每月上限",
+    "Daily budget": "今日预算",
+    "Monthly budget": "本月预算",
+    "Per-agent monthly caps": "按 Agent 设置月上限",
+    "Add agent cap": "添加 Agent 上限",
+    "Evaluated in USD against local API cost estimates.": "按美元对照本地 API 估算费用评估，不发送系统通知。",
+    "Enter a positive USD amount (e.g. 100) or leave blank to clear.": "请输入大于 0 的美元金额（如 100），留空则清除。",
+    "No limit": "无上限",
+    "On pace": "进度正常",
+    "High pace": "消耗偏快",
+    "Near cap": "接近上限",
+    "Cap": "上限",
+    "Partial API pricing · USD estimates only": "部分 API 定价 · 仅统计美元估算"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

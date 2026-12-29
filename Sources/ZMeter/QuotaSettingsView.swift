@@ -71,6 +71,7 @@ struct QuotaSettingsView: View {
                 providerStatusChecksSection()
             }
             PaceScheduleSettingsSection()
+            SpendBudgetSettingsSection()
             KeepAwakeSettingsSection()
             LocalAPISettingsSection()
             portablePreferencesSection()
@@ -194,6 +195,11 @@ struct QuotaSettingsView: View {
         )
         let previewMode = preview.mode
         let previewTokens = store.snapshot.map { Fmt.tokens($0.today.tokens) } ?? "123.5K"
+        let previewSpend = SpendBudgetFormatter.menuBarReadout(
+            todaySpendUSD: store.snapshot?.today.estimatedCostUSD ?? 12.40,
+            monthSpendUSD: store.snapshot?.period(.month).estimatedCostUSD ?? 64.20,
+            settings: settings
+        )
 
         return VStack(alignment: .leading, spacing: 16) {
             SettingsGroupCard(L("MENU BAR")) {
@@ -237,6 +243,7 @@ struct QuotaSettingsView: View {
                         hasVisibleWindowQuota: !windowDetected.isEmpty,
                         settings: settings,
                         tokens: previewTokens,
+                        spend: previewSpend,
                         reduceMotion: reduceMotion,
                         tooltip: styleTooltip(
                             mode: previewMode,
@@ -1800,6 +1807,7 @@ private struct QuotaSettingsPreviewWell: View {
     let hasVisibleWindowQuota: Bool
     let settings: QuotaDisplaySettings
     let tokens: String
+    let spend: String
     let reduceMotion: Bool
     let tooltip: String
 
@@ -1819,6 +1827,7 @@ private struct QuotaSettingsPreviewWell: View {
         let readout = StatusBarView.readoutText(
             mode: mode,
             tokens: tokens,
+            spend: spend,
             readoutMode: settings.readoutMode,
             quotaOrientation: settings.quotaOrientation,
             resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
