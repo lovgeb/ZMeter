@@ -354,4 +354,39 @@ final class SettingsWindowUXAndTeardownTests: XCTestCase {
         XCTAssertFalse(store.hasUnsavedExtensionSecretDraft(extensionID: "acme", secretID: "token"))
         XCTAssertFalse(store.hasUnsavedProviderOrExtensionDrafts)
     }
+
+    func testShortcutTooltipsIncludeBindingsInEnglishAndChinese() {
+        XCTAssertEqual(BottomDockBarView.settingsTooltip(chinese: false), "Settings (⌘,)")
+        XCTAssertEqual(BottomDockBarView.settingsTooltip(chinese: true), "设置 (⌘,)")
+        XCTAssertEqual(SettingsNavigationHeader.backTooltip(chinese: false), "Back (Esc)")
+        XCTAssertEqual(SettingsNavigationHeader.backTooltip(chinese: true), "返回 (Esc)")
+        XCTAssertEqual(SettingsTab.allCases.map(\.shortcutDigit), ["1", "2", "3"])
+        XCTAssertEqual(
+            SettingsTab.allCases.map { $0.tooltip(chinese: false) },
+            ["General (⌘1)", "Menu Bar (⌘2)", "Providers (⌘3)"]
+        )
+        XCTAssertEqual(
+            SettingsTab.allCases.map { $0.tooltip(chinese: true) },
+            ["通用 (⌘1)", "状态栏 (⌘2)", "服务商 (⌘3)"]
+        )
+    }
+
+    func testChromeInteractionStateTokensMatchDesignContract() {
+        XCTAssertEqual(ZChromeInteraction.focusBorderWidth, 1)
+        XCTAssertEqual(ZChromeInteraction.focusBorderOpacity, 0.65, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.pressedOpacity, 0.65, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.disabledOpacity, 0.28, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.unselectedTabHoverFillOpacity, 0.05, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.unselectedTabHoverLabelOpacity, 0.84, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.effectiveOpacity(isEnabled: false, isPressed: false), 0.28, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.effectiveOpacity(isEnabled: false, isPressed: true), 0.28, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.effectiveOpacity(isEnabled: true, isPressed: true), 0.65, accuracy: 0.0001)
+        XCTAssertEqual(ZChromeInteraction.effectiveOpacity(isEnabled: true, isPressed: false), 1.0, accuracy: 0.0001)
+        XCTAssertFalse(ZChromeInteraction.effectiveHovering(true, isEnabled: false))
+        XCTAssertFalse(ZChromeInteraction.effectiveHovering(true, isEnabled: true, isSelected: true))
+        XCTAssertTrue(ZChromeInteraction.effectiveHovering(true, isEnabled: true, isSelected: false))
+        XCTAssertTrue(ZChromeInteraction.showsFocusRing(isFocused: true, isEnabled: true))
+        XCTAssertFalse(ZChromeInteraction.showsFocusRing(isFocused: true, isEnabled: false))
+        XCTAssertFalse(ZChromeInteraction.showsFocusRing(isFocused: false, isEnabled: true))
+    }
 }

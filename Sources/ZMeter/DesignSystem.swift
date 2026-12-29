@@ -11,6 +11,7 @@ enum ZMetrics {
     static let cardRadius: CGFloat = 13
     static let sectionSpacing: CGFloat = 10
     static let iconButtonSize: CGFloat = 20
+    static let dockIconFontSize: CGFloat = 11.5
     /// Measured scroll-content height is capped so the popover scrolls
     /// instead of growing past the screen; the top period bar and bottom
     /// dock (plus any optional extra top-bar quotas) stay pinned. Tuned so
@@ -336,14 +337,22 @@ private struct ToggleAccessibilityModifier: ViewModifier {
 /// Custom capsule switch that renders unmistakably ON (accent color) even inside
 /// non-key accessory popover windows where AppKit's native switch turns gray.
 struct ZSwitchStyle: ToggleStyle {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     static func accessibilityValueText(isOn: Bool, chinese: Bool = prefersChinese) -> String {
         L(isOn ? "On" : "Off", chinese: chinese)
     }
 
     func makeBody(configuration: Configuration) -> some View {
+        ZSwitchToggleBody(configuration: configuration)
+    }
+}
+
+private struct ZSwitchToggleBody: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
         HStack(spacing: 6) {
             configuration.label
             Button {
@@ -351,15 +360,15 @@ struct ZSwitchStyle: ToggleStyle {
                     configuration.isOn.toggle()
                 }
             } label: {
-                let on = configuration.isOn
-                ZStack(alignment: on ? .trailing : .leading) {
+                let isOn = configuration.isOn
+                ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule()
-                        .fill(on
+                        .fill(isOn
                             ? Color.accentColor
                             : Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.13))
                         .overlay {
                             Capsule().strokeBorder(
-                                on
+                                isOn
                                     ? Color.accentColor.opacity(0.4)
                                     : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
                                 lineWidth: 0.5
@@ -372,9 +381,11 @@ struct ZSwitchStyle: ToggleStyle {
                         .padding(1.75)
                 }
                 .frame(width: 26, height: 15)
+                .chromeFocusBorder(in: Capsule(), isFocused: isFocused)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .focused($isFocused)
             .modifier(ToggleAccessibilityModifier(isOn: configuration.$isOn))
         }
     }
@@ -385,14 +396,24 @@ struct ZSwitchStyle: ToggleStyle {
 struct ChromeIconButtonStyle: ButtonStyle {
     var isActive: Bool = false
     @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let isHovering = ZChromeInteraction.effectiveHovering(hovering, isEnabled: isEnabled)
+        let isPressed = isEnabled && configuration.isPressed
+        let foreground = if isActive {
+            Color.accentColor
+        } else if isHovering || isPressed {
+            Color.primary
+        } else {
+            Color.secondary
+        }
         configuration.label
-            .foregroundStyle(isActive ? Color
-                .accentColor : (hovering || configuration.isPressed ? Color.primary : Color.secondary))
-            .opacity(configuration.isPressed ? 0.65 : 1.0)
+            .foregroundStyle(foreground)
+            .opacity(ZChromeInteraction.effectiveOpacity(isEnabled: isEnabled, isPressed: configuration.isPressed))
             .frame(width: ZMetrics.iconButtonSize, height: ZMetrics.iconButtonSize)
+            .chromeFocusBorder(in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .contentShape(Rectangle())
             .onHover { inside in
                 withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
@@ -406,12 +427,25 @@ struct ChromeIconButtonStyle: ButtonStyle {
 struct ChromeIconMenuContainer<Content: View>: View {
     @ViewBuilder let content: (_ isHovering: Bool) -> Content
     @State private var hovering = false
+    @GestureState private var pressing = false
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        content(hovering)
+        let isHovering = ZChromeInteraction.effectiveHovering(hovering, isEnabled: isEnabled)
+        let isPressed = isEnabled && pressing
+        content(isHovering || isPressed)
+            .opacity(ZChromeInteraction.effectiveOpacity(isEnabled: isEnabled, isPressed: isPressed))
             .frame(minWidth: ZMetrics.iconButtonSize, minHeight: ZMetrics.iconButtonSize)
+            .chromeFocusBorder(in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($pressing) { _, state, _ in
+                        state = true
+                    },
+                including: isEnabled ? .all : .none
+            )
             .onHover { inside in
                 withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     hovering = inside
@@ -423,6 +457,7 @@ struct ChromeIconMenuContainer<Content: View>: View {
 struct HoverPillButtonStyle: ButtonStyle {
     @State private var hovering = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var horizontalPadding: CGFloat = 6
     var verticalPadding: CGFloat = 3
@@ -430,6 +465,9 @@ struct HoverPillButtonStyle: ButtonStyle {
     var baseOpacity: Double = 0.12
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isHovering = ZChromeInteraction.effectiveHovering(hovering, isEnabled: isEnabled)
+        let isPressed = isEnabled && configuration.isPressed
         let restOpacity = colorScheme == .light ? baseOpacity * 0.68 : baseOpacity
         let hoverOpacity = colorScheme == .light ? max(restOpacity + 0.05, 0.11) : max(baseOpacity + 0.05, 0.17)
         let pressOpacity = colorScheme == .light ? max(restOpacity + 0.09, 0.15) : max(baseOpacity + 0.08, 0.20)
@@ -438,11 +476,12 @@ struct HoverPillButtonStyle: ButtonStyle {
             .padding(.vertical, verticalPadding)
             .background(
                 Color.primary.opacity(
-                    configuration.isPressed ? pressOpacity : (hovering ? hoverOpacity : restOpacity)
+                    isPressed ? pressOpacity : (isHovering ? hoverOpacity : restOpacity)
                 ),
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                in: shape
             )
-            .contentShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .chromeFocusBorder(in: shape)
+            .contentShape(shape)
             .onHover { inside in
                 withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     hovering = inside
@@ -510,7 +549,9 @@ private struct CapsuleSegmentedTrack<Option: Hashable>: View {
 
     @Namespace private var thumbSpace
     @State private var hovered: Option?
+    @FocusState private var focusedOption: Option?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -542,7 +583,12 @@ private struct CapsuleSegmentedTrack<Option: Hashable>: View {
 
     @ViewBuilder
     private func optionButton(_ option: Option, active: Bool) -> some View {
-        let isHovered = hovered == option && !active
+        let isHovered = ZChromeInteraction.effectiveHovering(
+            hovered == option,
+            isEnabled: isEnabled,
+            isSelected: active
+        )
+        let isFocused = focusedOption == option
         Button {
             select(option)
         } label: {
@@ -571,9 +617,11 @@ private struct CapsuleSegmentedTrack<Option: Hashable>: View {
                     Capsule().fill(Color.primary.opacity(0.05))
                 }
             }
+            .chromeFocusBorder(in: Capsule(), isFocused: isFocused)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .focused($focusedOption, equals: option)
         .onHover { inside in
             withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 hovered = inside ? option : (hovered == option ? nil : hovered)
