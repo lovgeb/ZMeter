@@ -68,11 +68,21 @@
 
 ## Stitch Loop PR 本机验收工作流
 
-- 当 Stitch Loop 等自动化来源提交 PR 后：
-  1. 先看快速 `ubuntu-latest` 检查结果（`SwiftFormat`、`SwiftLint`、`Validate version metadata`）；
-  2. 若 `Build and test (macOS)` 正常完成且通过，可直接按常规流程合入；若 GitHub macOS runner 排队阻塞或超时取消，在本地 Apple Silicon Mac 上拉取 PR（如 `git fetch lovgeb --no-tags pull/<N>/head:refs/remotes/pr/<N>`），在隔离分支/worktree 合入待验收 PR；
-  3. 批量验收多 PR 时注意排查跨 PR 文件与语义冲突（如删除旧 API 与新增测试之间的编译冲突），以及 `.swiftlint-baseline.json` 需在最终合并态通过 `make lint-baseline` 重生成；
-  4. 按下方本地校验链串行验证通过后，合回 `main` 并推送 `lovgeb`（验收验证期间勿用 `SIGNING_MODE=adhoc` 产物覆盖 `/Applications/ZMeter.app`）；**合回推送完成后立即按上方「合回与构建后自动安装重启」执行带签名的 `make bundle`、替换 `/Applications/ZMeter.app`、重启并校验进程与签名**。
+- 因 GitHub 托管 macOS runner 经常资源紧张，Stitch Loop PR 统一采用**本机优先验收 + 小问题直改 / 大问题退回 Stitch 修复闭环**（配合 `~/.gemini/config/skills/stitch-loop-cycle/scripts/stitch_cycle.py` 与 `Stitch Loop - ZMeter` 夜间自动循环）：
+  1. **不阻塞等待托管 macOS runner**：先看快速 `ubuntu-latest` 检查结果（若已通过更好），但不因 `Build and test (macOS)` 排队或超时卡住验收；直接在本地 Apple Silicon Mac 上拉取 PR（`git fetch lovgeb --no-tags pull/<N>/head`）至隔离分支/worktree 串行合并验收。
+  2. **逐 PR 记录回滚点与完整校验**：合并每个 PR 前先记录 `PRE_SHA=$(git rev-parse HEAD)`，以 `git merge --no-ff FETCH_HEAD -m "Merge PR #<N>: <title>"` 保留原提交 SHA；审阅 `git diff $PRE_SHA..HEAD` 后运行 `stitch_cycle.py verify --workspace zmeter --workdir <worktree_path>`（串联 `make check-version`、`make format-check`、`make lint`、`make lint-baseline-check`、`make lint-baseline-ratchet BASE_REF=main`、`swift build -j 4`、`swift test -j 4`、`make bundle SIGNING_MODE=adhoc`）。
+  3. **分级处置（小问题直改 vs 大问题退回 Stitch）**：
+     - **小问题本机直改**：格式/Lint 提示、行号偏移导致的 `.swiftlint-baseline.json` 刷新（需运行 `make lint-baseline` + `make lint-baseline-check` + `make lint-baseline-ratchet BASE_REF=main`）、轻微 Swift 6 注解/隔离修正或简单合并冲突，直接在隔离 worktree 修复提交并复跑 `verify` 至全绿，标记 `VERIFIED`。
+     - **大问题退回 Stitch 修复**：安全缺陷、功能/逻辑错误、WidgetKit / App Group 契约回退、严重语义冲突或缺失核心行为/测试时，**禁止用 `git revert` 留下回退提交**（以免 Stitch 推送修复后重新 merge 丢失改动）；统一调用：
+       ```bash
+       python3 ~/.gemini/config/skills/stitch-loop-cycle/scripts/stitch_cycle.py return-pr \
+         --workspace zmeter --pr <N> --insight <uuid> --date <YYYY-MM-DD> \
+         --workdir <worktree_path> --rollback-to "$PRE_SHA" \
+         --summary "<一句话缺陷摘要>" --body "<结构化复现与修复要求>"
+       ```
+       该命令会干净回滚至 `$PRE_SHA`，使用仓库所有者账号 `lovgeb`（见 `workspaces.json` `gh_user`）发布 PR 评论触发 Stitch 修复，并将清单状态切为 `AWAITING_STITCH_FIX`（最多退回 `2` 轮，超限自动记为 `FAILED` 留待人工处理）。
+  4. **自动重入验收（`WAIT_FIX`）**：夜间循环或本机验收遇 `WAIT_FIX` 时以 6 分钟间隔轮询 `stitch_cycle.py nightly-sync --workspace zmeter`（纯 `gh` API 检查 `headRefOid` 变化，无浏览器开销）；检测到 Stitch 推送新提交后自动转回 `READY_UNVERIFIED` 并重新拉取合并验收。
+  5. **合回与签名校准**：批量验收多 PR 时注意排查跨 PR 文件与语义冲突，并在最终合并态重生成 `.swiftlint-baseline.json`。验收通过后夜间循环仅通过 `stitch_cycle.py calibrate`（强制 `SIGNING_MODE=signed` 且失败即停，校验 `TeamIdentifier`）构建启动 `/Applications/ZMeter.app` 供人工校准，**不自动推送**；待用户人工确认或说「合回」后，再合并回 `main`、推送 `lovgeb` 并按上方「合回与构建后自动安装重启」执行安装重启与签名校验。
 
 ## 提交前构建与测试校验
 
