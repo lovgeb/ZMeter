@@ -11,18 +11,12 @@ struct QuotaSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var selectedTab: SettingsTab = .menuBar
-    var apiKeyInputBinding: Binding<String>?
 
-    @State private var localApiKeyInput = ""
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
 
     static let maxInlineUnselectedMenuBarCandidates = 2
-
-    private var apiKeyInput: Binding<String> {
-        apiKeyInputBinding ?? $localApiKeyInput
-    }
 
     private struct MenuBarCandidate: Identifiable {
         var id: String { key }
@@ -961,7 +955,7 @@ struct QuotaSettingsView: View {
     }
 
     private func providersAndKeysSection() -> some View {
-        ProvidersAndKeysSectionView(zAiKeyInputBinding: apiKeyInput)
+        ProvidersAndKeysSectionView()
     }
 
     private func styleLegendStrip(

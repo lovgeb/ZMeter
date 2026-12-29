@@ -24,10 +24,6 @@ struct ProvidersAndKeysSectionView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var zAiKeyInputBinding: Binding<String>?
-
-    @State private var expandedProviderKey: String?
-    @State private var providerInputs: [String: String] = [:]
     @State private var isAddDropdownOpen = false
     @State private var searchQuery = ""
     @State private var showCustomInput = false
@@ -129,37 +125,19 @@ struct ProvidersAndKeysSectionView: View {
     }
 
     private func providerCard(for item: ProviderListItem) -> some View {
-        let isExpanded = expandedProviderKey == item.key
+        let isExpanded = store.settingsExpandedProviderKey == item.key
+        let showCollapsedDraftDot = !isExpanded && store.hasUnsavedProviderKeyDraft(forProvider: item.key)
         let source = store.keySource(forProvider: item.key)
         let cardShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
         return VStack(alignment: .leading, spacing: 7) {
             Button { toggleProvider(item.key) } label: {
-                HStack(alignment: .center, spacing: 8) {
-                    AgentIconView(
-                        clientID: item.iconClientID,
-                        size: 17,
-                        ringColor: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
-                    )
-                    Text(item.displayName)
-                        .font(isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if item.isCustom {
-                        Text(L("Custom"))
-                            .font(ZType.micro)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 0.5)
-                            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
-                    }
-                    Spacer(minLength: 4)
-                    KeySourceBadgeView(source: source)
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
+                providerCardHeader(
+                    for: item,
+                    isExpanded: isExpanded,
+                    showCollapsedDraftDot: showCollapsedDraftDot,
+                    source: source
+                )
             }
             .buttonStyle(.plain)
 
@@ -179,9 +157,53 @@ struct ProvidersAndKeysSectionView: View {
         .padding(.horizontal, -6)
     }
 
+    private func providerCardHeader(
+        for item: ProviderListItem,
+        isExpanded: Bool,
+        showCollapsedDraftDot: Bool,
+        source: APIKeySource
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            AgentIconView(
+                clientID: item.iconClientID,
+                size: 17,
+                ringColor: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+            )
+            Text(item.displayName)
+                .font(isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if item.isCustom {
+                Text(L("Custom"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 0.5)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
+            }
+            if showCollapsedDraftDot {
+                Circle()
+                    .fill(ZColor.warning(for: colorScheme))
+                    .frame(width: 5.5, height: 5.5)
+                    .help(L("Unsaved draft"))
+                    .accessibilityLabel(L("Unsaved draft"))
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+            Spacer(minLength: 4)
+            KeySourceBadgeView(source: source)
+            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: showCollapsedDraftDot)
+        .contentShape(Rectangle())
+    }
+
     private func inputBinding(for key: String) -> Binding<String> {
-        if key == "z.ai", let zAiKeyInputBinding { return zAiKeyInputBinding }
-        return Binding(get: { providerInputs[key] ?? "" }, set: { providerInputs[key] = $0 })
+        Binding(
+            get: { store.providerKeyDraft(forProvider: key) },
+            set: { store.setProviderKeyDraft($0, forProvider: key) }
+        )
     }
 
     private func providerEditorBody(for item: ProviderListItem) -> some View {
@@ -208,7 +230,7 @@ struct ProvidersAndKeysSectionView: View {
                 canClear: canClear,
                 onSave: { submitProviderKey(for: item) },
                 onClear: {
-                    binding.wrappedValue = ""
+                    store.clearProviderKeyDraft(forProvider: key)
                     if hasKeychain { store.clearSavedAPIKey(forProvider: key) }
                 },
                 canTest: canTest,
@@ -325,46 +347,40 @@ struct ProvidersAndKeysSectionView: View {
     private func selectCatalogEntry(_ entry: ProviderCatalogEntry) {
         store.addProviderKey(entry.key)
         closeAddDropdown()
-        expandProvider(entry.key)
+        setExpandedProvider(entry.key)
     }
 
     private func focusExistingProvider(_ key: String) {
         closeAddDropdown()
-        expandProvider(key)
+        setExpandedProvider(key)
     }
 
     private func createCustomProvider(_ rawName: String) {
         guard let created = store.addCustomProvider(displayName: rawName) else { return }
         closeAddDropdown()
-        expandProvider(created.key)
+        setExpandedProvider(created.key)
     }
 
     private func removeProvider(_ item: ProviderListItem) {
-        providerInputs.removeValue(forKey: item.key)
-        if expandedProviderKey == item.key { expandedProviderKey = nil }
+        store.clearProviderKeyDraft(forProvider: item.key)
+        if store.settingsExpandedProviderKey == item.key { store.settingsExpandedProviderKey = nil }
         if item.isCustom { store.removeCustomProvider(key: item.key) } else { store.removeAddedProviderKey(item.key) }
     }
 
-    private func expandProvider(_ key: String) {
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim) { expandedProviderKey = key }
-        } else {
-            expandedProviderKey = key
-        }
+    private func toggleProvider(_ key: String) {
+        setExpandedProvider(store.settingsExpandedProviderKey == key ? nil : key)
     }
 
-    private func toggleProvider(_ key: String) {
-        let nextKey = expandedProviderKey == key ? nil : key
+    private func setExpandedProvider(_ key: String?) {
         if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim) { expandedProviderKey = nextKey }
+            withAnimation(anim) { store.settingsExpandedProviderKey = key }
         } else {
-            expandedProviderKey = nextKey
+            store.settingsExpandedProviderKey = key
         }
     }
 
     private func submitProviderKey(for item: ProviderListItem) {
-        let binding = inputBinding(for: item.key)
-        let value = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = store.providerKeyDraft(forProvider: item.key).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task { @MainActor in
             let saved: Bool = if ProviderConnectionProbe.supportsConnectionProbe(for: item.key) {
@@ -372,8 +388,10 @@ struct ProvidersAndKeysSectionView: View {
             } else {
                 await store.saveAPIKeyOnly(value, forProvider: item.key)
             }
-            if saved, binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) == value {
-                binding.wrappedValue = ""
+            if saved,
+               store.providerKeyDraft(forProvider: item.key).trimmingCharacters(in: .whitespacesAndNewlines) == value
+            {
+                store.clearProviderKeyDraft(forProvider: item.key)
             }
         }
     }

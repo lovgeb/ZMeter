@@ -729,7 +729,9 @@ private let zhMap: [String: String] = [
     "Offline fallback rates": "离线备用汇率",
     "Refresh exchange rates": "刷新汇率",
     "Currency": "货币",
-    "API est.": "API 估算"
+    "API est.": "API 估算",
+    "Unsaved draft": "未保存草稿",
+    "%@, unsaved draft": "%@，有未保存草稿"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.
