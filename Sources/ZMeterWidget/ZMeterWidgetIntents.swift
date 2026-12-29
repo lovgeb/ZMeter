@@ -7,10 +7,12 @@ import ZMeterShared
     @available(macOS 14.0, *)
     struct WidgetProviderEntity: AppEntity, Hashable {
         static let followMenuBarID = ""
-        static let followMenuBar = WidgetProviderEntity(
-            id: followMenuBarID,
-            displayName: "Follow Menu Bar"
-        )
+        static var followMenuBar: WidgetProviderEntity {
+            WidgetProviderEntity(
+                id: followMenuBarID,
+                displayName: L("Follow Menu Bar")
+            )
+        }
 
         static var typeDisplayRepresentation: TypeDisplayRepresentation {
             TypeDisplayRepresentation(name: "Provider")

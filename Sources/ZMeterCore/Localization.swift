@@ -735,7 +735,14 @@ private let zhMap: [String: String] = [
     "Currency": "货币",
     "API est.": "API 估算",
     "Unsaved draft": "未保存草稿",
-    "%@, unsaved draft": "%@，有未保存草稿"
+    "%@, unsaved draft": "%@，有未保存草稿",
+    "Start time": "开始时间",
+    "End time": "结束时间",
+    "Error": "错误",
+    "Stale quota data": "配额数据已过期",
+    "Follow Menu Bar": "跟随状态栏",
+    "+%d more": "+%d 项",
+    "Click to launch and refresh usage.": "点击启动并刷新用量。"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

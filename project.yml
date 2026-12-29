@@ -46,6 +46,7 @@ targets:
     platform: macOS
     sources:
       - path: Sources/ZMeterWidget
+      - path: Resources/ZMeterWidget
     dependencies:
       - target: ZMeterCore
       - target: ZMeterShared

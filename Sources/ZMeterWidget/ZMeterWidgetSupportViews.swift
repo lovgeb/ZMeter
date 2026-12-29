@@ -61,12 +61,12 @@ struct ZMeterEmptyWidgetView: View {
 
             Spacer(minLength: 0)
 
-            Text(isCompact ? "Open ZMeter" : "Open ZMeter to sync quotas")
+            Text(isCompact ? L("Open ZMeter") : L("Open ZMeter to sync quotas"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
 
-            Text("Tap to launch and refresh usage.")
+            Text(L("Click to launch and refresh usage."))
                 .font(.system(size: 10.5, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)

@@ -287,7 +287,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                                     )
                             }
                             .offset(x: 1.5, y: 1.5)
-                            .accessibilityLabel("Stale quota data")
+                            .accessibilityLabel(L("Stale quota data"))
                     }
                 }
         }
