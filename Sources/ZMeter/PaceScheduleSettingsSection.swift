@@ -19,9 +19,9 @@ struct PaceScheduleSettingsSection: View {
     var body: some View {
         let schedule = store.quotaSettings.paceSchedule
         SettingsGroupCard(L("PACE SCHEDULE")) {
-            Text(schedule.formattedWeeklyHours())
+            Text(Self.headerAccessoryText(for: schedule))
                 .font(ZType.microMedium.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(schedule.isEnabled ? Color.secondary : Color.secondary.opacity(0.65))
         } content: {
             enableToggleRow(schedule: schedule)
             if schedule.isEnabled {
@@ -65,12 +65,12 @@ struct PaceScheduleSettingsSection: View {
     private func presetsRow(schedule: QuotaPaceSchedule) -> some View {
         HStack(alignment: .center, spacing: 6) {
             presetPill(
-                title: "Mon–Fri 09:00–17:00",
+                title: Self.presetTitle(for: .nineToFive),
                 preset: .nineToFive,
                 isActive: schedule.matchesPreset(.nineToFive)
             )
             presetPill(
-                title: "Mon–Fri 08:00–16:30",
+                title: Self.presetTitle(for: .eightToFourThirty),
                 preset: .eightToFourThirty,
                 isActive: schedule.matchesPreset(.eightToFourThirty)
             )
@@ -139,6 +139,7 @@ struct PaceScheduleSettingsSection: View {
             ? Color.accentColor
             : Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.065)
 
+        let lockHint = isLastActive ? Self.lastActiveWeekdayHint() : ""
         return Button {
             guard !isLastActive else { return }
             var next = store.quotaSettings.paceSchedule
@@ -157,7 +158,10 @@ struct PaceScheduleSettingsSection: View {
         }
         .buttonStyle(.plain)
         .disabled(isLastActive)
+        .opacity(isLastActive ? 0.72 : 1.0)
+        .help(lockHint)
         .accessibilityLabel(QuotaPaceSchedule.weekdayName(for: weekday))
+        .accessibilityHint(lockHint)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -273,13 +277,22 @@ extension PaceScheduleSettingsSection {
         let badgeTone = previewBadgeColor(for: preview.tier)
         let fill = Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035)
         let stroke = Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09)
+        let examplePillFill = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
-                Text(prefersChinese ? "Claude · 周配额" : "Claude · Weekly")
+                Text(preview.exampleLabel)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(examplePillFill, in: Capsule())
+                Text(preview.scopeLabel)
                     .font(ZType.microMedium)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                Spacer(minLength: 0)
                 if let tier = preview.tier {
                     HStack(alignment: .center, spacing: 4) {
                         Circle()
@@ -294,7 +307,6 @@ extension PaceScheduleSettingsSection {
                     .padding(.vertical, 2)
                     .background(badgeTone.opacity(colorScheme == .dark ? 0.18 : 0.12), in: Capsule())
                 }
-                Spacer(minLength: 0)
             }
 
             Text(preview.detailText)
@@ -323,46 +335,5 @@ extension PaceScheduleSettingsSection {
         case nil:
             Color.secondary
         }
-    }
-
-    struct SchedulePreview: Equatable {
-        let tier: QuotaPaceTier?
-        let detailText: String
-    }
-
-    static func makePreview(
-        schedule: QuotaPaceSchedule,
-        calendar: Calendar = .current,
-        chinese: Bool = prefersChinese
-    ) -> SchedulePreview {
-        // Deterministic Monday 00:00 -> next Monday 00:00 weekly window, evaluated at Monday 17:00 with 20% used.
-        var comps = DateComponents()
-        comps.year = 2026
-        comps.month = 6
-        comps.day = 1 // Monday, June 1, 2026 (no DST transition)
-        comps.hour = 0
-        comps.minute = 0
-        comps.second = 0
-        let windowStart = calendar.date(from: comps) ?? Date()
-        let resetsAt = calendar.date(byAdding: .day, value: 7, to: windowStart)
-            ?? windowStart.addingTimeInterval(QuotaWindowDuration.weekly)
-        let evalDate = calendar.date(byAdding: .hour, value: 17, to: windowStart)
-            ?? windowStart.addingTimeInterval(17 * 3600)
-
-        let assessment = QuotaPaceCalculator.evaluate(
-            window: QuotaPaceWindow(
-                remainingPercent: 80,
-                resetsAt: resetsAt,
-                windowDuration: resetsAt.timeIntervalSince(windowStart)
-            ),
-            now: evalDate,
-            schedule: schedule,
-            calendar: calendar
-        )
-        let elapsedPct = Int(((assessment?.elapsedFraction ?? 0) * 100.0).rounded())
-        let detail = chinese
-            ? "周一 17:00 · 已用 20% · 工作时间已过 \(elapsedPct)%"
-            : "Mon 17:00 · 20% used · \(elapsedPct)% work time elapsed"
-        return SchedulePreview(tier: assessment?.tier, detailText: detail)
     }
 }
