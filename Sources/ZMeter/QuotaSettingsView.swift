@@ -11,6 +11,7 @@ struct QuotaSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var selectedTab: SettingsTab = .menuBar
+    var highlightedSection: SettingsSectionAnchor?
 
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
@@ -52,9 +53,7 @@ struct QuotaSettingsView: View {
     }
 
     private var generalTabContent: some View {
-        let settings = store.quotaSettings
-        let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
-        return VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 16) {
             SettingsGroupCard(L("General").uppercased()) {
                 launchAtLoginSection()
                 CardHairline()
@@ -70,19 +69,22 @@ struct QuotaSettingsView: View {
             }
             PaceScheduleSettingsSection()
             SpendBudgetSettingsSection()
-            KeepAwakeSettingsSection()
+            KeepAwakeSettingsSection(isHighlighted: highlightedSection == .keepAwake)
+                .id(SettingsSectionAnchor.keepAwake.id)
             LocalAPISettingsSection()
             portablePreferencesSection()
-            diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)
-                .padding(.horizontal, 4)
         }
     }
 
     private var providersTabContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let settings = store.quotaSettings
+        let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
+        return VStack(alignment: .leading, spacing: 16) {
             providersAndKeysSection()
             AccountProfilesSectionView()
             LocalExtensionsSectionView()
+            diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)
+                .padding(.horizontal, 4)
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9.5, weight: .medium))

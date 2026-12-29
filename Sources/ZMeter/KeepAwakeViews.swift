@@ -170,6 +170,7 @@ enum KeepAwakePresentation {
 struct KeepAwakeSettingsSection: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
+    var isHighlighted: Bool = false
 
     var body: some View {
         let settings = store.quotaSettings
@@ -177,7 +178,7 @@ struct KeepAwakeSettingsSection: View {
         let isAutomatic = settings.keepAwakeMode == .automatic
         let isOff = settings.keepAwakeMode == .off
 
-        SettingsGroupCard(L("KEEP AWAKE")) {
+        SettingsGroupCard(L("KEEP AWAKE"), isHighlighted: isHighlighted) {
             if let badgeTitle = KeepAwakePresentation.statusBadgeTitle(mode: settings.keepAwakeMode, status: status) {
                 statusBadge(mode: settings.keepAwakeMode, title: badgeTitle, status: status)
             }

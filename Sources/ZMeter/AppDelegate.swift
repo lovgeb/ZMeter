@@ -1220,8 +1220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.retryKeepAwake()
     }
 
-    @objc private func openKeepAwakeSettings() {
-        openSettings(tab: .general)
+    @objc func openKeepAwakeSettings() {
+        openSettings(tab: .general, section: .keepAwake)
     }
 
     @objc private func toggleLogin() {
@@ -1262,10 +1262,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         ledgerWindowController.show(year: year)
     }
 
-    func openSettings(tab: SettingsTab? = nil) {
+    func openSettings(tab: SettingsTab? = nil, section: SettingsSectionAnchor? = nil) {
         if let tab {
             store.selectedSettingsTab = tab
+        } else if let section {
+            store.selectedSettingsTab = section.tab
         }
+        store.pendingSettingsSectionAnchor = section
         store.isShowingSettings = true
         presentInteractivePopover()
     }
