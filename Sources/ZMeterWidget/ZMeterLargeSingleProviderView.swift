@@ -8,6 +8,7 @@ struct ZMeterLargeSingleProviderView: View {
     let tokenTotals: WidgetTokenTotals?
     let isStale: Bool
     let orientation: StatusBarQuotaOrientation
+    var resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown
     var paceSchedule: QuotaPaceSchedule = .default
     let now: Date
 
@@ -121,10 +122,11 @@ struct ZMeterLargeSingleProviderView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let resetsAt, resetsAt > now {
-                    Text(WidgetResetFormatter.resetsLabel(for: resetsAt, now: now))
+                    Text(WidgetResetFormatter.resetsLabel(for: resetsAt, now: now, style: resetTimeDisplayStyle))
                         .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
 

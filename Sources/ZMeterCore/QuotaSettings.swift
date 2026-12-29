@@ -97,6 +97,31 @@ public enum StatusBarReadoutMode: String, Codable, CaseIterable, Identifiable, E
     }
 }
 
+/// How quota reset times are formatted across menu bar, popover, tooltips, and widgets.
+public enum ResetTimeDisplayStyle: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case countdown
+    case clockTime
+    case countdownAndClock
+
+    public var id: String { rawValue }
+
+    public var displaysCountdown: Bool {
+        self == .countdown || self == .countdownAndClock
+    }
+
+    public var shortTitle: String {
+        displayTitle()
+    }
+
+    public func displayTitle(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .countdown: L("Countdown", chinese: chinese)
+        case .clockTime: L("Clock", chinese: chinese)
+        case .countdownAndClock: L("Both", chinese: chinese)
+        }
+    }
+}
+
 /// Whether quota gauges and percentage labels display remaining or used quota.
 public enum StatusBarQuotaOrientation: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
     case remaining
@@ -229,6 +254,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var ringStyle: StatusBarRingStyle = .rainbowSegments
     public var readoutMode: StatusBarReadoutMode = .tokens
     public var quotaOrientation: StatusBarQuotaOrientation = .remaining
+    public var resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown
     public var providerStyles: [String: StatusBarProviderStyle] = [:]
     public var statusBarProviderKeys: [String] = []
     public var todayCardProviderKeys: [String] = []
@@ -254,6 +280,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         readoutMode: StatusBarReadoutMode = .tokens,
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
         providerStyles: [String: StatusBarProviderStyle] = [:],
         statusBarProviderKeys: [String] = [],
         todayCardProviderKeys: [String] = [],
@@ -276,6 +303,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.ringStyle = ringStyle
         self.readoutMode = readoutMode
         self.quotaOrientation = quotaOrientation
+        self.resetTimeDisplayStyle = resetTimeDisplayStyle
         self.providerStyles = Self.sanitizeProviderStyles(providerStyles)
         let cleanedHidden = Self.sanitizeKeys(hiddenProviderKeys, limit: nil)
         let hiddenSet = Set(cleanedHidden)
@@ -308,6 +336,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case ringStyle
         case readoutMode
         case quotaOrientation
+        case resetTimeDisplayStyle
         case providerStyles
         case statusBarProviderKeys
         case todayCardProviderKeys
@@ -339,6 +368,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             StatusBarQuotaOrientation.self,
             forKey: .quotaOrientation
         ) ?? .remaining
+        resetTimeDisplayStyle = try container.decodeIfPresent(
+            ResetTimeDisplayStyle.self,
+            forKey: .resetTimeDisplayStyle
+        ) ?? .countdown
         let rawStyles = try container
             .decodeIfPresent([String: StatusBarProviderStyle].self, forKey: .providerStyles) ?? [:]
         providerStyles = Self.sanitizeProviderStyles(rawStyles)
@@ -409,6 +442,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(ringStyle, forKey: .ringStyle)
         try container.encode(readoutMode, forKey: .readoutMode)
         try container.encode(quotaOrientation, forKey: .quotaOrientation)
+        try container.encode(resetTimeDisplayStyle, forKey: .resetTimeDisplayStyle)
         try container.encode(Self.sanitizeProviderStyles(providerStyles), forKey: .providerStyles)
         let cleanedHidden = Self.sanitizeKeys(hiddenProviderKeys, limit: nil)
         let hiddenSet = Set(cleanedHidden)
@@ -634,6 +668,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hasCustomized = true
     }
 
+    public var showsLiveResetCountdownInStatusBar: Bool {
+        readoutMode.showsResetCountdown && resetTimeDisplayStyle.displaysCountdown
+    }
+
     public mutating func setStatusBarSourceMode(_ mode: StatusBarQuotaSourceMode) {
         statusBarSourceMode = mode
     }
@@ -644,6 +682,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public mutating func setQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
         quotaOrientation = orientation
+    }
+
+    public mutating func setResetTimeDisplayStyle(_ style: ResetTimeDisplayStyle) {
+        resetTimeDisplayStyle = style
     }
 
     public mutating func setDefaultProviderStyle(_ style: StatusBarProviderStyle) {
@@ -816,6 +858,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             ringStyle: ringStyle,
             readoutMode: readoutMode,
             quotaOrientation: quotaOrientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
             providerStyles: providerStyles,
             statusBarProviderKeys: statusBarProviderKeys,
             todayCardProviderKeys: todayCardProviderKeys,

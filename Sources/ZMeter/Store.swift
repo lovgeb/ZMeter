@@ -194,7 +194,7 @@ final class Store: ObservableObject {
         didSet {
             periodSubscriptionSummaryCache.invalidate()
             _ = syncStatusBarState()
-            if quotaSettings.readoutMode.showsResetCountdown {
+            if quotaSettings.showsLiveResetCountdownInStatusBar {
                 scheduleReadoutCountdownTimer(at: now())
             }
         }
@@ -707,7 +707,7 @@ final class Store: ObservableObject {
         readoutCountdownTimer?.invalidate()
         readoutCountdownTimer = nil
         scheduledCountdownDelay = nil
-        guard quotaSettings.readoutMode.showsResetCountdown else { return }
+        guard quotaSettings.showsLiveResetCountdownInStatusBar else { return }
         let currentNow = now()
         _statusBarNow = currentNow
         let changed = syncStatusBarState()
@@ -722,7 +722,7 @@ final class Store: ObservableObject {
         readoutCountdownTimer?.invalidate()
         readoutCountdownTimer = nil
         scheduledCountdownDelay = nil
-        guard quotaSettings.readoutMode.showsResetCountdown else { return }
+        guard quotaSettings.showsLiveResetCountdownInStatusBar else { return }
         let nextDelay = Fmt.nextResetCountdownBoundaryDelay(until: primaryResetCountdownDate, now: currentNow)
         guard let delay = nextDelay else { return }
         scheduledCountdownDelay = delay
@@ -1793,6 +1793,12 @@ final class Store: ObservableObject {
     func setStatusBarQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
         var next = quotaSettings
         next.setQuotaOrientation(orientation)
+        applyQuotaSettings(next)
+    }
+
+    func setResetTimeDisplayStyle(_ style: ResetTimeDisplayStyle) {
+        var next = quotaSettings
+        next.setResetTimeDisplayStyle(style)
         applyQuotaSettings(next)
     }
 

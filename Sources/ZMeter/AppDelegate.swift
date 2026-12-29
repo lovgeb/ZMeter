@@ -961,6 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             ringStyle: store.quotaSettings.ringStyle,
             providerStyles: store.quotaSettings.providerStyles,
             quotaOrientation: store.quotaSettings.quotaOrientation,
+            resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
             paceSchedule: store.quotaSettings.paceSchedule,
             lastError: store.lastError,
             errorMessage: store.errorMessage,
@@ -986,6 +987,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         providerStyles: [String: StatusBarProviderStyle] = [:],
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
         paceSchedule: QuotaPaceSchedule = .default,
         lastError: ScanError? = nil,
         errorMessage: String? = nil,
@@ -1041,6 +1043,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         )
         let sectionContext = TooltipSectionContext(
             quotaOrientation: quotaOrientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
             paceSchedule: paceSchedule,
             chinese: chinese,
             calendar: calendar,
@@ -1098,6 +1101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     private struct TooltipSectionContext {
         let quotaOrientation: StatusBarQuotaOrientation
+        let resetTimeDisplayStyle: ResetTimeDisplayStyle
         let paceSchedule: QuotaPaceSchedule
         let chinese: Bool
         let calendar: Calendar
@@ -1114,6 +1118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             LimitingQuotaFormatter.tooltipHeaderLine(
                 for: selection,
                 orientation: context.quotaOrientation,
+                resetTimeDisplayStyle: context.resetTimeDisplayStyle,
                 now: context.now,
                 calendar: context.calendar,
                 chinese: context.chinese
@@ -1160,6 +1165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 }
                 line += resetsSuffix(
                     metric.resetsAt,
+                    style: context.resetTimeDisplayStyle,
                     now: context.now,
                     chinese: context.chinese,
                     calendar: context.calendar
@@ -1171,20 +1177,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     private static func resetsSuffix(
         _ date: Date?,
+        style: ResetTimeDisplayStyle = .clockTime,
         now: Date,
         chinese: Bool,
         calendar: Calendar,
         locale: Locale? = nil
     ) -> String {
-        guard let date else { return "" }
-        let stamp = SharedDateFormatter.shortResetStamp(
+        guard let resetText = SharedDateFormatter.resetsLabel(
             for: date,
+            style: style,
             now: now,
+            detailed: false,
+            capitalized: false,
             calendar: calendar,
             locale: locale,
             chinese: chinese
-        )
-        return chinese ? " · \(stamp) \(L("resets", chinese: chinese))" : " · \(L("resets", chinese: chinese)) \(stamp)"
+        ) else { return "" }
+        return " · \(resetText)"
     }
 
     // MARK: - Actions

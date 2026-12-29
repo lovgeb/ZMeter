@@ -116,7 +116,7 @@ public enum SharedDateFormatter {
         formatterCache.clear()
     }
 
-    private static func format(
+    static func format(
         _ date: Date,
         template: String,
         calendar: Calendar,
@@ -241,13 +241,44 @@ public enum WidgetResetFormatter {
         )
     }
 
+    public static func shortStamp(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese,
+        style: ResetTimeDisplayStyle
+    ) -> String {
+        SharedDateFormatter.compactResetText(
+            for: date,
+            style: style,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        ) ?? shortStamp(for: date, now: now, calendar: calendar, locale: locale, chinese: chinese)
+    }
+
     public static func resetsLabel(
         for date: Date,
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        style: ResetTimeDisplayStyle = .clockTime
     ) -> String {
+        if let label = SharedDateFormatter.resetsLabel(
+            for: date,
+            style: style,
+            now: now,
+            detailed: false,
+            capitalized: true,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        ) {
+            return label
+        }
         let stamp = shortStamp(for: date, now: now, calendar: calendar, locale: locale, chinese: chinese)
         return chinese
             ? "\(stamp) \(L("Resets", chinese: true))"

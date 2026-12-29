@@ -7,6 +7,7 @@ struct ZMeterMediumSingleProviderView: View {
     let item: StatusBarQuotaItem
     let isStale: Bool
     let orientation: StatusBarQuotaOrientation
+    var resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown
     var paceSchedule: QuotaPaceSchedule = .default
     let now: Date
 
@@ -122,11 +123,12 @@ struct ZMeterMediumSingleProviderView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let resetsAt, resetsAt > now {
-                    Text(WidgetResetFormatter.shortStamp(for: resetsAt, now: now))
+                    Text(WidgetResetFormatter.shortStamp(for: resetsAt, now: now, style: resetTimeDisplayStyle))
                         .font(.system(size: 10, weight: .medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .truncationMode(.tail)
+                        .minimumScaleFactor(0.85)
                 }
             }
 

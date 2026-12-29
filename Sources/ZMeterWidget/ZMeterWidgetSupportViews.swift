@@ -234,13 +234,15 @@ struct ZMeterWidgetQuotaSectionHeader: View {
 struct ZMeterWidgetResetStampView: View {
     let resetDate: Date
     let now: Date
+    var style: ResetTimeDisplayStyle = .clockTime
 
     var body: some View {
-        Text(WidgetResetFormatter.shortStamp(for: resetDate, now: now))
+        Text(WidgetResetFormatter.shortStamp(for: resetDate, now: now, style: style))
             .font(.system(size: 10, weight: .regular).monospacedDigit())
             .foregroundStyle(.secondary)
             .frame(minWidth: 46, alignment: .trailing)
             .lineLimit(1)
+            .truncationMode(.tail)
             .fixedSize(horizontal: true, vertical: false)
     }
 }

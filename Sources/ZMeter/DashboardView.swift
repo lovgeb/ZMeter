@@ -1262,7 +1262,10 @@ struct DashboardView: View {
             return nil
         }
         if !items.isEmpty {
-            let tooltip = Self.otherQuotaTooltip(quota, orientation: orientation, paceSchedule: paceSchedule, now: now)
+            let resetStyle = store.quotaSettings.resetTimeDisplayStyle
+            let tooltip = Self.otherQuotaTooltip(
+                quota, orientation: orientation, paceSchedule: paceSchedule, resetTimeDisplayStyle: resetStyle, now: now
+            )
             let hasWindowBar = items.contains { $0.percent != nil && ($0.pace != nil || $0.resetsAt != nil) }
             if hasWindowBar {
                 windowQuotaPaceStrip(quota: quota, items: items, orientation: orientation, now: now).help(tooltip)
@@ -1531,9 +1534,13 @@ struct DashboardView: View {
         if let pace = item.pace, let forecast = QuotaPaceFormatter.forecastLine(for: pace) {
             parts.append(forecast)
         }
-        if let resetsAt = item.resetsAt {
-            let stamp = Self.resetStamp(resetsAt)
-            parts.append(prefersChinese ? "\(stamp) \(L("Resets"))" : "\(L("Resets")) \(stamp)")
+        if let label = SharedDateFormatter.resetsLabel(
+            for: item.resetsAt,
+            style: store.quotaSettings.resetTimeDisplayStyle,
+            detailed: true,
+            capitalized: true
+        ) {
+            parts.append(label)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -1668,9 +1675,11 @@ struct DashboardView: View {
         _ quota: ProviderQuota,
         orientation: StatusBarQuotaOrientation = .remaining,
         paceSchedule: QuotaPaceSchedule = .default,
+        resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
         now: Date = Date(),
         chinese: Bool = prefersChinese,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        locale: Locale? = nil
     ) -> String {
         var lines = [quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)"]
         var usedSchedule = false
@@ -1699,9 +1708,17 @@ struct DashboardView: View {
                 }
                 pieces.append("· \(summary)")
             }
-            if let resetsAt = metric.resetsAt {
-                let stamp = resetStamp(resetsAt, now: now, calendar: calendar, chinese: chinese)
-                pieces.append("· \(L("resets", chinese: chinese)) \(stamp)")
+            if let resetText = SharedDateFormatter.resetsLabel(
+                for: metric.resetsAt,
+                style: resetTimeDisplayStyle,
+                now: now,
+                detailed: true,
+                capitalized: false,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            ) {
+                pieces.append("· \(resetText)")
             }
             lines.append(pieces.joined(separator: " "))
         }
@@ -1711,21 +1728,6 @@ struct DashboardView: View {
             lines.append("\(label)\(sep)\(paceSchedule.compactSummary(chinese: chinese))")
         }
         return lines.joined(separator: "\n")
-    }
-
-    private static func resetStamp(
-        _ date: Date?,
-        now: Date = Date(),
-        calendar: Calendar = .current,
-        chinese: Bool = prefersChinese
-    ) -> String {
-        guard let date else { return "—" }
-        return SharedDateFormatter.detailedResetStamp(
-            for: date,
-            now: now,
-            calendar: calendar,
-            chinese: chinese
-        )
     }
 
     struct TimeFooterMetrics: Equatable {

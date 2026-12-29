@@ -218,4 +218,35 @@ final class StatusBarCountdownTests: XCTestCase {
         XCTAssertFalse(store.hasScheduledReadoutCountdownTimer)
         XCTAssertNil(store.scheduledCountdownDelay)
     }
+
+    @MainActor
+    func testCountdownTimerRespectsResetTimeDisplayStyle() throws {
+        let (defaults, suiteName) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let anchor = makeAnchorDate()
+        let resetDate = anchor.addingTimeInterval(4 * 3600 + 20 * 60 + 25)
+        let store = Store(defaults: defaults, now: { anchor })
+        store.quotas = [makeQuota(sessionResetsAt: resetDate)]
+        store.quotaSettings = makeCountdownSettings(readoutMode: .percentAndReset, refreshInterval: .manual)
+
+        // Default `.countdown` schedules timer
+        XCTAssertTrue(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertEqual(try XCTUnwrap(store.scheduledCountdownDelay), 25, accuracy: 0.001)
+
+        // `.clockTime` cancels periodic countdown timer
+        store.setResetTimeDisplayStyle(.clockTime)
+        XCTAssertEqual(store.quotaSettings.resetTimeDisplayStyle, .clockTime)
+        XCTAssertFalse(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertNil(store.scheduledCountdownDelay)
+
+        // `.countdownAndClock` re-schedules periodic countdown timer and includes both parts
+        store.setResetTimeDisplayStyle(.countdownAndClock)
+        XCTAssertEqual(store.quotaSettings.resetTimeDisplayStyle, .countdownAndClock)
+        XCTAssertTrue(store.hasScheduledReadoutCountdownTimer)
+        XCTAssertEqual(try XCTUnwrap(store.scheduledCountdownDelay), 25, accuracy: 0.001)
+        let combinedReadout = try XCTUnwrap(store.statusBarState.content.readoutText)
+        XCTAssertTrue(combinedReadout.hasPrefix("80% · 4h21m ("))
+        XCTAssertTrue(combinedReadout.hasSuffix(")"))
+    }
 }

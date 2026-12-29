@@ -33,6 +33,7 @@ struct ZMeterLargeWidgetView: View {
                     tokenTotals: snapshot.tokenTotals,
                     isStale: isStale,
                     orientation: orientation,
+                    resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                     paceSchedule: snapshot.displaySettings.paceSchedule,
                     now: now
                 )
@@ -98,8 +99,12 @@ struct ZMeterLargeWidgetView: View {
                 .layoutPriority(1)
 
             if let nextReset {
-                ZMeterWidgetResetStampView(resetDate: nextReset, now: now)
-                    .layoutPriority(1)
+                ZMeterWidgetResetStampView(
+                    resetDate: nextReset,
+                    now: now,
+                    style: snapshot.displaySettings.resetTimeDisplayStyle
+                )
+                .layoutPriority(1)
             }
         }
         .padding(.horizontal, 10)
