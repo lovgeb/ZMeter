@@ -540,6 +540,7 @@ final class Store: ObservableObject {
     let defaults: UserDefaults
     private let installedAgentDetector: InstalledAgentDetector
     private let ompReader: OmpReader
+    private let projectScanner: ProjectSessionScanner
     let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let quotaHistoryStore: QuotaHistoryStore
@@ -588,6 +589,7 @@ final class Store: ObservableObject {
     /// T3 additionally merges usage for the providers tokscale cannot see
     private var t3: T3Summary?
     private var openchamber: OpenChamberSummary?
+    private var projectUsage: ProjectUsageSummary?
     /// readers deliver concurrently; the debug export gate wants to know
     /// callbacks ran even when a reader's data is empty (stays nil)
     private var autoclawArrived = false
@@ -635,6 +637,7 @@ final class Store: ObservableObject {
         defaults: UserDefaults = ZMeterDefaults.shared,
         installedAgentDetector: InstalledAgentDetector = .shared,
         ompReader: OmpReader = .shared,
+        projectScanner: ProjectSessionScanner = .shared,
         now: @escaping () -> Date = Date.init,
         snapshotCache: SnapshotCache = .shared,
         quotaHistoryStore: QuotaHistoryStore = .shared,
@@ -659,6 +662,7 @@ final class Store: ObservableObject {
         dismissedProviderIncidents = DismissedProviderIncidentPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
+        self.projectScanner = projectScanner
         self.now = now
         let initialNow = now()
         _statusBarNow = initialNow
@@ -2235,10 +2239,15 @@ final class Store: ObservableObject {
         let deveco = deveco
         let t3 = t3
         let antigravity = antigravity
+        let projectUsage = projectUsage
         let builder = snapshotBuilder
 
         snapshotQueue.async { [weak self] in
-            let built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
+            var built = builder(baseJSON, autoclaw, deveco, t3, antigravity)
+            if let projectUsage, !projectUsage.isEmpty {
+                let mergedProjects = projectUsage.merging(t3?.projectUsage)
+                built = built.withProjectUsage(mergedProjects)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 completeSnapshotRebuild(built, revision: revision, dayKey: buildDayKey)
@@ -2523,6 +2532,17 @@ final class Store: ObservableObject {
         }
     }
 
+    func applyProjectUsageSummary(_ summary: ProjectUsageSummary) {
+        let previous = projectUsage
+        let normalized: ProjectUsageSummary? = summary.isEmpty ? nil : summary
+        projectUsage = normalized
+        let sameRevision = (normalized?.revision ?? 0) > 0 && previous?.revision == normalized?.revision
+        let changed = sameRevision ? false : previous?.daily != normalized?.daily
+        if changed {
+            scheduleFlush(needsSnapshotRebuild: true)
+        }
+    }
+
     func applyInstalledAgentInventory(_ inventory: InstalledAgentInventory, force: Bool = false) {
         installedScanArrived = true
         lastInstalledScan = now()
@@ -2646,6 +2666,12 @@ final class Store: ObservableObject {
                     )
                 }
                 self.applyAntigravitySummary(summary)
+            }
+        }
+        projectScanner.summary(forceFullScan: forceFullScan) { [weak self] summary in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.applyProjectUsageSummary(summary)
             }
         }
         fetchHourlyActivityIfNeeded()

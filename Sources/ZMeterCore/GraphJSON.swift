@@ -1343,6 +1343,7 @@ public struct PeriodSnapshot {
     public let agentTotals: [ModelSegment]
     public let modelsByAgent: [String: [ModelSegment]]
     public let subscriptionUsage: [String: SubscriptionSourceUsage]
+    public let projectTotals: [ProjectPeriodUsage]
 
     public init(
         period: TimePeriod,
@@ -1365,7 +1366,8 @@ public struct PeriodSnapshot {
         modelClients: [String: [String]],
         agentTotals: [ModelSegment],
         modelsByAgent: [String: [ModelSegment]],
-        subscriptionUsage: [String: SubscriptionSourceUsage]
+        subscriptionUsage: [String: SubscriptionSourceUsage],
+        projectTotals: [ProjectPeriodUsage] = []
     ) {
         self.period = period
         self.offset = offset
@@ -1388,6 +1390,34 @@ public struct PeriodSnapshot {
         self.agentTotals = agentTotals
         self.modelsByAgent = modelsByAgent
         self.subscriptionUsage = subscriptionUsage
+        self.projectTotals = projectTotals
+    }
+
+    public func withProjectTotals(_ projectTotals: [ProjectPeriodUsage]) -> PeriodSnapshot {
+        PeriodSnapshot(
+            period: period,
+            offset: offset,
+            granularity: granularity,
+            startKey: startKey,
+            endKey: endKey,
+            calendarStartDate: calendarStartDate,
+            calendarEndDate: calendarEndDate,
+            spanDays: spanDays,
+            activeDays: activeDays,
+            bucket: bucket,
+            previousTokens: previousTokens,
+            previousStartKey: previousStartKey,
+            previousEndKey: previousEndKey,
+            modelBars: modelBars,
+            agentBars: agentBars,
+            agentModelBars: agentModelBars,
+            modelTotals: modelTotals,
+            modelClients: modelClients,
+            agentTotals: agentTotals,
+            modelsByAgent: modelsByAgent,
+            subscriptionUsage: subscriptionUsage,
+            projectTotals: projectTotals
+        )
     }
 
     public func subscription(for key: String) -> SubscriptionSourceUsage {
@@ -1627,6 +1657,8 @@ public struct UsageSnapshot {
     public let months: [MonthReport]
     /// same months rolled up per calendar year, newest first (yearly export)
     public let years: [YearReport]
+    /// Sanitized local project usage powering per-project breakdowns across periods.
+    public let projectUsage: ProjectUsageSummary?
     private let historicalPeriodCache = HistoricalPeriodCache()
 
     public var recent30DailyAverageTokens: Int {
@@ -1651,11 +1683,48 @@ public struct UsageSnapshot {
             period: target,
             offset: clamped,
             days: dailyContributions,
+            projectUsage: projectUsage,
             now: generatedAt,
             calendar: calendar
         )
         historicalPeriodCache.set(built, period: target, offset: clamped)
         return built
+    }
+
+    public func withProjectUsage(_ projectUsage: ProjectUsageSummary?) -> UsageSnapshot {
+        let updatedPeriods = Dictionary(uniqueKeysWithValues: periods.map { key, periodSnapshot in
+            let projects = ProjectPeriodAggregator.aggregate(
+                projectUsage: projectUsage,
+                days: dailyContributions,
+                periodBucket: periodSnapshot.bucket,
+                includesDate: { date in
+                    date >= periodSnapshot.startKey && date <= periodSnapshot.endKey
+                }
+            )
+            return (key, periodSnapshot.withProjectTotals(projects))
+        })
+        return UsageSnapshot(
+            generatedAt: generatedAt,
+            calendar: calendar,
+            agents: agents,
+            agentByID: agentByID,
+            recentDays: recentDays,
+            modelTotals: modelTotals,
+            modelClients: modelClients,
+            agentRecentDays: agentRecentDays,
+            agentTotals: agentTotals,
+            activeDays: activeDays,
+            maxDay: maxDay,
+            today: today,
+            week: week,
+            month: month,
+            all: all,
+            periods: updatedPeriods,
+            dailyContributions: dailyContributions,
+            months: months,
+            years: years,
+            projectUsage: projectUsage
+        )
     }
 }
 
@@ -2053,6 +2122,7 @@ public enum SnapshotBuilder {
     public static func build(from json: GraphJSON, autoclaw: AutoClawSummary? = nil,
                              deveco: DevecoSummary? = nil, t3: T3Summary? = nil,
                              antigravity: AntigravitySummary? = nil,
+                             projectUsage: ProjectUsageSummary? = nil,
                              now: Date = Date(),
                              calendar: Calendar = .current) -> UsageSnapshot
     {
@@ -2482,7 +2552,22 @@ public enum SnapshotBuilder {
         for i in months.indices {
             months[i].colorOrder = yearOrder[String(months[i].key.prefix(4))] ?? []
         }
-        let periods = Dictionary(uniqueKeysWithValues: periodAccumulators.map { ($0.period, $0.finalize()) })
+        let mergedProjectUsage: ProjectUsageSummary?
+        if let t3Projects = t3?.projectUsage, !t3Projects.isEmpty {
+            mergedProjectUsage = (projectUsage ?? ProjectUsageSummary()).merging(t3Projects)
+        } else {
+            mergedProjectUsage = projectUsage
+        }
+        let periods = Dictionary(uniqueKeysWithValues: periodAccumulators.map { acc in
+            let finalized = acc.finalize()
+            let projects = ProjectPeriodAggregator.aggregate(
+                projectUsage: mergedProjectUsage,
+                days: dailyContributions,
+                periodBucket: finalized.bucket,
+                includesDate: { acc.includes($0) }
+            )
+            return (acc.period, finalized.withProjectTotals(projects))
+        })
         let agentByID = Dictionary(uniqueKeysWithValues: usage.map { ($0.id, $0) })
         return UsageSnapshot(
             generatedAt: now,
@@ -2503,7 +2588,8 @@ public enum SnapshotBuilder {
             periods: periods,
             dailyContributions: dailyContributions,
             months: months,
-            years: years
+            years: years,
+            projectUsage: mergedProjectUsage
         )
     }
 
@@ -2512,6 +2598,7 @@ public enum SnapshotBuilder {
         period: TimePeriod,
         offset: Int,
         days: [NormalizedDay],
+        projectUsage: ProjectUsageSummary? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> PeriodSnapshot {
@@ -2561,7 +2648,14 @@ public enum SnapshotBuilder {
             accumulator.addDayTotals(day.totals, on: date, hadRowCost: dayHadRowCost)
         }
 
-        return accumulator.finalize()
+        let finalized = accumulator.finalize()
+        let projects = ProjectPeriodAggregator.aggregate(
+            projectUsage: projectUsage,
+            days: days,
+            periodBucket: finalized.bucket,
+            includesDate: { accumulator.includes($0) }
+        )
+        return finalized.withProjectTotals(projects)
     }
 
     /// Day × model tables (DevEco's session store, T3's provider turns for

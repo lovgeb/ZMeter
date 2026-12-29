@@ -425,6 +425,13 @@ struct DashboardView: View {
                     currencyContext: store.currencyDisplayContext
                 )
                 .id("card-by-agent")
+                if !period.projectTotals.isEmpty {
+                    ProjectsBreakdownCardView(
+                        period: period,
+                        currencyContext: store.currencyDisplayContext
+                    )
+                    .id("card-by-project")
+                }
                 SubscriptionSectionView(
                     snapshot: snapshot,
                     period: period,

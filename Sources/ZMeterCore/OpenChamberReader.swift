@@ -7,7 +7,13 @@ import Foundation
 /// (OmpReader precedent): which sessions run, on which models, how fresh.
 public struct OpenChamberSummary: Equatable, Sendable {
     public var hosted: [HostedAgent] = []
+    public var activeProjects: [ProjectIdentity] = []
     public var lastActivity: Date? { hosted.first?.lastActivity }
+
+    public init(hosted: [HostedAgent] = [], activeProjects: [ProjectIdentity] = []) {
+        self.hosted = hosted
+        self.activeProjects = activeProjects
+    }
 }
 
 public final class OpenChamberReader {
@@ -60,14 +66,14 @@ public final class OpenChamberReader {
         }
 
         databaseOpenCount += 1
-        let hosted = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "openchamber") { database in
+        let queried = try? ReadOnlySQLite.withDatabase(at: path, tempPrefix: "openchamber") { database in
             try queryHosted(using: database)
         }
-        guard let hosted else {
+        guard let queried else {
             return OpenChamberSummary()
         }
 
-        let summary = OpenChamberSummary(hosted: hosted)
+        let summary = OpenChamberSummary(hosted: queried.hosted, activeProjects: queried.projects)
         cachedSignature = currentSignature
         cachedSummary = summary
         return summary
@@ -75,25 +81,51 @@ public final class OpenChamberReader {
 
     /// Newest sessions within the live window, one entry per model (recency
     /// order): parallel sessions on one model collapse into a single line.
-    private func queryHosted(using db: ReadOnlySQLite) throws -> [HostedAgent] {
-        var sessions: [(model: String?, updated: Date)] = []
+    private func queryHosted(
+        using db: ReadOnlySQLite
+    ) throws -> (hosted: [HostedAgent], projects: [ProjectIdentity]) {
+        let workspaceColumn = detectWorkspaceColumn(using: db)
+        let selectCols = workspaceColumn.map { "json_extract(model, '$.id'), time_updated, \($0)" }
+            ?? "json_extract(model, '$.id'), time_updated"
+        var sessions: [(model: String?, updated: Date, workspace: String?)] = []
         try db.query("""
-        SELECT json_extract(model, '$.id'), time_updated
+        SELECT \(selectCols)
         FROM session_v2
         ORDER BY time_updated DESC LIMIT 25
         """) { stmt in
             let updated = Date(timeIntervalSince1970: Double(ReadOnlySQLite.int64(stmt, 1)) / 1000)
-            sessions.append((ReadOnlySQLite.text(stmt, 0), updated))
+            let workspace = workspaceColumn != nil ? ReadOnlySQLite.text(stmt, 2) : nil
+            sessions.append((ReadOnlySQLite.text(stmt, 0), updated, workspace))
         }
-        guard let newest = sessions.first?.updated else { return [] }
+        guard let newest = sessions.first?.updated else { return ([], []) }
 
         var hosted: [HostedAgent] = []
-        var seen = Set<String>()
+        var projects: [ProjectIdentity] = []
+        var seenModels = Set<String>()
+        var seenProjects = Set<String>()
         for session in sessions where newest.timeIntervalSince(session.updated) <= Self.liveWindow {
+            if let identity = ProjectPathSanitizer.sanitize(session.workspace),
+               seenProjects.insert(identity.projectKey).inserted
+            {
+                projects.append(identity)
+            }
             let model = session.model ?? "unknown"
-            guard seen.insert(model).inserted else { continue }
+            guard seenModels.insert(model).inserted else { continue }
             hosted.append(HostedAgent(agentID: "opencode", model: model, lastActivity: session.updated))
         }
-        return hosted
+        return (hosted, projects)
+    }
+
+    private func detectWorkspaceColumn(using db: ReadOnlySQLite) -> String? {
+        var columns = Set<String>()
+        try? db.query("PRAGMA table_info(session_v2)") { stmt in
+            if let name = ReadOnlySQLite.text(stmt, 1) {
+                columns.insert(name.lowercased())
+            }
+        }
+        for candidate in ["directory", "cwd", "workspace"] where columns.contains(candidate) {
+            return candidate
+        }
+        return nil
     }
 }
