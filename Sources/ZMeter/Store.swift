@@ -256,6 +256,9 @@ final class Store: ObservableObject {
     @Published var isTestingAPIKey = false
     @Published var quotaStatusNotice: QuotaStatusNotice?
     @Published var accountProfiles: [AccountProfile] = []
+    @Published var accountProfileKeychainPresence: [String: Bool] = [:]
+    @Published var isAddingAccountProfile = false
+    @Published var savingProfileKeyIDs: Set<String> = []
     @Published var testingProfileID: String?
     @Published var profileStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var providerKeySources: [String: APIKeySource] = [:]
@@ -319,6 +322,8 @@ final class Store: ObservableObject {
     private var pendingLocalAPISync = false
     private var pendingCountdownTimerSchedule = false
     private var apiKeyStateRevision: UInt64 = 0
+    var accountProfileKeyStateRevision: UInt64 = 0
+    private var extensionDiscoveryGeneration: UInt64 = 0
 
     private(set) var statusBarSyncCount = 0
     var localAPISyncCount = 0
@@ -611,8 +616,9 @@ final class Store: ObservableObject {
             now: now
         )
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
-        discoveredExtensions = service.discoverExtensions()
+        refreshDiscoveredExtensions()
         refreshAPIKeyState()
+        refreshAccountProfileKeyStates()
         keepAwakeController.onStatusChange = { [weak self] status in
             self?.keepAwakeStatus = status
         }
@@ -1563,20 +1569,46 @@ final class Store: ObservableObject {
         }
     }
 
+    func refreshDiscoveredExtensions(forceRefresh: Bool = false, fetchQuotaAfter: Bool = false) {
+        extensionDiscoveryGeneration &+= 1
+        let generation = extensionDiscoveryGeneration
+        service.discoverExtensions(forceRefresh: forceRefresh) { [weak self] discovered in
+            DispatchQueue.main.async {
+                guard let self, generation == self.extensionDiscoveryGeneration else { return }
+                self.discoveredExtensions = discovered
+                self.refreshAllProviderKeyStates()
+                if fetchQuotaAfter {
+                    self.maybeFetchQuota(force: true)
+                }
+                self.onUpdate?()
+            }
+        }
+    }
+
     func setExtensionEnabled(_ enabled: Bool, extensionID: String) {
         service.setExtensionEnabled(enabled, extensionID: extensionID)
-        discoveredExtensions = service.discoverExtensions()
-        refreshAllProviderKeyStates()
+        discoveredExtensions = discoveredExtensions.map { ext in
+            guard ext.id == extensionID else { return ext }
+            return DiscoveredExtension(
+                id: ext.id,
+                directoryURL: ext.directoryURL,
+                manifest: ext.manifest,
+                executablePath: ext.executablePath,
+                arguments: ext.arguments,
+                validationError: ext.validationError,
+                isEnabled: ext.isValid && enabled
+            )
+        }
         extensionStatusNotices.removeValue(forKey: extensionID)
+        refreshAllProviderKeyStates()
+        refreshDiscoveredExtensions()
         maybeFetchQuota(force: true)
         onUpdate?()
     }
 
     func reloadExtensions() {
-        discoveredExtensions = service.discoverExtensions(forceRefresh: true)
-        refreshAllProviderKeyStates()
         extensionStatusNotices.removeAll()
-        maybeFetchQuota(force: true)
+        refreshDiscoveredExtensions(forceRefresh: true, fetchQuotaAfter: true)
         onUpdate?()
     }
 

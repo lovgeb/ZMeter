@@ -206,6 +206,8 @@ struct AccountProfileRowView: View {
 
     private var profileKeyEditor: some View {
         let trimmed = profileKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSaving = store.savingProfileKeyIDs.contains(profile.id)
+        let canSave = !trimmed.isEmpty && !isSaving
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return HStack(spacing: 6) {
             SecureField(L("Enter replacement API key"), text: $profileKeyDraft)
@@ -225,10 +227,10 @@ struct AccountProfileRowView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
-                    .background(Color.accentColor.opacity(trimmed.isEmpty ? 0.42 : 0.92), in: Capsule())
+                    .background(Color.accentColor.opacity(canSave ? 0.92 : 0.42), in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(trimmed.isEmpty)
+            .disabled(!canSave)
         }
     }
 }
@@ -270,11 +272,15 @@ private extension AccountProfileRowView {
     }
 
     func saveProfileKey() {
+        guard !store.savingProfileKeyIDs.contains(profile.id) else { return }
         let key = profileKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
-        if store.saveAccountProfileAPIKey(key, forProfileID: profile.id) {
-            profileKeyDraft = ""
-            isEditingKey = false
+        let profileID = profile.id
+        Task {
+            if await store.saveAccountProfileAPIKey(key, forProfileID: profileID) {
+                profileKeyDraft = ""
+                isEditingKey = false
+            }
         }
     }
 }

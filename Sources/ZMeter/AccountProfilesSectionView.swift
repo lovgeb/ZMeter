@@ -37,6 +37,8 @@ struct AccountProfilesSectionView: View {
                 }
             }
         }
+        .onAppear { store.refreshAccountProfileKeyStates() }
+        .onChange(of: store.accountProfiles) { _ in store.refreshAccountProfileKeyStates() }
     }
 
     private var addProfileButton: some View {
@@ -182,7 +184,8 @@ struct AccountProfilesSectionView: View {
     }
 
     private func addFormButtons(canCreate: Bool) -> some View {
-        HStack(spacing: 6) {
+        let isEnabled = canCreate && !store.isAddingAccountProfile
+        return HStack(spacing: 6) {
             Button {
                 createNewProfile()
             } label: {
@@ -191,10 +194,10 @@ struct AccountProfilesSectionView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(canCreate ? 0.92 : 0.42), in: Capsule())
+                    .background(Color.accentColor.opacity(isEnabled ? 0.92 : 0.42), in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(!canCreate)
+            .disabled(!isEnabled)
 
             Button {
                 resetAddForm()
@@ -225,14 +228,21 @@ struct AccountProfilesSectionView: View {
     }
 
     private func createNewProfile() {
-        let created = store.addAccountProfile(
-            providerKey: newProviderKey,
-            label: newLabel,
-            configDirectoryPath: newDirectoryPath,
-            apiKey: newAPIKey
-        )
-        if created != nil {
-            resetAddForm()
+        guard !store.isAddingAccountProfile else { return }
+        let providerKey = newProviderKey
+        let label = newLabel
+        let directoryPath = newDirectoryPath
+        let apiKey = newAPIKey
+        Task {
+            let created = await store.addAccountProfile(
+                providerKey: providerKey,
+                label: label,
+                configDirectoryPath: directoryPath,
+                apiKey: apiKey
+            )
+            if created != nil {
+                resetAddForm()
+            }
         }
     }
 

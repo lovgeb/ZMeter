@@ -559,6 +559,7 @@ public final class TokscaleService {
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
+    private let extensionQueue = DispatchQueue(label: "zmeter.tokscale.extensions", qos: .utility)
     let pathLock = NSLock()
     let keychain: APIKeyStoring
     let localConfigURL: URL
@@ -1180,6 +1181,30 @@ public final class TokscaleService {
         keychain.readKey(account: account) != nil
     }
 
+    public func hasKeychainAPIKey(
+        account: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(hasKeychainAPIKey(account: account))
+        }
+    }
+
+    public func loadAccountProfileKeychainPresence(
+        accounts: [String],
+        completion: @escaping ([String: Bool]) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            var presence: [String: Bool] = [:]
+            for rawAccount in accounts {
+                let account = rawAccount.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !account.isEmpty, presence[account] == nil else { continue }
+                presence[account] = hasKeychainAPIKey(account: account)
+            }
+            completion(presence)
+        }
+    }
+
     public func hasKeychainAPIKey() -> Bool {
         hasKeychainAPIKey(forProvider: "z.ai")
     }
@@ -1197,6 +1222,16 @@ public final class TokscaleService {
             ZMeterLogger.registerSensitiveValue(value, forKey: account)
         }
         return saved
+    }
+
+    public func saveAPIKeyToKeychain(
+        _ value: String,
+        account: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(saveAPIKeyToKeychain(value, account: account))
+        }
     }
 
     @discardableResult
@@ -1234,6 +1269,15 @@ public final class TokscaleService {
             }
         }
         return deleted
+    }
+
+    public func deleteAPIKeyFromKeychain(
+        account: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            completion(deleteAPIKeyFromKeychain(account: account))
+        }
     }
 
     @discardableResult
@@ -1313,6 +1357,15 @@ public final class TokscaleService {
 
     public func discoverExtensions(forceRefresh: Bool = false) -> [DiscoveredExtension] {
         extensionHost.discoverExtensions(forceRefresh: forceRefresh)
+    }
+
+    public func discoverExtensions(
+        forceRefresh: Bool = false,
+        completion: @escaping ([DiscoveredExtension]) -> Void
+    ) {
+        extensionQueue.async { [self] in
+            completion(extensionHost.discoverExtensions(forceRefresh: forceRefresh))
+        }
     }
 
     public func isExtensionEnabled(_ extensionID: String) -> Bool {

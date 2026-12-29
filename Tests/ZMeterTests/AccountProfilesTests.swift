@@ -89,7 +89,7 @@ final class AccountProfilesTests: XCTestCase {
     }
 
     @MainActor
-    func testZaiProfilePersistenceNeverWritesSecretToUserDefaults() throws {
+    func testZaiProfilePersistenceNeverWritesSecretToUserDefaults() async throws {
         let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -106,13 +106,14 @@ final class AccountProfilesTests: XCTestCase {
         let store = Store(service: service, defaults: defaults)
         let secret = "zai-super-secret-token-987654"
 
-        let created = store.addAccountProfile(
+        let created = await store.addAccountProfile(
             providerKey: "z.ai",
             label: "Enterprise",
             apiKey: secret,
             profileID: "ent"
         )
-        XCTAssertNotNil(created)
+        let profile = try XCTUnwrap(created)
+        XCTAssertTrue(store.hasKeychainAPIKey(forProfile: profile))
         XCTAssertEqual(keychain.readKey(account: KeychainStore.glmAccount(forProfileID: "ent")), secret)
 
         let dump = String(describing: defaults.dictionaryRepresentation())
