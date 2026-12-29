@@ -258,39 +258,67 @@ struct SubscriptionLedgerWindowView: View {
 
             Spacer(minLength: 8)
 
-            let exportDisabled = !Self.canExport(model: model)
-            HStack(spacing: 6) {
-                exportToolbarButton(
-                    title: L("Export PNG"),
-                    systemName: "photo",
-                    disabled: exportDisabled
-                ) {
-                    let year = model.year
-                    let subscriptions = store.subscriptions
-                    let exportCalendar = calendar
-                    Task {
-                        if let url = await SubscriptionLedgerExporter.saveImage(
-                            year: year,
-                            subscriptions: subscriptions,
-                            calendar: exportCalendar
-                        ) {
-                            store.notifyExported(url: url)
-                        }
-                    }
-                }
+            exportToolbarActions(model: model, calendar: calendar)
+        }
+    }
 
-                exportToolbarButton(
-                    title: L("Export CSV"),
-                    systemName: "tablecells",
-                    disabled: exportDisabled
+    private func exportToolbarActions(model: SubscriptionHeatmapYear, calendar: Calendar) -> some View {
+        let exportDisabled = !Self.canExport(model: model)
+        return HStack(spacing: 6) {
+            copyLedgerPNGButton(year: model.year, calendar: calendar, disabled: exportDisabled)
+            saveLedgerPNGButton(year: model.year, calendar: calendar, disabled: exportDisabled)
+            exportToolbarButton(
+                title: L("Export CSV"),
+                systemName: "tablecells",
+                disabled: exportDisabled
+            ) {
+                if let url = SubscriptionLedgerExporter.saveCSV(
+                    year: model.year,
+                    subscriptions: store.subscriptions,
+                    calendar: calendar
                 ) {
-                    if let url = SubscriptionLedgerExporter.saveCSV(
-                        year: model.year,
-                        subscriptions: store.subscriptions,
-                        calendar: calendar
-                    ) {
-                        store.notifyExported(url: url)
-                    }
+                    store.notifyExported(url: url)
+                }
+            }
+        }
+    }
+
+    private func copyLedgerPNGButton(year: Int, calendar: Calendar, disabled: Bool) -> some View {
+        exportToolbarButton(
+            title: L("Copy PNG"),
+            systemName: "doc.on.doc",
+            disabled: disabled
+        ) {
+            let subscriptions = store.subscriptions
+            let label = prefersChinese
+                ? "\(year)年 " + L("Subscription ledger")
+                : "\(year) " + L("Subscription ledger")
+            Task {
+                if await SubscriptionLedgerExporter.copyImage(
+                    year: year,
+                    subscriptions: subscriptions,
+                    calendar: calendar
+                ) {
+                    store.notifyCopiedImage(label: label)
+                }
+            }
+        }
+    }
+
+    private func saveLedgerPNGButton(year: Int, calendar: Calendar, disabled: Bool) -> some View {
+        exportToolbarButton(
+            title: L("Export PNG"),
+            systemName: "photo",
+            disabled: disabled
+        ) {
+            let subscriptions = store.subscriptions
+            Task {
+                if let url = await SubscriptionLedgerExporter.saveImage(
+                    year: year,
+                    subscriptions: subscriptions,
+                    calendar: calendar
+                ) {
+                    store.notifyExported(url: url)
                 }
             }
         }

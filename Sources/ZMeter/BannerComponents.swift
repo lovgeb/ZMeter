@@ -120,22 +120,31 @@ struct ExportNoticeBanner: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 12))
                 .foregroundStyle(positiveColor)
-            Text("\(L("Saved")) \(notice.url.lastPathComponent)")
-                .font(ZType.captionMedium)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            Button(L("Reveal in Finder")) {
-                NSWorkspace.shared.activateFileViewerSelecting([notice.url])
+            switch notice.destination {
+            case let .file(url):
+                Text("\(L("Saved")) \(url.lastPathComponent)")
+                    .font(ZType.captionMedium)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Button(L("Reveal in Finder")) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                .font(ZType.microSemibold)
+                .foregroundStyle(Color.accentColor)
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 6,
+                    verticalPadding: 2,
+                    cornerRadius: 4,
+                    baseOpacity: 0.08
+                ))
+            case let .clipboard(label):
+                Text(String(format: L("Copied %@ to clipboard"), label))
+                    .font(ZType.captionMedium)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
             }
-            .font(ZType.microSemibold)
-            .foregroundStyle(Color.accentColor)
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 6,
-                verticalPadding: 2,
-                cornerRadius: 4,
-                baseOpacity: 0.08
-            ))
             BannerDismissButton(action: onDismiss)
         }
         .padding(.horizontal, 10)
