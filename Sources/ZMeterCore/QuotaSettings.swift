@@ -251,6 +251,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var dailySpendCapUSD: Double?
     public var monthlySpendCapUSD: Double?
     public var agentMonthlySpendCapsUSD: [String: Double] = [:]
+    public var preferredCurrency: PreferredCurrency = .auto
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -280,7 +281,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         customProviders: [CustomProviderEntry] = [],
         dailySpendCapUSD: Double? = nil,
         monthlySpendCapUSD: Double? = nil,
-        agentMonthlySpendCapsUSD: [String: Double] = [:]
+        agentMonthlySpendCapsUSD: [String: Double] = [:],
+        preferredCurrency: PreferredCurrency = .auto
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarStyle = statusBarStyle
@@ -316,6 +318,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.dailySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD)
         self.monthlySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD)
         self.agentMonthlySpendCapsUSD = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
+        self.preferredCurrency = preferredCurrency
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -345,6 +348,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case dailySpendCapUSD
         case monthlySpendCapUSD
         case agentMonthlySpendCapsUSD
+        case preferredCurrency
     }
 
     public init(from decoder: Decoder) throws {
@@ -435,6 +439,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         agentMonthlySpendCapsUSD = try SpendBudgetSanitizer.sanitizeAgentCapsUSD(
             container.decodeIfPresent([String: Double].self, forKey: .agentMonthlySpendCapsUSD) ?? [:]
         )
+        preferredCurrency = (try? container.decodeIfPresent(
+            PreferredCurrency.self,
+            forKey: .preferredCurrency
+        )) ?? .auto
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -480,6 +488,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeProviderKeys(addedProviderKeys), forKey: .addedProviderKeys)
         try container.encode(Self.sanitizeCustomProviders(customProviders), forKey: .customProviders)
         try encodeSpendCaps(to: &container)
+        try container.encode(preferredCurrency, forKey: .preferredCurrency)
     }
 
     private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -827,6 +836,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         providerStatusChecksEnabled = enabled
     }
 
+    public mutating func setPreferredCurrency(_ currency: PreferredCurrency) {
+        preferredCurrency = currency
+    }
+
     public mutating func setPaceSchedule(_ schedule: QuotaPaceSchedule) {
         paceSchedule = schedule.sanitized
     }
@@ -901,7 +914,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             customProviders: customProviders,
             dailySpendCapUSD: dailySpendCapUSD,
             monthlySpendCapUSD: monthlySpendCapUSD,
-            agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD
+            agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD,
+            preferredCurrency: preferredCurrency
         )
     }
 
@@ -971,23 +985,5 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             result.append(clean)
         }
         return result
-    }
-}
-
-public enum QuotaDisplayPersistence {
-    public static let defaultsKey = "quotaDisplaySettings.v1"
-
-    public static func load(from defaults: UserDefaults = .standard) -> QuotaDisplaySettings {
-        guard let data = defaults.data(forKey: defaultsKey),
-              let decoded = try? JSONDecoder().decode(QuotaDisplaySettings.self, from: data) else
-        {
-            return .default
-        }
-        return decoded.sanitized
-    }
-
-    public static func save(_ settings: QuotaDisplaySettings, to defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(settings.sanitized) else { return }
-        defaults.set(data, forKey: defaultsKey)
     }
 }

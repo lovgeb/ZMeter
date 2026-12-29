@@ -18,40 +18,40 @@ struct PeriodSubscriptionSummary {
         in period: PeriodSnapshot,
         referenceDate: Date,
         calendar: Calendar = .current,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> PeriodSubscriptionSummary {
         let activeEntries = SubscriptionFmt.activeEntries(subscriptions, in: period, calendar: calendar)
         let allocatedItems = activeEntries.flatMap(\.items)
-        let periodTotal = SubscriptionFmt.periodTotal(for: allocatedItems)
+        let periodTotal = SubscriptionFmt.periodTotal(for: allocatedItems, preferredCurrency: currencyContext.currency)
         let dailyAvg = period.period == .day
             ? nil
-            : SubscriptionFmt.periodDailyAverage(for: allocatedItems, in: period, calendar: calendar)
+            : SubscriptionFmt.periodDailyAverage(
+                for: allocatedItems, in: period, calendar: calendar, preferredCurrency: currencyContext.currency
+            )
         let isNetIncome = SubscriptionFmt.isNetIncome(for: allocatedItems)
-        let roi = SubscriptionROI.evaluate(items: allocatedItems, estimatedAPIUSD: period.estimatedCostUSD)
+        let roi = SubscriptionROI.evaluate(
+            items: allocatedItems, estimatedAPIUSD: period.estimatedCostUSD,
+            exchangeRates: currencyContext.exchangeRates
+        )
         let precomputed = DashboardView.PrecomputedPeriodAllocation(
-            activeEntries: activeEntries,
-            periodTotal: periodTotal,
-            dailyAvg: dailyAvg,
-            isNetIncome: isNetIncome
+            activeEntries: activeEntries, periodTotal: periodTotal, dailyAvg: dailyAvg, isNetIncome: isNetIncome
         )
         let dockSummary = DashboardView.dockPeriodCostSummary(
-            subscriptions, precomputed: precomputed, in: period, calendar: calendar, chinese: chinese
+            subscriptions, precomputed: precomputed, in: period,
+            calendar: calendar, chinese: chinese, currencyContext: currencyContext
         )
         let rangeLabel = DashboardView.formatPeriodRangeLabel(
             period, referenceDate: referenceDate, calendar: calendar, chinese: chinese
         )
         let dockTooltip = DashboardView.formatDockCostTooltip(
-            dockSummary, activePeriod: period, rangeLabel: rangeLabel, roi: roi, chinese: chinese
+            dockSummary, activePeriod: period, rangeLabel: rangeLabel,
+            roi: roi, chinese: chinese, currencyContext: currencyContext
         )
         return PeriodSubscriptionSummary(
-            activeEntries: activeEntries,
-            allocatedItems: allocatedItems,
-            periodTotal: periodTotal,
-            dailyAvg: dailyAvg,
-            isNetIncome: isNetIncome,
-            roi: roi,
-            dockSummary: dockSummary,
-            dockTooltip: dockTooltip
+            activeEntries: activeEntries, allocatedItems: allocatedItems, periodTotal: periodTotal,
+            dailyAvg: dailyAvg, isNetIncome: isNetIncome, roi: roi,
+            dockSummary: dockSummary, dockTooltip: dockTooltip
         )
     }
 }
@@ -76,13 +76,15 @@ final class PeriodSubscriptionSummaryCache {
         let timeZone: TimeZone
         let referenceDateDayKey: String
         let chinese: Bool
+        let currencyContext: CurrencyDisplayContext
 
         init(
             subscriptions: [String: [AgentSubscription]],
             period: PeriodSnapshot,
             referenceDate: Date,
             calendar: Calendar,
-            chinese: Bool
+            chinese: Bool,
+            currencyContext: CurrencyDisplayContext = .usdFallback
         ) {
             self.subscriptions = subscriptions
             self.period = period.period
@@ -99,6 +101,7 @@ final class PeriodSubscriptionSummaryCache {
             timeZone = calendar.timeZone
             referenceDateDayKey = SubscriptionFmt.dateKey(from: referenceDate, calendar: calendar)
             self.chinese = chinese
+            self.currencyContext = currencyContext
         }
     }
 
@@ -110,7 +113,16 @@ final class PeriodSubscriptionSummaryCache {
         Bool
     ) -> PeriodSubscriptionSummary
 
-    private let computeHandler: ComputeHandler
+    typealias CurrencyComputeHandler = (
+        [String: [AgentSubscription]],
+        PeriodSnapshot,
+        Date,
+        Calendar,
+        Bool,
+        CurrencyDisplayContext
+    ) -> PeriodSubscriptionSummary
+
+    private let computeHandler: CurrencyComputeHandler
     private let cache: BoundedFIFOCache<Key, PeriodSubscriptionSummary>
 
     var maxEntries: Int {
@@ -131,13 +143,14 @@ final class PeriodSubscriptionSummaryCache {
 
     init(
         maxEntries: Int = 8,
-        compute: @escaping ComputeHandler = { subscriptions, period, referenceDate, calendar, chinese in
+        compute: @escaping CurrencyComputeHandler = { subscriptions, period, referenceDate, calendar, chinese, ctx in
             PeriodSubscriptionSummary.compute(
                 subscriptions: subscriptions,
                 in: period,
                 referenceDate: referenceDate,
                 calendar: calendar,
-                chinese: chinese
+                chinese: chinese,
+                currencyContext: ctx
             )
         }
     ) {
@@ -145,12 +158,22 @@ final class PeriodSubscriptionSummaryCache {
         computeHandler = compute
     }
 
+    convenience init(
+        maxEntries: Int = 8,
+        compute: @escaping ComputeHandler
+    ) {
+        self.init(maxEntries: maxEntries) { subscriptions, period, referenceDate, calendar, chinese, _ in
+            compute(subscriptions, period, referenceDate, calendar, chinese)
+        }
+    }
+
     func summary(
         subscriptions: [String: [AgentSubscription]],
         in period: PeriodSnapshot,
         referenceDate: Date,
         calendar: Calendar = .current,
-        chinese: Bool = prefersChinese
+        chinese: Bool = prefersChinese,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> PeriodSubscriptionSummary {
         let hasNonFiniteValue = !period.estimatedCostUSD.isFinite
             || hasNonFiniteSubscriptionAmount(subscriptions)
@@ -162,11 +185,12 @@ final class PeriodSubscriptionSummaryCache {
                     period: period,
                     referenceDate: referenceDate,
                     calendar: calendar,
-                    chinese: chinese
+                    chinese: chinese,
+                    currencyContext: currencyContext
                 )
             },
             compute: {
-                computeHandler(subscriptions, period, referenceDate, calendar, chinese)
+                computeHandler(subscriptions, period, referenceDate, calendar, chinese, currencyContext)
             }
         )
     }

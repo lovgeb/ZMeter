@@ -16,16 +16,21 @@ enum CacheEfficiencyFormatter {
 
     static func savingsLabel(
         _ summary: PromptCacheSummary,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String? {
         guard summary.hasEstimatedSavings else { return nil }
-        let usd = Fmt.usd(summary.estimatedSavingsUSD)
+        let formatted = Fmt.currency(
+            summary.estimatedSavingsUSD,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
         let savedPrefix = L("Saved (cost)", chinese: chinese)
         if let pct = summary.savingsPercent {
             let pctText = SharedPercentFormatter.roundedPercent(pct)
-            return "\(savedPrefix) \(usd) (\(pctText))"
+            return "\(savedPrefix) \(formatted) (\(pctText))"
         }
-        return "\(savedPrefix) \(usd)"
+        return "\(savedPrefix) \(formatted)"
     }
 
     static func tokenDetailLabel(
@@ -41,10 +46,15 @@ enum CacheEfficiencyFormatter {
     static func subscriptionSavingsLine(
         for period: PeriodSnapshot,
         compact: Bool = false,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String? {
         guard period.hasEstimatedCacheSavings,
-              let base = savingsLabel(period.cacheSummary, chinese: chinese) else { return nil }
+              let base = savingsLabel(
+                  period.cacheSummary,
+                  currencyContext: currencyContext,
+                  chinese: chinese
+              ) else { return nil }
         if compact {
             return base
         }
@@ -70,11 +80,16 @@ enum CacheEfficiencyFormatter {
 
     static func tooltip(
         _ summary: PromptCacheSummary,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String {
         var lines: [String] = []
         if let hitLabel = hitRateLabel(summary, chinese: chinese) {
-            if let savings = savingsLabel(summary, chinese: chinese) {
+            if let savings = savingsLabel(
+                summary,
+                currencyContext: currencyContext,
+                chinese: chinese
+            ) {
                 lines.append("\(hitLabel) · \(savings)")
             } else {
                 lines.append(hitLabel)
@@ -97,14 +112,23 @@ enum CacheEfficiencyFormatter {
 /// input cache hit rate and estimated prompt-cache USD savings.
 struct CacheEfficiencyStripView: View {
     let summary: PromptCacheSummary
+    var currencyContext: CurrencyDisplayContext = .usdFallback
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if let hitLabel = CacheEfficiencyFormatter.hitRateLabel(summary, chinese: prefersChinese) {
-            let savingsText = CacheEfficiencyFormatter.savingsLabel(summary, chinese: prefersChinese)
+            let savingsText = CacheEfficiencyFormatter.savingsLabel(
+                summary,
+                currencyContext: currencyContext,
+                chinese: prefersChinese
+            )
             let trailingFallback = CacheEfficiencyFormatter.tokenDetailLabel(summary, chinese: prefersChinese)
-            let tooltipText = CacheEfficiencyFormatter.tooltip(summary, chinese: prefersChinese)
+            let tooltipText = CacheEfficiencyFormatter.tooltip(
+                summary,
+                currencyContext: currencyContext,
+                chinese: prefersChinese
+            )
 
             MetricWell(horizontalPadding: 9, verticalPadding: 5, cornerRadius: 8) {
                 HStack(alignment: .center, spacing: 6) {

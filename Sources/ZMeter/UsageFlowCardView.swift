@@ -10,6 +10,7 @@ struct UsageFlowCardView: View {
     let previewHoveredTimeModel: String?
     @Binding var selectedModelAgent: String?
     let onJumpToCurrentPeriod: () -> Void
+    var currencyContext: CurrencyDisplayContext = .usdFallback
     var chinese: Bool = prefersChinese
 
     @Environment(\.colorScheme) var colorScheme
@@ -69,7 +70,10 @@ struct UsageFlowCardView: View {
                 )
             } else {
                 if period.cacheSummary.shouldDisplay {
-                    CacheEfficiencyStripView(summary: period.cacheSummary)
+                    CacheEfficiencyStripView(
+                        summary: period.cacheSummary,
+                        currencyContext: currencyContext
+                    )
                 }
 
                 columnHeadersRow(graph: memoized.graph, activeTarget: activeTarget, isPinned: showingPinned)

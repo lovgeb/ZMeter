@@ -118,11 +118,13 @@ struct SubscriptionSectionView: View {
     static func cacheSavingsSubline(
         for period: PeriodSnapshot,
         compact: Bool = false,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String? {
         CacheEfficiencyFormatter.subscriptionSavingsLine(
             for: period,
             compact: compact,
+            currencyContext: currencyContext,
             chinese: chinese
         )
     }
@@ -137,8 +139,20 @@ struct SubscriptionSectionView: View {
         let periodTotal = summary.periodTotal
         let dailyAvg = summary.dailyAvg
         let partialNote = Self.partialCoverageText(for: period, chinese: prefersChinese)
-        let cacheSavingsLine = Self.cacheSavingsSubline(for: period, chinese: prefersChinese)
-        let compactCacheSavingsLine = Self.cacheSavingsSubline(for: period, compact: true, chinese: prefersChinese)
+        let currencyContext = store.currencyDisplayContext
+        let displayCurrency = currencyContext.currency
+        let exchangeRates = currencyContext.exchangeRates
+        let cacheSavingsLine = Self.cacheSavingsSubline(
+            for: period,
+            currencyContext: currencyContext,
+            chinese: prefersChinese
+        )
+        let compactCacheSavingsLine = Self.cacheSavingsSubline(
+            for: period,
+            compact: true,
+            currencyContext: currencyContext,
+            chinese: prefersChinese
+        )
         let periodBudget = SpendBudgetEvaluator.evaluatePeriod(
             period,
             settings: store.quotaSettings,
@@ -164,11 +178,15 @@ struct SubscriptionSectionView: View {
                                         .lineLimit(1)
                                 }
                             }
-                            Text(Fmt.usd(period.estimatedCostUSD))
-                                .font(ZType.cardHero)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                            Text(Fmt.currency(
+                                period.estimatedCostUSD,
+                                currency: displayCurrency,
+                                exchangeRates: exchangeRates
+                            ))
+                            .font(ZType.cardHero)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             CacheSavingsSublineView(text: cacheSavingsLine)
                             if let partialNote {
                                 Text(partialNote)
@@ -220,10 +238,14 @@ struct SubscriptionSectionView: View {
                             Spacer(minLength: 4)
                             if period.hasEstimatedCost {
                                 VStack(alignment: .trailing, spacing: 1) {
-                                    Text(Fmt.usd(period.estimatedCostUSD))
-                                        .font(ZType.subStat)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
+                                    Text(Fmt.currency(
+                                        period.estimatedCostUSD,
+                                        currency: displayCurrency,
+                                        exchangeRates: exchangeRates
+                                    ))
+                                    .font(ZType.subStat)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
                                     Text(L("Est. API"))
                                         .font(ZType.micro)
                                         .foregroundStyle(.secondary)
@@ -307,13 +329,23 @@ struct SubscriptionSectionView: View {
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                     Text(period.hasEstimatedCost
-                                        ? Fmt.usd(period.estimatedCostUSD)
-                                        : (period.bucket.tokens > 0 ? "—" : "$0.00"))
+                                        ? Fmt.currency(
+                                            period.estimatedCostUSD,
+                                            currency: displayCurrency,
+                                            exchangeRates: exchangeRates
+                                        )
+                                        : (period.bucket.tokens > 0
+                                            ? "—"
+                                            : Fmt.amount(0, currency: displayCurrency)))
                                         .font(ZType.cardHero)
                                         .foregroundStyle(period.hasEstimatedCost ? Color.primary : Color.secondary)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.75)
-                                    if let subtitle = roi.headerSubtitle(chinese: prefersChinese) {
+                                    if let subtitle = roi.headerSubtitle(
+                                        currency: displayCurrency,
+                                        exchangeRates: exchangeRates,
+                                        chinese: prefersChinese
+                                    ) {
                                         Text(subtitle.text)
                                             .font(ZType.microMedium.monospacedDigit())
                                             .foregroundStyle(subtitle.isPositive ? ZColor
@@ -609,7 +641,12 @@ struct SubscriptionSectionView: View {
                 parts.append(agentSummary)
             }
             if agentCostUSD > 0.0001 {
-                parts.append("\(L("Est. API")) \(Fmt.usd(agentCostUSD))")
+                let formattedAPI = Fmt.currency(
+                    agentCostUSD,
+                    currency: store.activeDisplayCurrency,
+                    exchangeRates: store.exchangeRates
+                )
+                parts.append("\(L("Est. API")) \(formattedAPI)")
             }
             return (parts.joined(separator: " · "), .secondary.opacity(0.88))
         }
@@ -706,8 +743,12 @@ struct SubscriptionSectionView: View {
         let allocatedText = SubscriptionFmt.amount(item.allocatedAmount, currency: sub.currency)
         let isProrated = abs(item.allocatedAmount - sub.amount) >= 0.01
         let metaLine = subscriptionMetaLine(for: sub, isProrated: isProrated)
-        let rowROI = SubscriptionROI.evaluate(items: [item], estimatedAPIUSD: agentCostUSD)
-        let roiDelta = rowROI.rowDeltaLabel(chinese: prefersChinese)
+        let rowROI = SubscriptionROI.evaluate(
+            items: [item], estimatedAPIUSD: agentCostUSD, exchangeRates: store.exchangeRates
+        )
+        let roiDelta = rowROI.rowDeltaLabel(
+            currency: store.activeDisplayCurrency, exchangeRates: store.exchangeRates, chinese: prefersChinese
+        )
         let agentBudget = SpendBudgetEvaluator.evaluateAgent(id, in: period, settings: store.quotaSettings)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -750,16 +791,19 @@ struct SubscriptionSectionView: View {
         let incomeColor = ZColor.positive(for: colorScheme)
         let isNetIncome = SubscriptionFmt.isNetIncome(for: items)
         let hasPaidCost = SubscriptionFmt.hasPositiveNetCost(for: items)
-        let netPeriodTotal = SubscriptionFmt.periodTotal(for: items) ?? ""
+        let netPeriodTotal = SubscriptionFmt.periodTotal(
+            for: items, preferredCurrency: store.activeDisplayCurrency
+        ) ?? ""
         let slotCountLabel = prefersChinese ? "\(items.count) 项" : "\(items.count) plans"
         let usageLabel = subscriptionUsageSubtitle(
-            subscriptionID: id,
-            usage: usage,
-            agentCostUSD: agentCostUSD,
-            hasPaidCost: hasPaidCost
+            subscriptionID: id, usage: usage, agentCostUSD: agentCostUSD, hasPaidCost: hasPaidCost
         )
-        let groupROI = SubscriptionROI.evaluate(items: items, estimatedAPIUSD: agentCostUSD)
-        let roiDelta = groupROI.rowDeltaLabel(chinese: prefersChinese)
+        let groupROI = SubscriptionROI.evaluate(
+            items: items, estimatedAPIUSD: agentCostUSD, exchangeRates: store.exchangeRates
+        )
+        let roiDelta = groupROI.rowDeltaLabel(
+            currency: store.activeDisplayCurrency, exchangeRates: store.exchangeRates, chinese: prefersChinese
+        )
         let agentBudget = SpendBudgetEvaluator.evaluateAgent(id, in: period, settings: store.quotaSettings)
         let refYear = snapshot.calendar.component(.year, from: period.calendarStartDate)
 
@@ -804,6 +848,7 @@ struct SubscriptionSectionView: View {
                         let sub = allocated.subscription
                         let allocText = SubscriptionFmt.amount(allocated.allocatedAmount, currency: sub.currency)
                         let isProrated = abs(allocated.allocatedAmount - sub.amount) >= 0.01
+                        let dateText = sub.formattedStartDate(referenceYear: refYear, calendar: snapshot.calendar)
 
                         HStack(alignment: .center, spacing: 5) {
                             Text("#\(index + 1)")
@@ -811,14 +856,8 @@ struct SubscriptionSectionView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
-                                    in: Capsule()
-                                )
-                            if let dateText = sub.formattedStartDate(
-                                referenceYear: refYear,
-                                calendar: snapshot.calendar
-                            ) {
+                                .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06), in: Capsule())
+                            if let dateText {
                                 Text(dateText)
                                     .font(ZType.micro.monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -906,7 +945,10 @@ struct SubscriptionSectionView: View {
             }
         }
         if items.count > 1,
-           let total = SubscriptionFmt.periodTotal(for: items)
+           let total = SubscriptionFmt.periodTotal(
+               for: items,
+               preferredCurrency: store.activeDisplayCurrency
+           )
         {
             lines.append("\(L("Period total")): \(total)")
         }
@@ -926,9 +968,24 @@ struct SubscriptionSectionView: View {
             lines.append(L("Unused in this period"))
         }
         if agentCostUSD > 0.0001 {
-            let roi = SubscriptionROI.evaluate(items: items, estimatedAPIUSD: agentCostUSD)
-            var apiLine = "\(L("Est. API Value")): \(Fmt.usd(agentCostUSD))"
-            if let subtitle = roi.headerSubtitle(chinese: prefersChinese), roi.isPureUSDComparison {
+            let displayCurrency = store.activeDisplayCurrency
+            let exchangeRates = store.exchangeRates
+            let roi = SubscriptionROI.evaluate(
+                items: items,
+                estimatedAPIUSD: agentCostUSD,
+                exchangeRates: exchangeRates
+            )
+            let formattedAPI = Fmt.currency(
+                agentCostUSD,
+                currency: displayCurrency,
+                exchangeRates: exchangeRates
+            )
+            var apiLine = "\(L("Est. API Value")): \(formattedAPI)"
+            if let subtitle = roi.headerSubtitle(
+                currency: displayCurrency,
+                exchangeRates: exchangeRates,
+                chinese: prefersChinese
+            ), roi.isComparable {
                 apiLine += " · \(subtitle.text)"
             }
             lines.append(apiLine)
@@ -1160,6 +1217,15 @@ struct SubscriptionEntryComposerView: View {
             }
         ]
 
+        let currencyMenuItems: [NativeMenuItem] = SubscriptionCurrency.allCases.map { currency in
+            NativeMenuItem(
+                title: currency.menuLabel,
+                isSelected: draftCurrency == currency
+            ) {
+                draftCurrency = currency
+            }
+        }
+
         let cycleMenuItems: [NativeMenuItem] = BillingCycle.allCases.map { cycle in
             NativeMenuItem(
                 title: "\(cycle.label) (\(cycle.shortUnit))",
@@ -1277,17 +1343,33 @@ struct SubscriptionEntryComposerView: View {
                     Spacer(minLength: 4)
 
                     HStack(alignment: .center, spacing: 2) {
-                        Button {
-                            draftCurrency = draftCurrency.toggled
-                        } label: {
-                            Text(draftCurrency.symbol)
-                                .font(ZType.microSemibold)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 18, height: 22)
-                                .contentShape(Rectangle())
+                        NativeMenuPill(
+                            items: currencyMenuItems,
+                            accessibilityLabel: L("Currency"),
+                            accessibilityValue: draftCurrency.menuLabel
+                        ) { hovering in
+                            HStack(spacing: 2.5) {
+                                Text(draftCurrency.pillLabel)
+                                    .font(ZType.microSemibold.monospacedDigit())
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 6.5, weight: .bold))
+                                    .opacity(0.75)
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .frame(minHeight: 18, maxHeight: 18)
+                            .background(
+                                Color.primary.opacity(
+                                    hovering
+                                        ? (colorScheme == .dark ? 0.14 : 0.10)
+                                        : (colorScheme == .dark ? 0.09 : 0.06)
+                                ),
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            )
                         }
-                        .buttonStyle(.plain)
-                        .accessibleIconButton(L("Switch currency"))
+                        .padding(.horizontal, 2)
+                        .help(L("Currency"))
 
                         TextField("0", text: draftAmountBinding)
                             .textFieldStyle(.plain)
