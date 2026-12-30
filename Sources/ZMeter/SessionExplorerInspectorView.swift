@@ -24,6 +24,7 @@ struct SessionExplorerInspectorView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(paneBorder, lineWidth: 0.75)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
     private var paneBackground: Color {
@@ -89,16 +90,21 @@ struct SessionExplorerInspectorView: View {
                 .font(.system(size: 14, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(0)
             Spacer(minLength: 4)
             Text(Fmt.shortDay(session.dayKey))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(
                     colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
                     in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                 )
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
         }
     }
 
@@ -119,6 +125,7 @@ struct SessionExplorerInspectorView: View {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             Text(value)
                 .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.primary)
@@ -154,6 +161,8 @@ struct SessionExplorerInspectorView: View {
             Text(text)
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -183,10 +192,12 @@ struct SessionExplorerInspectorView: View {
                 Text(L("Token Distribution"))
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
                 Text("\(Fmt.tokens(session.totalTokens)) \(L("total"))")
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             GeometryReader { geo in
                 HStack(spacing: 0) {
@@ -215,6 +226,8 @@ struct SessionExplorerInspectorView: View {
             Text(label)
                 .font(.system(size: 10, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 
@@ -286,24 +299,34 @@ private extension SessionExplorerInspectorView {
             Text("\(L("Turn")) \(turn.turnIndex)")
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 48, alignment: .leading)
+                .lineLimit(1)
+                .frame(minWidth: 48, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
 
             Text(turn.canonicalModel)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .layoutPriority(0)
 
             Spacer(minLength: 4)
 
             Text(Fmt.tokens(turn.totalTokens))
                 .font(.system(size: 11.5).monospacedDigit())
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 48, alignment: .trailing)
+                .layoutPriority(1)
 
             Text(costText)
                 .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(.primary)
-                .frame(width: 52, alignment: .trailing)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 54, alignment: .trailing)
+                .layoutPriority(1)
         }
         .padding(.vertical, 6)
     }

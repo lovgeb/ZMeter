@@ -28,24 +28,34 @@ struct SessionExplorerWindowView: View {
         )
         let selectedSession = resolvedSelection(in: visibleSessions)
 
-        VStack(spacing: 0) {
-            SessionExplorerToolbarView(
-                state: state,
-                isSearchFocused: $isSearchFocused,
-                visibleSessions: visibleSessions,
-                agentOptions: availableAgents(in: allSessions),
-                modelOptions: availableModels(in: allSessions),
-                paneBorder: paneBorder
-            )
-            CardHairline()
-            splitBody(
-                visibleSessions: visibleSessions,
-                selectedSession: selectedSession
-            )
+        GeometryReader { geo in
+            let contentWidth = max(0, geo.size.width - 28 - 12)
+            let inspectorWidth = max(300, min(390, contentWidth * 0.34))
+            let tableWidth = max(0, contentWidth - inspectorWidth)
+
+            VStack(spacing: 0) {
+                SessionExplorerToolbarView(
+                    state: state,
+                    isSearchFocused: $isSearchFocused,
+                    visibleSessions: visibleSessions,
+                    agentOptions: availableAgents(in: allSessions),
+                    modelOptions: availableModels(in: allSessions),
+                    paneBorder: paneBorder,
+                    availableWidth: geo.size.width
+                )
+                CardHairline()
+                splitBody(
+                    visibleSessions: visibleSessions,
+                    selectedSession: selectedSession,
+                    tableWidth: tableWidth,
+                    inspectorWidth: inspectorWidth
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(
-            minWidth: ZMetrics.ledgerWindowMinWidth,
-            minHeight: ZMetrics.ledgerWindowMinHeight
+            minWidth: SessionExplorerWindowController.defaultMinSize.width,
+            minHeight: SessionExplorerWindowController.defaultMinSize.height
         )
         .background(windowBackground)
         .background {
@@ -85,31 +95,31 @@ struct SessionExplorerWindowView: View {
 
     private func splitBody(
         visibleSessions: [IndexedSession],
-        selectedSession: IndexedSession?
+        selectedSession: IndexedSession?,
+        tableWidth: CGFloat,
+        inspectorWidth: CGFloat
     ) -> some View {
-        GeometryReader { geo in
-            let inspectorWidth = max(290, min(380, geo.size.width * 0.34))
-            HStack(spacing: 12) {
-                SessionExplorerTableView(
-                    state: state,
-                    visibleSessions: visibleSessions,
-                    selectedSessionID: selectedSession?.id,
-                    isRefreshing: store.isRefreshingSessionIndex,
-                    currencyContext: store.currencyDisplayContext,
-                    paneBackground: paneBackground,
-                    paneBorder: paneBorder
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        HStack(spacing: 12) {
+            SessionExplorerTableView(
+                state: state,
+                visibleSessions: visibleSessions,
+                selectedSessionID: selectedSession?.id,
+                isRefreshing: store.isRefreshingSessionIndex,
+                currencyContext: store.currencyDisplayContext,
+                paneBackground: paneBackground,
+                paneBorder: paneBorder,
+                availableWidth: tableWidth
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                SessionExplorerInspectorView(
-                    session: selectedSession,
-                    currencyContext: store.currencyDisplayContext
-                )
-                .frame(width: inspectorWidth)
-                .frame(maxHeight: .infinity)
-            }
-            .padding(14)
+            SessionExplorerInspectorView(
+                session: selectedSession,
+                currencyContext: store.currencyDisplayContext
+            )
+            .frame(width: inspectorWidth)
+            .frame(maxHeight: .infinity)
         }
+        .padding(14)
     }
 
     private func resolvedSelection(in visible: [IndexedSession]) -> IndexedSession? {

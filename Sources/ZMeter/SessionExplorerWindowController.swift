@@ -95,10 +95,13 @@ final class SessionExplorerWindowState: ObservableObject {
 }
 
 /// Reusable `NSWindow` + `NSHostingController` manager for the detached Session Explorer window.
-/// Enforces the 720×520pt minimum window size and detaches the SwiftUI root view on close so
-/// background `Store` updates stop when the window is closed.
+/// Enforces the 900×560pt minimum window size, opens at 1200×740pt (clamped to the active screen),
+/// and detaches the SwiftUI root view on close so background `Store` updates stop when closed.
 @MainActor
 final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
+    static let defaultMinSize = NSSize(width: 900, height: 560)
+    static let defaultInitialSize = NSSize(width: 1200, height: 740)
+
     let state: SessionExplorerWindowState
     private weak var store: Store?
     private let hostingWindowController: DetachedHostingWindowController
@@ -111,20 +114,16 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
         state: SessionExplorerWindowState? = nil
     ) {
         let resolvedState = state ?? SessionExplorerWindowState()
+        let initialSize = Self.resolvedInitialSize(visibleFrame: NSScreen.main?.visibleFrame)
         self.store = store
         self.state = resolvedState
         hostingWindowController = DetachedHostingWindowController(
             configuration: DetachedHostingWindowController.Configuration(
                 title: { L("ZMeter · Session Explorer") },
-                minSize: NSSize(
-                    width: ZMetrics.ledgerWindowMinWidth,
-                    height: ZMetrics.ledgerWindowMinHeight
-                ),
-                initialSize: NSSize(
-                    width: max(ZMetrics.ledgerWindowMinWidth, 1080),
-                    height: max(ZMetrics.ledgerWindowMinHeight, 640)
-                ),
+                minSize: Self.defaultMinSize,
+                initialSize: initialSize,
                 detachesRootViewOnClose: true,
+                usesContentMinSize: true,
                 makeRootView: {
                     AnyView(
                         SessionExplorerWindowView(state: resolvedState)
@@ -134,6 +133,18 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
             )
         )
         super.init()
+    }
+
+    static func resolvedInitialSize(visibleFrame: NSRect?) -> NSSize {
+        guard let visibleFrame, visibleFrame.width > 0, visibleFrame.height > 0 else {
+            return defaultInitialSize
+        }
+        let maxWidth = max(defaultMinSize.width, floor(visibleFrame.width - 64))
+        let maxHeight = max(defaultMinSize.height, floor(visibleFrame.height - 80))
+        return NSSize(
+            width: min(defaultInitialSize.width, maxWidth),
+            height: min(defaultInitialSize.height, maxHeight)
+        )
     }
 
     func show(dayKey: String? = nil) {

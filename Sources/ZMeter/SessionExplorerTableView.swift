@@ -10,8 +10,13 @@ struct SessionExplorerTableView: View {
     let currencyContext: CurrencyDisplayContext
     let paneBackground: Color
     let paneBorder: Color
+    var availableWidth: CGFloat = 760
 
     @Environment(\.colorScheme) private var colorScheme
+
+    private var showsModelColumn: Bool {
+        availableWidth >= 590
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,9 +69,16 @@ struct SessionExplorerTableView: View {
 
     private var tableHeaderRow: some View {
         HStack(spacing: 8) {
-            columnHeader(L("TIME"), field: .startTime, width: 72, alignment: .leading)
-            columnHeader(L("AGENT"), field: .agent, width: 114, alignment: .leading)
-            columnHeader(L("MODEL"), field: .model, width: nil, alignment: .leading)
+            columnHeader(L("TIME"), field: .startTime, width: 78, alignment: .leading)
+            columnHeader(
+                L("AGENT"),
+                field: .agent,
+                width: showsModelColumn ? 112 : nil,
+                alignment: .leading
+            )
+            if showsModelColumn {
+                columnHeader(L("MODEL"), field: .model, width: nil, alignment: .leading)
+            }
             columnHeader(L("TOKENS"), field: .tokens, width: 64, alignment: .trailing)
             columnHeader(L("CACHE %"), field: .cacheShare, width: 58, alignment: .trailing)
             columnHeader(L("TURNS"), field: .turns, width: 46, alignment: .trailing)
@@ -94,6 +106,7 @@ struct SessionExplorerTableView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .tracking(0.4)
                 .foregroundStyle(isActive ? .primary : .secondary)
+                .lineLimit(1)
                 .frame(width: width, alignment: alignment)
                 .frame(maxWidth: width == nil ? .infinity : nil, alignment: alignment)
         }
@@ -133,7 +146,7 @@ struct SessionExplorerTableView: View {
             Text(formattedStartTime(session))
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(isSelected ? .primary : .secondary)
-                .frame(width: 72, alignment: .leading)
+                .frame(width: 78, alignment: .leading)
                 .lineLimit(1)
 
             HStack(spacing: 6) {
@@ -144,36 +157,38 @@ struct SessionExplorerTableView: View {
                     .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .frame(width: 114, alignment: .leading)
+            .frame(width: showsModelColumn ? 112 : nil, alignment: .leading)
+            .frame(maxWidth: showsModelColumn ? nil : .infinity, alignment: .leading)
 
-            Text(session.primaryModel)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if showsModelColumn {
+                Text(session.primaryModel)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-            Text(Fmt.tokens(session.totalTokens))
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.primary)
-                .frame(width: 64, alignment: .trailing)
-
-            Text(cacheText)
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(isHighCache ? Color.orange : .secondary)
-                .frame(width: 58, alignment: .trailing)
-
-            Text("\(session.turnCount)")
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .trailing)
-
-            Text(costText)
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-                .frame(width: 68, alignment: .trailing)
+            numericCell(Fmt.tokens(session.totalTokens), width: 64, color: .primary)
+            numericCell(cacheText, width: 58, color: isHighCache ? Color.orange : .secondary)
+            numericCell("\(session.turnCount)", width: 46, color: .secondary)
+            numericCell(costText, width: 68, color: .primary, weight: .semibold)
         }
+    }
+
+    private func numericCell(
+        _ text: String,
+        width: CGFloat,
+        color: Color,
+        weight: Font.Weight = .regular
+    ) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: weight).monospacedDigit())
+            .foregroundStyle(color)
+            .frame(width: width, alignment: .trailing)
+            .lineLimit(1)
     }
 
     private func rowSelectionFill(isSelected: Bool) -> Color {

@@ -192,11 +192,38 @@ final class SessionExplorerQueryAndAPITests: XCTestCase {
         XCTAssertFalse(controller.state.sortAscending)
 
         if let window = controller.window {
-            XCTAssertGreaterThanOrEqual(window.minSize.width, 720)
-            XCTAssertGreaterThanOrEqual(window.minSize.height, 520)
+            let expected = SessionExplorerWindowController.resolvedInitialSize(
+                visibleFrame: NSScreen.main?.visibleFrame
+            )
+            XCTAssertGreaterThanOrEqual(window.minSize.width, 900)
+            XCTAssertGreaterThanOrEqual(window.minSize.height, 560)
+            let contentSize = window.contentRect(forFrameRect: window.frame).size
+            XCTAssertEqual(contentSize.width, expected.width, accuracy: 2)
+            XCTAssertEqual(contentSize.height, expected.height, accuracy: 2)
         }
 
         controller.close()
         XCTAssertFalse(controller.isRootViewAttached)
+    }
+
+    @MainActor
+    func testSessionExplorerInitialSizeClampsToSmallerScreens() {
+        let large = SessionExplorerWindowController.resolvedInitialSize(
+            visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080)
+        )
+        XCTAssertEqual(large.width, 1200)
+        XCTAssertEqual(large.height, 740)
+
+        let compact = SessionExplorerWindowController.resolvedInitialSize(
+            visibleFrame: NSRect(x: 0, y: 0, width: 1100, height: 700)
+        )
+        XCTAssertEqual(compact.width, 1036)
+        XCTAssertEqual(compact.height, 620)
+
+        let tiny = SessionExplorerWindowController.resolvedInitialSize(
+            visibleFrame: NSRect(x: 0, y: 0, width: 800, height: 500)
+        )
+        XCTAssertEqual(tiny.width, 900)
+        XCTAssertEqual(tiny.height, 560)
     }
 }

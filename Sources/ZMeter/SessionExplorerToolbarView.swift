@@ -11,21 +11,52 @@ struct SessionExplorerToolbarView: View {
     let agentOptions: [String]
     let modelOptions: [String]
     let paneBorder: Color
+    var availableWidth: CGFloat = 1200
 
     @Environment(\.colorScheme) private var colorScheme
 
+    private var usesTwoRowLayout: Bool {
+        let singleRowThreshold = CGFloat(860 + max(0, agentOptions.count - 2) * 85)
+        return availableWidth < singleRowThreshold
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            searchField
-            agentFilterBar
-            if !modelOptions.isEmpty {
-                modelFilterMenu
+        Group {
+            if usesTwoRowLayout {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        searchField
+                        Spacer(minLength: 4)
+                        sortMenu
+                        exportCSVButton
+                        refreshButton
+                    }
+                    HStack(spacing: 8) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            agentFilterBar
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        if !modelOptions.isEmpty {
+                            modelFilterMenu
+                        }
+                        dateFilterControl
+                        Spacer(minLength: 0)
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    searchField
+                    agentFilterBar
+                    if !modelOptions.isEmpty {
+                        modelFilterMenu
+                    }
+                    dateFilterControl
+                    Spacer(minLength: 4)
+                    sortMenu
+                    exportCSVButton
+                    refreshButton
+                }
             }
-            dateFilterControl
-            Spacer(minLength: 4)
-            sortMenu
-            exportCSVButton
-            refreshButton
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -45,7 +76,7 @@ struct SessionExplorerToolbarView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .focused(isSearchFocused)
-                .frame(minWidth: 140, maxWidth: 210)
+                .frame(minWidth: 150, maxWidth: usesTwoRowLayout ? 280 : 210)
             if !state.searchText.isEmpty {
                 Button {
                     state.searchText = ""
@@ -89,6 +120,7 @@ struct SessionExplorerToolbarView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(paneBorder, lineWidth: 0.6)
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func agentPill(title: String, agentID: String?) -> some View {
@@ -99,6 +131,7 @@ struct SessionExplorerToolbarView: View {
             Text(title)
                 .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? .primary : .secondary)
+                .lineLimit(1)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(
@@ -109,6 +142,7 @@ struct SessionExplorerToolbarView: View {
                 )
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var modelFilterMenu: some View {
@@ -158,6 +192,7 @@ private extension SessionExplorerToolbarView {
                 Text(Fmt.shortDay(dayKey, includeYear: true))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.orange)
+                    .lineLimit(1)
                 Button {
                     state.datePreset = .all
                 } label: {
@@ -179,6 +214,7 @@ private extension SessionExplorerToolbarView {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.6)
             }
+            .fixedSize(horizontal: true, vertical: false)
         default:
             Menu {
                 Button(L("All Dates")) { state.datePreset = .all }
@@ -288,6 +324,7 @@ private extension SessionExplorerToolbarView {
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(L("Export CSV"))
                     .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(Color(red: 0.17, green: 0.09, blue: 0.0))
             .padding(.horizontal, 10)
@@ -298,6 +335,7 @@ private extension SessionExplorerToolbarView {
             )
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
         .disabled(visibleSessions.isEmpty)
         .opacity(visibleSessions.isEmpty ? 0.45 : 1.0)
     }
