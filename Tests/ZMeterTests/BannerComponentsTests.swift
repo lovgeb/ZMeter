@@ -76,6 +76,51 @@ final class BannerComponentsTests: XCTestCase {
     }
 
     @MainActor
+    func testAllowedTerminalCommandsAllowlist() {
+        let allowed = [
+            "omp login",
+            "agy login",
+            "tokscale login",
+            "npm install -g tokscale",
+            "  agy login\n",
+            "\t npm install -g tokscale "
+        ]
+        for command in allowed {
+            XCTAssertTrue(
+                Store.canRunInTerminal(command),
+                "Expected allowlist to accept '\(command)'"
+            )
+        }
+
+        let rejected = [
+            "",
+            "   ",
+            "tokscale tui",
+            "rm -rf /",
+            "omp login; whoami",
+            "agy login && open -a Calculator",
+            "tokscale login | cat /etc/passwd",
+            "npm install -g tokscale $(id)",
+            "omp login\nwhoami",
+            "\"omp login\""
+        ]
+        let store = Store()
+        for command in rejected {
+            XCTAssertFalse(
+                Store.canRunInTerminal(command),
+                "Expected allowlist to reject '\(command)'"
+            )
+            XCTAssertFalse(
+                store.runAllowedCommandInTerminal(command),
+                "Expected runAllowedCommandInTerminal to reject '\(command)'"
+            )
+        }
+
+        XCTAssertEqual(L("Run in Terminal", chinese: false), "Run in Terminal")
+        XCTAssertEqual(L("Run in Terminal", chinese: true), "在终端运行")
+    }
+
+    @MainActor
     func testSharedDismissAndRemediationControlsRenderCleanly() {
         let error = ScanError.from(.binaryNotFound, chinese: false)
         for (scheme, appearanceName) in [
@@ -85,10 +130,21 @@ final class BannerComponentsTests: XCTestCase {
             let root = VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     BannerDismissButton {}
+                    RunInTerminalPillButton {}
                     TimedCopyPillButton(text: "npm install -g tokscale", resetKey: error)
                 }
-                RemediationCommandView(command: "npm install -g tokscale", error: error, style: .card)
-                RemediationCommandView(command: "npm install -g tokscale", error: error, style: .compact)
+                RemediationCommandView(
+                    command: "npm install -g tokscale",
+                    error: error,
+                    style: .card,
+                    onRunInTerminal: {}
+                )
+                RemediationCommandView(
+                    command: "npm install -g tokscale",
+                    error: error,
+                    style: .compact,
+                    onRunInTerminal: {}
+                )
                 ErrorLogWell(text: "stderr line 1\nstderr line 2", maxHeight: 120)
             }
             .padding(10)
@@ -99,6 +155,7 @@ final class BannerComponentsTests: XCTestCase {
             hosting.layoutSubtreeIfNeeded()
             let fit = hosting.fittingSize
             XCTAssertGreaterThan(fit.width, 100)
+            XCTAssertLessThanOrEqual(fit.width, ZMetrics.popoverWidth + 1)
             XCTAssertGreaterThan(fit.height, 100)
         }
     }

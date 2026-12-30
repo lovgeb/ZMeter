@@ -3312,8 +3312,29 @@ final class Store: ObservableObject {
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
     }
 
+    static let allowedTerminalCommands: Set<String> = Set(
+        [QuotaSource.omp, .agy, .tokscale].compactMap(\.reauthCommand) + [tokscaleInstallCommand]
+    )
+
+    static func canRunInTerminal(_ command: String) -> Bool {
+        normalizedAllowedTerminalCommand(command) != nil
+    }
+
+    private static func normalizedAllowedTerminalCommand(_ command: String) -> String? {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard allowedTerminalCommands.contains(trimmed) else { return nil }
+        return trimmed
+    }
+
     func openTUI() {
         runInTerminal("tokscale tui")
+    }
+
+    @discardableResult
+    func runAllowedCommandInTerminal(_ command: String) -> Bool {
+        guard let normalized = Self.normalizedAllowedTerminalCommand(command) else { return false }
+        runInTerminal(normalized)
+        return true
     }
 
     private func runInTerminal(_ command: String) {

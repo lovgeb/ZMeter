@@ -513,7 +513,8 @@ struct DashboardView: View {
                     error: error,
                     loading: store.loading,
                     onRetry: { store.refresh(force: true) },
-                    onDismiss: { store.dismissError() }
+                    onDismiss: { store.dismissError() },
+                    onRunInTerminal: terminalAction(for: error.remediationCommand)
                 )
             }
             if !store.visibleProviderIncidents.isEmpty {
@@ -553,7 +554,8 @@ struct DashboardView: View {
                 InitialLoadRecoveryCard(
                     error: error,
                     loading: store.loading,
-                    onRetry: { store.refresh(force: true) }
+                    onRetry: { store.refresh(force: true) },
+                    onRunInTerminal: terminalAction(for: error.remediationCommand)
                 )
             } else if store.loading {
                 HStack(spacing: 8) {
@@ -1016,6 +1018,11 @@ struct DashboardView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            if Store.canRunInTerminal(command) {
+                RunInTerminalPillButton {
+                    store.runAllowedCommandInTerminal(command)
+                }
+            }
             TimedCopyPillButton(text: command, resetKey: command)
         }
         .padding(.horizontal, 8)
@@ -1030,6 +1037,11 @@ struct DashboardView: View {
                 lineWidth: 0.5
             )
         }
+    }
+
+    private func terminalAction(for command: String?) -> (() -> Void)? {
+        guard let command, Store.canRunInTerminal(command) else { return nil }
+        return { store.runAllowedCommandInTerminal(command) }
     }
 
     private func healthBanner(
@@ -1108,6 +1120,7 @@ struct DashboardView: View {
         let error: ScanError
         let loading: Bool
         let onRetry: () -> Void
+        let onRunInTerminal: (() -> Void)?
 
         @State private var detailsExpanded: Bool
         @Environment(\.colorScheme) private var colorScheme
@@ -1117,12 +1130,14 @@ struct DashboardView: View {
             error: ScanError,
             loading: Bool,
             initialDetailsExpanded: Bool = false,
-            onRetry: @escaping () -> Void
+            onRetry: @escaping () -> Void,
+            onRunInTerminal: (() -> Void)? = nil
         ) {
             self.error = error
             self.loading = loading
             _detailsExpanded = State(initialValue: initialDetailsExpanded)
             self.onRetry = onRetry
+            self.onRunInTerminal = onRunInTerminal
         }
 
         var body: some View {
@@ -1157,7 +1172,12 @@ struct DashboardView: View {
                 }
 
                 if let command = error.remediationCommand, !command.isEmpty {
-                    RemediationCommandView(command: command, error: error, style: .card)
+                    RemediationCommandView(
+                        command: command,
+                        error: error,
+                        style: .card,
+                        onRunInTerminal: onRunInTerminal
+                    )
                 }
 
                 if let details = error.technicalDetails, !details.isEmpty {
@@ -1230,6 +1250,7 @@ struct DashboardView: View {
         let loading: Bool
         let onRetry: () -> Void
         let onDismiss: () -> Void
+        var onRunInTerminal: (() -> Void)?
 
         @State private var detailsExpanded = false
         @Environment(\.colorScheme) private var colorScheme
@@ -1304,7 +1325,12 @@ struct DashboardView: View {
 
                 if detailsExpanded {
                     if let command = error.remediationCommand, !command.isEmpty {
-                        RemediationCommandView(command: command, error: error, style: .compact)
+                        RemediationCommandView(
+                            command: command,
+                            error: error,
+                            style: .compact,
+                            onRunInTerminal: onRunInTerminal
+                        )
                     }
 
                     if let details = error.technicalDetails, !details.isEmpty {
