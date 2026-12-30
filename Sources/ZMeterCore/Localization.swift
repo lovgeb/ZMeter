@@ -351,6 +351,7 @@ private let zhMap: [String: String] = [
     "Copy": "复制",
     "Copied": "已复制",
     "Install in Terminal": "在终端安装",
+    "Run in Terminal": "在终端运行",
     "Choose Binary…": "选择程序…",
     "Choose tokscale Binary": "选择 tokscale 可执行文件",
     "Re-check": "重新检测",

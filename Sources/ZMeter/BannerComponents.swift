@@ -289,6 +289,32 @@ struct TimedCopyPillButton<ResetKey: Equatable>: View {
     }
 }
 
+/// Compact pill button that launches an allowlisted command in Terminal.
+struct RunInTerminalPillButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(L("Run in Terminal"))
+                    .font(ZType.microSemibold)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Color.primary)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 7,
+            verticalPadding: 3,
+            cornerRadius: 999,
+            baseOpacity: 0.10
+        ))
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(L("Run in Terminal"))
+    }
+}
+
 /// Shared `ScanError.remediationCommand` renderer with distinct layouts for the
 /// initial recovery card (header above block) and cached error banner (inline row).
 struct RemediationCommandView: View {
@@ -300,6 +326,7 @@ struct RemediationCommandView: View {
     let command: String
     let error: ScanError
     let style: Style
+    var onRunInTerminal: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -320,6 +347,9 @@ struct RemediationCommandView: View {
                     .font(ZType.captionMedium)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
+                if let onRunInTerminal {
+                    RunInTerminalPillButton(action: onRunInTerminal)
+                }
                 TimedCopyPillButton(text: command, resetKey: error)
             }
 
@@ -350,6 +380,7 @@ struct RemediationCommandView: View {
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.90 : 0.85))
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -357,6 +388,9 @@ struct RemediationCommandView: View {
                     colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.045),
                     in: shape
                 )
+            if let onRunInTerminal {
+                RunInTerminalPillButton(action: onRunInTerminal)
+            }
             TimedCopyPillButton(text: command, resetKey: error)
         }
     }
