@@ -430,16 +430,6 @@ struct DashboardView: View {
             .disabled(!canGoForward)
             .help(L("Next period"))
             .accessibilityLabel(L("Next period"))
-
-            Button {
-                store.openSessionExplorer()
-            } label: {
-                Image(systemName: "list.bullet.rectangle.portrait")
-                    .font(.system(size: 10.5, weight: .medium))
-            }
-            .buttonStyle(ChromeIconButtonStyle())
-            .help(L("Session Explorer"))
-            .accessibilityLabel(L("Session Explorer"))
         }
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.top, extraTopEmpty ? 9 : 7)
@@ -2341,25 +2331,10 @@ struct BottomDockBarView: View {
 
         HStack(alignment: .center, spacing: 6) {
             if live.isEmpty {
-                HStack(alignment: .center, spacing: 0) {
-                    Image(systemName: "moon.zzz.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.secondary.opacity(0.68))
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-                .background(
-                    Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038),
-                    in: Capsule()
+                BottomDockIdleTrayView(
+                    idleTooltip: idleLiveTooltip(snapshot: snapshot, activeAgents: todayActiveAgents),
+                    onOpenSessionExplorer: { store.openSessionExplorer() }
                 )
-                .overlay {
-                    Capsule().strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
-                        lineWidth: 0.5
-                    )
-                }
-                .help(idleLiveTooltip(snapshot: snapshot, activeAgents: todayActiveAgents))
-                .accessibilityLabel(L("All agents idle"))
             } else {
                 BottomDockLiveTrayView(
                     live: live,
@@ -2370,7 +2345,8 @@ struct BottomDockBarView: View {
                     selectedModelAgent: selectedModelAgent,
                     maxIcons: maxIcons,
                     isPopoverOpen: store.isPopoverOpen,
-                    onFocusAgentFromLive: onFocusAgentFromLive
+                    onFocusAgentFromLive: onFocusAgentFromLive,
+                    onOpenSessionExplorer: { store.openSessionExplorer() }
                 )
             }
 
@@ -2729,6 +2705,7 @@ private struct BottomDockLiveTrayView: View {
     let maxIcons: Int
     let isPopoverOpen: Bool
     let onFocusAgentFromLive: (String, (TimePeriod, Int)) -> Void
+    let onOpenSessionExplorer: () -> Void
 
     @State private var hoveredDockAgent: LiveAgent?
 
@@ -2740,10 +2717,17 @@ private struct BottomDockLiveTrayView: View {
         }
         let trayFill = Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
         let trayBorder = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
+        let summaryTooltip = liveSummaryTooltip(live)
 
-        HStack(alignment: .center, spacing: 5) {
-            LiveDot(active: isPopoverOpen, reduceMotion: reduceMotion)
-                .help(liveSummaryTooltip(live))
+        HStack(alignment: .center, spacing: 4.5) {
+            SessionExplorerDockButton(
+                isActive: true,
+                isAnimating: isPopoverOpen,
+                reduceMotion: reduceMotion,
+                tooltip: "\(L("Open Session Explorer"))\n\(summaryTooltip)",
+                accessibilityHintText: summaryTooltip,
+                action: onOpenSessionExplorer
+            )
 
             Rectangle()
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11))
@@ -2787,8 +2771,8 @@ private struct BottomDockLiveTrayView: View {
                 )
             }
         }
-        .padding(.leading, 6.5)
-        .padding(.trailing, 4.5)
+        .padding(.leading, 3)
+        .padding(.trailing, 3)
         .frame(height: 26)
         .background(trayFill, in: Capsule())
         .overlay { Capsule().strokeBorder(trayBorder, lineWidth: 0.5) }
@@ -3246,102 +3230,5 @@ private struct FooterHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
-    }
-}
-
-/// Pulsing "activity now" beacon for the working-now card: a green dot
-/// with a CoreAnimation ring that expands and fades only while the popover
-/// is visible and Reduce Motion is off.
-struct LiveDot: View {
-    var active: Bool
-    var reduceMotion: Bool = false
-
-    var body: some View {
-        let shouldPulse = active && !reduceMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        ZStack {
-            if shouldPulse {
-                CoreAnimationPulseRing()
-            } else if active {
-                Circle()
-                    .fill(Color.green.opacity(0.22))
-                    .frame(width: 12, height: 12)
-            }
-            Circle()
-                .fill(Color.green)
-                .frame(width: 7, height: 7)
-        }
-        .frame(width: 13, height: 13)
-    }
-}
-
-private struct CoreAnimationPulseRing: NSViewRepresentable {
-    func makeNSView(context _: Context) -> PulseRingNSView {
-        PulseRingNSView(frame: NSRect(x: 0, y: 0, width: 13, height: 13))
-    }
-
-    func updateNSView(_ nsView: PulseRingNSView, context _: Context) {
-        nsView.startAnimatingIfNeeded()
-    }
-
-    static func dismantleNSView(_ nsView: PulseRingNSView, coordinator _: ()) {
-        nsView.stopAnimating()
-    }
-}
-
-private final class PulseRingNSView: NSView {
-    private let ringLayer = CAShapeLayer()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.masksToBounds = false
-
-        let size: CGFloat = 7
-        ringLayer.bounds = CGRect(x: 0, y: 0, width: size, height: size)
-        ringLayer.position = CGPoint(x: frameRect.width / 2, y: frameRect.height / 2)
-        ringLayer.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: size, height: size), transform: nil)
-        ringLayer.fillColor = nil
-        ringLayer.strokeColor = NSColor.systemGreen.cgColor
-        ringLayer.lineWidth = 1.5
-        ringLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-        layer?.addSublayer(ringLayer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layout() {
-        super.layout()
-        ringLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        ringLayer.strokeColor = NSColor.systemGreen.cgColor
-    }
-
-    func startAnimatingIfNeeded() {
-        guard ringLayer.animation(forKey: "pulse") == nil else { return }
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 1.0
-        scale.toValue = 2.1
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.7
-        fade.toValue = 0.0
-
-        let group = CAAnimationGroup()
-        group.animations = [scale, fade]
-        group.duration = 1.4
-        group.repeatCount = .infinity
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        group.isRemovedOnCompletion = false
-        ringLayer.add(group, forKey: "pulse")
-    }
-
-    func stopAnimating() {
-        ringLayer.removeAllAnimations()
     }
 }
