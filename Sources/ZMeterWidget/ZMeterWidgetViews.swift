@@ -160,7 +160,7 @@ struct ZMeterMediumWidgetView: View {
                 compactPercent(label: L("5h"), remainingPercent: session, orientation: orientation)
             }
             if let weekly = quota.weeklyRemainingPercent {
-                compactPercent(label: L("Wk"), remainingPercent: weekly, orientation: orientation)
+                compactPercent(label: "7d", remainingPercent: weekly, orientation: orientation)
             }
             if let nextReset {
                 ZMeterWidgetResetStampView(

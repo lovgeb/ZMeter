@@ -24,7 +24,7 @@ struct ZMeterLargeSingleProviderView: View {
             VStack(spacing: 10) {
                 if let session = quota.sessionRemainingPercent {
                     quotaWindowCard(
-                        title: widgetL("5h Session", zh: "5h 窗口"),
+                        title: L("5h"),
                         remainingPercent: session,
                         resetsAt: quota.sessionResetsAt,
                         pace: sessionPace,
@@ -33,7 +33,7 @@ struct ZMeterLargeSingleProviderView: View {
                 }
                 if let weekly = quota.weeklyRemainingPercent {
                     quotaWindowCard(
-                        title: widgetL("Weekly", zh: "周配额"),
+                        title: "7d",
                         remainingPercent: weekly,
                         resetsAt: quota.weeklyResetsAt,
                         pace: weeklyPace,

@@ -86,7 +86,7 @@ struct ZMeterSmallWidgetView: View {
                 }
                 if let weekly = quota.weeklyRemainingPercent {
                     ZMeterWidgetWindowMeter(
-                        title: widgetL("Weekly", zh: "周配额"),
+                        title: "7d",
                         remainingPercent: weekly,
                         resetsAt: quota.weeklyResetsAt,
                         pace: weeklyPace,
@@ -190,7 +190,7 @@ struct ZMeterSmallWidgetView: View {
                         metricLine(label: L("5h"), remainingPercent: session, orientation: orientation)
                     }
                     if let weekly = quota.weeklyRemainingPercent {
-                        metricLine(label: L("Wk"), remainingPercent: weekly, orientation: orientation)
+                        metricLine(label: "7d", remainingPercent: weekly, orientation: orientation)
                     }
                 } else {
                     Text(L("No quota"))

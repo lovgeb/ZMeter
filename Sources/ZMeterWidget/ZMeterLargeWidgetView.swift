@@ -185,7 +185,7 @@ struct ZMeterLargeWidgetView: View {
                     fromRemaining: weekly,
                     orientation: orientation
                 ) ?? "—"
-                Text("\(L("Wk")) \(formatted)")
+                Text("7d \(formatted)")
                     .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -279,7 +279,7 @@ private struct ZMeterLargeRichProviderCard: View {
             }
             if let weekly = quota.weeklyRemainingPercent {
                 ZMeterWidgetWindowMeter(
-                    title: widgetL("Weekly", zh: "周配额"),
+                    title: "7d",
                     remainingPercent: weekly,
                     resetsAt: quota.weeklyResetsAt,
                     pace: weeklyPace,
