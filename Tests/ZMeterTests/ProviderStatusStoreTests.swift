@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class ProviderStatusStoreTests: XCTestCase {
-    private let anchorDate = Date(timeIntervalSince1970: 1_767_268_800) // 2026-01-01T12:00:00Z
+    let anchorDate = Date(timeIntervalSince1970: 1_767_268_800) // 2026-01-01T12:00:00Z
     private var suiteName = ""
     private var testDefaults: UserDefaults?
 
@@ -24,12 +24,12 @@ final class ProviderStatusStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeStore() throws -> Store {
+    func makeStore() throws -> Store {
         let defaults = try XCTUnwrap(testDefaults)
         return Store(defaults: defaults, now: { self.anchorDate })
     }
 
-    private func makeQuota(provider: String, session: Double = 80, weekly: Double = 60) -> ProviderQuota {
+    func makeQuota(provider: String, session: Double = 80, weekly: Double = 60) -> ProviderQuota {
         ProviderQuota(
             provider: provider,
             plan: "Pro",

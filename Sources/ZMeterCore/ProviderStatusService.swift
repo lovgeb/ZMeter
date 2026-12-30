@@ -75,10 +75,48 @@ public struct ProviderStatusEndpoint: Equatable, Sendable {
         return result
     }()
 
+    public static let linkOnlyStatusPageURLs: [String: URL] = {
+        let rawPages: [String: String] = [
+            "z.ai": "https://status.z.ai",
+            "kimi": "https://status.moonshot.ai",
+            "minimax": "https://status.minimax.io",
+            "opencode-go": "https://status.opencode.ai",
+            "deepseek": "https://status.deepseek.com",
+            "openrouter": "https://status.openrouter.ai",
+            "mistral": "https://status.mistral.ai",
+            "cohere": "https://status.cohere.com",
+            "perplexity": "https://status.perplexity.com",
+            "grok": "https://status.x.ai",
+            "kiro": "https://health.aws.amazon.com/health/status",
+            "warp": "https://status.warp.dev",
+            "zed": "https://status.zed.dev"
+        ]
+        var result: [String: URL] = [:]
+        for (key, rawURL) in rawPages {
+            guard let url = URL(string: rawURL),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty else { continue }
+            result[key] = url
+        }
+        return result
+    }()
+
     public static func endpoint(for rawProvider: String) -> ProviderStatusEndpoint? {
         let key = QuotaParser.canonicalKey(for: rawProvider)
         guard !key.isEmpty else { return nil }
         return supportedEndpoints[key]
+    }
+
+    public static func supportsStatusPolling(for rawProvider: String) -> Bool {
+        let key = ProviderCatalog.normalizeProviderKey(rawProvider)
+        guard !key.isEmpty else { return false }
+        return supportedEndpoints[key] != nil
+    }
+
+    public static func statusPageURL(for rawProvider: String) -> URL? {
+        let key = ProviderCatalog.normalizeProviderKey(rawProvider)
+        guard !key.isEmpty else { return nil }
+        return supportedEndpoints[key]?.statusPageURL ?? linkOnlyStatusPageURLs[key]
     }
 
     public func isAllowedStatusPageURL(_ candidate: URL) -> Bool {

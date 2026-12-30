@@ -826,7 +826,12 @@ private let zhMap: [String: String] = [
     "Cache %": "缓存率",
     "Input": "输入",
     "Output": "输出",
-    "Time": "时间"
+    "Time": "时间",
+    "Provider Status": "服务商状态",
+    "Status Page": "状态页",
+    "Open %@ status page": "打开 %@ 状态页",
+    "Status checks disabled": "状态检查已关闭",
+    "Status not checked yet": "尚未检查状态"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

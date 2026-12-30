@@ -7,7 +7,7 @@
         "file": "Sources/ZMeter/AppDelegate.swift",
         "line": 7
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1158 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1159 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -50,7 +50,7 @@
       "location": {
         "character": 5,
         "file": "Sources/ZMeter/AppDelegate.swift",
-        "line": 1002
+        "line": 1003
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 13",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -65,7 +65,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/AppDelegate.swift",
-        "line": 1002
+        "line": 1003
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 97 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -80,9 +80,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/AppDelegate.swift",
-        "line": 1303
+        "line": 1304
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1303",
+      "reason": "File should contain 1000 lines or less: currently contains 1304",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1295,9 +1295,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/ProvidersAndKeysSectionView.swift",
-        "line": 22
+        "line": 6
       },
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 349 lines",
+      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 290 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -2765,9 +2765,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 858
+        "line": 863
       },
-      "reason": "File should contain 400 lines or less: currently contains 858",
+      "reason": "File should contain 400 lines or less: currently contains 863",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

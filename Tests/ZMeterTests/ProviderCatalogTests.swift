@@ -136,6 +136,86 @@ final class ProviderCatalogTests: XCTestCase {
             XCTFail("Expected HTTP 403 to fail with authenticationFailed")
         }
     }
+
+    func testStaticStatusPageURLCatalogAndNormalization() throws {
+        let polledKeys = ["claude", "codex", "copilot", "cursor", "google-one"]
+        let linkOnlyKeys = [
+            "z.ai", "kimi", "minimax", "opencode-go",
+            "deepseek", "openrouter", "mistral", "cohere",
+            "perplexity", "grok", "kiro", "warp", "zed"
+        ]
+
+        XCTAssertEqual(Set(ProviderStatusEndpoint.supportedEndpoints.keys), Set(polledKeys))
+
+        for key in polledKeys + linkOnlyKeys {
+            let url = try XCTUnwrap(
+                ProviderStatusEndpoint.statusPageURL(for: key),
+                "Expected status page URL for \(key)"
+            )
+            XCTAssertEqual(url.scheme?.lowercased(), "https", "Expected https URL for \(key)")
+            XCTAssertNil(url.user)
+            XCTAssertNil(url.password)
+            XCTAssertFalse((url.host ?? "").isEmpty, "Expected non-empty host for \(key)")
+            XCTAssertEqual(
+                ProviderStatusEndpoint.supportsStatusPolling(for: key),
+                polledKeys.contains(key)
+            )
+        }
+
+        // Alias normalization resolves to canonical provider status URLs.
+        XCTAssertEqual(
+            ProviderStatusEndpoint.statusPageURL(for: "openai"),
+            ProviderStatusEndpoint.statusPageURL(for: "codex")
+        )
+        XCTAssertEqual(
+            ProviderStatusEndpoint.statusPageURL(for: "glm"),
+            ProviderStatusEndpoint.statusPageURL(for: "z.ai")
+        )
+        XCTAssertEqual(
+            ProviderStatusEndpoint.statusPageURL(for: "moonshot"),
+            ProviderStatusEndpoint.statusPageURL(for: "kimi")
+        )
+        XCTAssertEqual(
+            ProviderStatusEndpoint.statusPageURL(for: "gemini"),
+            ProviderStatusEndpoint.statusPageURL(for: "google-one")
+        )
+
+        // Local-only CLI tools and custom/unknown providers return nil.
+        for unsupported in ["cline", "goose", "pi", "my-private-gateway", ""] {
+            XCTAssertNil(ProviderStatusEndpoint.statusPageURL(for: unsupported))
+            XCTAssertFalse(ProviderStatusEndpoint.supportsStatusPolling(for: unsupported))
+        }
+    }
+
+    func testPollStatusesSkipsLinkOnlyProviders() async {
+        let transport = RecordingStatusTransport()
+        let service = ProviderStatusService(transport: transport)
+
+        let results = await service.pollStatuses(for: [
+            "z.ai", "kimi", "minimax", "opencode-go",
+            "deepseek", "openrouter", "mistral", "cohere",
+            "perplexity", "grok", "kiro", "warp", "zed"
+        ])
+
+        XCTAssertTrue(results.isEmpty)
+        let requestedURLs = await transport.requestedURLs()
+        XCTAssertTrue(requestedURLs.isEmpty)
+    }
+}
+
+private actor RecordingStatusTransport: ProviderStatusTransport {
+    private var urls: [URL] = []
+
+    func fetch(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse {
+        if let url = request.url {
+            urls.append(url)
+        }
+        return ProviderStatusHTTPResponse(statusCode: 200, body: Data())
+    }
+
+    func requestedURLs() -> [URL] {
+        urls
+    }
 }
 
 private final class InMemoryCatalogKeyStore: APIKeyStoring {
