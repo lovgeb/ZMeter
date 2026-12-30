@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 import ZMeterShared
 
 #if canImport(AppIntents)
@@ -73,6 +74,34 @@ import ZMeterShared
 
         func perform() async throws -> some IntentResult {
             WidgetRefreshSignal.post()
+            return .result()
+        }
+    }
+
+    @available(macOS 14.0, *)
+    struct SwitchWidgetProviderIntent: AppIntent {
+        static let title: LocalizedStringResource = "Switch ZMeter Provider"
+        static let description = IntentDescription(
+            "Cycles to the next or previous active AI provider in the Provider Switcher widget."
+        )
+        static let openAppWhenRun: Bool = false
+
+        @Parameter(title: "Step")
+        var step: Int
+
+        init() {
+            step = 1
+        }
+
+        init(step: Int) {
+            self.step = step
+        }
+
+        func perform() async throws -> some IntentResult {
+            let snapshot = WidgetSnapshotStore.shared.load()
+            let count = snapshot?.allQuotaItems.count ?? 0
+            WidgetProviderSwitcherStore.shared.step(delta: step, providerCount: count)
+            WidgetCenter.shared.reloadTimelines(ofKind: ZMeterWidgetKind.providerSwitcher)
             return .result()
         }
     }

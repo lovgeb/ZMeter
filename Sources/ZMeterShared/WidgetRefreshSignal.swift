@@ -5,6 +5,7 @@ public enum WidgetDisplayScope: Equatable, Sendable {
     case small
     case medium
     case large
+    case extraLarge
 }
 
 /// Bounded provider slice rendered in `.systemLarge` widgets.
@@ -33,7 +34,8 @@ public enum WidgetRefreshSchedule {
     ) -> Date {
         let defaultNext = now.addingTimeInterval(defaultRefreshInterval)
         guard let snapshot else { return defaultNext }
-        let resolution = snapshot.resolveProvider(forProviderKey: providerKey, uncapped: scope == .large)
+        let isUncapped = scope == .large || scope == .extraLarge
+        let resolution = snapshot.resolveProvider(forProviderKey: providerKey, uncapped: isUncapped)
         if resolution.isPinnedUnavailable {
             return defaultNext
         }
@@ -44,6 +46,8 @@ public enum WidgetRefreshSchedule {
             resolution.items.map(\.quota)
         case .large:
             snapshot.largeWidgetDisplaySlice(forProviderKey: providerKey).items.map(\.quota)
+        case .extraLarge:
+            snapshot.extraLargeWidgetDisplaySlice(forProviderKey: providerKey).items.map(\.quota)
         }
         guard let nextReset = WidgetResetFormatter.nextResetDate(in: displayed, after: now) else {
             return defaultNext
