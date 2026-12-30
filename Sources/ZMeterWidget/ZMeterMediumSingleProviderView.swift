@@ -11,9 +11,6 @@ struct ZMeterMediumSingleProviderView: View {
     var paceSchedule: QuotaPaceSchedule = .default
     let now: Date
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
     var body: some View {
         let quota = item.quota
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
@@ -49,25 +46,26 @@ struct ZMeterMediumSingleProviderView: View {
     }
 
     private func heroSection(quota: ProviderQuota, dominantTier: QuotaPaceTier?) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+        let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
+        return HStack(alignment: .center, spacing: 10) {
             ZMeterWidgetSingleProviderGauge(
                 item: item,
                 isStale: isStale,
                 orientation: orientation,
                 paceSchedule: paceSchedule,
                 now: now,
-                scale: 1.7,
+                scale: 1.65,
                 frameSize: 32
             )
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 1.5) {
                 Text(quota.displayTitle)
                     .font(.system(size: 14.5, weight: .bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if !quota.plan.isEmpty {
-                    Text(quota.plan)
+                if !compactPlan.isEmpty {
+                    Text(compactPlan)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -98,50 +96,28 @@ struct ZMeterMediumSingleProviderView: View {
         pace: QuotaPaceAssessment?,
         isWeekly: Bool
     ) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let percentText = QuotaOrientationFormatter.labeledPercent(
-            fromRemaining: remainingPercent,
-            orientation: orientation
-        ) ?? "—"
-        let fillFraction = QuotaOrientationFormatter.barFillFraction(
-            fromRemaining: remainingPercent,
-            orientation: orientation
-        ) ?? 0
-        let barColor = ZMeterWidgetQuotaStyling.windowBarColor(
+        ZMeterWidgetWindowMeter(
+            title: title,
             remainingPercent: remainingPercent,
+            resetsAt: resetsAt,
             pace: pace,
             isWeekly: isWeekly,
-            isFullColor: isFullColor,
-            colorScheme: colorScheme
+            orientation: orientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
+            now: now,
+            showsOrientationLabel: true,
+            useFullResetLabel: true,
+            titleFontSize: 11,
+            titleWeight: .semibold,
+            titleIsPrimary: true,
+            valueFontSize: 18,
+            barHeight: 6,
+            contentSpacing: 6,
+            pushesValueToBottom: true
         )
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let resetsAt, resetsAt > now {
-                    Text(WidgetResetFormatter.shortStamp(for: resetsAt, now: now, style: resetTimeDisplayStyle))
-                        .font(.system(size: 10, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .minimumScaleFactor(0.85)
-                }
-            }
-
-            Text(percentText)
-                .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            ZMeterWidgetQuotaProgressBar(fraction: fillFraction, fillColor: barColor, height: 6)
-        }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .zmeterWidgetCardChrome(cornerRadius: 10)
+        .zmeterWidgetCardChrome(cornerRadius: 11)
     }
 }

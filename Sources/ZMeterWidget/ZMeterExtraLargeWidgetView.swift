@@ -115,7 +115,8 @@ struct ZMeterExtraLargeWidgetView: View {
     ) -> some View {
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
-        let title = quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) \(quota.plan)"
+        let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
+        let title = compactPlan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) \(compactPlan)"
 
         return HStack(alignment: .center, spacing: 10) {
             ZMeterWidgetSingleProviderGauge(

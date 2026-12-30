@@ -124,14 +124,15 @@ struct ZMeterProviderIdentityView: View {
     let minWidth: CGFloat
 
     var body: some View {
+        let displayPlan = SharedPlanFormatter.compactLabel(plan)
         VStack(alignment: .leading, spacing: spacing) {
             Text(title)
                 .font(.system(size: providerFontSize, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if !plan.isEmpty {
-                Text(plan)
+            if !displayPlan.isEmpty {
+                Text(displayPlan)
                     .font(.system(size: planFontSize, weight: .regular))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -255,8 +256,8 @@ struct ZMeterWidgetCardChromeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let isFullColor = renderingMode.isFullColor
-        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.06 : 0.04) : 0.10
-        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
+        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.06 : 0.038) : 0.10
+        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.07 : 0.05) : 0.22
         content
             .background {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -264,7 +265,7 @@ struct ZMeterWidgetCardChromeModifier: ViewModifier {
             }
             .overlay {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
+                    .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.65)
             }
     }
 }

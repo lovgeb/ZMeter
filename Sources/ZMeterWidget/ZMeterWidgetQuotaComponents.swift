@@ -50,6 +50,16 @@ enum ZMeterWidgetQuotaStyling {
             return SharedQuotaColors.critical(for: colorScheme)
         }
     }
+
+    static func paceMarkerFraction(
+        pace: QuotaPaceAssessment?,
+        orientation: StatusBarQuotaOrientation
+    ) -> Double? {
+        guard let pace, pace.hasElapsedMarker else { return nil }
+        let raw = orientation == .used ? pace.elapsedFraction : pace.remainingTimeFraction
+        guard raw.isFinite else { return nil }
+        return min(max(raw, 0.02), 0.98)
+    }
 }
 
 struct ZMeterWidgetPaceBadge: View {
@@ -89,13 +99,20 @@ struct ZMeterWidgetQuotaProgressBar: View {
     let fraction: Double
     let fillColor: Color
     var height: CGFloat = 7
+    var markerFraction: Double?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         let clamped = min(max(fraction, 0), 1)
-        let trackOpacity: Double = renderingMode.isFullColor ? (colorScheme == .dark ? 0.10 : 0.08) : 0.18
+        let isFullColor = renderingMode.isFullColor
+        let trackOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.10 : 0.08) : 0.18
+        let markerColor: Color = isFullColor
+            ? (colorScheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.65))
+            : Color.primary.opacity(0.85)
+        let markerHalo: Color = colorScheme == .dark ? Color.black.opacity(0.45) : Color.white.opacity(0.75)
+
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule()
@@ -106,8 +123,84 @@ struct ZMeterWidgetQuotaProgressBar: View {
                         .frame(width: max(height - 1, proxy.size.width * clamped))
                         .zmeterWidgetAccentable()
                 }
+                if let markerFraction, markerFraction.isFinite, proxy.size.width > 8 {
+                    let clampedMarker = min(max(markerFraction, 0.02), 0.98)
+                    let tickX = max(1, min(proxy.size.width - 1, proxy.size.width * clampedMarker))
+                    RoundedRectangle(cornerRadius: 0.75, style: .continuous)
+                        .fill(markerColor)
+                        .frame(width: 1.5, height: height + 3)
+                        .shadow(color: markerHalo, radius: 0.5, x: 0, y: 0)
+                        .offset(x: tickX - 0.75)
+                }
             }
+            .frame(height: height)
         }
         .frame(height: height)
+    }
+}
+
+struct ZMeterWidgetTokenBreakdownStrip: View {
+    let totals: WidgetTokenTotals
+
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        let dividerOpacity: Double = renderingMode.isFullColor ? 0.12 : 0.28
+
+        HStack(spacing: 0) {
+            tokenColumn(
+                label: widgetL("Input", zh: "输入"),
+                value: SharedTokenFormatter.tokens(totals.todayInputTokens)
+            )
+            Rectangle()
+                .fill(Color.primary.opacity(dividerOpacity))
+                .frame(width: 1, height: 12)
+            tokenColumn(
+                label: widgetL("Output", zh: "输出"),
+                value: SharedTokenFormatter.tokens(totals.todayOutputTokens)
+            )
+            Rectangle()
+                .fill(Color.primary.opacity(dividerOpacity))
+                .frame(width: 1, height: 12)
+            tokenColumn(
+                label: widgetL("Cache", zh: "缓存"),
+                value: SharedTokenFormatter.tokens(totals.todayCacheTokens)
+            )
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .zmeterWidgetCardChrome(cornerRadius: 11)
+    }
+
+    private func tokenColumn(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(.primary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct ZMeterWidgetRunningHotIcon: View {
+    var fontSize: CGFloat = 10.5
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        let color: Color = renderingMode.isFullColor
+            ? SharedQuotaColors.critical(for: colorScheme)
+            : .primary
+        Image(systemName: "flame.fill")
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(color)
+            .zmeterWidgetAccentable()
+            .accessibilityLabel(L("Running hot"))
     }
 }

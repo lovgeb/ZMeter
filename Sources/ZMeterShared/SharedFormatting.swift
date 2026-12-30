@@ -17,6 +17,27 @@ public enum SharedPercentFormatter {
     }
 }
 
+public enum SharedPlanFormatter {
+    private static let trailingRenewalPattern = try? NSRegularExpression(
+        pattern: #"\s*[\(（]\s*(?:(?:renews?|renewing|expires?|expiring|resets?|valid\s+until)\b"#
+            + #"|续费|到期|有效期至)[^\)）]*[\)）]\s*$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Strips verbose trailing parenthetical renewal or expiry clauses (for example
+    /// `"GLM Coding Max (renews 2027-01-23)"` -> `"GLM Coding Max"`) so compact widget
+    /// subtitles stay readable without awkward mid-date truncation.
+    public static func compactLabel(_ rawPlan: String) -> String {
+        let trimmed = rawPlan.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let regex = trailingRenewalPattern else {
+            return trimmed
+        }
+        let range = NSRange(trimmed.startIndex ..< trimmed.endIndex, in: trimmed)
+        return regex.stringByReplacingMatches(in: trimmed, range: range, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 public enum SharedDateFormatter {
     /// Resolves the formatting locale. When an explicit `locale` is provided it is used directly;
     /// otherwise `currentLocale` is preserved whenever its language matches `chinese` so macOS

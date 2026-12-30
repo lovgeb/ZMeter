@@ -12,9 +12,6 @@ struct ZMeterLargeSingleProviderView: View {
     var paceSchedule: QuotaPaceSchedule = .default
     let now: Date
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
     var body: some View {
         let quota = item.quota
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
@@ -48,14 +45,15 @@ struct ZMeterLargeSingleProviderView: View {
             Spacer(minLength: 0)
 
             if let tokenTotals {
-                tokenBreakdownStrip(totals: tokenTotals)
+                ZMeterWidgetTokenBreakdownStrip(totals: tokenTotals)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func heroSection(quota: ProviderQuota, dominantTier: QuotaPaceTier?) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
+        return HStack(alignment: .center, spacing: 12) {
             ZMeterWidgetSingleProviderGauge(
                 item: item,
                 isStale: isStale,
@@ -72,8 +70,8 @@ struct ZMeterLargeSingleProviderView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if !quota.plan.isEmpty {
-                    Text(quota.plan)
+                if !compactPlan.isEmpty {
+                    Text(compactPlan)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -99,109 +97,27 @@ struct ZMeterLargeSingleProviderView: View {
         pace: QuotaPaceAssessment?,
         isWeekly: Bool
     ) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.065 : 0.045) : 0.10
-        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
-        let percentText = QuotaOrientationFormatter.labeledPercent(
-            fromRemaining: remainingPercent,
-            orientation: orientation
-        ) ?? "—"
-        let fillFraction = QuotaOrientationFormatter.barFillFraction(
-            fromRemaining: remainingPercent,
-            orientation: orientation
-        ) ?? 0
-        let barColor = ZMeterWidgetQuotaStyling.windowBarColor(
+        ZMeterWidgetWindowMeter(
+            title: title,
             remainingPercent: remainingPercent,
+            resetsAt: resetsAt,
             pace: pace,
             isWeekly: isWeekly,
-            isFullColor: isFullColor,
-            colorScheme: colorScheme
+            orientation: orientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
+            now: now,
+            showsOrientationLabel: true,
+            useFullResetLabel: true,
+            titleFontSize: 12.5,
+            titleWeight: .semibold,
+            titleIsPrimary: true,
+            resetFontSize: 11.5,
+            valueFontSize: 17,
+            barHeight: 7,
+            contentSpacing: 8
         )
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let resetsAt, resetsAt > now {
-                    Text(WidgetResetFormatter.resetsLabel(for: resetsAt, now: now, style: resetTimeDisplayStyle))
-                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-
-            Text(percentText)
-                .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            ZMeterWidgetQuotaProgressBar(fraction: fillFraction, fillColor: barColor)
-        }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
-        .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.primary.opacity(fillOpacity))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
-        }
-    }
-
-    private func tokenBreakdownStrip(totals: WidgetTokenTotals) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.065 : 0.045) : 0.10
-        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.06) : 0.24
-        let dividerOpacity: Double = isFullColor ? 0.12 : 0.28
-
-        return HStack(spacing: 0) {
-            tokenColumn(
-                label: widgetL("Input", zh: "输入"),
-                value: SharedTokenFormatter.tokens(totals.todayInputTokens)
-            )
-            Rectangle()
-                .fill(Color.primary.opacity(dividerOpacity))
-                .frame(width: 1, height: 14)
-            tokenColumn(
-                label: widgetL("Output", zh: "输出"),
-                value: SharedTokenFormatter.tokens(totals.todayOutputTokens)
-            )
-            Rectangle()
-                .fill(Color.primary.opacity(dividerOpacity))
-                .frame(width: 1, height: 14)
-            tokenColumn(
-                label: widgetL("Cache", zh: "缓存"),
-                value: SharedTokenFormatter.tokens(totals.todayCacheTokens)
-            )
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(fillOpacity))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
-        }
-    }
-
-    private func tokenColumn(label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .frame(maxWidth: .infinity)
+        .zmeterWidgetCardChrome(cornerRadius: 14)
     }
 }

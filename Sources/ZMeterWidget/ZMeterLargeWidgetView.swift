@@ -13,53 +13,100 @@ struct ZMeterLargeWidgetView: View {
         let orientation = snapshot.displaySettings.quotaOrientation
         let resolution = snapshot.resolveProvider(forProviderKey: selectedProviderKey, uncapped: true)
         let slice = snapshot.largeWidgetDisplaySlice(forProviderKey: selectedProviderKey)
-        let isCompactLayout = slice.items.count > 5 || slice.overflowCount > 0
-        let rowSpacing: CGFloat = isCompactLayout ? 5 : 8
-        let verticalPadding: CGFloat = isCompactLayout ? 5 : 7
+        let usesRichCards = slice.overflowCount == 0 && (2 ... 3).contains(slice.items.count)
 
         ZMeterWidgetStateContainer(
             snapshot: snapshot,
             now: now,
             resolution: resolution,
             hasItems: !slice.items.isEmpty,
-            headerSpacing: 10,
+            headerSpacing: usesRichCards ? 8 : 10,
             emptyGaugeScale: 1.25,
             emptyGaugeFrameSize: 26,
             emptyFontSize: 12.5
         ) {
-            if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
-                ZMeterLargeSingleProviderView(
-                    item: singleItem,
-                    tokenTotals: snapshot.tokenTotals,
+            contentView(slice: slice, isStale: isStale, orientation: orientation, usesRichCards: usesRichCards)
+        }
+    }
+
+    @ViewBuilder
+    private func contentView(
+        slice: WidgetLargeDisplaySlice,
+        isStale: Bool,
+        orientation: StatusBarQuotaOrientation,
+        usesRichCards: Bool
+    ) -> some View {
+        if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
+            ZMeterLargeSingleProviderView(
+                item: singleItem,
+                tokenTotals: snapshot.tokenTotals,
+                isStale: isStale,
+                orientation: orientation,
+                resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
+                paceSchedule: snapshot.displaySettings.paceSchedule,
+                now: now
+            )
+        } else if usesRichCards {
+            richCardsList(items: slice.items, isStale: isStale, orientation: orientation)
+        } else {
+            compactRowsList(slice: slice, isStale: isStale, orientation: orientation)
+        }
+    }
+
+    private func richCardsList(
+        items: [StatusBarQuotaItem],
+        isStale: Bool,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        let isThreeCards = items.count == 3
+        return VStack(alignment: .leading, spacing: isThreeCards ? 8 : 10) {
+            ZMeterWidgetQuotaSectionHeader(orientation: orientation)
+            ForEach(items) { item in
+                ZMeterLargeRichProviderCard(
+                    item: item,
                     isStale: isStale,
                     orientation: orientation,
                     resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                     paceSchedule: snapshot.displaySettings.paceSchedule,
-                    now: now
+                    now: now,
+                    compact: isThreeCards
                 )
-            } else {
-                VStack(alignment: .leading, spacing: rowSpacing) {
-                    ZMeterWidgetQuotaSectionHeader(orientation: orientation)
-                    ForEach(slice.items) { item in
-                        largeProviderRow(
-                            item: item,
-                            isStale: isStale,
-                            orientation: orientation,
-                            verticalPadding: verticalPadding
-                        )
-                    }
-                    if slice.overflowCount > 0 {
-                        HStack(spacing: 4) {
-                            Text(String(format: L("+%d more"), slice.overflowCount))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 4)
-                    }
-                }
-                Spacer(minLength: 0)
             }
+            Spacer(minLength: 0)
+            if items.count == 2, let totals = snapshot.tokenTotals {
+                ZMeterWidgetTokenBreakdownStrip(totals: totals)
+            }
+        }
+    }
+
+    private func compactRowsList(
+        slice: WidgetLargeDisplaySlice,
+        isStale: Bool,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        let isCompactLayout = slice.items.count > 5 || slice.overflowCount > 0
+        let rowSpacing: CGFloat = isCompactLayout ? 5 : 8
+        let verticalPadding: CGFloat = isCompactLayout ? 5 : 7
+        return VStack(alignment: .leading, spacing: rowSpacing) {
+            ZMeterWidgetQuotaSectionHeader(orientation: orientation)
+            ForEach(slice.items) { item in
+                largeProviderRow(
+                    item: item,
+                    isStale: isStale,
+                    orientation: orientation,
+                    verticalPadding: verticalPadding
+                )
+            }
+            if slice.overflowCount > 0 {
+                HStack(spacing: 4) {
+                    Text(String(format: L("+%d more"), slice.overflowCount))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -70,6 +117,8 @@ struct ZMeterLargeWidgetView: View {
         verticalPadding: CGFloat
     ) -> some View {
         let quota = item.quota
+        let paceSchedule = snapshot.displaySettings.paceSchedule
+        let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
 
         return HStack(alignment: .center, spacing: 10) {
@@ -77,12 +126,11 @@ struct ZMeterLargeWidgetView: View {
                 item: item,
                 isStale: isStale,
                 orientation: orientation,
-                paceSchedule: snapshot.displaySettings.paceSchedule,
+                paceSchedule: paceSchedule,
                 now: now,
                 scale: 1.3,
                 frameSize: 26
             )
-
             ZMeterProviderIdentityView(
                 title: quota.displayTitle,
                 plan: quota.plan,
@@ -92,13 +140,13 @@ struct ZMeterLargeWidgetView: View {
                 minWidth: 84
             )
             .layoutPriority(0)
-
             Spacer(minLength: 6)
-
+            if dominantTier == .runningHot {
+                ZMeterWidgetRunningHotIcon(fontSize: 10)
+            }
             quotaMetricsStack(quota: quota, orientation: orientation)
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
-
             if let nextReset {
                 ZMeterWidgetResetStampView(
                     resetDate: nextReset,
@@ -142,113 +190,101 @@ struct ZMeterLargeWidgetView: View {
     }
 }
 
-struct ZMeterWidgetHeaderView: View {
-    let snapshot: WidgetSnapshot
-    var now: Date = .init()
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.widgetRenderingMode) private var renderingMode
+private struct ZMeterLargeRichProviderCard: View {
+    let item: StatusBarQuotaItem
+    let isStale: Bool
+    let orientation: StatusBarQuotaOrientation
+    let resetTimeDisplayStyle: ResetTimeDisplayStyle
+    let paceSchedule: QuotaPaceSchedule
+    let now: Date
+    let compact: Bool
 
     var body: some View {
-        let isStale = snapshot.isStale(now: now)
-        HStack(alignment: .center, spacing: 6) {
-            Text("ZMeter")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+        let quota = item.quota
+        let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
 
-            if let totals = snapshot.tokenTotals {
-                HStack(spacing: 5) {
-                    tokenPill(title: L("Today"), value: SharedTokenFormatter.tokens(totals.todayTokens))
-                    tokenPill(title: L("Week"), value: SharedTokenFormatter.tokens(totals.weekTokens))
+        VStack(alignment: .leading, spacing: compact ? 7 : 10) {
+            headerRow(quota: quota, dominantTier: dominantTier)
+            windowsRow(quota: quota)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, compact ? 9 : 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .zmeterWidgetCardChrome(cornerRadius: 12)
+    }
+
+    private func headerRow(quota: ProviderQuota, dominantTier: QuotaPaceTier?) -> some View {
+        let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
+        return HStack(alignment: .center, spacing: 10) {
+            ZMeterWidgetSingleProviderGauge(
+                item: item,
+                isStale: isStale,
+                orientation: orientation,
+                paceSchedule: paceSchedule,
+                now: now,
+                scale: compact ? 1.35 : 1.5,
+                frameSize: compact ? 26 : 30
+            )
+            VStack(alignment: .leading, spacing: 1) {
+                Text(quota.displayTitle)
+                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if !compactPlan.isEmpty {
+                    Text(compactPlan)
+                        .font(.system(size: compact ? 10 : 10.5, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
+            .layoutPriority(0)
+            Spacer(minLength: 6)
+            if let dominantTier {
+                ZMeterWidgetPaceBadge(
+                    tier: dominantTier,
+                    fontSize: 9.5,
+                    horizontalPadding: 7,
+                    verticalPadding: 2.5
+                )
+                .layoutPriority(1)
+            }
+        }
+    }
 
-            if isStale {
-                ZMeterWidgetStaleBadge(
-                    snapshot: snapshot,
+    private func windowsRow(quota: ProviderQuota) -> some View {
+        let sessionPace = QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
+        let weeklyPace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
+        return HStack(spacing: 12) {
+            if let session = quota.sessionRemainingPercent {
+                ZMeterWidgetWindowMeter(
+                    title: L("5h"),
+                    remainingPercent: session,
+                    resetsAt: quota.sessionResetsAt,
+                    pace: sessionPace,
+                    isWeekly: false,
+                    orientation: orientation,
+                    resetTimeDisplayStyle: resetTimeDisplayStyle,
                     now: now,
-                    isFullColor: renderingMode.isFullColor,
-                    colorScheme: colorScheme
+                    valueFontSize: compact ? 14.5 : 16,
+                    barHeight: compact ? 5.5 : 6
                 )
             }
-
-            Spacer(minLength: 4)
-
-            ZMeterWidgetRefreshButton()
-        }
-    }
-
-    private func tokenPill(title: String, value: String) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.10 : 0.06) : 0.12
-        let strokeOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.10 : 0.08) : 0.30
-        return HStack(spacing: 3) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(isFullColor ? .secondary : .primary)
-            Text(value)
-                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background {
-            Capsule().fill(Color.primary.opacity(fillOpacity))
-        }
-        .overlay {
-            Capsule().stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.75)
-        }
-        .lineLimit(1)
-    }
-}
-
-struct ZMeterWidgetRefreshButton: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
-    var body: some View {
-        #if canImport(AppIntents)
-            if #available(macOS 14.0, *) {
-                Button(intent: RefreshQuotaIntent()) {
-                    refreshIcon
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L("Refresh ZMeter"))
-            } else {
-                legacyRefreshLink
+            if let weekly = quota.weeklyRemainingPercent {
+                ZMeterWidgetWindowMeter(
+                    title: widgetL("Weekly", zh: "周配额"),
+                    remainingPercent: weekly,
+                    resetsAt: quota.weeklyResetsAt,
+                    pace: weeklyPace,
+                    isWeekly: true,
+                    orientation: orientation,
+                    resetTimeDisplayStyle: resetTimeDisplayStyle,
+                    now: now,
+                    valueFontSize: compact ? 14.5 : 16,
+                    barHeight: compact ? 5.5 : 6
+                )
             }
-        #else
-            legacyRefreshLink
-        #endif
-    }
-
-    @ViewBuilder
-    private var legacyRefreshLink: some View {
-        if let refreshURL = WidgetDeepLink.silentRefreshURL {
-            Link(destination: refreshURL) {
-                refreshIcon
-            }
-            .accessibilityLabel(L("Refresh ZMeter"))
         }
-    }
-
-    private var refreshIcon: some View {
-        let isFullColor = renderingMode.isFullColor
-        return Image(systemName: "arrow.clockwise")
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(isFullColor ? .secondary : .primary)
-            .frame(width: 22, height: 22)
-            .background {
-                Circle()
-                    .fill(Color.primary.opacity(isFullColor ? (colorScheme == .dark ? 0.10 : 0.06) : 0.12))
-            }
-            .overlay {
-                Circle()
-                    .stroke(
-                        Color.primary.opacity(isFullColor ? 0.10 : 0.30),
-                        lineWidth: 0.75
-                    )
-            }
     }
 }

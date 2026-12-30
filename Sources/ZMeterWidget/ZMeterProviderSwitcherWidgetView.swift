@@ -156,7 +156,8 @@ import ZMeterShared
             let isFullColor = renderingMode.isFullColor
             let sessionColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
             let weeklyColor = isFullColor ? SharedQuotaColors.maintenance(for: colorScheme) : .primary
-            let identityText = quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)"
+            let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
+            let identityText = compactPlan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(compactPlan)"
 
             return VStack(alignment: .leading, spacing: 2.5) {
                 Text(identityText)

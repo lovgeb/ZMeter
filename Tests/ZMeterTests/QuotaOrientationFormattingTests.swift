@@ -172,4 +172,33 @@ final class QuotaOrientationFormattingTests: XCTestCase {
             "5h 已用 25% · Weekly 已用 60%"
         )
     }
+
+    func testSharedPlanFormatterStripsTrailingRenewalClauses() {
+        XCTAssertEqual(
+            SharedPlanFormatter.compactLabel("GLM Coding Max (renews 2027-01-23)"),
+            "GLM Coding Max"
+        )
+        XCTAssertEqual(
+            SharedPlanFormatter.compactLabel("Pro (Renews Jan 12)"),
+            "Pro"
+        )
+        XCTAssertEqual(
+            SharedPlanFormatter.compactLabel("Plus (expires 2027-02-01)"),
+            "Plus"
+        )
+        XCTAssertEqual(
+            SharedPlanFormatter.compactLabel("Team（续费 2027-01-23）"),
+            "Team"
+        )
+        XCTAssertEqual(
+            SharedPlanFormatter.compactLabel("Claude Pro (5x)"),
+            "Claude Pro (5x)"
+        )
+        XCTAssertEqual(
+            SharedPlanFormatter.compactLabel("Pro (Annual)"),
+            "Pro (Annual)"
+        )
+        XCTAssertEqual(SharedPlanFormatter.compactLabel("  "), "")
+        XCTAssertEqual(SharedPlanFormatter.compactLabel("(renews 2027-01-23)"), "")
+    }
 }
