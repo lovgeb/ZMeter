@@ -120,6 +120,7 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertTrue(store.isShowingSettings)
     }
 
+    @MainActor
     func testOnboardingConstantsAndLocalization() {
         XCTAssertEqual(SetupCardView.maxVisibleDetectedAgents, 4)
         XCTAssertEqual(Store.tokscaleLoginCommand, "tokscale login")
