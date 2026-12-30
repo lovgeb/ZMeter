@@ -87,6 +87,9 @@ extension WebSessionQuotaPoller {
                 resetsAt: sevenDay.resetsAt
             ))
         }
+        guard !metrics.isEmpty else {
+            throw DirectAPIBalanceError.malformedResponse("Claude usage response missing quota windows")
+        }
         return ProviderQuota(
             provider: "Claude",
             canonicalKey: "claude",
@@ -155,6 +158,9 @@ extension WebSessionQuotaPoller {
                 resetsAt: secondary.resetsAt
             ))
         }
+        guard !metrics.isEmpty else {
+            throw DirectAPIBalanceError.malformedResponse("Codex usage response missing quota windows")
+        }
         return ProviderQuota(
             provider: "Codex",
             canonicalKey: "codex",
@@ -164,45 +170,6 @@ extension WebSessionQuotaPoller {
             weeklyRemainingPercent: secondary?.remaining,
             weeklyResetsAt: secondary?.resetsAt,
             metrics: metrics
-        )
-    }
-
-    static func fetchGenericSessionQuota(
-        providerKey: String,
-        credential: WebSessionCredential,
-        timeout: TimeInterval,
-        runner: DirectAPIHTTPTransport.ResponseRunner
-    ) throws -> ProviderQuota {
-        guard let url = sessionEndpointURL(for: providerKey) else {
-            throw DirectAPIBalanceError.invalidURL
-        }
-        let request: URLRequest
-        switch credential {
-        case let .sessionKey(rawSecret):
-            guard let cookieHeader = normalizeCookieHeader(raw: rawSecret, providerKey: providerKey) else {
-                throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
-            }
-            request = makeSessionRequest(url: url, cookieHeader: cookieHeader, timeout: timeout)
-        case let .oauthToken(payload):
-            request = makeOAuthRequest(
-                url: url,
-                accessToken: payload.accessToken,
-                tokenType: payload.tokenType,
-                timeout: timeout
-            )
-        }
-        let response = try executeRequest(request, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
-        let displayName = QuotaParser.displayName(forProvider: providerKey)
-        return ProviderQuota(
-            provider: displayName,
-            canonicalKey: providerKey,
-            plan: "Web",
-            sessionRemainingPercent: nil,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: nil,
-            weeklyResetsAt: nil,
-            metrics: []
         )
     }
 
@@ -254,15 +221,5 @@ extension WebSessionQuotaPoller {
             nil
         }
         return ParsedWindow(remaining: remaining, resetsAt: resetsAt)
-    }
-
-    private static func sessionEndpointURL(for providerKey: String) -> URL? {
-        switch providerKey {
-        case "cursor": URL(string: cursorUsageURLString)
-        case "kimi": URL(string: kimiUsageURLString)
-        case "minimax": URL(string: minimaxUsageURLString)
-        case "opencode-go": URL(string: opencodeUsageURLString)
-        default: nil
-        }
     }
 }

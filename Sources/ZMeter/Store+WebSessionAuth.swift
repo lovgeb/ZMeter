@@ -78,7 +78,12 @@ extension Store {
 
         let targetID = "provider-session:\(targetKey)"
         apiKeyStateRevision &+= 1
-        let context = APIKeyTestContext(targetKey: targetKey, targetID: targetID, revision: apiKeyStateRevision)
+        let context = APIKeyTestContext(
+            targetKey: targetKey,
+            targetID: targetID,
+            revision: apiKeyStateRevision,
+            authMode: .sessionKey
+        )
         quotaNoticeGeneration &+= 1
         testingKeyTargetID = targetID
         isTestingAPIKey = true
@@ -101,6 +106,7 @@ extension Store {
 
         providerKeySources[targetKey] = state.source
         providerKeychainPresence[targetKey] = state.hasKeychainKey
+        updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey, hasSessionKey: true)
         providerAuthModes[targetKey] = .sessionKey
         if sessionKeyDraft(forProvider: targetKey).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
             clearSessionKeyDraft(forProvider: targetKey)
@@ -122,6 +128,7 @@ extension Store {
                 guard let self, revision == self.apiKeyStateRevision else { return }
                 self.providerKeySources[targetKey] = state.source
                 self.providerKeychainPresence[targetKey] = state.hasKeychainKey
+                self.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey, hasSessionKey: false)
                 self.maybeFetchQuota(force: true, immediateWidgetReload: true)
                 self.onUpdate?()
             }
@@ -145,11 +152,13 @@ extension Store {
         activeOAuthPort = nil
         oauthCallbackURLDrafts.removeValue(forKey: targetKey)
 
+        let state = BrowserOAuthPKCE.generateRandomURLSafeString(byteCount: 24)
         let listener = OAuthLoopbackListener(
             expectedPath: config.callbackPath,
+            expectedState: state,
             onReady: { [weak self] port in
                 DispatchQueue.main.async {
-                    self?.handleOAuthListenerReady(port: port, config: config)
+                    self?.handleOAuthListenerReady(port: port, config: config, state: state)
                 }
             },
             onCallback: { [weak self] target in
@@ -221,15 +230,21 @@ extension Store {
                 guard let self, revision == self.apiKeyStateRevision else { return }
                 self.providerKeySources[targetKey] = state.source
                 self.providerKeychainPresence[targetKey] = state.hasKeychainKey
+                self.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey, hasOAuthToken: false)
                 self.maybeFetchQuota(force: true, immediateWidgetReload: true)
                 self.onUpdate?()
             }
         }
     }
 
-    private func handleOAuthListenerReady(port: Int, config: BrowserOAuthProviderConfig) {
+    private func handleOAuthListenerReady(port: Int, config: BrowserOAuthProviderConfig, state: String) {
         guard activeOAuthProviderKey == config.providerKey else { return }
-        guard let session = BrowserOAuthPKCE.makeSession(config: config, loopbackPort: port, now: now()) else {
+        guard let session = BrowserOAuthPKCE.makeSession(
+            config: config,
+            loopbackPort: port,
+            state: state,
+            now: now()
+        ) else {
             handleOAuthListenerError("Could not build OAuth authorization URL.", forProvider: config.providerKey)
             return
         }
@@ -269,7 +284,12 @@ extension Store {
         isExchangingOAuthToken = true
         apiKeyStateRevision &+= 1
         let targetID = "provider-oauth:\(targetKey)"
-        let context = APIKeyTestContext(targetKey: targetKey, targetID: targetID, revision: apiKeyStateRevision)
+        let context = APIKeyTestContext(
+            targetKey: targetKey,
+            targetID: targetID,
+            revision: apiKeyStateRevision,
+            authMode: .browserOAuth
+        )
         testingKeyTargetID = targetID
         isTestingAPIKey = true
         providerStatusNotices.removeValue(forKey: targetKey)
@@ -285,8 +305,9 @@ extension Store {
 
                 switch result {
                 case .success:
-                    self.providerKeySources[targetKey] = .oauthToken
-                    self.providerKeychainPresence[targetKey] = true
+                    let hasAPIKey = self.hasKeychainKey(forProvider: targetKey)
+                    self.providerKeySources[targetKey] = hasAPIKey ? .keychain : .oauthToken
+                    self.updateWebCredentialPresence(for: targetKey, hasAPIKey: hasAPIKey, hasOAuthToken: true)
                     self.providerAuthModes[targetKey] = .browserOAuth
                     self.runProviderConnectionProbe(context: context, fromSave: true)
                 case let .failure(error):

@@ -520,7 +520,7 @@ public struct APIKeyState: Equatable, Sendable {
 
     public init(source: APIKeySource) {
         self.source = source
-        hasKeychainKey = source.isKeychainBacked
+        hasKeychainKey = source == .keychain
     }
 }
 
@@ -1425,7 +1425,7 @@ public final class TokscaleService {
             for key in allKeys {
                 let source = currentAPIKeySource(forProvider: key)
                 sources[key] = source
-                presence[key] = source.isKeychainBacked
+                presence[key] = source == .keychain
             }
             var extSources: [String: APIKeySource] = [:]
             var extPresence: [String: Bool] = [:]

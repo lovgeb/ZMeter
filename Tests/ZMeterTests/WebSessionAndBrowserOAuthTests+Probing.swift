@@ -160,11 +160,124 @@ extension WebSessionAndBrowserOAuthTests {
         sub.cancel()
 
         XCTAssertEqual(store.keySource(forProvider: "claude"), .sessionKey)
+        XCTAssertFalse(store.hasKeychainKey(forProvider: "claude"))
+        XCTAssertTrue(store.hasSessionKeyInKeychain(forProvider: "claude"))
         XCTAssertEqual(store.statusNotice(forProvider: "claude")?.kind, .success)
         XCTAssertEqual(
             store.quotas.first { $0.canonicalKey == "claude" }?.sessionRemainingPercent ?? 0,
             90,
             accuracy: 0.01
+        )
+    }
+
+    func testUnsupportedProvidersAndEmptyPayloadsAreRejectedInsteadOfHealthy() throws {
+        XCTAssertFalse(ProviderAuthMode.supportsSessionKey(for: "cursor"))
+        XCTAssertFalse(ProviderAuthMode.supportsSessionKey(for: "minimax"))
+        XCTAssertFalse(WebSessionQuotaPoller.supports(providerKey: "cursor"))
+
+        XCTAssertThrowsError(try WebSessionQuotaPoller.fetchQuota(
+            for: "cursor",
+            credential: .sessionKey("cursor-session"),
+            runner: { _ in DirectAPIHTTPResponse(statusCode: 200, body: Data("<html>login</html>".utf8)) }
+        ))
+
+        XCTAssertThrowsError(try WebSessionQuotaPoller.parseClaudeUsageResponse(Data("{}".utf8)))
+        XCTAssertThrowsError(try WebSessionQuotaPoller.parseCodexUsageResponse(Data("{}".utf8)))
+    }
+
+    func testExpiredOAuthTokenRefreshesAutomaticallyAndPersistsToKeychain() throws {
+        let keychain = InMemoryWebSessionKeychain()
+        let expired = OAuthTokenPayload(
+            accessToken: "expired-access",
+            refreshToken: "live-refresh-token",
+            expiresAt: Date(timeIntervalSince1970: 1000)
+        )
+        XCTAssertTrue(keychain.saveOAuthToken(expired, forProvider: "claude"))
+
+        let refreshed = try WebSessionQuotaPoller.refreshOAuthCredentialIfNeeded(
+            for: "claude",
+            credential: .oauthToken(expired),
+            keychain: keychain,
+            now: Date(timeIntervalSince1970: 2000),
+            runner: { request in
+                XCTAssertEqual(request.httpMethod, "POST")
+                let json = #"{"access_token":"fresh-access","expires_in":3600}"#
+                return DirectAPIHTTPResponse(statusCode: 200, body: Data(json.utf8))
+            }
+        )
+        if case let .oauthToken(payload) = refreshed {
+            XCTAssertEqual(payload.accessToken, "fresh-access")
+            XCTAssertEqual(payload.refreshToken, "live-refresh-token")
+            XCTAssertEqual(keychain.readOAuthToken(forProvider: "claude")?.accessToken, "fresh-access")
+        } else {
+            XCTFail("Expected refreshed OAuth token payload")
+        }
+    }
+
+    @MainActor
+    func testCoexistingCredentialsProbeTargetedModeAndRemovalClearsAllSlots() async throws {
+        let keychain = InMemoryWebSessionKeychain()
+        XCTAssertTrue(keychain.saveKey("sk-ant-api-existing", account: KeychainStore.providerAccount(for: "claude")))
+        let suiteName = "ZMeterTests.CoexistingCreds.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let captured = CapturedRequestsBox()
+        let service = makeWebSessionTestService(keychain: keychain, defaults: defaults, captured: captured)
+        let store = Store(service: service, defaults: defaults)
+        store.providerKeySources["claude"] = .keychain
+        store.providerKeychainPresence["claude"] = true
+
+        let done = expectation(description: "session key probe completes while API key exists")
+        let sub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in done.fulfill() }
+        let saved = await store.saveAndTestSessionKey("sk-ant-sid01-coexist", forProvider: "claude")
+        XCTAssertTrue(saved)
+        await fulfillment(of: [done], timeout: 5)
+        sub.cancel()
+
+        let firstCookie = captured.snapshot().first?.value(forHTTPHeaderField: "Cookie")
+        XCTAssertEqual(firstCookie, "sessionKey=sk-ant-sid01-coexist")
+        XCTAssertTrue(store.hasKeychainKey(forProvider: "claude"))
+        XCTAssertTrue(store.hasSessionKeyInKeychain(forProvider: "claude"))
+        XCTAssertEqual(store.keySource(forProvider: "claude"), .keychain)
+
+        XCTAssertTrue(keychain.saveOAuthToken(OAuthTokenPayload(accessToken: "oauth-to-clear"), forProvider: "claude"))
+        store.updateWebCredentialPresence(for: "claude", hasOAuthToken: true)
+        store.setSessionKeyDraft("draft-session", forProvider: "claude")
+        store.setOAuthCallbackDraft("draft-callback", forProvider: "claude")
+
+        store.removeAddedProviderKey("claude")
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        XCTAssertNil(keychain.readKey(account: KeychainStore.providerAccount(for: "claude")))
+        XCTAssertNil(keychain.readSessionKey(forProvider: "claude"))
+        XCTAssertNil(keychain.readOAuthToken(forProvider: "claude"))
+        XCTAssertEqual(store.sessionKeyDraft(forProvider: "claude"), "")
+        XCTAssertEqual(store.oauthCallbackDraft(forProvider: "claude"), "")
+    }
+
+    private func makeWebSessionTestService(
+        keychain: APIKeyStoring,
+        defaults: UserDefaults,
+        captured: CapturedRequestsBox
+    ) -> TokscaleService {
+        TokscaleService(
+            keychain: keychain,
+            localConfigURL: URL(filePath: "/tmp/nonexistent-zmeter-config.json"),
+            userDefaults: defaults,
+            tokscaleCandidatePaths: [],
+            ompCandidatePaths: [],
+            agyCandidatePaths: [],
+            environmentProvider: { [:] },
+            shellWhichProvider: { _ in nil },
+            directAPIResponseRunner: { request in
+                captured.append(request)
+                let url = request.url?.absoluteString ?? ""
+                if url.hasSuffix("/api/organizations") {
+                    return DirectAPIHTTPResponse(statusCode: 200, body: Data(#"[{"uuid":"org-coexist"}]"#.utf8))
+                }
+                return DirectAPIHTTPResponse(statusCode: 200, body: Data(#"{"five_hour":{"utilization":20}}"#.utf8))
+            }
         )
     }
 }

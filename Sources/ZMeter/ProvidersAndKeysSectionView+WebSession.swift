@@ -27,8 +27,7 @@ extension ProvidersAndKeysSectionView {
         let key = item.key
         let binding = sessionKeyBinding(for: key)
         let inputValue = binding.wrappedValue
-        let source = store.keySource(forProvider: key)
-        let hasSavedSession = source == .sessionKey
+        let hasSavedSession = store.hasSessionKeyInKeychain(forProvider: key)
         let canSave = !inputValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isTestingAPIKey
         let canClear = (hasSavedSession || !inputValue.isEmpty) && !store.isTestingAPIKey
         let canTest = hasSavedSession && !store.isTestingAPIKey
@@ -53,7 +52,7 @@ extension ProvidersAndKeysSectionView {
                 },
                 canTest: canTest,
                 isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
-                onTest: { store.testProviderConnection(forProvider: key) },
+                onTest: { store.testProviderConnection(forProvider: key, authMode: .sessionKey) },
                 onRemove: onRemove
             )
         }
@@ -61,7 +60,7 @@ extension ProvidersAndKeysSectionView {
 
     func browserOAuthEditorControls(for item: ProviderListItem, onRemove: (() -> Void)?) -> some View {
         let key = item.key
-        let isSignedIn = store.keySource(forProvider: key) == .oauthToken
+        let isSignedIn = store.hasOAuthTokenInKeychain(forProvider: key)
         let isAwaiting = store.activeOAuthProviderKey == key
         let isBusy = (isAwaiting && store.isExchangingOAuthToken)
             || store.isTestingKeyTarget("provider-oauth:\(key)")
@@ -78,7 +77,7 @@ extension ProvidersAndKeysSectionView {
             onSubmitCallback: {
                 store.completeBrowserOAuthWithCallbackURL(store.oauthCallbackDraft(forProvider: key), forProvider: key)
             },
-            onTest: { store.testProviderConnection(forProvider: key) },
+            onTest: { store.testProviderConnection(forProvider: key, authMode: .browserOAuth) },
             onClear: { store.clearSavedOAuthToken(forProvider: key) },
             onRemove: onRemove
         )

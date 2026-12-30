@@ -7,12 +7,19 @@ import ZMeterCore
 /// runs all socket I/O on a background queue, enforces bounded connections and timeouts,
 /// and stops automatically after delivering the first callback.
 final class OAuthLoopbackListener: @unchecked Sendable {
+    enum CallbackDecision: Equatable {
+        case acceptSuccess(target: String)
+        case acceptError(target: String, statusLine: String, title: String, body: String)
+        case reject(statusLine: String, title: String, body: String)
+    }
+
     private static let maxConcurrentConnections = 8
     private static let requestTimeoutSeconds: TimeInterval = 5
-    private static let defaultListenerTimeoutSeconds: TimeInterval = 300
+    static let defaultListenerTimeoutSeconds: TimeInterval = BrowserOAuthPKCE.defaultSessionTTL
 
     private let queue = DispatchQueue(label: "com.zmeter.oauth-loopback", qos: .utility)
     private let expectedPath: String
+    private let expectedState: String
     private let onReady: @Sendable (Int) -> Void
     private let onCallback: @Sendable (String) -> Void
     private let onError: @Sendable (String) -> Void
@@ -24,14 +31,68 @@ final class OAuthLoopbackListener: @unchecked Sendable {
 
     init(
         expectedPath: String,
+        expectedState: String = "",
         onReady: @escaping @Sendable (Int) -> Void,
         onCallback: @escaping @Sendable (String) -> Void,
         onError: @escaping @Sendable (String) -> Void
     ) {
         self.expectedPath = expectedPath.hasPrefix("/") ? expectedPath : "/\(expectedPath)"
+        self.expectedState = expectedState
         self.onReady = onReady
         self.onCallback = onCallback
         self.onError = onError
+    }
+
+    static func evaluateCallbackTarget(
+        _ target: String,
+        expectedPath: String,
+        expectedState: String
+    ) -> CallbackDecision {
+        let normalizedExpected = expectedPath.hasPrefix("/") ? expectedPath : "/\(expectedPath)"
+        let pathOnly = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
+        guard pathOnly == normalizedExpected else {
+            return .reject(
+                statusLine: "404 Not Found",
+                title: "Not Found",
+                body: "Unknown OAuth callback path."
+            )
+        }
+        guard let components = URLComponents(string: "http://127.0.0.1\(target)") else {
+            return .reject(
+                statusLine: "400 Bad Request",
+                title: "Invalid Request",
+                body: "Malformed OAuth callback."
+            )
+        }
+        var queryPairs: [String: String] = [:]
+        for item in components.queryItems ?? [] {
+            if let value = item.value {
+                queryPairs[item.name] = value
+            }
+        }
+        if !expectedState.isEmpty, queryPairs["state"] != expectedState {
+            return .reject(
+                statusLine: "400 Bad Request",
+                title: "Invalid OAuth State",
+                body: "OAuth state is missing or does not match the active sign-in session."
+            )
+        }
+        if let errorCode = queryPairs["error"], !errorCode.isEmpty {
+            return .acceptError(
+                target: target,
+                statusLine: "400 Bad Request",
+                title: "ZMeter Sign-In Failed",
+                body: "Authentication was cancelled or denied. You can close this browser tab and return to ZMeter."
+            )
+        }
+        if let code = queryPairs["code"], !code.isEmpty {
+            return .acceptSuccess(target: target)
+        }
+        return .reject(
+            statusLine: "400 Bad Request",
+            title: "Invalid OAuth Callback",
+            body: "Callback request is missing an authorization code."
+        )
     }
 
     deinit {
@@ -131,11 +192,13 @@ final class OAuthLoopbackListener: @unchecked Sendable {
             return
         }
         let expectedPath = expectedPath
+        let expectedState = expectedState
         let session = CallbackConnection(
             connection: connection,
             queue: queue,
             timeoutSeconds: Self.requestTimeoutSeconds,
             expectedPath: expectedPath,
+            expectedState: expectedState,
             onRequestTarget: { [weak self] target in
                 self?.deliverCallback(target)
             }
@@ -168,6 +231,7 @@ private final class CallbackConnection {
     private let queue: DispatchQueue
     private let timeoutSeconds: TimeInterval
     private let expectedPath: String
+    private let expectedState: String
     private let onRequestTarget: (String) -> Void
 
     private var buffer = Data()
@@ -180,12 +244,14 @@ private final class CallbackConnection {
         queue: DispatchQueue,
         timeoutSeconds: TimeInterval,
         expectedPath: String,
+        expectedState: String,
         onRequestTarget: @escaping (String) -> Void
     ) {
         self.connection = connection
         self.queue = queue
         self.timeoutSeconds = timeoutSeconds
         self.expectedPath = expectedPath
+        self.expectedState = expectedState
         self.onRequestTarget = onRequestTarget
     }
 
@@ -248,18 +314,26 @@ private final class CallbackConnection {
             sendHTML(statusLine: "405 Method Not Allowed", title: "Method Not Allowed", body: "Expected GET callback.")
             return
         }
-        let pathOnly = request.target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? request.target
-        guard pathOnly == expectedPath || pathOnly == "/callback" else {
-            sendHTML(statusLine: "404 Not Found", title: "Not Found", body: "Unknown OAuth callback path.")
-            return
-        }
-        let target = request.target
-        sendHTML(
-            statusLine: "200 OK",
-            title: "ZMeter Sign-In Received",
-            body: "Authentication response received. You can close this browser tab and return to ZMeter."
-        ) { [onRequestTarget] in
-            onRequestTarget(target)
+        let decision = OAuthLoopbackListener.evaluateCallbackTarget(
+            request.target,
+            expectedPath: expectedPath,
+            expectedState: expectedState
+        )
+        switch decision {
+        case let .reject(statusLine, title, body):
+            sendHTML(statusLine: statusLine, title: title, body: body)
+        case let .acceptError(target, statusLine, title, body):
+            sendHTML(statusLine: statusLine, title: title, body: body) { [onRequestTarget] in
+                onRequestTarget(target)
+            }
+        case let .acceptSuccess(target):
+            sendHTML(
+                statusLine: "200 OK",
+                title: "ZMeter Sign-In Received",
+                body: "Authentication response received. You can close this browser tab and return to ZMeter."
+            ) { [onRequestTarget] in
+                onRequestTarget(target)
+            }
         }
     }
 

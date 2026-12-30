@@ -2,14 +2,107 @@ import Foundation
 import ZMeterCore
 
 extension Store {
-    func testProviderConnection(forProvider rawProviderKey: String) {
+    func hasSessionKeyInKeychain(forProvider rawProviderKey: String) -> Bool {
+        let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        if let cached = providerWebCredentialPresence[key] {
+            return cached.hasSessionKey
+        }
+        return keySource(forProvider: key) == .sessionKey
+    }
+
+    func hasOAuthTokenInKeychain(forProvider rawProviderKey: String) -> Bool {
+        let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        if let cached = providerWebCredentialPresence[key] {
+            return cached.hasOAuthToken
+        }
+        return keySource(forProvider: key) == .oauthToken
+    }
+
+    func refreshWebSessionKeychainPresence(for keys: [String], revision: UInt64) {
+        service.loadWebSessionKeychainPresence(for: keys) { [weak self] presence in
+            DispatchQueue.main.async {
+                guard let self, revision == self.apiKeyStateRevision else { return }
+                if self.providerWebCredentialPresence != presence {
+                    self.providerWebCredentialPresence = presence
+                }
+            }
+        }
+    }
+
+    func updateWebCredentialPresence(
+        for rawProviderKey: String,
+        hasAPIKey: Bool? = nil,
+        hasSessionKey: Bool? = nil,
+        hasOAuthToken: Bool? = nil
+    ) {
+        let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        guard !key.isEmpty else { return }
+        let current = providerWebCredentialPresence[key] ?? ProviderKeychainPresence(
+            hasAPIKey: hasKeychainKey(forProvider: key),
+            hasSessionKey: keySource(forProvider: key) == .sessionKey,
+            hasOAuthToken: keySource(forProvider: key) == .oauthToken
+        )
+        providerWebCredentialPresence[key] = ProviderKeychainPresence(
+            hasAPIKey: hasAPIKey ?? current.hasAPIKey,
+            hasSessionKey: hasSessionKey ?? current.hasSessionKey,
+            hasOAuthToken: hasOAuthToken ?? current.hasOAuthToken
+        )
+    }
+
+    func clearAllCredentialsAndDrafts(forProvider rawProviderKey: String) {
+        let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        guard !targetKey.isEmpty else { return }
+        clearProviderKeyDraft(forProvider: targetKey)
+        clearSessionKeyDraft(forProvider: targetKey)
+        oauthCallbackURLDrafts.removeValue(forKey: targetKey)
+        if activeOAuthProviderKey == targetKey {
+            cancelBrowserOAuthSignIn(forProvider: targetKey, clearNotice: true)
+        }
+        providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "z.ai" {
+            quotaStatusNotice = nil
+        }
+
+        let hadAnyKeychain = hasKeychainKey(forProvider: targetKey)
+            || hasSessionKeyInKeychain(forProvider: targetKey)
+            || hasOAuthTokenInKeychain(forProvider: targetKey)
+        guard hadAnyKeychain else { return }
+
+        apiKeyStateRevision &+= 1
+        let revision = apiKeyStateRevision
+        quotaFetchGeneration &+= 1
+        quotaNoticeGeneration &+= 1
+        isQuotaRefreshing = false
+        isTestingAPIKey = false
+        testingKeyTargetID = nil
+        service.deleteAllProviderCredentialsFromKeychain(forProvider: targetKey) { [weak self] state, presence in
+            DispatchQueue.main.async {
+                guard let self, revision == self.apiKeyStateRevision else { return }
+                self.providerKeySources[targetKey] = state.source
+                self.providerKeychainPresence[targetKey] = presence.hasAPIKey
+                self.providerWebCredentialPresence[targetKey] = presence
+                if targetKey == "z.ai" {
+                    self.applyAPIKeyState(state)
+                }
+                self.maybeFetchQuota(force: true, immediateWidgetReload: true)
+                self.onUpdate?()
+            }
+        }
+    }
+
+    func testProviderConnection(forProvider rawProviderKey: String, authMode: ProviderAuthMode? = nil) {
         guard !isTestingAPIKey else { return }
         let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
         guard !targetKey.isEmpty else { return }
 
         let targetID = "provider-test:\(targetKey)"
         apiKeyStateRevision &+= 1
-        let context = APIKeyTestContext(targetKey: targetKey, targetID: targetID, revision: apiKeyStateRevision)
+        let context = APIKeyTestContext(
+            targetKey: targetKey,
+            targetID: targetID,
+            revision: apiKeyStateRevision,
+            authMode: authMode
+        )
         quotaNoticeGeneration &+= 1
         testingKeyTargetID = targetID
         isTestingAPIKey = true
@@ -21,7 +114,10 @@ extension Store {
     }
 
     func runProviderConnectionProbe(context: APIKeyTestContext, fromSave: Bool) {
-        service.testProviderConnection(forProvider: context.targetKey) { [weak self] result in
+        service.testProviderConnection(
+            forProvider: context.targetKey,
+            authMode: context.authMode
+        ) { [weak self] result in
             DispatchQueue.main.async {
                 self?.handleProviderConnectionTestResult(result, context: context, fromSave: fromSave)
             }
@@ -42,28 +138,17 @@ extension Store {
         let notice: QuotaStatusNotice
         switch result {
         case let .success(probe):
-            let keyState = APIKeyState(source: probe.source, hasKeychainKey: probe.source.isKeychainBacked)
-            providerKeySources[context.targetKey] = probe.source
-            providerKeychainPresence[context.targetKey] = keyState.hasKeychainKey
-            if context.targetKey == "z.ai" {
-                applyAPIKeyState(keyState)
-            }
+            applySuccessfulProbeState(probe, context: context)
             mergeProbedQuotas(probe.quotas)
             notice = statusNotice(for: probe, targetKey: context.targetKey, fromSave: fromSave)
         case let .failure(error):
             if (error as? ProviderConnectionTestError) == .missingCredential {
-                providerKeySources[context.targetKey] = .none
-                providerKeychainPresence[context.targetKey] = false
-                if context.targetKey == "z.ai" {
-                    applyAPIKeyState(APIKeyState(source: .none, hasKeychainKey: false))
-                }
+                applyMissingCredentialState(for: context)
             }
+            let errorSource = expectedSource(for: context)
             notice = QuotaStatusNotice(
                 kind: .error,
-                message: Self.conciseProviderConnectionErrorMessage(
-                    from: error,
-                    apiKeySource: keySource(forProvider: context.targetKey)
-                )
+                message: Self.conciseProviderConnectionErrorMessage(from: error, apiKeySource: errorSource)
             )
         }
 
@@ -74,6 +159,84 @@ extension Store {
         persistSnapshotCache()
         syncWidgetSnapshot(immediateReload: true)
         onUpdate?()
+    }
+
+    private func applySuccessfulProbeState(
+        _ probe: ProviderConnectionProbeResult,
+        context: APIKeyTestContext
+    ) {
+        let key = context.targetKey
+        let hasAPIKey = probe.source == .keychain || (
+            context.authMode != .apiKey && context.authMode != nil && hasKeychainKey(forProvider: key)
+        )
+        let hasOAuth = probe.source == .oauthToken || hasOAuthTokenInKeychain(forProvider: key)
+        let hasSession = probe.source == .sessionKey || hasSessionKeyInKeychain(forProvider: key)
+        providerWebCredentialPresence[key] = ProviderKeychainPresence(
+            hasAPIKey: hasAPIKey,
+            hasSessionKey: hasSession,
+            hasOAuthToken: hasOAuth
+        )
+        providerKeychainPresence[key] = hasAPIKey
+        providerKeySources[key] = effectiveKeySource(
+            probedSource: probe.source,
+            hasAPIKey: hasAPIKey,
+            hasOAuth: hasOAuth,
+            hasSession: hasSession
+        )
+        if key == "z.ai" {
+            applyAPIKeyState(APIKeyState(source: providerKeySources[key] ?? probe.source, hasKeychainKey: hasAPIKey))
+        }
+    }
+
+    private func applyMissingCredentialState(for context: APIKeyTestContext) {
+        let key = context.targetKey
+        switch context.authMode {
+        case .sessionKey:
+            updateWebCredentialPresence(for: key, hasSessionKey: false)
+        case .browserOAuth:
+            updateWebCredentialPresence(for: key, hasOAuthToken: false)
+        case .apiKey:
+            providerKeychainPresence[key] = false
+            updateWebCredentialPresence(for: key, hasAPIKey: false)
+            if hasOAuthTokenInKeychain(forProvider: key) {
+                providerKeySources[key] = .oauthToken
+            } else if hasSessionKeyInKeychain(forProvider: key) {
+                providerKeySources[key] = .sessionKey
+            } else {
+                providerKeySources[key] = .none
+            }
+        case nil:
+            providerKeySources[key] = .none
+            providerKeychainPresence[key] = false
+            providerWebCredentialPresence[key] = ProviderKeychainPresence()
+        }
+        if key == "z.ai" {
+            applyAPIKeyState(APIKeyState(
+                source: providerKeySources[key] ?? .none,
+                hasKeychainKey: providerKeychainPresence[key] ?? false
+            ))
+        }
+    }
+
+    private func expectedSource(for context: APIKeyTestContext) -> APIKeySource {
+        switch context.authMode {
+        case .sessionKey: .sessionKey
+        case .browserOAuth: .oauthToken
+        case .apiKey: hasKeychainKey(forProvider: context.targetKey) ? .keychain : .none
+        case nil: keySource(forProvider: context.targetKey)
+        }
+    }
+
+    private func effectiveKeySource(
+        probedSource: APIKeySource,
+        hasAPIKey: Bool,
+        hasOAuth: Bool,
+        hasSession: Bool
+    ) -> APIKeySource {
+        if hasAPIKey { return .keychain }
+        if hasOAuth { return .oauthToken }
+        if hasSession { return .sessionKey }
+        return probedSource
     }
 
     private func mergeProbedQuotas(_ matched: [ProviderQuota]) {

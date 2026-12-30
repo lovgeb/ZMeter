@@ -62,6 +62,72 @@ public enum BrowserOAuthTokenExchanger {
         return try parseTokenResponse(response.body, providerKey: config.providerKey, now: now)
     }
 
+    public static func makeRefreshRequest(
+        config: BrowserOAuthProviderConfig,
+        refreshToken: String,
+        timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout
+    ) throws -> URLRequest {
+        var request = URLRequest(
+            url: config.tokenURL,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: timeout
+        )
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let params: [String: String] = [
+            "grant_type": "refresh_token",
+            "refresh_token": refreshToken,
+            "client_id": config.clientID
+        ]
+        if config.tokenRequestEncoding == .json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: params, options: [.sortedKeys])
+        } else {
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = encodeFormBody(params)
+        }
+        return request
+    }
+
+    public static func refreshToken(
+        _ refreshToken: String,
+        config: BrowserOAuthProviderConfig,
+        now: Date = Date(),
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+    ) throws -> OAuthTokenPayload {
+        let accountPrefix = KeychainStore.providerOAuthAccount(for: config.providerKey)
+        ZMeterLogger.registerSensitiveValue(refreshToken, forKey: "\(accountPrefix).refresh")
+        let request = try makeRefreshRequest(config: config, refreshToken: refreshToken)
+        let execute: DirectAPIHTTPTransport.ResponseRunner = runner ?? { req in
+            try DirectAPIHTTPTransport.performRequest(req)
+        }
+        let response: DirectAPIHTTPResponse
+        do {
+            response = try execute(request)
+        } catch {
+            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
+            throw BrowserOAuthError.tokenExchangeFailed(mapped.redactedDescription)
+        }
+        guard (200 ... 299).contains(response.statusCode) else {
+            throw BrowserOAuthError.tokenExchangeFailed("Token refresh failed (HTTP \(response.statusCode))")
+        }
+        let parsed = try parseTokenResponse(response.body, providerKey: config.providerKey, now: now)
+        if parsed.refreshToken != nil {
+            return parsed
+        }
+        let preserved = OAuthTokenPayload(
+            accessToken: parsed.accessToken,
+            refreshToken: refreshToken,
+            expiresAt: parsed.expiresAt,
+            tokenType: parsed.tokenType,
+            scope: parsed.scope,
+            organizationID: parsed.organizationID
+        )
+        preserved.registerSensitiveValues(accountPrefix: accountPrefix)
+        return preserved
+    }
+
     public static func parseTokenResponse(
         _ data: Data,
         providerKey: String,

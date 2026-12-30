@@ -53,8 +53,7 @@ public struct BrowserOAuthProviderConfig: Equatable, Sendable {
                 clientID: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
                 scopes: ["user:profile", "user:inference"],
                 callbackPath: "/callback",
-                tokenRequestEncoding: .json,
-                extraAuthorizeParams: ["code": "true"]
+                tokenRequestEncoding: .json
             )
         case "codex":
             guard let authURL = URL(string: "https://auth.openai.com/oauth/authorize"),
@@ -182,11 +181,13 @@ public enum BrowserOAuthPKCE {
     public static func makeSession(
         config: BrowserOAuthProviderConfig,
         loopbackPort: Int,
+        state providedState: String? = nil,
         now: Date = Date()
     ) -> BrowserOAuthSession? {
         let verifier = generateRandomURLSafeString(byteCount: 32)
         let challenge = s256Challenge(for: verifier)
-        let state = generateRandomURLSafeString(byteCount: 24)
+        let state = (providedState?.isEmpty == false ? providedState : nil)
+            ?? generateRandomURLSafeString(byteCount: 24)
         let path = config.callbackPath.hasPrefix("/") ? config.callbackPath : "/\(config.callbackPath)"
         let redirectURI = "http://127.0.0.1:\(loopbackPort)\(path)"
         guard let url = buildAuthorizeURL(

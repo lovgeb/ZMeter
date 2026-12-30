@@ -243,7 +243,8 @@ private extension ProvidersAndKeysSectionView {
         let hasKeychain = store.hasKeychainKey(forProvider: key)
         let canSave = !inputValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isTestingAPIKey
         let canClear = (hasKeychain || !inputValue.isEmpty) && !store.isTestingAPIKey
-        let canTest = source != .none && !store.isTestingAPIKey
+        let hasAPIKeyCredential = hasKeychain || source == .environment || source == .localConfig
+        let canTest = hasAPIKeyCredential && !store.isTestingAPIKey
         let supportsProbe = ProviderConnectionProbe.supportsConnectionProbe(for: key)
         let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
@@ -264,7 +265,7 @@ private extension ProvidersAndKeysSectionView {
                 },
                 canTest: canTest,
                 isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
-                onTest: { store.testProviderConnection(forProvider: key) },
+                onTest: { store.testProviderConnection(forProvider: key, authMode: .apiKey) },
                 onRemove: onRemove
             )
         }

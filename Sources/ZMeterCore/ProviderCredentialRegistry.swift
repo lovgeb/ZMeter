@@ -247,6 +247,46 @@ public enum ProviderCredentialRegistry {
         return ResolvedProviderEnvironment(environment: injected, key: key, source: resolved.source)
     }
 
+    /// Resolves only API-key credentials (Keychain API key > Environment > Local Config), skipping web-session slots.
+    public static func resolvedAPIKeyEnvironment(
+        for rawProviderKey: String,
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL
+    ) -> ResolvedProviderEnvironment {
+        let descriptor = resolvedDescriptor(for: rawProviderKey)
+        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
+            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
+            return makeInjectedEnvironment(key: keychainKey, source: .keychain, descriptor: descriptor)
+        }
+        for envVar in descriptor.environmentVariables {
+            if let raw = environment[envVar] {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    ZMeterLogger.registerSensitiveValue(value, forKey: descriptor.keychainAccount)
+                    return makeInjectedEnvironment(key: value, source: .environment, descriptor: descriptor)
+                }
+            }
+        }
+        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
+            ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
+            return makeInjectedEnvironment(key: localKey, source: .localConfig, descriptor: descriptor)
+        }
+        return ResolvedProviderEnvironment(environment: [:], key: nil, source: .none)
+    }
+
+    private static func makeInjectedEnvironment(
+        key: String,
+        source: APIKeySource,
+        descriptor: ProviderCredentialDescriptor
+    ) -> ResolvedProviderEnvironment {
+        var injected: [String: String] = [:]
+        for envVar in descriptor.environmentVariables {
+            injected[envVar] = key
+        }
+        return ResolvedProviderEnvironment(environment: injected, key: key, source: source)
+    }
+
     /// Collects all resolved built-in and mapped non-built-in provider credentials into the
     /// environment variables injected into `tokscale usage --json`.
     public static func resolvedTokscaleEnvironment(

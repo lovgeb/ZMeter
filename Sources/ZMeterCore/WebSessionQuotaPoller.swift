@@ -10,20 +10,12 @@ public enum WebSessionQuotaPoller {
     public static let defaultMaxConcurrency = 3
     public static let supportedProviderKeys: [String] = [
         "claude",
-        "codex",
-        "cursor",
-        "kimi",
-        "minimax",
-        "opencode-go"
+        "codex"
     ]
 
     static let claudeOrgsURLString = "https://claude.ai/api/organizations"
     static let claudeOAuthUsageURLString = "https://api.anthropic.com/api/oauth/usage"
     static let codexUsageURLString = "https://chatgpt.com/backend-api/wham/usage"
-    static let cursorUsageURLString = "https://cursor.com/api/usage"
-    static let kimiUsageURLString = "https://kimi.moonshot.cn/api/user"
-    static let minimaxUsageURLString = "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains"
-    static let opencodeUsageURLString = "https://opencode.ai/api/user"
 
     private static let orgCacheLock = NSLock()
     private static var claudeOrgCache: [String: String] = [:]
@@ -122,15 +114,40 @@ public enum WebSessionQuotaPoller {
             return try fetchClaudeQuota(credential: credential, timeout: timeout, runner: execute)
         case "codex":
             return try fetchCodexQuota(credential: credential, timeout: timeout, runner: execute)
-        case "cursor", "kimi", "minimax", "opencode-go":
-            return try fetchGenericSessionQuota(
-                providerKey: providerKey,
-                credential: credential,
-                timeout: timeout,
-                runner: execute
-            )
         default:
-            throw DirectAPIBalanceError.invalidURL
+            throw DirectAPIBalanceError.malformedResponse(
+                "Web-session quota polling is not supported for \(providerKey)"
+            )
+        }
+    }
+
+    /// Refreshes an expired OAuth token via `refresh_token` if available and persists it to Keychain.
+    public static func refreshOAuthCredentialIfNeeded(
+        for rawProviderKey: String,
+        credential: WebSessionCredential,
+        keychain: APIKeyStoring,
+        now: Date = Date(),
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+    ) throws -> WebSessionCredential {
+        guard case let .oauthToken(payload) = credential, payload.isExpired(at: now) else {
+            return credential
+        }
+        let providerKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        let oauthConfig = BrowserOAuthProviderConfig.config(for: providerKey)
+        guard let refreshToken = payload.refreshToken, let config = oauthConfig else {
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+        }
+        do {
+            let refreshed = try BrowserOAuthTokenExchanger.refreshToken(
+                refreshToken,
+                config: config,
+                now: now,
+                runner: runner
+            )
+            _ = keychain.saveOAuthToken(refreshed, forProvider: providerKey)
+            return .oauthToken(refreshed)
+        } catch {
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
         }
     }
 
@@ -170,7 +187,13 @@ public enum WebSessionQuotaPoller {
                 }
                 let outcome: Result<[ProviderQuota], Error>
                 do {
-                    let quota = try fetchQuota(for: target.provider, credential: target.credential, runner: runner)
+                    let activeCredential = try refreshOAuthCredentialIfNeeded(
+                        for: target.provider,
+                        credential: target.credential,
+                        keychain: keychain,
+                        runner: runner
+                    )
+                    let quota = try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
                     outcome = .success([quota])
                 } catch {
                     outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
@@ -193,7 +216,6 @@ public enum WebSessionQuotaPoller {
         switch providerKey {
         case "claude": "sessionKey"
         case "codex": "__Secure-next-auth.session-token"
-        case "cursor": "WorkosCursorSessionToken"
         default: "sessionKey"
         }
     }

@@ -19,7 +19,7 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let saved = saveSessionKeyToKeychain(value, forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(saved, APIKeyState(source: source, hasKeychainKey: source.isKeychainBacked))
+            completion(saved, APIKeyState(source: source, hasKeychainKey: source == .keychain))
         }
     }
 
@@ -39,7 +39,7 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let deleted = deleteSessionKeyFromKeychain(forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(deleted, APIKeyState(source: source, hasKeychainKey: source.isKeychainBacked))
+            completion(deleted, APIKeyState(source: source, hasKeychainKey: source == .keychain))
         }
     }
 
@@ -56,7 +56,7 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let saved = saveOAuthTokenToKeychain(payload, forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(saved, APIKeyState(source: source, hasKeychainKey: source.isKeychainBacked))
+            completion(saved, APIKeyState(source: source, hasKeychainKey: source == .keychain))
         }
     }
 
@@ -76,7 +76,7 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let deleted = deleteOAuthTokenFromKeychain(forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(deleted, APIKeyState(source: source, hasKeychainKey: source.isKeychainBacked))
+            completion(deleted, APIKeyState(source: source, hasKeychainKey: source == .keychain))
         }
     }
 
@@ -114,9 +114,112 @@ public extension TokscaleService {
     func hasOAuthTokenInKeychain(forProvider providerKey: String) -> Bool {
         keychain.readOAuthToken(forProvider: providerKey) != nil
     }
+
+    func keychainPresence(forProvider providerKey: String) -> ProviderKeychainPresence {
+        ProviderKeychainPresence(
+            hasAPIKey: hasKeychainAPIKey(forProvider: providerKey),
+            hasSessionKey: hasSessionKeyInKeychain(forProvider: providerKey),
+            hasOAuthToken: hasOAuthTokenInKeychain(forProvider: providerKey)
+        )
+    }
+
+    func loadWebSessionKeychainPresence(
+        for providerKeys: [String],
+        completion: @escaping ([String: ProviderKeychainPresence]) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            var result: [String: ProviderKeychainPresence] = [:]
+            for rawKey in providerKeys {
+                let key = ProviderCatalog.normalizeProviderKey(rawKey)
+                guard !key.isEmpty, result[key] == nil else { continue }
+                result[key] = keychainPresence(forProvider: key)
+            }
+            completion(result)
+        }
+    }
+
+    func deleteAllProviderCredentialsFromKeychain(
+        forProvider providerKey: String,
+        completion: @escaping (APIKeyState, ProviderKeychainPresence) -> Void
+    ) {
+        credentialQueue.async { [self] in
+            _ = deleteAPIKeyFromKeychain(forProvider: providerKey)
+            _ = deleteSessionKeyFromKeychain(forProvider: providerKey)
+            _ = deleteOAuthTokenFromKeychain(forProvider: providerKey)
+            let source = currentAPIKeySource(forProvider: providerKey)
+            let presence = keychainPresence(forProvider: providerKey)
+            completion(APIKeyState(source: source, hasKeychainKey: presence.hasAPIKey), presence)
+        }
+    }
 }
 
 extension TokscaleService {
+    struct ConcurrentQuotaFetchResults {
+        var tokscale: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
+        var omp: Result<OmpUsageParser.ParsedResult, TokscaleError>?
+        var agy: Result<ProviderQuota?, TokscaleError>?
+        var extensions: [(id: String, result: Result<[ProviderQuota], Error>)] = []
+        var directAPI: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        var webSession: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        var profileTok: [ProviderQuota] = []
+        var profileOmp: [ProviderQuota] = []
+    }
+
+    func runConcurrentQuotaSources(
+        profiles: [AccountProfile],
+        extraEnv: [String: String],
+        queue: DispatchQueue
+    ) -> ConcurrentQuotaFetchResults {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results = ConcurrentQuotaFetchResults()
+
+        func dispatch(_ work: @escaping () -> Void) {
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                work()
+            }
+        }
+
+        func write(_ mutation: () -> Void) {
+            lock.lock()
+            mutation()
+            lock.unlock()
+        }
+
+        dispatch { [self] in
+            let value = runTokscaleQuota(extraEnvironment: extraEnv)
+            write { results.tokscale = value }
+        }
+        dispatch { [self] in
+            let value = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
+            write { results.omp = value }
+        }
+        dispatch { [self] in
+            let value = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
+            write { results.agy = value }
+        }
+        dispatch { [self] in
+            let value = runEnabledExtensions(queue: queue)
+            write { results.extensions = value }
+        }
+        dispatch { [self] in
+            let value = pollDirectAPIBalances(profiles: profiles, queue: queue)
+            write { results.directAPI = value }
+        }
+        dispatch { [self] in
+            let value = pollWebSessionQuotas(profiles: profiles, queue: queue)
+            write { results.webSession = value }
+        }
+
+        let (profileTok, profileOmp) = pollActiveProfiles(profiles, group: group, queue: queue)
+        group.wait()
+        results.profileTok = profileTok
+        results.profileOmp = profileOmp
+        return results
+    }
+
     func pollWebSessionQuotas(
         profiles: [AccountProfile],
         queue: DispatchQueue
@@ -149,10 +252,20 @@ extension TokscaleService {
         guard let credential else {
             return .failure(ProviderConnectionTestError.missingCredential)
         }
-        return ProviderConnectionProbe.probeWebSession(
-            providerKey: providerKey,
-            credential: credential,
-            runner: directAPIResponseRunner
-        )
+        do {
+            let activeCredential = try WebSessionQuotaPoller.refreshOAuthCredentialIfNeeded(
+                for: providerKey,
+                credential: credential,
+                keychain: keychain,
+                runner: directAPIResponseRunner
+            )
+            return ProviderConnectionProbe.probeWebSession(
+                providerKey: providerKey,
+                credential: activeCredential,
+                runner: directAPIResponseRunner
+            )
+        } catch {
+            return .failure(ProviderConnectionProbe.mapToConnectionError(error))
+        }
     }
 }

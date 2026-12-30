@@ -138,6 +138,7 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
         XCTAssertEqual(session.redirectURI, "http://127.0.0.1:43210/callback")
         XCTAssertEqual(BrowserOAuthPKCE.s256Challenge(for: session.codeVerifier), session.codeChallenge)
         XCTAssertTrue(session.authorizeURL.absoluteString.contains("code_challenge_method=S256"))
+        XCTAssertFalse(session.authorizeURL.absoluteString.contains("code=true"))
 
         let loopback = BrowserOAuthCallbackParser.parse(
             rawInput: "/callback?code=auth-code-111&state=\(session.state)", expectedState: session.state
@@ -176,6 +177,7 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
         XCTAssertNotNil(payload.expiresAt)
     }
 
+    @MainActor
     func testLogRedactionAndExpiredSessionNoticeNeverLeakSecrets() {
         let sessionSecret = "sk-ant-sid01-supersecret98765"
         let oauthAccess = "oauth_live_access_secret_54321"
@@ -214,5 +216,61 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
         )
         XCTAssertEqual(oauthNotice, "Browser OAuth session expired — sign in again")
         XCTAssertFalse(oauthNotice.contains(oauthAccess))
+    }
+
+    func testOAuthLoopbackCallbackValidationAndTimeoutAlignment() {
+        XCTAssertEqual(OAuthLoopbackListener.defaultListenerTimeoutSeconds, BrowserOAuthPKCE.defaultSessionTTL)
+
+        let wrongPath = OAuthLoopbackListener.evaluateCallbackTarget(
+            "/callback?code=abc&state=valid-state",
+            expectedPath: "/auth/callback",
+            expectedState: "valid-state"
+        )
+        if case let .reject(statusLine, _, _) = wrongPath {
+            XCTAssertEqual(statusLine, "404 Not Found")
+        } else {
+            XCTFail("Expected 404 reject for mismatched callback path")
+        }
+
+        let badState = OAuthLoopbackListener.evaluateCallbackTarget(
+            "/auth/callback?code=abc&state=spoofed",
+            expectedPath: "/auth/callback",
+            expectedState: "valid-state"
+        )
+        if case let .reject(statusLine, _, _) = badState {
+            XCTAssertEqual(statusLine, "400 Bad Request")
+        } else {
+            XCTFail("Expected 400 reject for mismatched state")
+        }
+
+        let missingCode = OAuthLoopbackListener.evaluateCallbackTarget(
+            "/auth/callback?state=valid-state",
+            expectedPath: "/auth/callback",
+            expectedState: "valid-state"
+        )
+        if case let .reject(statusLine, _, _) = missingCode {
+            XCTAssertEqual(statusLine, "400 Bad Request")
+        } else {
+            XCTFail("Expected 400 reject when code is missing")
+        }
+
+        let validSuccess = OAuthLoopbackListener.evaluateCallbackTarget(
+            "/auth/callback?code=auth-123&state=valid-state",
+            expectedPath: "/auth/callback",
+            expectedState: "valid-state"
+        )
+        XCTAssertEqual(validSuccess, .acceptSuccess(target: "/auth/callback?code=auth-123&state=valid-state"))
+
+        let validError = OAuthLoopbackListener.evaluateCallbackTarget(
+            "/auth/callback?error=access_denied&state=valid-state",
+            expectedPath: "/auth/callback",
+            expectedState: "valid-state"
+        )
+        if case let .acceptError(target, statusLine, _, _) = validError {
+            XCTAssertEqual(target, "/auth/callback?error=access_denied&state=valid-state")
+            XCTAssertEqual(statusLine, "400 Bad Request")
+        } else {
+            XCTFail("Expected acceptError when provider error includes matching state")
+        }
     }
 }

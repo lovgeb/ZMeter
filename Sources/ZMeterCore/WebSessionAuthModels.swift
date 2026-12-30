@@ -19,14 +19,10 @@ public enum ProviderAuthMode: String, Codable, CaseIterable, Identifiable, Equat
         }
     }
 
-    /// Built-in web subscription providers that support manual session key entry.
+    /// Built-in web subscription providers that support manual session key entry with parsed quota adapters.
     public static let sessionKeySupportedProviders: Set<String> = [
         "claude",
-        "codex",
-        "cursor",
-        "kimi",
-        "minimax",
-        "opencode-go"
+        "codex"
     ]
 
     /// Built-in web subscription providers that support system-browser OAuth sign-in.
@@ -132,6 +128,21 @@ public struct OAuthTokenPayload: Codable, Equatable, Sendable {
     public static func clearRegisteredSensitiveValues(accountPrefix: String) {
         ZMeterLogger.registerSensitiveValue(nil, forKey: "\(accountPrefix).access")
         ZMeterLogger.registerSensitiveValue(nil, forKey: "\(accountPrefix).refresh")
+    }
+}
+
+/// Per-kind macOS Keychain credential presence for a single provider.
+public struct ProviderKeychainPresence: Equatable, Sendable {
+    public let hasAPIKey: Bool
+    public let hasSessionKey: Bool
+    public let hasOAuthToken: Bool
+
+    public var hasAny: Bool { hasAPIKey || hasSessionKey || hasOAuthToken }
+
+    public init(hasAPIKey: Bool = false, hasSessionKey: Bool = false, hasOAuthToken: Bool = false) {
+        self.hasAPIKey = hasAPIKey
+        self.hasSessionKey = hasSessionKey
+        self.hasOAuthToken = hasOAuthToken
     }
 }
 
