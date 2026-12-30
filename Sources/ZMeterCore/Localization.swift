@@ -773,7 +773,12 @@ private let zhMap: [String: String] = [
     "Stale quota data": "配额数据已过期",
     "Follow Menu Bar": "跟随状态栏",
     "+%d more": "+%d 项",
-    "Click to launch and refresh usage.": "点击启动并刷新用量。"
+    "Click to launch and refresh usage.": "点击启动并刷新用量。",
+    "Provider Status": "服务商状态",
+    "Status Page": "状态页",
+    "Open %@ status page": "打开 %@ 状态页",
+    "Status checks disabled": "状态检查已关闭",
+    "Status not checked yet": "尚未检查状态"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

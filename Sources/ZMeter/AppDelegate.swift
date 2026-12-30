@@ -617,6 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         menu.addItem(makeMenuItem(for: .refresh))
         menu.addItem(makeMenuItem(for: .settings))
         menu.addItem(makeKeepAwakeMenuItem())
+        menu.addItem(makeProviderStatusMenuItem())
 
         let login = NSMenuItem(
             title: Self.launchAtLoginMenuTitle(for: store.launchAtLoginState),

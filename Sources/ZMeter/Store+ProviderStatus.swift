@@ -2,6 +2,15 @@ import AppKit
 import Foundation
 import ZMeterCore
 
+struct ProviderStatusSummaryItem: Identifiable, Equatable, Sendable {
+    var id: String { providerKey }
+    let providerKey: String
+    let displayName: String
+    let status: ProviderServiceStatus?
+    let statusPageURL: URL
+    let supportsLivePolling: Bool
+}
+
 @MainActor
 extension Store {
     /// Canonical provider keys eligible for upstream status polling, derived from
@@ -73,9 +82,82 @@ extension Store {
         return endpoint.validatedStatusPageURL(status.statusPageURL)
     }
 
+    func providerStatus(forProvider rawKey: String) -> ProviderServiceStatus? {
+        guard quotaSettings.providerStatusChecksEnabled else { return nil }
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        guard !key.isEmpty else { return nil }
+        return providerStatuses[key]
+    }
+
+    func statusPageURL(forProvider rawKey: String) -> URL? {
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        guard !key.isEmpty else { return nil }
+        if quotaSettings.providerStatusChecksEnabled,
+           let cached = providerStatuses[key],
+           let resolved = Self.resolvedStatusPageURL(for: cached)
+        {
+            return resolved
+        }
+        return ProviderStatusEndpoint.statusPageURL(for: key)
+    }
+
     func openProviderStatusPage(for status: ProviderServiceStatus) {
         guard let url = Self.resolvedStatusPageURL(for: status) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    func openProviderStatusPage(forProvider rawKey: String) {
+        guard let url = statusPageURL(forProvider: rawKey) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Active, subscribed, detected, or manually added providers with an official status page URL,
+    /// falling back to built-in catalog providers when none are active or detected.
+    func providerStatusItems(chinese: Bool = prefersChinese) -> [ProviderStatusSummaryItem] {
+        var resolvedKeys = collectedStatusProviderKeys().filter { statusPageURL(forProvider: $0) != nil }
+        if resolvedKeys.isEmpty {
+            resolvedKeys = Set(
+                ProviderCatalog.builtInEntries
+                    .map(\.key)
+                    .filter { statusPageURL(forProvider: $0) != nil }
+            )
+        }
+
+        return resolvedKeys.compactMap { key -> ProviderStatusSummaryItem? in
+            guard let url = statusPageURL(forProvider: key) else { return nil }
+            let displayName = ProviderCatalog.displayName(
+                for: key,
+                customProviders: quotaSettings.customProviders,
+                chinese: chinese
+            )
+            return ProviderStatusSummaryItem(
+                providerKey: key,
+                displayName: displayName,
+                status: providerStatus(forProvider: key),
+                statusPageURL: url,
+                supportsLivePolling: ProviderStatusEndpoint.supportsStatusPolling(for: key)
+            )
+        }
+        .sorted { lhs, rhs in
+            if lhs.supportsLivePolling != rhs.supportsLivePolling {
+                return lhs.supportsLivePolling
+            }
+            let cmp = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            return cmp != .orderedSame ? cmp == .orderedAscending : lhs.providerKey < rhs.providerKey
+        }
+    }
+
+    private func collectedStatusProviderKeys() -> Set<String> {
+        var keys = Set<String>()
+        let rawSources: [String] = quotas.map(\.canonicalKey)
+            + subscriptions.compactMap { $0.value.isEmpty ? nil : $0.key }
+            + Array(detectedCatalogProviderKeys())
+            + quotaSettings.addedProviderKeys
+        for rawKey in rawSources {
+            let key = ProviderCatalog.normalizeProviderKey(rawKey)
+            if !key.isEmpty { keys.insert(key) }
+        }
+        return keys
     }
 
     /// Polls upstream provider status feeds on an independent TTL without blocking
