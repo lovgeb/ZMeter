@@ -285,6 +285,15 @@ final class Store: ObservableObject {
     @Published var profileStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var providerKeySources: [String: APIKeySource] = [:]
     @Published var providerKeychainPresence: [String: Bool] = [:]
+    @Published var providerAuthModes: [String: ProviderAuthMode] = [:]
+    @Published var providerSessionKeyDrafts: [String: String] = [:]
+    @Published var oauthCallbackURLDrafts: [String: String] = [:]
+    @Published var activeOAuthProviderKey: String?
+    @Published var activeOAuthPort: Int?
+    @Published var isExchangingOAuthToken = false
+    var activeOAuthSession: BrowserOAuthSession?
+    var oauthLoopbackListener: OAuthLoopbackListener?
+    var browserURLOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []

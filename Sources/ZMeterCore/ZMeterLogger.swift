@@ -267,6 +267,8 @@ public final class ZMeterLogger: @unchecked Sendable {
 
     private static let bearerHeaderRegex = #/(?i)(Authorization\s*:\s*Bearer\s+)[^\s"',\x3B\}]+/#
     private static let bearerTokenRegex = #/(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/#
+    private static let cookieHeaderRegex = #/(?i)(Cookie\s*:\s*)[^\r\n]+/#
+    private static let sessionKeyRegex = #/(?i)\b(session[_-]?key\s*=\s*)[^\s"',\x3B\}]+/#
     private static let secretFieldRegex = #/
         (?i)("?(?:
             api[_-]?key|access[_-]?token|refresh[_-]?token|oauth[_-]?token|
@@ -338,9 +340,11 @@ public final class ZMeterLogger: @unchecked Sendable {
         // 2. Strip named API key env assignments.
         result = result.replacing(envKeyRegex) { "\($0.output.1)\($0.output.2)[REDACTED]\($0.output.4)" }
 
-        // 3. Strip Bearer / Authorization headers.
+        // 3. Strip Bearer / Authorization and Cookie / sessionKey headers.
         result = result.replacing(bearerHeaderRegex) { "\($0.output.1)[REDACTED]" }
         result = result.replacing(bearerTokenRegex) { "\($0.output.1)[REDACTED]" }
+        result = result.replacing(cookieHeaderRegex) { "\($0.output.1)[REDACTED]" }
+        result = result.replacing(sessionKeyRegex) { "\($0.output.1)[REDACTED]" }
 
         // 4. Strip JSON / key-value secret fields.
         result = result.replacing(secretFieldRegex) { "\($0.output.1)[REDACTED]\($0.output.3)" }

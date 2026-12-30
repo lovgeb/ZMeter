@@ -26,6 +26,190 @@ struct KeySourceBadgeView: View {
     }
 }
 
+struct ProviderAuthModePickerView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let modes: [ProviderAuthMode]
+    @Binding var selection: ProviderAuthMode
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(modes) { mode in
+                let isSelected = selection == mode
+                Button {
+                    selection = mode
+                } label: {
+                    Text(mode.displayLabel())
+                        .font(isSelected ? ZType.microSemibold : ZType.microMedium)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            isSelected
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+                                : Color.clear,
+                            in: Capsule()
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(2)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035), in: Capsule())
+    }
+}
+
+struct BrowserOAuthSignInControlsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let isSignedIn: Bool
+    let isAwaitingCallback: Bool
+    let listeningPort: Int?
+    let isBusy: Bool
+    @Binding var callbackURLText: String
+    let onSignIn: () -> Void
+    let onCancel: () -> Void
+    let onSubmitCallback: () -> Void
+    let onTest: () -> Void
+    let onClear: () -> Void
+    var onRemove: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            actionRow
+            if isAwaitingCallback {
+                listeningBanner
+                callbackPasteField
+            }
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(alignment: .center, spacing: 6) {
+            Button(action: isAwaitingCallback ? onCancel : onSignIn) {
+                HStack(spacing: 4) {
+                    if isBusy {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.75)
+                    } else {
+                        Image(systemName: isAwaitingCallback ? "xmark" : "safari")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    Text(primaryButtonTitle)
+                        .font(ZType.microSemibold)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(Color.accentColor.opacity(isBusy ? 0.55 : 0.92), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+
+            if isSignedIn, !isAwaitingCallback {
+                Button(action: onTest) {
+                    Text(L("Test"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(isBusy ? Color.secondary.opacity(0.6) : Color.accentColor)
+                        .lineLimit(1)
+                }
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 9,
+                    verticalPadding: 4.5,
+                    cornerRadius: 6,
+                    baseOpacity: 0.10
+                ))
+                .disabled(isBusy)
+
+                Button(action: onClear) {
+                    Text(L("Sign Out"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(isBusy ? Color.secondary.opacity(0.6) : Color.primary)
+                        .lineLimit(1)
+                }
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 9,
+                    verticalPadding: 4.5,
+                    cornerRadius: 6,
+                    baseOpacity: 0.10
+                ))
+                .disabled(isBusy)
+            }
+
+            Spacer(minLength: 0)
+
+            if let onRemove {
+                Button(action: onRemove) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 9.5, weight: .medium))
+                        Text(L("Remove"))
+                            .font(ZType.microMedium)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(HoverPillButtonStyle(
+                    horizontalPadding: 7,
+                    verticalPadding: 4,
+                    cornerRadius: 6,
+                    baseOpacity: 0.06
+                ))
+            }
+        }
+    }
+
+    private var primaryButtonTitle: String {
+        if isBusy {
+            return L("Signing In…")
+        }
+        if isAwaitingCallback {
+            return L("Cancel")
+        }
+        return isSignedIn ? L("Sign In Again") : L("Sign In")
+    }
+
+    private var listeningBanner: some View {
+        let portText = listeningPort.map { "127.0.0.1:\($0)" } ?? "127.0.0.1"
+        return Text(String(format: L("Waiting for browser callback on %@ — or paste callback URL below"), portText))
+            .font(ZType.micro)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var callbackPasteField: some View {
+        let canComplete = !callbackURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isBusy
+        let inputShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(spacing: 6) {
+            TextField(L("Paste callback URL or code#state"), text: $callbackURLText)
+                .textFieldStyle(.plain)
+                .font(ZType.caption)
+                .foregroundStyle(.primary)
+                .onSubmit {
+                    guard canComplete else { return }
+                    onSubmitCallback()
+                }
+            Button(action: onSubmitCallback) {
+                Text(L("Complete"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(canComplete ? Color.accentColor : Color.secondary.opacity(0.6))
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canComplete)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5.5)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: inputShape)
+        .overlay {
+            inputShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09), lineWidth: 0.5)
+        }
+    }
+}
+
 struct KeychainSecretFieldView: View {
     @Environment(\.colorScheme) private var colorScheme
     let placeholder: String

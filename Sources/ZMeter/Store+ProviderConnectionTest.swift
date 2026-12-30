@@ -42,7 +42,7 @@ extension Store {
         let notice: QuotaStatusNotice
         switch result {
         case let .success(probe):
-            let keyState = APIKeyState(source: probe.source, hasKeychainKey: probe.source == .keychain)
+            let keyState = APIKeyState(source: probe.source, hasKeychainKey: probe.source.isKeychainBacked)
             providerKeySources[context.targetKey] = probe.source
             providerKeychainPresence[context.targetKey] = keyState.hasKeychainKey
             if context.targetKey == "z.ai" {
@@ -133,9 +133,9 @@ extension Store {
         if let probeError = error as? ProviderConnectionTestError {
             switch probeError {
             case .missingCredential:
-                return L("No API key found for this provider", chinese: chinese)
+                return missingCredentialMessage(for: apiKeySource, chinese: chinese)
             case .authenticationFailed:
-                return L("Authentication failed — check your API key", chinese: chinese)
+                return authenticationFailedMessage(for: apiKeySource, chinese: chinese)
             case .timedOut:
                 return L("Connection test timed out", chinese: chinese)
             case let .httpStatus(code):
@@ -145,5 +145,27 @@ extension Store {
             }
         }
         return conciseQuotaErrorMessage(from: error, apiKeySource: apiKeySource, chinese: chinese)
+    }
+
+    private static func missingCredentialMessage(for source: APIKeySource, chinese: Bool) -> String {
+        switch source {
+        case .sessionKey:
+            L("No session key found for this provider", chinese: chinese)
+        case .oauthToken:
+            L("Not signed in — click Sign In to connect via Browser OAuth", chinese: chinese)
+        default:
+            L("No API key found for this provider", chinese: chinese)
+        }
+    }
+
+    private static func authenticationFailedMessage(for source: APIKeySource, chinese: Bool) -> String {
+        switch source {
+        case .sessionKey:
+            L("Session expired or invalid — paste a fresh session key", chinese: chinese)
+        case .oauthToken:
+            L("Browser OAuth session expired — sign in again", chinese: chinese)
+        default:
+            L("Authentication failed — check your API key", chinese: chinese)
+        }
     }
 }

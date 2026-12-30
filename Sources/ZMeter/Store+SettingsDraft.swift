@@ -6,6 +6,7 @@ extension Store {
     var hasUnsavedSettingsDraft: Bool {
         !settingsAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || hasUnsavedProviderOrExtensionDrafts
+            || hasUnsavedWebSessionDrafts
             || stagedPortablePreferencesImport != nil
     }
 }

@@ -43,6 +43,7 @@ public extension TokscaleService {
             var agyResult: Result<ProviderQuota?, TokscaleError>?
             var extensionResults: [(id: String, result: Result<[ProviderQuota], Error>)] = []
             var directAPIResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+            var webSessionResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
 
             group.enter()
             concurrent.async { [self] in
@@ -53,21 +54,14 @@ public extension TokscaleService {
             concurrent.async { [self] in
                 defer { group.leave() }
                 ompResult = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
                 agyResult = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
             }
             group.enter()
             concurrent.async { [self] in
                 defer { group.leave() }
                 extensionResults = runEnabledExtensions(queue: concurrent)
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
                 directAPIResults = pollDirectAPIBalances(profiles: profiles, queue: concurrent)
+                webSessionResults = pollWebSessionQuotas(profiles: profiles, queue: concurrent)
             }
 
             let (profileTokQuotas, profileOmpQuotas) = pollActiveProfiles(profiles, group: group, queue: concurrent)
@@ -78,7 +72,8 @@ public extension TokscaleService {
                 ompResult: Self.mergeOmpResult(ompResult, profileQuotas: profileOmpQuotas),
                 agyResult: agyResult,
                 extensionResults: extensionResults,
-                directAPIResults: directAPIResults
+                directAPIResults: directAPIResults,
+                webSessionResults: webSessionResults
             )
             completion(assembled, keyState)
         }
@@ -140,6 +135,11 @@ public extension TokscaleService {
             )
             guard let apiKey = resolved.key, !apiKey.isEmpty, resolved.source != .none else {
                 completion(.failure(ProviderConnectionTestError.missingCredential))
+                return
+            }
+
+            if resolved.source.isWebSessionBacked {
+                completion(runWebSessionProbe(providerKey: targetKey, source: resolved.source))
                 return
             }
 

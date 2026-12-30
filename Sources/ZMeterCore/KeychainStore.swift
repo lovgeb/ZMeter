@@ -332,6 +332,22 @@ public extension KeychainStore {
         return "provider.\(sanitized).api-key"
     }
 
+    /// Deterministically maps a canonical or raw provider key to its scoped Keychain account
+    /// for manual web session keys / Cookie headers under `com.zmeter.menubar.provider-keys`.
+    static func providerSessionAccount(for rawProviderKey: String) -> String {
+        let canonical = SubscriptionAttribution.canonicalKey(for: rawProviderKey)
+        let sanitized = sanitizeAccountComponent(canonical.isEmpty ? rawProviderKey : canonical)
+        return "provider.\(sanitized).session-key"
+    }
+
+    /// Deterministically maps a canonical or raw provider key to its scoped Keychain account
+    /// for system-browser OAuth token payloads under `com.zmeter.menubar.provider-keys`.
+    static func providerOAuthAccount(for rawProviderKey: String) -> String {
+        let canonical = SubscriptionAttribution.canonicalKey(for: rawProviderKey)
+        let sanitized = sanitizeAccountComponent(canonical.isEmpty ? rawProviderKey : canonical)
+        return "provider.\(sanitized).oauth-token"
+    }
+
     /// Deterministically maps a local extension secret descriptor to its scoped Keychain
     /// account under `com.zmeter.menubar.provider-keys`.
     /// Uses `:` as a delimiter forbidden in sanitized components to prevent collisions.
