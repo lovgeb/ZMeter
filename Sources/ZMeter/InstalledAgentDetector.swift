@@ -255,6 +255,21 @@ final class InstalledAgentDetector {
         "qoder": AgentInstallSpec(
             appNames: ["qoder"],
             cliBinaries: ["qoder", "qodercli"]
+        ),
+        "ollama": AgentInstallSpec(
+            bundleIDs: ["com.electron.ollama", "ai.ollama.Ollama"],
+            appNames: ["ollama"],
+            cliBinaries: ["ollama"]
+        ),
+        "lmstudio": AgentInstallSpec(
+            bundleIDs: ["ai.elementlabs.lmstudio"],
+            appNames: ["lm studio", "lmstudio"],
+            cliBinaries: ["lms"]
+        ),
+        "omlx": AgentInstallSpec(
+            bundleIDs: ["com.omlx.app", "ai.omlx.app"],
+            appNames: ["omlx"],
+            cliBinaries: ["omlx", "omlx-server"]
         )
     ]
 

@@ -542,6 +542,10 @@ struct DashboardView: View {
                     )
                     .id("card-by-project")
                 }
+                if store.shouldShowLocalRuntimesCard {
+                    LocalRuntimesCardView()
+                        .id("card-local-runtimes")
+                }
                 SubscriptionSectionView(
                     snapshot: snapshot,
                     period: period,

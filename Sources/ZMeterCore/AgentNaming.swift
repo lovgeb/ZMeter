@@ -42,6 +42,9 @@ public enum AgentNaming {
         case "glm": "GLM"
         case "antigravity": "Antigravity"
         case "antigravity-cli": "Antigravity CLI"
+        case "ollama": "Ollama"
+        case "lmstudio": "LM Studio"
+        case "omlx": "oMLX"
         default:
             id.prefix(1).uppercased() + id.dropFirst()
         }
@@ -63,6 +66,9 @@ public enum AgentNaming {
         case "codebuddy": "Buddy"
         case "openchamber": "Chamber"
         case "t3": "T3"
+        case "ollama": "Ollama"
+        case "lmstudio": "LM Studio"
+        case "omlx": "oMLX"
         default:
             displayName(for: id)
         }

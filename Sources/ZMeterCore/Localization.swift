@@ -773,7 +773,13 @@ private let zhMap: [String: String] = [
     "Stale quota data": "配额数据已过期",
     "Follow Menu Bar": "跟随状态栏",
     "+%d more": "+%d 项",
-    "Click to launch and refresh usage.": "点击启动并刷新用量。"
+    "Click to launch and refresh usage.": "点击启动并刷新用量。",
+    "LOCAL RUNTIMES": "本地模型运行时",
+    "%d/%d live": "%d/%d 运行中",
+    "No models loaded": "未加载模型",
+    "Server stopped": "服务已停止",
+    "Monitor local models on 127.0.0.1 without affecting cloud spend.": "通过 127.0.0.1 监控本地模型，不影响云端订阅支出。",
+    "Not installed": "未安装"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

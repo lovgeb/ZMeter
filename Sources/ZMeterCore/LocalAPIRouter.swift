@@ -163,6 +163,7 @@ public enum LocalAPIRouter {
             all: snapshot.all,
             agents: snapshot.agents,
             liveAgents: snapshot.liveAgents,
+            localRuntimes: snapshot.localRuntimes,
             quotas: visibleQuotas,
             statusBarProviderKeys: activeKeys
         )

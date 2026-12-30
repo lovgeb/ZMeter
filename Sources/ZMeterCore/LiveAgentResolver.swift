@@ -10,6 +10,7 @@ public struct LiveAgentResolver: Sendable {
         public var antigravity: AntigravitySummary?
         public var t3Summary: T3Summary?
         public var openchamber: OpenChamberSummary?
+        public var localRuntimes: [LocalRuntimeSnapshot]
 
         public init(
             autoclaw: AutoClawSummary? = nil,
@@ -17,7 +18,8 @@ public struct LiveAgentResolver: Sendable {
             deveco: DevecoSummary? = nil,
             antigravity: AntigravitySummary? = nil,
             t3Summary: T3Summary? = nil,
-            openchamber: OpenChamberSummary? = nil
+            openchamber: OpenChamberSummary? = nil,
+            localRuntimes: [LocalRuntimeSnapshot] = []
         ) {
             self.autoclaw = autoclaw
             self.omp = omp
@@ -25,6 +27,7 @@ public struct LiveAgentResolver: Sendable {
             self.antigravity = antigravity
             self.t3Summary = t3Summary
             self.openchamber = openchamber
+            self.localRuntimes = localRuntimes
         }
     }
 
@@ -84,11 +87,16 @@ public struct LiveAgentResolver: Sendable {
                 hourModels: hourEntry?.models,
                 readers: readers
             )
+            let todayBucket = resolvedTodayBucket(
+                id: id,
+                agent: agent,
+                readers: readers
+            )
             return LiveAgent(
                 id: id,
                 hour: hour,
                 lastActivity: last,
-                today: agent?.today ?? Bucket(),
+                today: todayBucket,
                 models: models
             )
         }
@@ -118,7 +126,9 @@ public struct LiveAgentResolver: Sendable {
         case OpenChamberReader.clientID:
             return (readers.openchamber?.hosted ?? []).map(\.label)
         default:
-            break
+            if let runtime = localRuntime(for: id, readers: readers) {
+                return Array(runtime.loadedModels.prefix(2).map(\.name))
+            }
         }
         let ranked = (agent?.models ?? []).filter { $0.tokens > 0 }.map(\.model)
         var current: [String] = []
@@ -152,6 +162,9 @@ public struct LiveAgentResolver: Sendable {
         }
         if isActive(readers.openchamber?.lastActivity, window: OpenChamberReader.activeWindow, now: now) {
             working.insert(OpenChamberReader.clientID)
+        }
+        for runtime in readers.localRuntimes where runtime.isActive {
+            working.insert(runtime.kind.rawValue)
         }
         return working
     }
@@ -202,8 +215,28 @@ public struct LiveAgentResolver: Sendable {
         case OpenChamberReader.clientID:
             readers.openchamber?.lastActivity
         default:
-            nil
+            localRuntime(for: id, readers: readers)?.lastPolledAt
         }
+    }
+
+    private static func localRuntime(for id: String, readers: ReaderSummaries) -> LocalRuntimeSnapshot? {
+        readers.localRuntimes.first { $0.kind.rawValue == id && $0.isActive }
+    }
+
+    private static func resolvedTodayBucket(
+        id: String,
+        agent: AgentUsage?,
+        readers: ReaderSummaries
+    ) -> Bucket {
+        if let agent {
+            return agent.today
+        }
+        guard let runtime = localRuntime(for: id, readers: readers), runtime.dailyTokens > 0 else {
+            return Bucket()
+        }
+        var bucket = Bucket()
+        bucket.tokens = runtime.dailyTokens
+        return bucket
     }
 
     private static func liveModels(for id: String, readers: ReaderSummaries) -> [String]? {
