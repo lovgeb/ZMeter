@@ -5,6 +5,7 @@ import ZMeterCore
 struct LocalExtensionsSectionView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         SettingsGroupCard(L("LOCAL EXTENSIONS")) {
@@ -100,11 +101,15 @@ struct LocalExtensionsSectionView: View {
     }
 
     private func extensionHeaderRow(for ext: DiscoveredExtension, health: SourceHealth?) -> some View {
-        HStack(alignment: .center, spacing: 6) {
+        let hasUnsavedDraft = hasUnsavedDraft(for: ext)
+        return HStack(alignment: .center, spacing: 6) {
             Text(ext.displayName)
                 .font(ZType.rowTitleBold)
                 .foregroundStyle(ext.isEnabled ? .primary : .secondary)
                 .lineLimit(1)
+            if hasUnsavedDraft {
+                unsavedDraftDot
+            }
             Spacer(minLength: 4)
             extensionStatusBadge(for: ext, health: health)
             Toggle("", isOn: Binding(
@@ -116,6 +121,23 @@ struct LocalExtensionsSectionView: View {
             .disabled(!ext.isValid)
             .fixedSize()
         }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: hasUnsavedDraft)
+    }
+
+    private func hasUnsavedDraft(for ext: DiscoveredExtension) -> Bool {
+        guard let manifest = ext.manifest, ext.isValid else { return false }
+        return manifest.secrets.contains { secret in
+            store.hasUnsavedExtensionSecretDraft(extensionID: manifest.id, secretID: secret.id)
+        }
+    }
+
+    private var unsavedDraftDot: some View {
+        Circle()
+            .fill(ZColor.warning(for: colorScheme))
+            .frame(width: 5.5, height: 5.5)
+            .help(L("Unsaved draft"))
+            .accessibilityLabel(L("Unsaved draft"))
+            .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
     }
 
     @ViewBuilder
@@ -147,30 +169,15 @@ struct LocalExtensionsSectionView: View {
         let slotKey = Store.extensionSecretKey(extensionID: extensionID, secretID: secret.id)
         let inputValue = store.extensionSecretDraft(forSlotKey: slotKey)
         let trimmed = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let source = store.extensionSecretSource(extensionID: extensionID, secretID: secret.id)
+        let hasDraft = !inputValue.isEmpty
         let hasKeychain = store.hasKeychainExtensionSecret(extensionID: extensionID, secretID: secret.id)
-        let isTesting = store.isTestingKeyTarget("ext:\(extensionID):\(secret.id)")
         let canSave = !trimmed.isEmpty && !store.isTestingAPIKey
-        let canClear = (hasKeychain || !inputValue.isEmpty) && !store.isTestingAPIKey
         let placeholder = hasKeychain
             ? L("Saved in Keychain — enter to replace")
             : String(format: L("Enter %@"), secret.label)
 
         return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 4) {
-                Text(secret.label)
-                    .font(ZType.captionMedium)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if secret.required {
-                    Text(L("Required"))
-                        .font(ZType.micro)
-                        .foregroundStyle(ZColor.warning(for: colorScheme))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                KeySourceBadgeView(source: source)
-            }
+            extensionSecretHeader(extensionID: extensionID, secret: secret)
             KeychainSecretFieldView(
                 placeholder: placeholder,
                 text: Binding(
@@ -183,18 +190,43 @@ struct LocalExtensionsSectionView: View {
                 }
             )
             KeychainActionRowView(
-                isTesting: isTesting,
+                isTesting: store.isTestingKeyTarget("ext:\(extensionID):\(secret.id)"),
                 canSave: canSave,
-                canClear: canClear,
+                hasDraft: hasDraft,
+                canDiscard: hasDraft && !store.isTestingAPIKey,
+                hasSavedKey: hasKeychain,
+                canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey,
                 onSave: { submitExtensionSecret(extensionID: extensionID, secretID: secret.id, slotKey: slotKey) },
-                onClear: {
-                    store.clearExtensionSecretDraft(forSlotKey: slotKey)
-                    if hasKeychain {
-                        store.clearSavedExtensionSecret(extensionID: extensionID, secretID: secret.id)
-                    }
+                onDiscard: { store.clearExtensionSecretDraft(forSlotKey: slotKey) },
+                onRemoveSavedKey: {
+                    store.clearSavedExtensionSecret(extensionID: extensionID, secretID: secret.id)
                 }
             )
         }
+    }
+
+    private func extensionSecretHeader(extensionID: String, secret: ExtensionSecretDescriptor) -> some View {
+        let hasUnsavedDraft = store.hasUnsavedExtensionSecretDraft(extensionID: extensionID, secretID: secret.id)
+        let source = store.extensionSecretSource(extensionID: extensionID, secretID: secret.id)
+
+        return HStack(alignment: .center, spacing: 4) {
+            Text(secret.label)
+                .font(ZType.captionMedium)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if hasUnsavedDraft {
+                unsavedDraftDot
+            }
+            if secret.required {
+                Text(L("Required"))
+                    .font(ZType.micro)
+                    .foregroundStyle(ZColor.warning(for: colorScheme))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            KeySourceBadgeView(source: source)
+        }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: hasUnsavedDraft)
     }
 
     private func submitExtensionSecret(extensionID: String, secretID: String, slotKey: String) {
