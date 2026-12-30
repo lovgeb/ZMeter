@@ -216,13 +216,23 @@ final class LocalRuntimeCollectorTests: XCTestCase {
     }
 
     func testSubscriptionAttributionExcludesAllLocalRuntimes() {
-        XCTAssertNil(SubscriptionAttribution.providerKey(forClient: "claude", providerId: "ollama", modelId: "qwen3"))
-        XCTAssertNil(SubscriptionAttribution.providerKey(forClient: "codex", providerId: "lmstudio", modelId: "llama"))
-        XCTAssertNil(SubscriptionAttribution.providerKey(forClient: "codex", providerId: "lm-studio", modelId: "llama"))
-        XCTAssertNil(SubscriptionAttribution.providerKey(forClient: "codex", providerId: "omlx", modelId: "qwen"))
-        XCTAssertNil(SubscriptionAttribution.providerKey(forClient: "ollama", providerId: "", modelId: "qwen3"))
-        XCTAssertNil(SubscriptionAttribution.providerKey(forClient: "lmstudio", providerId: "", modelId: "llama"))
-        XCTAssertNil(SubscriptionAttribution.providerKey(forClient: "omlx", providerId: "", modelId: "qwen"))
+        let cases: [(String, String)] = [
+            ("claude", "ollama"),
+            ("codex", "lmstudio"),
+            ("codex", "lm-studio"),
+            ("codex", "omlx"),
+            ("ollama", ""),
+            ("lmstudio", ""),
+            ("omlx", "")
+        ]
+        for (client, provider) in cases {
+            XCTAssertNil(SubscriptionAttribution.classify(
+                client: client,
+                rawModelId: "qwen3",
+                canonicalModelId: "qwen3",
+                providerId: provider
+            ))
+        }
     }
 
     func testLocalRuntimeSettingsSanitizationAndFormatting() throws {
