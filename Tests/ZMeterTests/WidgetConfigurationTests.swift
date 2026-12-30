@@ -384,4 +384,17 @@ extension WidgetConfigurationTests {
         }
         XCTAssertGreaterThanOrEqual(fetchCounter.value, 1)
     }
+
+    func testMultiAccountLargeSliceAndPinnedResolution() {
+        let base = makeQuota(provider: "Claude", canonicalKey: "claude")
+        let work = base.withAccount(accountKey: "claude:work", accountLabel: "Work")
+        let alt = base.withAccount(accountKey: "claude:personal", accountLabel: "Personal")
+        let snap = WidgetSnapshot(
+            generatedAt: Date(timeIntervalSince1970: 0), tokenTotals: nil, quotas: [work, alt],
+            displaySettings: QuotaDisplaySettings(providerStyles: ["claude:personal": .bars])
+        )
+        XCTAssertEqual(snap.allQuotaItems.map(\.id), ["claude:work", "claude:personal"])
+        XCTAssertEqual(snap.primaryQuotaItem(forProviderKey: "claude:personal")?.style, .bars)
+        XCTAssertEqual(snap.primaryQuotaItem(forProviderKey: "claude")?.id, "claude:work")
+    }
 }

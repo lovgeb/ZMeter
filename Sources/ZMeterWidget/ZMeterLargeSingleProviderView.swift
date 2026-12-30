@@ -67,22 +67,26 @@ struct ZMeterLargeSingleProviderView: View {
             )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(quota.provider)
+                Text(quota.displayTitle)
                     .font(.system(size: 19, weight: .bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if !quota.plan.isEmpty {
                     Text(quota.plan)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
+            .layoutPriority(0)
 
             Spacer(minLength: 6)
 
             if let dominantTier {
                 ZMeterWidgetPaceBadge(tier: dominantTier)
+                    .layoutPriority(1)
             }
         }
         .padding(.vertical, 2)

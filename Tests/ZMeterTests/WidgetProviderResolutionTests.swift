@@ -174,3 +174,105 @@ final class WidgetProviderResolutionTests: XCTestCase {
         )
     }
 }
+
+extension WidgetProviderResolutionTests {
+    private func makeNamedAccountQuota(
+        accountKey: String,
+        accountLabel: String,
+        session: Double,
+        weekly: Double
+    ) -> ProviderQuota {
+        ProviderQuota(
+            provider: "Claude",
+            canonicalKey: "claude",
+            accountKey: accountKey,
+            accountLabel: accountLabel,
+            plan: "Max",
+            sessionRemainingPercent: session,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: weekly,
+            weeklyResetsAt: nil,
+            metrics: []
+        )
+    }
+
+    func testMultiAccountPickerOptionsAndAccountKeyResolutionWithLegacyFallback() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let work = makeNamedAccountQuota(accountKey: "claude:work", accountLabel: "Work", session: 82, weekly: 61)
+        let personal = makeNamedAccountQuota(
+            accountKey: "claude:personal", accountLabel: "Personal", session: 8, weekly: 19
+        )
+        let snapshot = WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: nil,
+            quotas: [work, personal],
+            displaySettings: QuotaDisplaySettings(
+                providerStyles: ["claude:personal": .bars],
+                statusBarProviderKeys: ["claude:work"],
+                hasCustomized: true
+            )
+        )
+
+        let suggested = WidgetProviderPickerResolver.suggestedOptions(from: snapshot)
+        XCTAssertEqual(
+            suggested,
+            [
+                .followMenuBar,
+                WidgetProviderOption(id: "claude:work", displayName: "Claude (Work)"),
+                WidgetProviderOption(id: "claude:personal", displayName: "Claude (Personal)")
+            ]
+        )
+
+        let pinnedPersonal = snapshot.resolveProvider(forProviderKey: "claude:personal", uncapped: true)
+        XCTAssertEqual(pinnedPersonal.items.map(\.id), ["claude:personal"])
+        XCTAssertEqual(pinnedPersonal.items.first?.quota.displayTitle, "Claude (Personal)")
+        XCTAssertEqual(pinnedPersonal.items.first?.style, .bars)
+
+        // Legacy widget pinned by bare canonicalKey resolves to the first visible matching account.
+        let legacyPinned = snapshot.resolveProvider(forProviderKey: "claude", uncapped: true)
+        XCTAssertEqual(legacyPinned.items.map(\.id), ["claude:work"])
+        XCTAssertEqual(legacyPinned.items.first?.quota.displayTitle, "Claude (Work)")
+
+        // Absent named profile falls back to QuotaParser.displayName(forAccountKey:).
+        XCTAssertEqual(
+            snapshot.resolveProvider(forProviderKey: "claude:team", uncapped: true),
+            .pinnedAbsent(canonicalKey: "claude:team", displayName: "Claude (team)")
+        )
+        XCTAssertEqual(
+            WidgetProviderPickerResolver.resolveOptions(for: ["claude:team"], snapshot: snapshot),
+            [WidgetProviderOption(id: "claude:team", displayName: "Claude (team)")]
+        )
+    }
+
+    func testHiddenNamedProfileResolvesHiddenWhileLegacyPinFallsBackToVisibleSibling() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let work = makeNamedAccountQuota(accountKey: "claude:work", accountLabel: "Work", session: 82, weekly: 61)
+        let personal = makeNamedAccountQuota(
+            accountKey: "claude:personal", accountLabel: "Personal", session: 8, weekly: 19
+        )
+        let snapshot = WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: nil,
+            quotas: [work, personal],
+            displaySettings: QuotaDisplaySettings(
+                statusBarProviderKeys: ["claude:work"],
+                hiddenProviderKeys: ["claude:work"],
+                hasCustomized: true
+            )
+        )
+
+        XCTAssertEqual(
+            snapshot.resolveProvider(forProviderKey: "claude:work", uncapped: true),
+            .pinnedHidden(canonicalKey: "claude:work", displayName: "Claude (Work)")
+        )
+        let legacyPinned = snapshot.resolveProvider(forProviderKey: "claude", uncapped: true)
+        XCTAssertEqual(legacyPinned.items.map(\.id), ["claude:personal"])
+        XCTAssertEqual(
+            WidgetProviderPickerResolver.resolveOptions(for: ["claude:work", "claude:personal"], snapshot: snapshot),
+            [
+                WidgetProviderOption(id: "claude:work", displayName: "Claude (Work)"),
+                WidgetProviderOption(id: "claude:personal", displayName: "Claude (Personal)")
+            ]
+        )
+    }
+}

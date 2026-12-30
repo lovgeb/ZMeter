@@ -531,3 +531,48 @@ final class WidgetDeepLinkDispatchTests: XCTestCase {
         XCTAssertFalse(logLine.contains("alice"))
     }
 }
+
+extension WidgetSnapshotTests {
+    func testAllQuotaItemsKeepsMultiAccountProfilesDistinctWithPerAccountStylesAndHideState() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let work = ProviderQuota(
+            provider: "Claude", canonicalKey: "claude", accountKey: "claude:work", accountLabel: "Work",
+            plan: "Max", sessionRemainingPercent: 82, sessionResetsAt: nil,
+            weeklyRemainingPercent: 61, weeklyResetsAt: nil, metrics: []
+        )
+        let personal = ProviderQuota(
+            provider: "Claude", canonicalKey: "claude", accountKey: "claude:personal", accountLabel: "Personal",
+            plan: "Max", sessionRemainingPercent: 8, sessionResetsAt: nil,
+            weeklyRemainingPercent: 19, weeklyResetsAt: nil, metrics: []
+        )
+        let settings = QuotaDisplaySettings(
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: ["claude:work": .rainbowRings, "claude:personal": .bars],
+            statusBarProviderKeys: ["claude:work"],
+            hasCustomized: true
+        )
+        let snapshot = WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: nil,
+            quotas: [work, personal],
+            displaySettings: settings
+        )
+
+        let items = snapshot.allQuotaItems
+        XCTAssertEqual(items.map(\.id), ["claude:work", "claude:personal"])
+        XCTAssertEqual(items.map(\.quota.displayTitle), ["Claude (Work)", "Claude (Personal)"])
+        XCTAssertEqual(items.map(\.style), [.rainbowRings, .bars])
+
+        var hiddenSettings = settings
+        hiddenSettings.hideProvider("claude:personal")
+        let hiddenSnapshot = WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: nil,
+            quotas: [work, personal],
+            displaySettings: hiddenSettings
+        )
+        XCTAssertEqual(hiddenSnapshot.allQuotaItems.map(\.id), ["claude:work"])
+        XCTAssertEqual(hiddenSnapshot.allQuotaItems.first?.style, .rainbowRings)
+    }
+}

@@ -277,3 +277,74 @@ final class LimitingQuotaSelectorTests: XCTestCase {
         XCTAssertNil(pinnedMode.limitingSelection)
     }
 }
+
+extension LimitingQuotaSelectorTests {
+    private func makeAccountQuota(
+        accountKey: String,
+        accountLabel: String,
+        sessionRemaining: Double?,
+        sessionTimeUntilReset: TimeInterval? = nil,
+        weeklyRemaining: Double?,
+        weeklyTimeUntilReset: TimeInterval? = nil
+    ) -> ProviderQuota {
+        ProviderQuota(
+            provider: "Claude",
+            canonicalKey: "claude",
+            accountKey: accountKey,
+            accountLabel: accountLabel,
+            plan: "Max",
+            sessionRemainingPercent: sessionRemaining,
+            sessionResetsAt: sessionTimeUntilReset.map { anchorNow.addingTimeInterval($0) },
+            sessionWindowDuration: sessionTimeUntilReset != nil ? sessionDuration : nil,
+            weeklyRemainingPercent: weeklyRemaining,
+            weeklyResetsAt: weeklyTimeUntilReset.map { anchorNow.addingTimeInterval($0) },
+            weeklyWindowDuration: weeklyTimeUntilReset != nil ? weeklyDuration : nil,
+            metrics: []
+        )
+    }
+
+    func testAutoLimitingSelectsSecondaryAccountProfileAndAppliesPerAccountStyle() throws {
+        let work = makeAccountQuota(
+            accountKey: "claude:work",
+            accountLabel: "Work",
+            sessionRemaining: 82,
+            sessionTimeUntilReset: 3 * 3600,
+            weeklyRemaining: 61,
+            weeklyTimeUntilReset: 5 * 86400
+        )
+        let personal = makeAccountQuota(
+            accountKey: "claude:personal",
+            accountLabel: "Personal",
+            sessionRemaining: 8,
+            sessionTimeUntilReset: 4 * 3600,
+            weeklyRemaining: 19,
+            weeklyTimeUntilReset: 5 * 86400
+        )
+
+        let winner = try XCTUnwrap(LimitingQuotaSelector.select(from: [work, personal], now: anchorNow))
+        XCTAssertEqual(winner.providerKey, "claude:personal")
+        XCTAssertEqual(winner.providerName, "Claude (Personal)")
+        XCTAssertEqual(winner.window, .session)
+
+        var settings = QuotaDisplaySettings(
+            statusBarSourceMode: .autoLimiting,
+            statusBarStyle: .rings,
+            ringStyle: .rainbowSegments,
+            providerStyles: ["claude:work": .rainbowRings, "claude:personal": .bars]
+        )
+        let autoMode = StatusBarQuotaMode.resolve(from: [work, personal], settings: settings, now: anchorNow)
+        XCTAssertEqual(autoMode.items.count, 1)
+        XCTAssertEqual(autoMode.items.first?.id, "claude:personal")
+        XCTAssertEqual(autoMode.items.first?.quota.displayTitle, "Claude (Personal)")
+        XCTAssertEqual(autoMode.items.first?.style, .bars)
+        XCTAssertEqual(autoMode.limitingSelection?.providerKey, "claude:personal")
+        XCTAssertEqual(autoMode.limitingSelection?.providerName, "Claude (Personal)")
+
+        // Hiding only the secondary profile falls back to the visible primary profile.
+        settings.hideProvider("claude:personal")
+        let afterHide = StatusBarQuotaMode.resolve(from: [work, personal], settings: settings, now: anchorNow)
+        XCTAssertEqual(afterHide.items.map(\.id), ["claude:work"])
+        XCTAssertEqual(afterHide.items.first?.style, .rainbowRings)
+        XCTAssertEqual(afterHide.limitingSelection?.providerName, "Claude (Work)")
+    }
+}

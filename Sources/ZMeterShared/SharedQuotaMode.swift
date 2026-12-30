@@ -98,13 +98,13 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                 paceSchedule: settings.paceSchedule
             )
             let matched = selection.flatMap { sel in
-                quotas.first(where: { $0.canonicalKey == sel.providerKey })
+                quotas.first(where: { $0.accountKey == sel.providerKey })
             }
             let items: [StatusBarQuotaItem] = if let selection, let matched {
                 [
                     StatusBarQuotaItem(
                         quota: matched,
-                        style: settings.resolvedStyle(forProvider: matched.canonicalKey),
+                        style: settings.resolvedStyle(forProvider: matched.accountKey),
                         limitingWindow: selection.window
                     )
                 ]

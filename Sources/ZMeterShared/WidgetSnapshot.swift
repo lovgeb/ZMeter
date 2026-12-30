@@ -140,14 +140,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         var seen: Set<String> = []
 
         for quota in statusBarQuotaMode.displayedQuotas {
-            let isVisibleWindow = quota.hasWindowQuota && !hiddenSet.contains(quota.canonicalKey)
-            if isVisibleWindow, seen.insert(quota.canonicalKey).inserted {
+            let isVisibleWindow = quota.hasWindowQuota && !hiddenSet.contains(quota.accountKey)
+            if isVisibleWindow, seen.insert(quota.accountKey).inserted {
                 ordered.append(quota)
             }
         }
         for quota in quotas {
-            let isVisibleWindow = quota.hasWindowQuota && !hiddenSet.contains(quota.canonicalKey)
-            if isVisibleWindow, seen.insert(quota.canonicalKey).inserted {
+            let isVisibleWindow = quota.hasWindowQuota && !hiddenSet.contains(quota.accountKey)
+            if isVisibleWindow, seen.insert(quota.accountKey).inserted {
                 ordered.append(quota)
             }
         }
@@ -155,7 +155,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         return ordered.map { quota in
             StatusBarQuotaItem(
                 quota: quota,
-                style: displaySettings.resolvedStyle(forProvider: quota.canonicalKey)
+                style: displaySettings.resolvedStyle(forProvider: quota.accountKey)
             )
         }
     }
