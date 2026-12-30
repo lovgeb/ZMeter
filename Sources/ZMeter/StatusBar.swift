@@ -323,6 +323,11 @@ final class StatusBarState: ObservableObject {
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: providerStatuses
         )
+        return update(content: next)
+    }
+
+    @discardableResult
+    func update(content next: StatusBarContent) -> Bool {
         guard next != content else { return false }
         content = next
         return true

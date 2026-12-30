@@ -1370,9 +1370,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/StatusBar.swift",
-        "line": 589
+        "line": 594
       },
-      "reason": "File should contain 400 lines or less: currently contains 589",
+      "reason": "File should contain 400 lines or less: currently contains 594",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

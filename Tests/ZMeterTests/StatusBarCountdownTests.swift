@@ -268,27 +268,32 @@ extension StatusBarCountdownTests {
         }
     }
 
-    func testStatusBarContentSlicingForSeparateProviderItems() {
+    func testStatusBarContentSlicingForSeparateProviderItems() throws {
         let now = makeAnchorDate()
         let claude = ProviderQuota(
             provider: "Claude", plan: "Max", sessionRemainingPercent: 72,
-            sessionResetsAt: now.addingTimeInterval(2 * 3600), weeklyRemainingPercent: 55, metrics: []
+            sessionResetsAt: now.addingTimeInterval(2 * 3600), weeklyRemainingPercent: 55,
+            weeklyResetsAt: nil, metrics: []
         )
         let codex = ProviderQuota(
             provider: "Codex", plan: "Pro", sessionRemainingPercent: 34,
-            sessionResetsAt: now.addingTimeInterval(45 * 60), weeklyRemainingPercent: 80, metrics: []
+            sessionResetsAt: now.addingTimeInterval(45 * 60), weeklyRemainingPercent: 80,
+            weeklyResetsAt: nil, metrics: []
         )
         let mode = StatusBarQuotaMode(items: [
             StatusBarQuotaItem(quota: claude, style: .rainbowRings),
             StatusBarQuotaItem(quota: codex, style: .bars)
         ])
+        let statusURL = try XCTUnwrap(URL(string: "https://status.anthropic.com"))
         let content = StatusBarContent(
             mode: mode, layoutMode: .separateItems, formattedTodayTokens: "12K",
             readoutMode: .percentAndReset, statusBarNow: now,
             providerStatuses: ["claude": ProviderServiceStatus(
                 providerKey: "claude",
                 severity: .degraded,
-                checkedAt: now
+                summary: "Elevated error rate",
+                checkedAt: now,
+                statusPageURL: statusURL
             )]
         )
 
@@ -308,9 +313,13 @@ extension StatusBarCountdownTests {
         let first = makeQuota(sessionResetsAt: now.addingTimeInterval(90 * 60))
         let second = ProviderQuota(
             provider: "Claude", plan: "Max", sessionRemainingPercent: 45,
-            sessionResetsAt: now.addingTimeInterval(3 * 3600 + 15 * 60), weeklyRemainingPercent: 70, metrics: []
+            sessionResetsAt: now.addingTimeInterval(3 * 3600 + 15 * 60), weeklyRemainingPercent: 70,
+            weeklyResetsAt: nil, metrics: []
         )
-        let third = ProviderQuota(provider: "Codex", plan: "Pro", sessionRemainingPercent: 20, metrics: [])
+        let third = ProviderQuota(
+            provider: "Codex", plan: "Pro", sessionRemainingPercent: 20,
+            sessionResetsAt: nil, weeklyRemainingPercent: nil, weeklyResetsAt: nil, metrics: []
+        )
         let twoMode = StatusBarQuotaMode.rings([first, second])
         func rows(_ mode: StatusBarQuotaMode, _ layout: StatusBarLayoutMode,
                   _ readout: StatusBarReadoutMode) -> [String]?
@@ -336,7 +345,8 @@ extension StatusBarCountdownTests {
         let first = makeQuota(sessionResetsAt: anchor.addingTimeInterval(3600))
         let second = ProviderQuota(
             provider: "Claude", plan: "Max", sessionRemainingPercent: 45,
-            sessionResetsAt: anchor.addingTimeInterval(2 * 3600), weeklyRemainingPercent: 70, metrics: []
+            sessionResetsAt: anchor.addingTimeInterval(2 * 3600), weeklyRemainingPercent: 70,
+            weeklyResetsAt: nil, metrics: []
         )
         let store = Store(defaults: defaults, now: { anchor })
         store.quotas = [first, second]

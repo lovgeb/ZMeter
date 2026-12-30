@@ -71,15 +71,6 @@ extension StatusBarContent {
     }
 }
 
-extension StatusBarState {
-    @discardableResult
-    func update(content next: StatusBarContent) -> Bool {
-        guard next != content else { return false }
-        content = next
-        return true
-    }
-}
-
 extension StatusBarView {
     /// Returns two per-provider compact readout strings when `mergedStacked` is active with
     /// exactly two providers and a per-provider readout mode (`.percent`, `.resetCountdown`,
