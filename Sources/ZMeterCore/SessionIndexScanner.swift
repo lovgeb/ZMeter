@@ -50,7 +50,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
     private struct CachedT3Sessions {
         let signature: SQLiteFileSignature
         let timeZoneID: String
-        let pricingKey: Int
+        let pricingResolver: LocalPricingResolver
         let sessions: [IndexedSession]
     }
 
@@ -264,13 +264,12 @@ extension SessionIndexScanner {
         }
 
         let signature = ReadOnlySQLite.fileSignature(at: dbPath)
-        let pricingKey = pricingResolver.customRates.count ^ (pricingResolver.autoPriceLocalModels ? 1 : 0)
         if !forceFullScan,
            let signature,
            let cachedT3,
            cachedT3.signature == signature,
            cachedT3.timeZoneID == timeZone.identifier,
-           cachedT3.pricingKey == pricingKey
+           cachedT3.pricingResolver == pricingResolver
         {
             stats.cacheHits += 1
             return cachedT3.sessions
@@ -286,7 +285,7 @@ extension SessionIndexScanner {
             cachedT3 = CachedT3Sessions(
                 signature: signature,
                 timeZoneID: timeZone.identifier,
-                pricingKey: pricingKey,
+                pricingResolver: pricingResolver,
                 sessions: sessions
             )
         }

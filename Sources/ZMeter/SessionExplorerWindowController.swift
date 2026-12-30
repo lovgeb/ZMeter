@@ -108,10 +108,11 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
 
     init(
         store: Store,
-        state: SessionExplorerWindowState = SessionExplorerWindowState()
+        state: SessionExplorerWindowState? = nil
     ) {
+        let resolvedState = state ?? SessionExplorerWindowState()
         self.store = store
-        self.state = state
+        self.state = resolvedState
         hostingWindowController = DetachedHostingWindowController(
             configuration: DetachedHostingWindowController.Configuration(
                 title: { L("ZMeter · Session Explorer") },
@@ -126,7 +127,7 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
                 detachesRootViewOnClose: true,
                 makeRootView: {
                     AnyView(
-                        SessionExplorerWindowView(state: state)
+                        SessionExplorerWindowView(state: resolvedState)
                             .environmentObject(store)
                     )
                 }

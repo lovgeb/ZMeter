@@ -6,7 +6,7 @@ import ZMeterCore
 struct SessionExplorerToolbarView: View {
     @EnvironmentObject var store: Store
     @ObservedObject var state: SessionExplorerWindowState
-    @FocusState.Binding var isSearchFocused: Bool
+    var isSearchFocused: FocusState<Bool>.Binding
     let visibleSessions: [IndexedSession]
     let agentOptions: [String]
     let modelOptions: [String]
@@ -44,7 +44,7 @@ struct SessionExplorerToolbarView: View {
             TextField(L("Search sessions ( / )"), text: $state.searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
-                .focused($isSearchFocused)
+                .focused(isSearchFocused)
                 .frame(minWidth: 140, maxWidth: 210)
             if !state.searchText.isEmpty {
                 Button {
@@ -67,8 +67,8 @@ struct SessionExplorerToolbarView: View {
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(
-                    isSearchFocused ? Color.orange.opacity(0.85) : paneBorder,
-                    lineWidth: isSearchFocused ? 1 : 0.6
+                    isSearchFocused.wrappedValue ? Color.orange.opacity(0.85) : paneBorder,
+                    lineWidth: isSearchFocused.wrappedValue ? 1 : 0.6
                 )
         }
     }

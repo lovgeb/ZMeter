@@ -674,21 +674,22 @@ final class Store: ObservableObject {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
-        customPricingDirectoryURL = customPricingDirectoryURL ?? LocalPricingResolver.defaultDirectoryURL
-        customPricingFileURL = customPricingFileURL
-            ?? self.customPricingDirectoryURL.appending(
-                component: LocalPricingResolver.fileName,
-                directoryHint: .notDirectory
-            )
+        let resolvedPricingDir = customPricingDirectoryURL ?? LocalPricingResolver.defaultDirectoryURL
+        let resolvedPricingFile = customPricingFileURL
+            ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
+        self.customPricingDirectoryURL = resolvedPricingDir
+        self.customPricingFileURL = resolvedPricingFile
         localPricingResolver = LocalPricingResolver.load(
-            from: self.customPricingFileURL,
-            allowedDirectory: self.customPricingDirectoryURL,
+            from: resolvedPricingFile,
+            allowedDirectory: resolvedPricingDir,
             autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
         )
-        exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
-        exchangeRates = self.exchangeRateStore.loadCached()
-        quotaSettings = QuotaDisplayPersistence.load(from: defaults)
-        AppLanguage.setUserPreference(quotaSettings.appLanguage)
+        let resolvedFXStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
+        self.exchangeRateStore = resolvedFXStore
+        exchangeRates = resolvedFXStore.loadCached()
+        let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
+        AppLanguage.setUserPreference(loadedSettings.appLanguage)
+        quotaSettings = loadedSettings
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
         dismissedProviderIncidents = DismissedProviderIncidentPersistence.load(from: defaults)

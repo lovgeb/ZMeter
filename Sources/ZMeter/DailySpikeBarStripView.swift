@@ -52,6 +52,6 @@ struct DailySpikeBarStripView: View {
             )
             .frame(height: 44)
         }
-        .cardSurface(prominence: .quiet)
+        .cardSurface(.quiet)
     }
 }

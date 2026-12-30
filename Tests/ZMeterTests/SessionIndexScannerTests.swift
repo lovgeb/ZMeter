@@ -134,6 +134,49 @@ final class SessionIndexScannerTests: XCTestCase {
         XCTAssertEqual(session.outputTokens, 4500)
         XCTAssertEqual(session.cacheReadTokens, 30000)
     }
+
+    func testT3CacheInvalidatesWhenCustomPricingRateValueChanges() throws {
+        let dbURL = tempDir.appending(component: "t3-pricing-state.sqlite")
+        try createSampleT3Database(at: dbURL)
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: nil)
+        let scanner = SessionIndexScanner(
+            claudeRoots: [],
+            ompRoots: [],
+            codexRoots: [],
+            t3Reader: reader,
+            cacheName: nil
+        )
+        scanner.timeZoneProvider = { TimeZone(identifier: "UTC") ?? .current }
+
+        let resolverV1 = LocalPricingResolver(customRates: [
+            "gemini-2.5-pro": TokenPricingRate(
+                inputPerMillionUSD: 10.0,
+                outputPerMillionUSD: 20.0,
+                cacheReadPerMillionUSD: 1.0
+            )
+        ])
+        let first = scanner.scanSync(pricingResolver: resolverV1)
+        XCTAssertEqual(scanner.lastScanStats.sqliteOpened, 1)
+        XCTAssertEqual(scanner.lastScanStats.cacheHits, 0)
+
+        let cached = scanner.scanSync(pricingResolver: resolverV1)
+        XCTAssertEqual(scanner.lastScanStats.sqliteOpened, 0)
+        XCTAssertEqual(scanner.lastScanStats.cacheHits, 1)
+        XCTAssertEqual(cached.first?.estimatedCostUSD ?? 0, first.first?.estimatedCostUSD ?? -1, accuracy: 0.0001)
+
+        let resolverV2 = LocalPricingResolver(customRates: [
+            "gemini-2.5-pro": TokenPricingRate(
+                inputPerMillionUSD: 20.0,
+                outputPerMillionUSD: 40.0,
+                cacheReadPerMillionUSD: 2.0
+            )
+        ])
+        let updated = scanner.scanSync(pricingResolver: resolverV2)
+        XCTAssertEqual(scanner.lastScanStats.sqliteOpened, 1)
+        XCTAssertEqual(scanner.lastScanStats.cacheHits, 0)
+        XCTAssertGreaterThan(updated.first?.estimatedCostUSD ?? 0, first.first?.estimatedCostUSD ?? 0)
+    }
 }
 
 private extension SessionIndexScannerTests {
