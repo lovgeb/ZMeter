@@ -2,7 +2,10 @@ import Foundation
 import ZMeterCore
 
 extension Store {
-    func testProviderConnection(forProvider rawProviderKey: String) {
+    func testProviderConnection(
+        forProvider rawProviderKey: String,
+        overrideAPIKey: String? = nil
+    ) {
         guard !isTestingAPIKey else { return }
         let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
         guard !targetKey.isEmpty else { return }
@@ -17,13 +20,26 @@ extension Store {
         if targetKey == "z.ai" {
             quotaStatusNotice = nil
         }
-        runProviderConnectionProbe(context: context, fromSave: false)
+        runProviderConnectionProbe(context: context, fromSave: false, overrideAPIKey: overrideAPIKey)
     }
 
-    func runProviderConnectionProbe(context: APIKeyTestContext, fromSave: Bool) {
-        service.testProviderConnection(forProvider: context.targetKey) { [weak self] result in
+    func runProviderConnectionProbe(
+        context: APIKeyTestContext,
+        fromSave: Bool,
+        overrideAPIKey: String? = nil
+    ) {
+        let isDraftProbe = overrideAPIKey != nil
+        service.testProviderConnection(
+            forProvider: context.targetKey,
+            overrideAPIKey: overrideAPIKey
+        ) { [weak self] result in
             DispatchQueue.main.async {
-                self?.handleProviderConnectionTestResult(result, context: context, fromSave: fromSave)
+                self?.handleProviderConnectionTestResult(
+                    result,
+                    context: context,
+                    fromSave: fromSave,
+                    isDraftProbe: isDraftProbe
+                )
             }
         }
     }
@@ -31,7 +47,8 @@ extension Store {
     private func handleProviderConnectionTestResult(
         _ result: Result<ProviderConnectionProbeResult, Error>,
         context: APIKeyTestContext,
-        fromSave: Bool
+        fromSave: Bool,
+        isDraftProbe: Bool
     ) {
         guard context.revision == apiKeyStateRevision else { return }
         isTestingAPIKey = false
@@ -42,16 +59,20 @@ extension Store {
         let notice: QuotaStatusNotice
         switch result {
         case let .success(probe):
-            let keyState = APIKeyState(source: probe.source, hasKeychainKey: probe.source == .keychain)
-            providerKeySources[context.targetKey] = probe.source
-            providerKeychainPresence[context.targetKey] = keyState.hasKeychainKey
-            if context.targetKey == "z.ai" {
-                applyAPIKeyState(keyState)
+            if isDraftProbe {
+                notice = draftStatusNotice(for: probe, targetKey: context.targetKey)
+            } else {
+                let keyState = APIKeyState(source: probe.source, hasKeychainKey: probe.source == .keychain)
+                providerKeySources[context.targetKey] = probe.source
+                providerKeychainPresence[context.targetKey] = keyState.hasKeychainKey
+                if context.targetKey == "z.ai" {
+                    applyAPIKeyState(keyState)
+                }
+                mergeProbedQuotas(probe.quotas)
+                notice = statusNotice(for: probe, targetKey: context.targetKey, fromSave: fromSave)
             }
-            mergeProbedQuotas(probe.quotas)
-            notice = statusNotice(for: probe, targetKey: context.targetKey, fromSave: fromSave)
         case let .failure(error):
-            if (error as? ProviderConnectionTestError) == .missingCredential {
+            if !isDraftProbe, (error as? ProviderConnectionTestError) == .missingCredential {
                 providerKeySources[context.targetKey] = .none
                 providerKeychainPresence[context.targetKey] = false
                 if context.targetKey == "z.ai" {
@@ -60,9 +81,11 @@ extension Store {
             }
             notice = QuotaStatusNotice(
                 kind: .error,
-                message: Self.conciseProviderConnectionErrorMessage(
-                    from: error,
-                    apiKeySource: keySource(forProvider: context.targetKey)
+                message: ZMeterLogger.redact(
+                    Self.conciseProviderConnectionErrorMessage(
+                        from: error,
+                        apiKeySource: keySource(forProvider: context.targetKey)
+                    )
                 )
             )
         }
@@ -71,9 +94,44 @@ extension Store {
         if context.targetKey == "z.ai" {
             quotaStatusNotice = notice
         }
-        persistSnapshotCache()
-        syncWidgetSnapshot(immediateReload: true)
+        if !isDraftProbe {
+            persistSnapshotCache()
+            syncWidgetSnapshot(immediateReload: true)
+        }
         onUpdate?()
+    }
+
+    private func draftStatusNotice(
+        for probe: ProviderConnectionProbeResult,
+        targetKey: String
+    ) -> QuotaStatusNotice {
+        switch probe.status {
+        case .connectedWithQuota:
+            return QuotaStatusNotice(
+                kind: .success,
+                message: L("Draft verified — click Save & Test to store in Keychain")
+            )
+        case .connectedWithoutQuota:
+            if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
+                let providerName = providerDisplayName(for: targetKey)
+                return QuotaStatusNotice(
+                    kind: .warning,
+                    message: String(
+                        format: L("Draft tested — no %@ quota returned yet. Click Save & Test to store in Keychain"),
+                        providerName
+                    )
+                )
+            }
+            return QuotaStatusNotice(
+                kind: .success,
+                message: L("Draft verified — click Save & Test to store in Keychain")
+            )
+        case .credentialVerifiedNoEndpoint:
+            return QuotaStatusNotice(
+                kind: .warning,
+                message: L("Credential found — no test endpoint for this provider")
+            )
+        }
     }
 
     private func mergeProbedQuotas(_ matched: [ProviderQuota]) {

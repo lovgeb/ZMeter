@@ -848,7 +848,14 @@ private let zhMap: [String: String] = [
     "Server stopped": "服务已停止",
     "Monitor local models on 127.0.0.1 without affecting cloud spend.": "通过 127.0.0.1 监控本地模型，不影响云端订阅支出。",
     "Running": "运行中",
-    "Not installed": "未安装"
+    "Not installed": "未安装",
+    "Discard": "放弃",
+    "Remove key": "移除密钥",
+    "Remove saved key?": "移除已保存的密钥？",
+    "Test draft": "测试草稿",
+    "Draft verified — click Save & Test to store in Keychain": "草稿已验证 — 点击“保存并测试”存入钥匙串",
+    "Draft tested — no %@ quota returned yet. Click Save & Test to store in Keychain":
+        "草稿已测试 — 暂未返回 %@ 配额，点击“保存并测试”存入钥匙串"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

@@ -123,12 +123,21 @@ public extension TokscaleService {
 
     func testProviderConnection(
         forProvider rawProviderKey: String,
+        overrideAPIKey: String? = nil,
         completion: @escaping (Result<ProviderConnectionProbeResult, Error>) -> Void
     ) {
         quotaQueue.async { [self] in
             let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
             guard !targetKey.isEmpty else {
                 completion(.failure(ProviderConnectionTestError.missingCredential))
+                return
+            }
+
+            if let overrideAPIKey {
+                completion(runDraftProviderConnectionProbe(
+                    providerKey: targetKey,
+                    rawOverrideKey: overrideAPIKey
+                ))
                 return
             }
 
@@ -193,33 +202,6 @@ private extension TokscaleService {
             return AccountProfile.supportsConfigDirectory(for: profile.providerKey)
                 ? .missingConfigFolder(providerKey: profile.providerKey)
                 : .missingAPIKey
-        }
-    }
-
-    func runIsolatedBuiltInProbe(
-        providerKey: String,
-        source: APIKeySource,
-        extraEnv: [String: String]
-    ) -> Result<ProviderConnectionProbeResult, Error> {
-        do {
-            let output = try run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15)
-            let trimmed = trimmingLeadingNoise(output)
-            guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
-                throw TokscaleError.invalidOutput
-            }
-            let matched = QuotaParser.buildAll(from: entries)
-                .filter { ProviderCatalog.normalizeProviderKey($0.canonicalKey) == providerKey }
-            let status: ProviderConnectionProbeResult.Status = matched.isEmpty
-                ? .connectedWithoutQuota
-                : .connectedWithQuota
-            return .success(ProviderConnectionProbeResult(
-                providerKey: providerKey,
-                source: source,
-                status: status,
-                quotas: matched
-            ))
-        } catch {
-            return .failure(error)
         }
     }
 

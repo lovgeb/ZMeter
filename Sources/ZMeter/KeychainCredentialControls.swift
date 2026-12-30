@@ -60,77 +60,192 @@ struct KeychainSecretFieldView: View {
 }
 
 struct KeychainActionRowView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isConfirmingKeyRemoval = false
+
     var saveTitle: String = L("Save & Test")
     let isTesting: Bool
     let canSave: Bool
-    let canClear: Bool
+    var hasDraft: Bool = false
+    var canDiscard: Bool = false
+    var hasSavedKey: Bool = false
+    var canRemoveSavedKey: Bool = false
     let onSave: () -> Void
-    let onClear: () -> Void
+    var onDiscard: (() -> Void)?
+    var onRemoveSavedKey: (() -> Void)?
+    var testTitle: String = L("Test")
     var canTest: Bool = false
     var isTestingConnection: Bool = false
     var onTest: (() -> Void)?
     var onRemove: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Button(action: onSave) {
-                HStack(spacing: 4) {
-                    if isTesting {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.75)
-                    }
-                    Text(isTesting ? L("Testing…") : saveTitle)
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
-                .background(Color.accentColor.opacity(canSave ? 0.92 : 0.42), in: Capsule())
-                .contentShape(Capsule())
+        Group {
+            if isConfirmingKeyRemoval, hasSavedKey, let onRemoveSavedKey {
+                removeKeyConfirmationRow(onConfirm: onRemoveSavedKey)
+            } else {
+                standardActionRow
             }
-            .buttonStyle(.plain)
-            .disabled(!canSave)
+        }
+        .onChange(of: hasSavedKey) { saved in
+            if !saved { isConfirmingKeyRemoval = false }
+        }
+        .onChange(of: isTesting) { active in
+            if active { isConfirmingKeyRemoval = false }
+        }
+        .onChange(of: isTestingConnection) { active in
+            if active { isConfirmingKeyRemoval = false }
+        }
+    }
+
+    private var standardActionRow: some View {
+        HStack(alignment: .center, spacing: 5) {
+            saveButton
 
             if let onTest {
                 testConnectionButton(action: onTest)
             }
 
-            Button(action: onClear) {
-                Text(L("Clear"))
+            if hasDraft, let onDiscard {
+                discardButton(action: onDiscard)
+            }
+
+            Spacer(minLength: 4)
+
+            if hasSavedKey, onRemoveSavedKey != nil {
+                removeSavedKeyButton
+            }
+
+            if let onRemove {
+                removeProviderButton(action: onRemove, iconOnly: hasSavedKey && onRemoveSavedKey != nil)
+            }
+        }
+    }
+
+    private var saveButton: some View {
+        Button(action: onSave) {
+            HStack(spacing: 4) {
+                if isTesting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                }
+                Text(isTesting ? L("Testing…") : saveTitle)
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(Color.accentColor.opacity(canSave ? 0.92 : 0.42), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canSave)
+    }
+
+    private func discardButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(L("Discard"))
+                .font(ZType.microMedium)
+                .foregroundStyle(canDiscard ? Color.primary : Color.secondary.opacity(0.6))
+                .lineLimit(1)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 8,
+            verticalPadding: 4.5,
+            cornerRadius: 999,
+            baseOpacity: 0.10
+        ))
+        .disabled(!canDiscard)
+    }
+
+    private var removeSavedKeyButton: some View {
+        Button {
+            setConfirmingKeyRemoval(true)
+        } label: {
+            Text(L("Remove key"))
+                .font(ZType.microMedium)
+                .foregroundStyle(canRemoveSavedKey ? Color.secondary : Color.secondary.opacity(0.5))
+                .lineLimit(1)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 6,
+            verticalPadding: 4,
+            cornerRadius: 6,
+            baseOpacity: 0.0
+        ))
+        .disabled(!canRemoveSavedKey)
+    }
+
+    private func removeKeyConfirmationRow(onConfirm: @escaping () -> Void) -> some View {
+        let criticalColor = ZColor.critical(for: colorScheme)
+        let destructiveFill = criticalColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+
+        return HStack(alignment: .center, spacing: 6) {
+            Text(L("Remove saved key?"))
+                .font(ZType.microMedium)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+
+            Spacer(minLength: 4)
+
+            Button {
+                setConfirmingKeyRemoval(false)
+            } label: {
+                Text(L("Cancel"))
                     .font(ZType.microMedium)
-                    .foregroundStyle(canClear ? Color.primary : Color.secondary.opacity(0.6))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
             }
             .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 9,
-                verticalPadding: 4.5,
-                cornerRadius: 6,
+                horizontalPadding: 8,
+                verticalPadding: 4,
+                cornerRadius: 999,
                 baseOpacity: 0.10
             ))
-            .disabled(!canClear)
 
-            Spacer(minLength: 0)
-
-            if let onRemove {
-                Button(action: onRemove) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 9.5, weight: .medium))
-                        Text(L("Remove"))
-                            .font(ZType.microMedium)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 7,
-                    verticalPadding: 4,
-                    cornerRadius: 6,
-                    baseOpacity: 0.06
-                ))
+            Button {
+                setConfirmingKeyRemoval(false)
+                onConfirm()
+            } label: {
+                Text(L("Remove"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(criticalColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(destructiveFill, in: Capsule())
+                    .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .disabled(!canRemoveSavedKey)
         }
+    }
+
+    private func removeProviderButton(action: @escaping () -> Void, iconOnly: Bool) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: "trash")
+                    .font(.system(size: 9.5, weight: .medium))
+                if !iconOnly {
+                    Text(L("Remove"))
+                        .font(ZType.microMedium)
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: iconOnly ? 5.5 : 7,
+            verticalPadding: 4,
+            cornerRadius: 6,
+            baseOpacity: 0.06
+        ))
+        .help(L("Remove"))
+        .accessibilityLabel(L("Remove"))
     }
 
     private func testConnectionButton(action: @escaping () -> Void) -> some View {
@@ -141,7 +256,7 @@ struct KeychainActionRowView: View {
                         .controlSize(.mini)
                         .scaleEffect(0.65)
                 }
-                Text(isTestingConnection ? L("Testing…") : L("Test"))
+                Text(isTestingConnection ? L("Testing…") : testTitle)
                     .font(ZType.microMedium)
                     .foregroundStyle(
                         canTest || isTestingConnection ? Color.accentColor : Color.secondary.opacity(0.6)
@@ -150,12 +265,20 @@ struct KeychainActionRowView: View {
             }
         }
         .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 9,
+            horizontalPadding: 8,
             verticalPadding: 4.5,
-            cornerRadius: 6,
+            cornerRadius: 999,
             baseOpacity: 0.10
         ))
         .disabled(!canTest || isTestingConnection)
+    }
+
+    private func setConfirmingKeyRemoval(_ confirming: Bool) {
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(anim) { isConfirmingKeyRemoval = confirming }
+        } else {
+            isConfirmingKeyRemoval = confirming
+        }
     }
 }
 

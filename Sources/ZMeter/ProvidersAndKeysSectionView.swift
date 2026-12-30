@@ -201,12 +201,9 @@ struct ProvidersAndKeysSectionView: View {
         let key = item.key
         let binding = inputBinding(for: key)
         let inputValue = binding.wrappedValue
-        let source = store.keySource(forProvider: key)
+        let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
-        let canSave = !inputValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isTestingAPIKey
-        let canClear = (hasKeychain || !inputValue.isEmpty) && !store.isTestingAPIKey
-        let canTest = source != .none && !store.isTestingAPIKey
-        let supportsProbe = ProviderConnectionProbe.supportsConnectionProbe(for: key)
+        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey
         let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
         return VStack(alignment: .leading, spacing: 6) {
@@ -214,21 +211,7 @@ struct ProvidersAndKeysSectionView: View {
                 guard canSave else { return }
                 submitProviderKey(for: item)
             }
-            KeychainActionRowView(
-                saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
-                isTesting: store.isTestingKeyTarget("provider:\(key)"),
-                canSave: canSave,
-                canClear: canClear,
-                onSave: { submitProviderKey(for: item) },
-                onClear: {
-                    store.clearProviderKeyDraft(forProvider: key)
-                    if hasKeychain { store.clearSavedAPIKey(forProvider: key) }
-                },
-                canTest: canTest,
-                isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
-                onTest: { store.testProviderConnection(forProvider: key) },
-                onRemove: item.isRemovable ? { removeProvider(item) } : nil
-            )
+            providerActionRow(for: item, inputValue: inputValue, trimmedDraft: trimmedDraft, hasKeychain: hasKeychain)
             if let statusURL = store.statusPageURL(forProvider: key) {
                 HStack(spacing: 6) {
                     ProviderStatusLinkButton(
@@ -243,6 +226,45 @@ struct ProvidersAndKeysSectionView: View {
                 CredentialStatusNoticeView(notice: notice)
             }
         }
+    }
+
+    private func providerActionRow(
+        for item: ProviderListItem,
+        inputValue: String,
+        trimmedDraft: String,
+        hasKeychain: Bool
+    ) -> some View {
+        let key = item.key
+        let hasDraft = !inputValue.isEmpty
+        let hasNonEmptyDraft = !trimmedDraft.isEmpty
+        let supportsProbe = ProviderConnectionProbe.supportsConnectionProbe(for: key)
+        let source = store.keySource(forProvider: key)
+        let canTest = supportsProbe && (hasNonEmptyDraft || source != .none) && !store.isTestingAPIKey
+
+        return KeychainActionRowView(
+            saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
+            isTesting: store.isTestingKeyTarget("provider:\(key)"),
+            canSave: hasNonEmptyDraft && !store.isTestingAPIKey,
+            hasDraft: hasDraft,
+            canDiscard: hasDraft && !store.isTestingAPIKey,
+            hasSavedKey: hasKeychain,
+            canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey,
+            onSave: { submitProviderKey(for: item) },
+            onDiscard: { store.clearProviderKeyDraft(forProvider: key) },
+            onRemoveSavedKey: { store.clearSavedAPIKey(forProvider: key) },
+            testTitle: hasNonEmptyDraft ? L("Test draft") : L("Test"),
+            canTest: canTest,
+            isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
+            onTest: supportsProbe
+                ? {
+                    store.testProviderConnection(
+                        forProvider: key,
+                        overrideAPIKey: hasNonEmptyDraft ? trimmedDraft : nil
+                    )
+                }
+                : nil,
+            onRemove: item.isRemovable ? { removeProvider(item) } : nil
+        )
     }
 
     private func toggleAddDropdown() {

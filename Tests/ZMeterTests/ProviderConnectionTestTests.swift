@@ -148,14 +148,18 @@ final class ProviderConnectionTestTests: XCTestCase {
     }
 
     @MainActor
-    private func runAndWaitForConnectionTest(store: Store, provider: String) async {
+    private func runAndWaitForConnectionTest(
+        store: Store,
+        provider: String,
+        overrideAPIKey: String? = nil
+    ) async {
         let done = expectation(description: "connection test finishes for \(provider)")
         let sub = store.$isTestingAPIKey
             .dropFirst()
             .filter { !$0 }
             .first()
             .sink { _ in done.fulfill() }
-        store.testProviderConnection(forProvider: provider)
+        store.testProviderConnection(forProvider: provider, overrideAPIKey: overrideAPIKey)
         await fulfillment(of: [done], timeout: 5)
         sub.cancel()
     }
@@ -221,5 +225,126 @@ final class ProviderConnectionTestTests: XCTestCase {
             weeklyResetsAt: nil,
             metrics: [QuotaMetricItem(label: "5h", remainingPercent: session, remainingLabel: nil, resetsAt: nil)]
         )
+    }
+}
+
+@MainActor
+extension ProviderConnectionTestTests {
+    func testDraftOverrideHTTPProbeUsesDraftWithoutMutatingPersistedState() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let keychain = ProbeKeychainStore()
+        XCTAssertTrue(keychain.saveKey("ds-saved-key", account: KeychainStore.providerAccount(for: "deepseek")))
+        let defaults = try makeIsolatedDefaults()
+
+        let capturedAuthHeader = LockedHeaderBox()
+        let service = makeService(
+            dir: dir,
+            tokscalePath: nil,
+            keychain: keychain,
+            defaults: defaults,
+            connectionProbeRunner: { request in
+                capturedAuthHeader.set(request.value(forHTTPHeaderField: "Authorization"))
+                return 200
+            }
+        )
+
+        let store = Store(service: service, defaults: defaults)
+        store.providerKeySources["deepseek"] = .keychain
+        store.providerKeychainPresence["deepseek"] = true
+        store.quotas = [makeQuota(provider: "DeepSeek", key: "deepseek", session: 42)]
+        store.setProviderKeyDraft("  ds-new-draft-key  ", forProvider: "deepseek")
+
+        await runAndWaitForConnectionTest(store: store, provider: "deepseek", overrideAPIKey: "  ds-new-draft-key  ")
+
+        XCTAssertEqual(capturedAuthHeader.get(), "Bearer ds-new-draft-key")
+        XCTAssertEqual(keychain.readKey(account: KeychainStore.providerAccount(for: "deepseek")), "ds-saved-key")
+        XCTAssertEqual(store.keySource(forProvider: "deepseek"), .keychain)
+        XCTAssertTrue(store.hasKeychainKey(forProvider: "deepseek"))
+        XCTAssertEqual(store.quotas.first { $0.canonicalKey == "deepseek" }?.sessionRemainingPercent, 42)
+        XCTAssertEqual(store.providerKeyDraft(forProvider: "deepseek"), "  ds-new-draft-key  ")
+        XCTAssertEqual(store.statusNotice(forProvider: "deepseek")?.kind, .success)
+        XCTAssertEqual(
+            store.statusNotice(forProvider: "deepseek")?.message,
+            L("Draft verified — click Save & Test to store in Keychain")
+        )
+    }
+
+    func testDraftOverrideBuiltInProbeUsesDraftEnvWithoutMutatingQuotasOrKeychain() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fakeTokscale = try writeFakeTokscale(in: dir)
+        let keychain = ProbeKeychainStore()
+        XCTAssertTrue(keychain.saveKey("kimi-saved-key", account: KeychainStore.providerAccount(for: "kimi")))
+        let defaults = try makeIsolatedDefaults()
+
+        var capturedEnv: [String: String] = [:]
+        let service = makeService(
+            dir: dir,
+            tokscalePath: fakeTokscale.path(percentEncoded: false),
+            keychain: keychain,
+            defaults: defaults,
+            commandRunner: { _, env, _, _ in
+                capturedEnv = env
+                let json = """
+                [{"provider":"kimi","plan":"Pro","metrics":[{"label":"5h","remaining_percent":99}]}]
+                """
+                return Data(json.utf8)
+            }
+        )
+
+        let store = Store(service: service, defaults: defaults)
+        store.providerKeySources["kimi"] = .keychain
+        store.providerKeychainPresence["kimi"] = true
+        store.quotas = [makeQuota(provider: "Kimi", key: "kimi", session: 55)]
+
+        await runAndWaitForConnectionTest(store: store, provider: "kimi", overrideAPIKey: "kimi-draft-key")
+
+        XCTAssertEqual(capturedEnv["KIMI_API_KEY"], "kimi-draft-key")
+        XCTAssertEqual(capturedEnv["MOONSHOT_API_KEY"], "kimi-draft-key")
+        XCTAssertEqual(keychain.readKey(account: KeychainStore.providerAccount(for: "kimi")), "kimi-saved-key")
+        XCTAssertEqual(store.keySource(forProvider: "kimi"), .keychain)
+        XCTAssertTrue(store.hasKeychainKey(forProvider: "kimi"))
+        XCTAssertEqual(store.quotas.first { $0.canonicalKey == "kimi" }?.sessionRemainingPercent, 55)
+        XCTAssertEqual(store.statusNotice(forProvider: "kimi")?.kind, .success)
+    }
+
+    func testDraftOverrideFailureAndDiscardPreserveSavedKeychainKey() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let keychain = ProbeKeychainStore()
+        XCTAssertTrue(keychain.saveKey("ds-saved-key", account: KeychainStore.providerAccount(for: "deepseek")))
+        let defaults = try makeIsolatedDefaults()
+
+        let service = makeService(
+            dir: dir,
+            tokscalePath: nil,
+            keychain: keychain,
+            defaults: defaults,
+            connectionProbeRunner: { _ in 401 }
+        )
+
+        let store = Store(service: service, defaults: defaults)
+        store.providerKeySources["deepseek"] = .keychain
+        store.providerKeychainPresence["deepseek"] = true
+        store.setProviderKeyDraft("ds-bad-draft", forProvider: "deepseek")
+
+        await runAndWaitForConnectionTest(store: store, provider: "deepseek", overrideAPIKey: "   ")
+        XCTAssertEqual(store.statusNotice(forProvider: "deepseek")?.kind, .error)
+        XCTAssertEqual(store.keySource(forProvider: "deepseek"), .keychain)
+        XCTAssertTrue(store.hasKeychainKey(forProvider: "deepseek"))
+
+        await runAndWaitForConnectionTest(store: store, provider: "deepseek", overrideAPIKey: "ds-bad-draft")
+        XCTAssertEqual(store.statusNotice(forProvider: "deepseek")?.kind, .error)
+        XCTAssertEqual(store.keySource(forProvider: "deepseek"), .keychain)
+        XCTAssertTrue(store.hasKeychainKey(forProvider: "deepseek"))
+        XCTAssertEqual(keychain.readKey(account: KeychainStore.providerAccount(for: "deepseek")), "ds-saved-key")
+
+        store.clearProviderKeyDraft(forProvider: "deepseek")
+        XCTAssertEqual(store.providerKeyDraft(forProvider: "deepseek"), "")
+        XCTAssertEqual(keychain.readKey(account: KeychainStore.providerAccount(for: "deepseek")), "ds-saved-key")
+        XCTAssertTrue(store.hasKeychainKey(forProvider: "deepseek"))
+        XCTAssertFalse(ProviderConnectionProbe.supportsConnectionProbe(for: "my-custom-gateway"))
+        XCTAssertTrue(ProviderConnectionProbe.supportsConnectionProbe(for: "deepseek"))
     }
 }
