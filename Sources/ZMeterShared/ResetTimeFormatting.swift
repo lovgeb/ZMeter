@@ -1,7 +1,7 @@
 import Foundation
 
 public extension SharedDateFormatter {
-    /// Formats a reset clock timestamp with localized weekday + time for resets 2 to 6 days away,
+    /// Formats a reset clock timestamp with localized weekday + time for resets 1 to 6 days away,
     /// time-only on the same day, and month/day (plus time when `detailed` is `true`) otherwise.
     static func resetClockStamp(
         for date: Date,
@@ -18,7 +18,7 @@ public extension SharedDateFormatter {
             let startOfNow = calendar.startOfDay(for: now)
             let startOfDate = calendar.startOfDay(for: date)
             let dayDiff = calendar.dateComponents([.day], from: startOfNow, to: startOfDate).day ?? 0
-            if (2 ... 6).contains(dayDiff) {
+            if (1 ... 6).contains(dayDiff) {
                 template = "Ejm"
             } else {
                 template = detailed ? "Mdjm" : "MMMd"
