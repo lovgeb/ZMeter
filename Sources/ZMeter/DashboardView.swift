@@ -565,7 +565,18 @@ struct DashboardView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
             } else if !store.isBinaryMissing {
-                IdleEmptyStateCard(onScan: { store.refresh(force: true) })
+                if store.isOnboardingDismissed {
+                    DismissedEmptyStateCard(
+                        onScan: { store.refresh(force: true) },
+                        onShowSetup: {
+                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                                store.resetOnboardingDismissal()
+                            }
+                        }
+                    )
+                } else {
+                    SetupCardView()
+                }
             }
         }
     }
@@ -1332,8 +1343,9 @@ struct DashboardView: View {
         }
     }
 
-    private struct IdleEmptyStateCard: View {
+    private struct DismissedEmptyStateCard: View {
         let onScan: () -> Void
+        let onShowSetup: () -> Void
 
         var body: some View {
             VStack(spacing: 8) {
@@ -1349,21 +1361,30 @@ struct DashboardView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
-                Button(action: onScan) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(L("Scan now"))
-                            .font(ZType.captionSemibold)
+                HStack(spacing: 8) {
+                    Button(action: onScan) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(L("Scan now"))
+                                .font(ZType.captionSemibold)
+                        }
+                        .foregroundStyle(.primary)
                     }
-                    .foregroundStyle(.primary)
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 12,
+                        verticalPadding: 5,
+                        cornerRadius: 6,
+                        baseOpacity: 0.12
+                    ))
+
+                    Button(action: onShowSetup) {
+                        Text(L("Show setup checklist"))
+                            .font(ZType.captionMedium)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 12,
-                    verticalPadding: 5,
-                    cornerRadius: 6,
-                    baseOpacity: 0.12
-                ))
                 .padding(.top, 2)
             }
             .frame(maxWidth: .infinity)

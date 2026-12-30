@@ -271,6 +271,7 @@ final class Store: ObservableObject {
     @Published var prerequisites: PrerequisiteStatus?
     @Published var isCheckingPrerequisites = false
     @Published var setupNotice: String?
+    @Published var isOnboardingDismissed = false
     @Published var apiKeySource: APIKeySource = .none
     @Published var hasKeychainAPIKey = false
     @Published var isTestingAPIKey = false
@@ -679,15 +680,15 @@ final class Store: ObservableObject {
             allowedDirectory: resolvedPricingDir,
             autoPriceLocalModels: autoPriceLocal
         )
-        let resolvedFXStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
-        self.exchangeRateStore = resolvedFXStore
-        exchangeRates = resolvedFXStore.loadCached()
+        self.exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
+        exchangeRates = self.exchangeRateStore.loadCached()
         let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
         AppLanguage.setUserPreference(loadedSettings.appLanguage)
         quotaSettings = loadedSettings
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
         dismissedProviderIncidents = DismissedProviderIncidentPersistence.load(from: defaults)
+        isOnboardingDismissed = defaults.bool(forKey: Self.onboardingDismissedDefaultsKey)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
         self.projectScanner = projectScanner

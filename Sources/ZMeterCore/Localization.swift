@@ -773,7 +773,17 @@ private let zhMap: [String: String] = [
     "Stale quota data": "配额数据已过期",
     "Follow Menu Bar": "跟随状态栏",
     "+%d more": "+%d 项",
-    "Click to launch and refresh usage.": "点击启动并刷新用量。"
+    "Click to launch and refresh usage.": "点击启动并刷新用量。",
+    "GET STARTED": "开始使用",
+    "Skip for now": "暂时跳过",
+    "DETECTED AGENTS": "检测到的 Agent",
+    "Not set up": "未配置",
+    "Configured": "已配置",
+    "Set up": "去配置",
+    "View all in Providers & Keys": "在服务商与密钥中查看全部",
+    "No local coding agents detected yet. Sign in with the CLI or add a key in Providers & Keys.":
+        "尚未检测到本地编码 Agent。请通过下方 CLI 登录，或在服务商与密钥中添加。",
+    "Show setup checklist": "显示设置清单"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

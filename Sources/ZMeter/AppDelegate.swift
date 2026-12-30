@@ -263,8 +263,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         return elapsed >= 0 && elapsed < deepLinkRefreshCooldown
     }
 
-    /// Detects missing `tokscale` / `npx` on launch and opens the popover once
-    /// to the inline setup card when no cached usage snapshot exists.
+    /// Returns whether first-run onboarding should auto-open the menu-bar popover.
+    func shouldAutoOpenOnboardingPopover(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        guard environment["ZMETER_WINDOW"] != "1" else { return false }
+        #if DEBUG
+            guard !DebugSnapshot.isRequested else { return false }
+        #endif
+        return store.shouldAutoOpenFirstRunOnboarding
+    }
+
+    /// Checks prerequisites on launch and opens the popover once to the
+    /// inline onboarding checklist when no cached usage snapshot exists and
+    /// onboarding has not been dismissed.
     private func checkFirstRunPrerequisites() {
         guard ProcessInfo.processInfo.environment["ZMETER_WINDOW"] != "1" else {
             return
@@ -274,21 +286,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 return
             }
         #endif
-        store.checkPrerequisites { [weak self] status in
+        store.checkPrerequisites { [weak self] _ in
             guard let self,
-                  status.needsTokscaleSetup,
-                  store.snapshot == nil,
-                  !self.didAutoOpenSetupPopover,
-                  !self.popover.isShown else
+                  shouldAutoOpenOnboardingPopover(),
+                  !didAutoOpenSetupPopover,
+                  !popover.isShown else
             {
                 return
             }
             didAutoOpenSetupPopover = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self,
-                      store.isBinaryMissing,
-                      store.snapshot == nil,
-                      !self.popover.isShown else
+                      shouldAutoOpenOnboardingPopover(),
+                      !popover.isShown else
                 {
                     return
                 }
