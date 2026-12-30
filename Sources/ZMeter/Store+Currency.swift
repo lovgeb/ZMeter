@@ -44,6 +44,7 @@ extension Store {
         if updated != exchangeRates {
             exchangeRates = updated
             periodSubscriptionSummaryCache.invalidate()
+            _ = syncStatusBarState()
             onUpdate?()
         }
     }

@@ -70,11 +70,13 @@ extension ReportExporter {
     @discardableResult
     static func copyImage(
         _ data: some ReportData,
-        subscriptions: [String: [AgentSubscription]] = [:]
+        subscriptions: [String: [AgentSubscription]] = [:],
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) async -> Bool {
         await copyImage(
             data,
             subscriptions: subscriptions,
+            currencyContext: currencyContext,
             writePasteboard: { ExportPipeline.writeImageToPasteboard($0) },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
         )
@@ -84,11 +86,18 @@ extension ReportExporter {
     static func copyImage(
         _ data: some ReportData,
         subscriptions: [String: [AgentSubscription]] = [:],
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         writePasteboard: (EncodedClipboardImage) -> Result<Void, ReportExportError>,
         onError: (Error) -> Void
     ) async -> Bool {
         await ExportPipeline.copyImage(
-            captureImage: { await captureCGImage(for: data, subscriptions: subscriptions) },
+            captureImage: {
+                await captureCGImage(
+                    for: data,
+                    subscriptions: subscriptions,
+                    currencyContext: currencyContext
+                )
+            },
             writePasteboard: writePasteboard,
             onError: onError
         )
@@ -100,12 +109,18 @@ extension SubscriptionLedgerExporter {
     static func copyImage(
         year: Int,
         subscriptions: [String: [AgentSubscription]],
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) async -> Bool {
-        await copyImage(
-            year: year,
-            subscriptions: subscriptions,
-            calendar: calendar,
+        await ExportPipeline.copyImage(
+            captureImage: {
+                await captureCGImage(
+                    year: year,
+                    subscriptions: subscriptions,
+                    calendar: calendar,
+                    currencyContext: currencyContext
+                )
+            },
             writePasteboard: { ExportPipeline.writeImageToPasteboard($0) },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) }
         )

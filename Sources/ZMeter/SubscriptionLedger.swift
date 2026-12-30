@@ -347,13 +347,19 @@ enum SubscriptionLedgerBuilder {
                     rentalCount: agentRent.count,
                     expenseTotal: SubscriptionFmt.formatCurrencyTotals(
                         agentExp.map { ($0.subscription.currency, $0.subscription.amount) },
-                        unit: ""
+                        unit: "",
+                        preferredCurrency: currencyContext.currency
                     ),
                     rentalTotal: SubscriptionFmt.formatCurrencyTotals(
                         agentRent.map { ($0.subscription.currency, abs($0.subscription.amount)) },
-                        unit: ""
+                        unit: "",
+                        preferredCurrency: currencyContext.currency
                     ),
-                    netTotal: SubscriptionFmt.formatCurrencyTotals(agentNetPairs, unit: ""),
+                    netTotal: SubscriptionFmt.formatCurrencyTotals(
+                        agentNetPairs,
+                        unit: "",
+                        preferredCurrency: currencyContext.currency
+                    ),
                     isNetIncome: isNetNegative(agentNetPairs)
                 )
             }
@@ -800,6 +806,7 @@ private struct DiagonalSplitCell: View {
 struct SubscriptionLedgerCardView: View, ExportCardStyled {
     let model: SubscriptionHeatmapYear
     let generatedAt: Date
+    var currencyContext: CurrencyDisplayContext = .usdFallback
 
     private let accent = Color(red: 0.24, green: 0.45, blue: 0.86)
     private let expenseRed = SubscriptionHeatmapColor.expenseAccent(for: .light)
@@ -831,7 +838,7 @@ struct SubscriptionLedgerCardView: View, ExportCardStyled {
     }
 
     private var heatmapCard: some View {
-        let zeroText = SubscriptionFmt.amount(0, currency: .defaultForLocale)
+        let zeroText = SubscriptionFmt.amount(0, currency: currencyContext.currency)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 Text(L("Annual ledger heatmap"))
@@ -1128,11 +1135,19 @@ enum SubscriptionLedgerExporter {
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         onExportStateChange: ((Bool) -> Void)? = nil
     ) async -> URL? {
         await ExportPipeline.saveImage(
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-subscriptions-\(year).png", type: .png) },
-            captureImage: { await captureCGImage(year: year, subscriptions: subscriptions, calendar: calendar) },
+            captureImage: {
+                await captureCGImage(
+                    year: year,
+                    subscriptions: subscriptions,
+                    calendar: calendar,
+                    currencyContext: currencyContext
+                )
+            },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) },
             onExportStateChange: onExportStateChange
         )
@@ -1158,9 +1173,15 @@ enum SubscriptionLedgerExporter {
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
-        generatedAt: Date = Date()
+        generatedAt: Date = Date(),
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> Result<Data, ReportExportError> {
-        let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
+        let model = SubscriptionLedgerBuilder.buildYear(
+            year,
+            from: subscriptions,
+            calendar: calendar,
+            currencyContext: currencyContext
+        )
         let clientIDs = Array(
             Set(model.agentSummaries.map(\.agentID))
                 .union(model.entries.map(\.agentID))
@@ -1168,7 +1189,11 @@ enum SubscriptionLedgerExporter {
         )
         AgentIcon.prewarmSync(clientIDs: clientIDs)
         return ExportPipeline.renderPNGResult(
-            SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
+            SubscriptionLedgerCardView(
+                model: model,
+                generatedAt: generatedAt,
+                currencyContext: currencyContext
+            )
         )
     }
 
@@ -1176,13 +1201,15 @@ enum SubscriptionLedgerExporter {
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
-        generatedAt: Date = Date()
+        generatedAt: Date = Date(),
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> Data? {
         try? renderPNGData(
             year: year,
             subscriptions: subscriptions,
             calendar: calendar,
-            generatedAt: generatedAt
+            generatedAt: generatedAt,
+            currencyContext: currencyContext
         ).get()
     }
 
@@ -1354,9 +1381,15 @@ extension SubscriptionLedgerExporter {
         year: Int,
         subscriptions: [String: [AgentSubscription]],
         calendar: Calendar = .current,
-        generatedAt: Date = Date()
+        generatedAt: Date = Date(),
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) async -> Result<CGImage, ReportExportError> {
-        let model = SubscriptionLedgerBuilder.buildYear(year, from: subscriptions, calendar: calendar)
+        let model = SubscriptionLedgerBuilder.buildYear(
+            year,
+            from: subscriptions,
+            calendar: calendar,
+            currencyContext: currencyContext
+        )
         let clientIDs = Array(
             Set(model.agentSummaries.map(\.agentID))
                 .union(model.entries.map(\.agentID))
@@ -1364,7 +1397,11 @@ extension SubscriptionLedgerExporter {
         )
         await AgentIcon.prewarmAsync(clientIDs: clientIDs)
         return ExportPipeline.renderCGImage(
-            SubscriptionLedgerCardView(model: model, generatedAt: generatedAt)
+            SubscriptionLedgerCardView(
+                model: model,
+                generatedAt: generatedAt,
+                currencyContext: currencyContext
+            )
         )
     }
 }

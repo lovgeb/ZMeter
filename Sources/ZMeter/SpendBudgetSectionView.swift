@@ -6,6 +6,7 @@ import ZMeterCore
 struct CardSpendBudgetProgressView: View {
     @Environment(\.colorScheme) private var colorScheme
     let evaluation: SpendBudgetEvaluation
+    var currencyContext: CurrencyDisplayContext = .usdFallback
 
     private var titleText: String {
         switch evaluation.period {
@@ -23,9 +24,17 @@ struct CardSpendBudgetProgressView: View {
     }
 
     var body: some View {
-        let spentText = Fmt.usd(evaluation.spentUSD)
-        let capText = SpendBudgetFormatter.capUSD(evaluation.capUSD)
-        let summaryText = SpendBudgetFormatter.statusSummary(for: evaluation, chinese: prefersChinese)
+        let spentText = Fmt.currency(
+            evaluation.spentUSD,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
+        let capText = SpendBudgetFormatter.cap(evaluation.capUSD, currencyContext: currencyContext)
+        let summaryText = SpendBudgetFormatter.statusSummary(
+            for: evaluation,
+            currencyContext: currencyContext,
+            chinese: prefersChinese
+        )
 
         VStack(alignment: .leading, spacing: 4) {
             Text(titleText)
@@ -101,6 +110,7 @@ struct CardSpendBudgetProgressView: View {
 struct AgentSpendBudgetSubbarView: View {
     @Environment(\.colorScheme) private var colorScheme
     let evaluation: SpendBudgetEvaluation
+    var currencyContext: CurrencyDisplayContext = .usdFallback
 
     private var accentColor: Color {
         switch evaluation.severity {
@@ -111,8 +121,18 @@ struct AgentSpendBudgetSubbarView: View {
     }
 
     var body: some View {
-        let badgeText = SpendBudgetFormatter.agentCapBadgeText(for: evaluation, chinese: prefersChinese)
-        let spentText = "\(Fmt.usd(evaluation.spentUSD)) / \(SpendBudgetFormatter.capUSD(evaluation.capUSD))"
+        let badgeText = SpendBudgetFormatter.agentCapBadgeText(
+            for: evaluation,
+            currencyContext: currencyContext,
+            chinese: prefersChinese
+        )
+        let spentFormatted = Fmt.currency(
+            evaluation.spentUSD,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
+        let capFormatted = SpendBudgetFormatter.cap(evaluation.capUSD, currencyContext: currencyContext)
+        let spentText = "\(spentFormatted) / \(capFormatted)"
 
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -156,11 +176,17 @@ struct StandaloneCappedAgentRowView: View {
     let agentID: String
     let usage: SubscriptionSourceUsage
     let evaluation: SpendBudgetEvaluation
+    var currencyContext: CurrencyDisplayContext = .usdFallback
 
     var body: some View {
+        let spentFormatted = Fmt.currency(
+            evaluation.spentUSD,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
         let tokenLabel = usage.bucket.tokens > 0
-            ? "\(Fmt.tokens(usage.bucket.tokens)) \(L("tok")) · \(L("Est. API")) \(Fmt.usd(evaluation.spentUSD))"
-            : "\(L("Est. API")) \(Fmt.usd(evaluation.spentUSD))"
+            ? "\(Fmt.tokens(usage.bucket.tokens)) \(L("tok")) · \(L("Est. API")) \(spentFormatted)"
+            : "\(L("Est. API")) \(spentFormatted)"
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
@@ -180,12 +206,12 @@ struct StandaloneCappedAgentRowView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(SpendBudgetFormatter.capUSD(evaluation.capUSD))
+                Text(SpendBudgetFormatter.cap(evaluation.capUSD, currencyContext: currencyContext))
                     .font(ZType.rowMetric)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            AgentSpendBudgetSubbarView(evaluation: evaluation)
+            AgentSpendBudgetSubbarView(evaluation: evaluation, currencyContext: currencyContext)
         }
         .hoverRowHighlight()
     }
@@ -201,7 +227,10 @@ extension SubscriptionSectionView {
     @ViewBuilder
     func periodBudgetSection(_ evaluation: SpendBudgetEvaluation?) -> some View {
         if let evaluation {
-            CardSpendBudgetProgressView(evaluation: evaluation)
+            CardSpendBudgetProgressView(
+                evaluation: evaluation,
+                currencyContext: store.currencyDisplayContext
+            )
         }
     }
 
@@ -237,7 +266,8 @@ extension SubscriptionSectionView {
                     StandaloneCappedAgentRowView(
                         agentID: item.id,
                         usage: item.usage,
-                        evaluation: item.evaluation
+                        evaluation: item.evaluation,
+                        currencyContext: store.currencyDisplayContext
                     )
                 }
             }

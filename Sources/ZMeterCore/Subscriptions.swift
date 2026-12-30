@@ -702,10 +702,11 @@ public enum SubscriptionFmt {
     public static func periodTotal(
         _ subscriptions: [String: [AgentSubscription]],
         in period: PeriodSnapshot,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        preferredCurrency: SubscriptionCurrency? = nil
     ) -> String? {
         let items = activeEntries(subscriptions, in: period, calendar: calendar).flatMap(\.items)
-        return periodTotal(for: items)
+        return periodTotal(for: items, preferredCurrency: preferredCurrency)
     }
 
     public static func periodTotal(
@@ -784,20 +785,42 @@ public enum SubscriptionFmt {
         return summary
     }
 
-    public static func monthlyTotal(_ subscriptions: [String: [AgentSubscription]]) -> String? {
-        total(subscriptions.values.joined(), unit: BillingCycle.monthly.shortUnit) { $0.monthlyAmount }
+    public static func monthlyTotal(
+        _ subscriptions: [String: [AgentSubscription]],
+        preferredCurrency: SubscriptionCurrency? = nil
+    ) -> String? {
+        total(
+            subscriptions.values.joined(),
+            unit: BillingCycle.monthly.shortUnit,
+            preferredCurrency: preferredCurrency,
+            value: \.monthlyAmount
+        )
     }
 
-    public static func yearlyTotal(_ subscriptions: [String: [AgentSubscription]]) -> String? {
-        total(subscriptions.values.joined(), unit: BillingCycle.yearly.shortUnit) { $0.yearlyAmount }
+    public static func yearlyTotal(
+        _ subscriptions: [String: [AgentSubscription]],
+        preferredCurrency: SubscriptionCurrency? = nil
+    ) -> String? {
+        total(
+            subscriptions.values.joined(),
+            unit: BillingCycle.yearly.shortUnit,
+            preferredCurrency: preferredCurrency,
+            value: \.yearlyAmount
+        )
     }
 
-    public static func monthlyTotal(for items: [AgentSubscription]) -> String? {
-        total(items, unit: BillingCycle.monthly.shortUnit) { $0.monthlyAmount }
+    public static func monthlyTotal(
+        for items: [AgentSubscription],
+        preferredCurrency: SubscriptionCurrency? = nil
+    ) -> String? {
+        total(items, unit: BillingCycle.monthly.shortUnit, preferredCurrency: preferredCurrency, value: \.monthlyAmount)
     }
 
-    public static func yearlyTotal(for items: [AgentSubscription]) -> String? {
-        total(items, unit: BillingCycle.yearly.shortUnit) { $0.yearlyAmount }
+    public static func yearlyTotal(
+        for items: [AgentSubscription],
+        preferredCurrency: SubscriptionCurrency? = nil
+    ) -> String? {
+        total(items, unit: BillingCycle.yearly.shortUnit, preferredCurrency: preferredCurrency, value: \.yearlyAmount)
     }
 
     public static func isNetIncome(_ subscriptions: [String: [AgentSubscription]]) -> Bool {
@@ -828,13 +851,14 @@ public enum SubscriptionFmt {
     private static func total(
         _ subscriptions: some Sequence<AgentSubscription>,
         unit: String,
+        preferredCurrency: SubscriptionCurrency? = nil,
         value: (AgentSubscription) -> Double
     ) -> String? {
         let pairs = subscriptions.compactMap { sub -> (SubscriptionCurrency, Double)? in
             guard sub.isValid else { return nil }
             return (sub.currency, value(sub))
         }
-        return formatCurrencyTotals(pairs, unit: unit)
+        return formatCurrencyTotals(pairs, unit: unit, preferredCurrency: preferredCurrency)
     }
 }
 
