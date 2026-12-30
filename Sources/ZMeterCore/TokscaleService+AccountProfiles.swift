@@ -42,6 +42,7 @@ public extension TokscaleService {
             var ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?
             var agyResult: Result<ProviderQuota?, TokscaleError>?
             var extensionResults: [(id: String, result: Result<[ProviderQuota], Error>)] = []
+            var directAPIResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
 
             group.enter()
             concurrent.async { [self] in
@@ -63,19 +64,21 @@ public extension TokscaleService {
                 defer { group.leave() }
                 extensionResults = runEnabledExtensions(queue: concurrent)
             }
+            group.enter()
+            concurrent.async { [self] in
+                defer { group.leave() }
+                directAPIResults = pollDirectAPIBalances(profiles: profiles, queue: concurrent)
+            }
 
-            let (profileTokQuotas, profileOmpQuotas) = pollActiveProfiles(
-                profiles,
-                group: group,
-                queue: concurrent
-            )
+            let (profileTokQuotas, profileOmpQuotas) = pollActiveProfiles(profiles, group: group, queue: concurrent)
             group.wait()
 
             let assembled = Self.assembleQuotaResult(
                 tokscaleResult: Self.mergeTokscaleResult(tokscaleResult, profileQuotas: profileTokQuotas),
                 ompResult: Self.mergeOmpResult(ompResult, profileQuotas: profileOmpQuotas),
                 agyResult: agyResult,
-                extensionResults: extensionResults
+                extensionResults: extensionResults,
+                directAPIResults: directAPIResults
             )
             completion(assembled, keyState)
         }
@@ -217,29 +220,6 @@ private extension TokscaleService {
             ))
         } catch {
             return .failure(error)
-        }
-    }
-
-    func runHTTPProviderProbe(
-        endpoint: ProviderConnectionProbeEndpoint,
-        apiKey: String,
-        source: APIKeySource
-    ) -> Result<ProviderConnectionProbeResult, Error> {
-        let request = ProviderConnectionProbe.makeRequest(for: endpoint, apiKey: apiKey)
-        do {
-            let statusCode = try connectionProbeRunner?(request)
-                ?? ProviderConnectionProbe.performHTTPProbe(request: request)
-            return ProviderConnectionProbe.evaluateHTTPStatus(
-                statusCode,
-                providerKey: endpoint.providerKey,
-                source: source
-            )
-        } catch let probeError as ProviderConnectionTestError {
-            return .failure(probeError)
-        } catch {
-            return .failure(ProviderConnectionTestError.networkError(
-                ZMeterLogger.redact(error.localizedDescription)
-            ))
         }
     }
 

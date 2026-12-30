@@ -1462,36 +1462,12 @@ struct DashboardView: View {
         let paceSchedule = store.quotaSettings.paceSchedule
         let now = Date()
         let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
-            let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now, schedule: paceSchedule)
-            let window = QuotaHistoryWindow.from(metricLabel: metric.label)
-            if let pct = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent),
-               let displayedText = QuotaOrientationFormatter.percentText(
-                   fromRemaining: pct,
-                   orientation: orientation
-               )
-            {
-                return QuotaRowMetricItem(
-                    label: metric.label,
-                    value: displayedText,
-                    percent: pct,
-                    resetsAt: metric.resetsAt,
-                    windowDuration: metric.windowDuration,
-                    window: window,
-                    pace: pace
-                )
-            }
-            if let label = metric.remainingLabel, !label.isEmpty {
-                return QuotaRowMetricItem(
-                    label: metric.label,
-                    value: label,
-                    percent: nil,
-                    resetsAt: metric.resetsAt,
-                    windowDuration: metric.windowDuration,
-                    window: window,
-                    pace: nil
-                )
-            }
-            return nil
+            Self.quotaRowMetricItem(
+                for: metric,
+                orientation: orientation,
+                paceSchedule: paceSchedule,
+                now: now
+            )
         }
         if !items.isEmpty {
             let resetStyle = store.quotaSettings.resetTimeDisplayStyle
@@ -1505,6 +1481,56 @@ struct DashboardView: View {
                 compactQuotaRow(quota: quota, items: items, orientation: orientation).help(tooltip)
             }
         }
+    }
+
+    private static func quotaRowMetricItem(
+        for metric: QuotaMetricItem,
+        orientation: QuotaOrientation,
+        paceSchedule: QuotaPaceSchedule,
+        now: Date
+    ) -> QuotaRowMetricItem? {
+        let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now, schedule: paceSchedule)
+        let window = QuotaHistoryWindow.from(metricLabel: metric.label)
+        let clampedPercent = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent)
+        if window == nil, metric.resetsAt == nil, let label = metric.remainingLabel, !label.isEmpty {
+            return QuotaRowMetricItem(
+                label: metric.label,
+                value: label,
+                percent: clampedPercent,
+                resetsAt: metric.resetsAt,
+                windowDuration: metric.windowDuration,
+                window: window,
+                pace: nil
+            )
+        }
+        if let pct = clampedPercent,
+           let displayedText = QuotaOrientationFormatter.percentText(
+               fromRemaining: pct,
+               orientation: orientation
+           )
+        {
+            return QuotaRowMetricItem(
+                label: metric.label,
+                value: displayedText,
+                percent: pct,
+                resetsAt: metric.resetsAt,
+                windowDuration: metric.windowDuration,
+                window: window,
+                pace: pace
+            )
+        }
+        if let label = metric.remainingLabel, !label.isEmpty {
+            return QuotaRowMetricItem(
+                label: metric.label,
+                value: label,
+                percent: nil,
+                resetsAt: metric.resetsAt,
+                windowDuration: metric.windowDuration,
+                window: window,
+                pace: nil
+            )
+        }
+        return nil
     }
 
     private func toggleQuotaBurndown(for providerKey: String) {
@@ -1782,7 +1808,7 @@ struct DashboardView: View {
         items: [QuotaRowMetricItem],
         orientation: StatusBarQuotaOrientation
     ) -> some View {
-        let hasPct = items.contains { $0.percent != nil }
+        let hasPct = items.contains { $0.percent != nil && $0.value.hasSuffix("%") }
         let suffix = QuotaOrientationFormatter.suffixLabel(orientation: orientation)
         let providerTitle = hasPct ? "\(quota.displayTitle) · \(suffix)" : quota.displayTitle
         return ViewThatFits(in: .horizontal) {

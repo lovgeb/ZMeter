@@ -325,6 +325,8 @@ public enum QuotaParser {
         case "grok": return "Grok"
         case "amp": return "Amp"
         case "sakana": return "Sakana"
+        case "deepseek": return "DeepSeek"
+        case "openrouter": return "OpenRouter"
         default:
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? raw : trimmed
@@ -404,19 +406,22 @@ public enum QuotaParser {
         return sortQuotas(mapped)
     }
 
-    /// Merges live quotas from `agy`, `tokscale`, `omp`, and local extensions by `accountKey`.
-    /// Official first-party `agy` takes precedence over `tokscale`, `omp`, and local extensions on key collision,
+    /// Merges live quotas from `agy`, `tokscale`, `omp`, direct API balance pollers, and local extensions by
+    /// `accountKey`.
+    /// Official first-party `agy` takes precedence over `tokscale`, `omp`, direct API, and local extensions on key
+    /// collision,
     /// while still allowing a later source carrying 5h/weekly window metrics to replace one without.
     public static func merge(
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
         agy: [ProviderQuota] = [],
-        extensions: [ProviderQuota] = []
+        extensions: [ProviderQuota] = [],
+        directAPI: [ProviderQuota] = []
     ) -> [ProviderQuota] {
         var byKey: [String: ProviderQuota] = [:]
         var keyOrder: [String] = []
 
-        for source in [agy, tokscale, omp, extensions] {
+        for source in [agy, tokscale, omp, directAPI, extensions] {
             for item in source {
                 let key = item.accountKey
                 if let existing = byKey[key] {
