@@ -49,7 +49,7 @@ public enum LocalAPIRouter {
         state: LocalAPIStateSnapshot,
         now: Date
     ) -> LocalHTTPResponse {
-        let supportedGetPaths: Set = ["/v1/health", "/v1/quota", "/v1/usage", "/v1/history"]
+        let supportedGetPaths: Set = ["/v1/health", "/v1/quota", "/v1/usage", "/v1/history", "/v1/sessions"]
         guard supportedGetPaths.contains(request.routePath) else {
             return LocalHTTPResponse.error(
                 statusCode: 404,
@@ -67,6 +67,10 @@ public enum LocalAPIRouter {
             )
         case "/v1/usage":
             return encodeJSONResponse(buildUsagePayload(state: state, now: now))
+        case "/v1/sessions":
+            return encodeJSONResponse(
+                buildSessionsPayload(state: state, queryItems: request.queryItems, now: now)
+            )
         default:
             return encodeJSONResponse(
                 buildHistoryPayload(state: state, provider: request.queryItems["provider"])

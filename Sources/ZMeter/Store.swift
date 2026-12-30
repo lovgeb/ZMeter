@@ -287,6 +287,9 @@ final class Store: ObservableObject {
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []
     @Published var localPricingResolver: LocalPricingResolver
+    @Published var indexedSessions: [IndexedSession] = []
+    @Published var isRefreshingSessionIndex = false
+    var sessionIndexLastRefreshedAt: Date?
     @Published var extensionSecretSources: [String: APIKeySource] = [:]
     @Published var extensionSecretKeychainPresence: [String: Bool] = [:]
     @Published var extensionStatusNotices: [String: QuotaStatusNotice] = [:]
@@ -513,6 +516,7 @@ final class Store: ObservableObject {
 
     var onUpdate: (() -> Void)?
     var onOpenSubscriptionLedger: ((Int) -> Void)?
+    var onOpenSessionExplorer: ((String?) -> Void)?
     var onOpenSettings: ((SettingsTab?) -> Void)?
     var onGlobalHotkeyCommit: ((GlobalHotkey?) -> Bool)?
     var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?
@@ -555,6 +559,7 @@ final class Store: ObservableObject {
     private let installedAgentDetector: InstalledAgentDetector
     private let ompReader: OmpReader
     private let projectScanner: ProjectSessionScanner
+    let sessionIndexScanner: SessionIndexScanner
     let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let quotaHistoryStore: QuotaHistoryStore
@@ -663,7 +668,8 @@ final class Store: ObservableObject {
         powerAssertionManager: PowerAssertionManaging? = nil,
         exchangeRateStore: ExchangeRateStore? = nil,
         customPricingFileURL: URL? = nil,
-        customPricingDirectoryURL: URL? = nil
+        customPricingDirectoryURL: URL? = nil,
+        sessionIndexScanner: SessionIndexScanner = .shared
     ) {
         self.service = service
         self.providerStatusService = providerStatusService
@@ -673,11 +679,10 @@ final class Store: ObservableObject {
             ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
         self.customPricingDirectoryURL = resolvedPricingDir
         self.customPricingFileURL = resolvedPricingFile
-        let autoPriceLocal = LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
         localPricingResolver = LocalPricingResolver.load(
             from: resolvedPricingFile,
             allowedDirectory: resolvedPricingDir,
-            autoPriceLocalModels: autoPriceLocal
+            autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
         )
         let resolvedFXStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
         self.exchangeRateStore = resolvedFXStore
@@ -691,6 +696,7 @@ final class Store: ObservableObject {
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
         self.projectScanner = projectScanner
+        self.sessionIndexScanner = sessionIndexScanner
         self.now = now
         let initialNow = now()
         _statusBarNow = initialNow

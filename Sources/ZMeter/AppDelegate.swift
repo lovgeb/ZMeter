@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private(set) var isPopoverRootViewAttached = false
     var onDashboardBodyEvaluation: (@MainActor () -> Void)?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
+    private lazy var sessionExplorerWindowController = SessionExplorerWindowController(store: store)
     var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
     private var popoverKeyMonitor: Any?
@@ -74,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.onUpdate = { [weak self] in self?.updateTitle() }
         store.onOpenSubscriptionLedger = { [weak self] year in
             self?.openSubscriptionLedgerWindow(year: year)
+        }
+        store.onOpenSessionExplorer = { [weak self] dayKey in
+            self?.openSessionExplorerWindow(dayKey: dayKey)
         }
         store.onOpenSettings = { [weak self] _ in
             self?.presentInteractivePopover()
@@ -1277,6 +1281,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             popover.performClose(nil)
         }
         ledgerWindowController.show(year: year)
+    }
+
+    func openSessionExplorerWindow(dayKey: String? = nil) {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+        sessionExplorerWindowController.show(dayKey: dayKey)
     }
 
     func openSettings(tab: SettingsTab? = nil, section: SettingsSectionAnchor? = nil) {

@@ -1,0 +1,40 @@
+import Foundation
+import ZMeterCore
+
+@MainActor
+extension Store {
+    /// Opens the detached Session Explorer window, optionally pre-filtered to a spike day (`yyyy-MM-dd`).
+    func openSessionExplorer(dayKey: String? = nil) {
+        onOpenSessionExplorer?(dayKey)
+    }
+
+    /// Triggers an incremental background session scan if the cached index is older than `ttl`.
+    /// Runs on `SessionIndexScanner`'s `.utility` queue and never blocks popover rendering or `fetchGraph`.
+    func refreshSessionIndexIfNeeded(ttl: TimeInterval = 30) {
+        if let last = sessionIndexLastRefreshedAt, now().timeIntervalSince(last) < ttl {
+            return
+        }
+        refreshSessionIndex(forceFullScan: false)
+    }
+
+    /// Runs an incremental (or forced full) local session index scan on a background `.utility` queue.
+    func refreshSessionIndex(forceFullScan: Bool = false) {
+        guard !isRefreshingSessionIndex else { return }
+        isRefreshingSessionIndex = true
+        let pricingResolver = localPricingResolver
+        sessionIndexScanner.scan(
+            pricingResolver: pricingResolver,
+            forceFullScan: forceFullScan
+        ) { [weak self] sessions in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.indexedSessions = sessions
+                self.sessionIndexLastRefreshedAt = self.now()
+                self.isRefreshingSessionIndex = false
+                if self.quotaSettings.localAPIEnabled {
+                    self.syncLocalAPIState()
+                }
+            }
+        }
+    }
+}

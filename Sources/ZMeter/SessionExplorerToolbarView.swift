@@ -1,0 +1,323 @@
+import AppKit
+import SwiftUI
+import ZMeterCore
+
+/// Top search, filter, sort, and CSV export toolbar for the detached Session Explorer window.
+struct SessionExplorerToolbarView: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject var state: SessionExplorerWindowState
+    var isSearchFocused: FocusState<Bool>.Binding
+    let visibleSessions: [IndexedSession]
+    let agentOptions: [String]
+    let modelOptions: [String]
+    let paneBorder: Color
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            searchField
+            agentFilterBar
+            if !modelOptions.isEmpty {
+                modelFilterMenu
+            }
+            dateFilterControl
+            Spacer(minLength: 4)
+            sortMenu
+            exportCSVButton
+            refreshButton
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            colorScheme == .dark
+                ? Color(red: 0.106, green: 0.106, blue: 0.114)
+                : Color(nsColor: .underPageBackgroundColor)
+        )
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(L("Search sessions ( / )"), text: $state.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused(isSearchFocused)
+                .frame(minWidth: 140, maxWidth: 210)
+            if !state.searchText.isEmpty {
+                Button {
+                    state.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Clear search"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            colorScheme == .dark ? Color.black.opacity(0.35) : Color.black.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(
+                    isSearchFocused.wrappedValue ? Color.orange.opacity(0.85) : paneBorder,
+                    lineWidth: isSearchFocused.wrappedValue ? 1 : 0.6
+                )
+        }
+    }
+
+    private var agentFilterBar: some View {
+        HStack(spacing: 2) {
+            agentPill(title: L("All"), agentID: nil)
+            ForEach(agentOptions, id: \.self) { agentID in
+                agentPill(title: AgentNaming.displayName(for: agentID), agentID: agentID)
+            }
+        }
+        .padding(2)
+        .background(
+            colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(paneBorder, lineWidth: 0.6)
+        }
+    }
+
+    private func agentPill(title: String, agentID: String?) -> some View {
+        let isSelected = state.selectedAgentID == agentID
+        return Button {
+            state.selectedAgentID = agentID
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? .primary : .secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    isSelected
+                        ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                        : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var modelFilterMenu: some View {
+        let label = state.selectedModelID ?? L("All models")
+        return Menu {
+            Button(L("All models")) {
+                state.selectedModelID = nil
+            }
+            Divider()
+            ForEach(modelOptions, id: \.self) { model in
+                Button(model) {
+                    state.selectedModelID = model
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(state.selectedModelID == nil ? .secondary : .primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(paneBorder, lineWidth: 0.6)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+}
+
+private extension SessionExplorerToolbarView {
+    @ViewBuilder
+    var dateFilterControl: some View {
+        switch state.datePreset {
+        case let .day(dayKey):
+            HStack(spacing: 5) {
+                Text(Fmt.shortDay(dayKey, includeYear: true))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.orange)
+                Button {
+                    state.datePreset = .all
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L("Clear date filter"))
+                .accessibilityLabel(L("Clear date filter"))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.6)
+            }
+        default:
+            Menu {
+                Button(L("All Dates")) { state.datePreset = .all }
+                Button(L("Last 7 Days")) { state.datePreset = .last7Days }
+                Button(L("Last 30 Days")) { state.datePreset = .last30Days }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(datePresetLabel)
+                        .font(.system(size: 11, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(paneBorder, lineWidth: 0.6)
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+    }
+
+    var datePresetLabel: String {
+        switch state.datePreset {
+        case .all: L("All Dates")
+        case let .day(dayKey): Fmt.shortDay(dayKey, includeYear: true)
+        case .last7Days: L("Last 7 Days")
+        case .last30Days: L("Last 30 Days")
+        }
+    }
+
+    var sortMenu: some View {
+        Menu {
+            sortMenuItem(L("Cost"), field: .cost)
+            sortMenuItem(L("Start Time"), field: .startTime)
+            sortMenuItem(L("Tokens"), field: .tokens)
+            sortMenuItem(L("Cache %"), field: .cacheShare)
+            sortMenuItem(L("Turns"), field: .turns)
+        } label: {
+            HStack(spacing: 4) {
+                Text("\(sortLabel(state.sortField)) \(state.sortAscending ? "↑" : "↓")")
+                    .font(.system(size: 11, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(paneBorder, lineWidth: 0.6)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    func sortMenuItem(_ title: String, field: SessionSortField) -> some View {
+        Button {
+            state.toggleSort(field)
+        } label: {
+            Text(title)
+        }
+    }
+
+    func sortLabel(_ field: SessionSortField) -> String {
+        switch field {
+        case .cost: L("Cost")
+        case .startTime: L("Time")
+        case .tokens: L("Tokens")
+        case .cacheShare: L("Cache %")
+        case .turns: L("Turns")
+        case .agent: L("Agent")
+        case .model: L("Model")
+        }
+    }
+
+    var exportCSVButton: some View {
+        let dateTag: String = switch state.datePreset {
+        case let .day(dayKey): dayKey
+        case .last7Days: "last-7d"
+        case .last30Days: "last-30d"
+        case .all: "all"
+        }
+        return Button {
+            SessionExplorerCSVExporter.exportWithSavePanel(
+                sessions: visibleSessions,
+                dateTag: dateTag,
+                currencyContext: store.currencyDisplayContext
+            )
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.down.to.line")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(L("Export CSV"))
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(Color(red: 0.17, green: 0.09, blue: 0.0))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Color(red: 1.0, green: 0.624, blue: 0.039),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(visibleSessions.isEmpty)
+        .opacity(visibleSessions.isEmpty ? 0.45 : 1.0)
+    }
+
+    var refreshButton: some View {
+        Button {
+            store.refreshSessionIndex(forceFullScan: true)
+        } label: {
+            Group {
+                if store.isRefreshingSessionIndex {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                }
+            }
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(ChromeIconButtonStyle())
+        .help(L("Refresh sessions"))
+        .accessibilityLabel(L("Refresh sessions"))
+    }
+}
