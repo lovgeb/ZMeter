@@ -38,6 +38,9 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public let lastSuccessfulQuotaFetch: Date?
     public let subscribedProviderKeys: [String]
     public let providerTokenUsage: [String: Int]
+    public let dailyUsageHistory: [WidgetDailyUsageBar]?
+    public let spendBudget: WidgetSpendBudgetSummary?
+    public let quotaBurndown: [WidgetQuotaBurndownSeries]?
 
     public init(
         schemaVersion: Int = WidgetSnapshot.currentSchemaVersion,
@@ -48,7 +51,10 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         isQuotaStale: Bool = false,
         lastSuccessfulQuotaFetch: Date? = nil,
         subscribedProviderKeys: [String] = [],
-        providerTokenUsage: [String: Int] = [:]
+        providerTokenUsage: [String: Int] = [:],
+        dailyUsageHistory: [WidgetDailyUsageBar]? = nil,
+        spendBudget: WidgetSpendBudgetSummary? = nil,
+        quotaBurndown: [WidgetQuotaBurndownSeries]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -71,6 +77,9 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             normalizedUsage[key] = (normalizedUsage[key] ?? 0).addingSaturating(tokens)
         }
         self.providerTokenUsage = normalizedUsage
+        self.dailyUsageHistory = Self.sanitizedDailyUsageHistory(dailyUsageHistory)
+        self.spendBudget = spendBudget
+        self.quotaBurndown = Self.sanitizedQuotaBurndown(quotaBurndown)
     }
 
     public var quotaDefaultContext: QuotaDefaultContext {
@@ -113,7 +122,10 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             appLanguage: displaySettings.appLanguage,
             paceSchedule: displaySettings.paceSchedule,
             isQuotaStale: isQuotaStale,
-            tokenTotals: tokenTotals
+            tokenTotals: tokenTotals,
+            dailyUsageHistory: dailyUsageHistory,
+            spendBudget: spendBudget,
+            quotaBurndown: quotaBurndown
         )
     }
 
@@ -178,110 +190,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             overflowCount: max(0, allResolved.count - visible.count)
         )
     }
-
-    /// Sample snapshot used for Widget Gallery previews and placeholders.
-    public static func placeholder(now: Date = Date()) -> WidgetSnapshot {
-        WidgetSnapshot(
-            generatedAt: now,
-            tokenTotals: WidgetTokenTotals(
-                todayTokens: 42_800_000,
-                weekTokens: 312_400_000,
-                todayInputTokens: 9_200_000,
-                todayOutputTokens: 2_600_000,
-                todayCacheTokens: 31_000_000
-            ),
-            quotas: placeholderSpecs.map { makePlaceholderQuota($0, now: now) },
-            displaySettings: QuotaDisplaySettings(
-                statusBarStyle: .rings,
-                ringStyle: .rainbowSegments,
-                statusBarProviderKeys: ["z.ai", "google-one"],
-                hasCustomized: true
-            ),
-            isQuotaStale: false,
-            lastSuccessfulQuotaFetch: now
-        )
-    }
-
-    private static let placeholderSpecs: [PlaceholderQuotaSpec] = [
-        PlaceholderQuotaSpec(
-            provider: "Z.ai",
-            canonicalKey: "z.ai",
-            plan: "GLM Coding Plan",
-            session: 76,
-            sessionOffset: 2 * 3600 + 25 * 60,
-            weekly: 54,
-            weeklyOffset: 3 * 86400
-        ),
-        PlaceholderQuotaSpec(
-            provider: "Google One",
-            canonicalKey: "google-one",
-            plan: "AI Pro",
-            session: 88,
-            sessionOffset: 3 * 3600,
-            weekly: 68,
-            weeklyOffset: 5 * 86400
-        ),
-        PlaceholderQuotaSpec(
-            provider: "Claude",
-            canonicalKey: "claude",
-            plan: "Max",
-            session: 82,
-            sessionOffset: 3 * 3600 + 15 * 60,
-            weekly: 61,
-            weeklyOffset: 4 * 86400
-        ),
-        PlaceholderQuotaSpec(
-            provider: "Codex",
-            canonicalKey: "codex",
-            plan: "Pro",
-            session: 45,
-            sessionOffset: 4 * 3600,
-            weekly: 39,
-            weeklyOffset: 6 * 86400
-        )
-    ]
-
-    private struct PlaceholderQuotaSpec {
-        let provider: String
-        let canonicalKey: String
-        let plan: String
-        let session: Double
-        let sessionOffset: TimeInterval
-        let weekly: Double
-        let weeklyOffset: TimeInterval
-    }
-
-    private static func makePlaceholderQuota(_ spec: PlaceholderQuotaSpec, now: Date) -> ProviderQuota {
-        let sessionReset = now.addingTimeInterval(spec.sessionOffset)
-        let weeklyReset = now.addingTimeInterval(spec.weeklyOffset)
-        return ProviderQuota(
-            provider: spec.provider,
-            canonicalKey: spec.canonicalKey,
-            plan: spec.plan,
-            sessionRemainingPercent: spec.session,
-            sessionResetsAt: sessionReset,
-            sessionWindowDuration: QuotaWindowDuration.session,
-            weeklyRemainingPercent: spec.weekly,
-            weeklyResetsAt: weeklyReset,
-            weeklyWindowDuration: QuotaWindowDuration.weekly,
-            metrics: [
-                QuotaMetricItem(
-                    label: "5h",
-                    remainingPercent: spec.session,
-                    remainingLabel: nil,
-                    resetsAt: sessionReset,
-                    windowDuration: QuotaWindowDuration.session
-                ),
-                QuotaMetricItem(
-                    label: "Weekly",
-                    remainingPercent: spec.weekly,
-                    remainingLabel: nil,
-                    resetsAt: weeklyReset,
-                    windowDuration: QuotaWindowDuration.weekly
-                )
-            ]
-        )
-    }
 }
 
 public extension WidgetSnapshot {
@@ -299,6 +207,9 @@ public extension WidgetSnapshot {
         public let paceSchedule: QuotaPaceSchedule
         public let isQuotaStale: Bool
         public let tokenTotals: WidgetTokenTotals?
+        public let dailyUsageHistory: [WidgetDailyUsageBar]?
+        public let spendBudget: WidgetSpendBudgetSummary?
+        public let quotaBurndown: [WidgetQuotaBurndownSeries]?
 
         public init(
             statusBarSourceMode: StatusBarQuotaSourceMode = .pinned,
@@ -311,7 +222,10 @@ public extension WidgetSnapshot {
             appLanguage: AppLanguagePreference = .system,
             paceSchedule: QuotaPaceSchedule = .default,
             isQuotaStale: Bool,
-            tokenTotals: WidgetTokenTotals?
+            tokenTotals: WidgetTokenTotals?,
+            dailyUsageHistory: [WidgetDailyUsageBar]? = nil,
+            spendBudget: WidgetSpendBudgetSummary? = nil,
+            quotaBurndown: [WidgetQuotaBurndownSeries]? = nil
         ) {
             self.statusBarSourceMode = statusBarSourceMode
             self.statusBarQuotaMode = statusBarQuotaMode
@@ -324,6 +238,9 @@ public extension WidgetSnapshot {
             self.paceSchedule = paceSchedule.sanitized
             self.isQuotaStale = isQuotaStale
             self.tokenTotals = tokenTotals
+            self.dailyUsageHistory = dailyUsageHistory
+            self.spendBudget = spendBudget
+            self.quotaBurndown = quotaBurndown
         }
     }
 }

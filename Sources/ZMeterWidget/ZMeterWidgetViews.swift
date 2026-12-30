@@ -11,25 +11,33 @@ struct ZMeterWidgetEntryView: View {
     var body: some View {
         Group {
             if let snapshot = entry.snapshot {
-                switch family {
-                case .systemLarge:
-                    ZMeterLargeWidgetView(
+                if #available(macOS 14.0, *), family == .systemExtraLarge {
+                    ZMeterExtraLargeWidgetView(
                         snapshot: snapshot,
                         now: entry.date,
                         selectedProviderKey: entry.selectedProviderKey
                     )
-                case .systemMedium:
-                    ZMeterMediumWidgetView(
-                        snapshot: snapshot,
-                        now: entry.date,
-                        selectedProviderKey: entry.selectedProviderKey
-                    )
-                default:
-                    ZMeterSmallWidgetView(
-                        snapshot: snapshot,
-                        now: entry.date,
-                        selectedProviderKey: entry.selectedProviderKey
-                    )
+                } else {
+                    switch family {
+                    case .systemLarge:
+                        ZMeterLargeWidgetView(
+                            snapshot: snapshot,
+                            now: entry.date,
+                            selectedProviderKey: entry.selectedProviderKey
+                        )
+                    case .systemMedium:
+                        ZMeterMediumWidgetView(
+                            snapshot: snapshot,
+                            now: entry.date,
+                            selectedProviderKey: entry.selectedProviderKey
+                        )
+                    default:
+                        ZMeterSmallWidgetView(
+                            snapshot: snapshot,
+                            now: entry.date,
+                            selectedProviderKey: entry.selectedProviderKey
+                        )
+                    }
                 }
             } else {
                 ZMeterEmptyWidgetView(isCompact: family == .systemSmall)

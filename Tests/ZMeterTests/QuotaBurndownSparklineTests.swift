@@ -3,6 +3,7 @@ import Foundation
 import XCTest
 @testable import ZMeter
 import ZMeterCore
+import ZMeterShared
 
 final class QuotaBurndownSparklineTests: XCTestCase {
     private func makeSamples(

@@ -95,7 +95,7 @@
       "location": {
         "character": 34,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 21
+        "line": 22
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -110,7 +110,7 @@
       "location": {
         "character": 40,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 38
+        "line": 39
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -125,7 +125,7 @@
       "location": {
         "character": 38,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 103
+        "line": 104
       },
       "reason": "Variable name 's' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -140,7 +140,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 244
+        "line": 245
       },
       "reason": "Enum body should span 350 lines or less excluding comments and whitespace: currently spans 514 lines",
       "ruleDescription": "Type bodies should not span too many lines",
@@ -155,7 +155,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 598
+        "line": 599
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 20",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -170,7 +170,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 598
+        "line": 599
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 101 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -185,7 +185,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 622
+        "line": 623
       },
       "reason": "Variable name 'y' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -200,7 +200,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 624
+        "line": 625
       },
       "reason": "Variable name 'x' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -215,7 +215,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 648
+        "line": 649
       },
       "reason": "Variable name 'y' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -230,7 +230,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 650
+        "line": 651
       },
       "reason": "Variable name 'dy' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -245,7 +245,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 651
+        "line": 652
       },
       "reason": "Variable name 'x' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -260,7 +260,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 652
+        "line": 653
       },
       "reason": "Variable name 'dx' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -275,7 +275,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 673
+        "line": 674
       },
       "reason": "Line should be 120 characters or less; currently it has 122 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -290,7 +290,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 681
+        "line": 682
       },
       "reason": "Variable name 'ox' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -305,7 +305,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 682
+        "line": 683
       },
       "reason": "Variable name 'oy' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -320,7 +320,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 689
+        "line": 690
       },
       "reason": "Variable name 'cx' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -335,7 +335,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 690
+        "line": 691
       },
       "reason": "Variable name 'cy' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -350,7 +350,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 692
+        "line": 693
       },
       "reason": "Variable name 'y' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -365,7 +365,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 694
+        "line": 695
       },
       "reason": "Variable name 'dy' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -380,7 +380,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 695
+        "line": 696
       },
       "reason": "Variable name 'x' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -395,7 +395,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 696
+        "line": 697
       },
       "reason": "Variable name 'dx' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -410,7 +410,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 697
+        "line": 698
       },
       "reason": "Variable name 'r2' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -425,7 +425,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 789
+        "line": 790
       },
       "reason": "Line should be 120 characters or less; currently it has 123 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -440,7 +440,7 @@
       "location": {
         "character": 45,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1085
+        "line": 1086
       },
       "reason": "Variable name 's' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -455,7 +455,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1089
+        "line": 1090
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 26",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -470,7 +470,7 @@
       "location": {
         "character": 20,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1089
+        "line": 1090
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 92 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -485,7 +485,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1184
+        "line": 1185
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 27",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -500,7 +500,7 @@
       "location": {
         "character": 46,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1184
+        "line": 1185
       },
       "reason": "Variable name 'ns' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -515,7 +515,7 @@
       "location": {
         "character": 5,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1334
+        "line": 1335
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 16",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -530,7 +530,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1334
+        "line": 1335
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 94 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -545,7 +545,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 1499
+        "line": 1500
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -560,9 +560,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Charts.swift",
-        "line": 2112
+        "line": 1911
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2112",
+      "reason": "File should contain 1000 lines or less: currently contains 1911",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1387,7 +1387,7 @@
         "file": "Sources/ZMeter/Store.swift",
         "line": 73
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 2972 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 2977 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1445,7 +1445,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2277
+        "line": 2282
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1460,7 +1460,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2638
+        "line": 2643
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 14",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -1475,7 +1475,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2638
+        "line": 2643
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 89 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1490,9 +1490,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 3334
+        "line": 3339
       },
-      "reason": "File should contain 1000 lines or less: currently contains 3334",
+      "reason": "File should contain 1000 lines or less: currently contains 3339",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

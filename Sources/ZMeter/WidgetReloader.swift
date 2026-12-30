@@ -1,4 +1,5 @@
 import Foundation
+import ZMeterShared
 #if canImport(WidgetKit)
     import WidgetKit
 #endif
@@ -8,7 +9,8 @@ import Foundation
 /// while allowing user-initiated display changes and API key tests to bypass the throttle.
 @MainActor
 final class DebouncedWidgetReloader {
-    static let widgetKind = "com.zmeter.menubar.widget.quota"
+    static let widgetKind = ZMeterWidgetKind.quota
+    static let widgetKinds = ZMeterWidgetKind.allKinds
     static let defaultDebounceInterval: TimeInterval = 0.5
     static let defaultMinimumReloadInterval: TimeInterval = 15 * 60
 
@@ -77,7 +79,9 @@ final class DebouncedWidgetReloader {
 
     private static func defaultReloadHandler() {
         #if canImport(WidgetKit)
-            WidgetCenter.shared.reloadTimelines(ofKind: widgetKind)
+            for kind in widgetKinds {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+            }
         #endif
     }
 }

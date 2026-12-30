@@ -2123,6 +2123,8 @@ final class Store: ObservableObject {
             || previous.providerStyles != sanitized.providerStyles
             || previous.defaultProviderStyle != sanitized.defaultProviderStyle
             || previous.paceSchedule != sanitized.paceSchedule
+            || previous.dailySpendCapUSD != sanitized.dailySpendCapUSD
+            || previous.monthlySpendCapUSD != sanitized.monthlySpendCapUSD
             || languageChanged
         if widgetDisplayChanged {
             syncWidgetSnapshot(immediateReload: true)
@@ -2150,7 +2152,10 @@ final class Store: ObservableObject {
             isQuotaStale: quotaHealth.isDegraded,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             subscribedProviderKeys: Array(context.subscribedProviderKeys),
-            providerTokenUsage: context.providerTokenUsage
+            providerTokenUsage: context.providerTokenUsage,
+            dailyUsageHistory: makeWidgetDailyUsageHistory(),
+            spendBudget: makeWidgetSpendBudget(at: timestamp),
+            quotaBurndown: makeWidgetQuotaBurndown()
         )
     }
 

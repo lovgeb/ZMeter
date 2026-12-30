@@ -129,13 +129,16 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
     }
 
     static func displayScope(for family: WidgetFamily) -> WidgetDisplayScope {
+        if #available(macOS 14.0, *), family == .systemExtraLarge {
+            return .extraLarge
+        }
         switch family {
         case .systemLarge:
-            .large
+            return .large
         case .systemMedium:
-            .medium
+            return .medium
         default:
-            .small
+            return .small
         }
     }
 
@@ -155,17 +158,88 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
 }
 
 struct ZMeterQuotaWidget: Widget {
-    static let kind = "com.zmeter.menubar.widget.quota"
+    static let kind = ZMeterWidgetKind.quota
     static let displayName = "ZMeter"
     static var widgetDescription: String {
         L("Monitor AI coding agent quotas and today's token usage at a glance.")
     }
 
-    static let supportedWidgetFamilies: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
+    static var supportedWidgetFamilies: [WidgetFamily] {
+        if #available(macOS 14.0, *) {
+            return [.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge]
+        }
+        return [.systemSmall, .systemMedium, .systemLarge]
+    }
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: ZMeterWidgetTimelineProvider()) { entry in
             ZMeterWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName(Self.displayName)
+        .description(Self.widgetDescription)
+        .supportedFamilies(Self.supportedWidgetFamilies)
+    }
+}
+
+struct ZMeterUsageHistoryWidget: Widget {
+    static let kind = ZMeterWidgetKind.usageHistory
+    static var displayName: String { widgetL("Usage History", zh: "用量趋势") }
+    static var widgetDescription: String {
+        widgetL(
+            "Track 14-day or 30-day token usage bars and daily averages on your desktop.",
+            zh: "在桌面查看近 14 天或 30 天 Token 用量趋势与日均消耗。"
+        )
+    }
+
+    static let supportedWidgetFamilies: [WidgetFamily] = [.systemMedium, .systemLarge]
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: Self.kind, provider: ZMeterWidgetTimelineProvider()) { entry in
+            ZMeterUsageHistoryWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName(Self.displayName)
+        .description(Self.widgetDescription)
+        .supportedFamilies(Self.supportedWidgetFamilies)
+    }
+}
+
+struct ZMeterSpendBudgetWidget: Widget {
+    static let kind = ZMeterWidgetKind.spendBudget
+    static var displayName: String { widgetL("Spend Budget", zh: "费用预算") }
+    static var widgetDescription: String {
+        widgetL(
+            "Monitor daily and monthly USD spend against configured budget caps.",
+            zh: "追踪每日与每月估算费用及预算上限进度。"
+        )
+    }
+
+    static let supportedWidgetFamilies: [WidgetFamily] = [.systemSmall, .systemMedium]
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: Self.kind, provider: ZMeterWidgetTimelineProvider()) { entry in
+            ZMeterSpendBudgetWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName(Self.displayName)
+        .description(Self.widgetDescription)
+        .supportedFamilies(Self.supportedWidgetFamilies)
+    }
+}
+
+struct ZMeterBurnDownWidget: Widget {
+    static let kind = ZMeterWidgetKind.burnDown
+    static var displayName: String { widgetL("Burn Down", zh: "配额燃尽") }
+    static var widgetDescription: String {
+        widgetL(
+            "Compare remaining quota trajectory against the even-use pace guide.",
+            zh: "对比当前窗口配额变化曲线与均匀消耗参考线。"
+        )
+    }
+
+    static let supportedWidgetFamilies: [WidgetFamily] = [.systemMedium, .systemLarge]
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: Self.kind, provider: ZMeterWidgetTimelineProvider()) { entry in
+            ZMeterBurnDownWidgetEntryView(entry: entry)
         }
         .configurationDisplayName(Self.displayName)
         .description(Self.widgetDescription)
@@ -224,9 +298,52 @@ struct ZMeterQuotaWidget: Widget {
     }
 
     @available(macOS 14.0, *)
+    struct ZMeterConfigurableBurnDownWidget: Widget {
+        var body: some WidgetConfiguration {
+            AppIntentConfiguration(
+                kind: ZMeterBurnDownWidget.kind,
+                intent: ZMeterWidgetConfigurationIntent.self,
+                provider: ZMeterAppIntentTimelineProvider()
+            ) { entry in
+                ZMeterBurnDownWidgetEntryView(entry: entry)
+            }
+            .configurationDisplayName(ZMeterBurnDownWidget.displayName)
+            .description(ZMeterBurnDownWidget.widgetDescription)
+            .supportedFamilies(ZMeterBurnDownWidget.supportedWidgetFamilies)
+        }
+    }
+
+    @available(macOS 14.0, *)
+    struct ZMeterProviderSwitcherWidget: Widget {
+        static let kind = ZMeterWidgetKind.providerSwitcher
+        static var displayName: String { widgetL("Provider Switcher", zh: "提供商切换") }
+        static var widgetDescription: String {
+            widgetL(
+                "Cycle through active AI providers directly on your desktop.",
+                zh: "在桌面直接点击切换查看各活跃 AI 提供商配额。"
+            )
+        }
+
+        static let supportedWidgetFamilies: [WidgetFamily] = [.systemSmall, .systemMedium]
+
+        var body: some WidgetConfiguration {
+            StaticConfiguration(kind: Self.kind, provider: ZMeterWidgetTimelineProvider()) { entry in
+                ZMeterProviderSwitcherWidgetEntryView(entry: entry)
+            }
+            .configurationDisplayName(Self.displayName)
+            .description(Self.widgetDescription)
+            .supportedFamilies(Self.supportedWidgetFamilies)
+        }
+    }
+
+    @available(macOS 14.0, *)
     struct ZMeterConfigurableWidgetBundle: WidgetBundle {
         var body: some Widget {
             ZMeterConfigurableQuotaWidget()
+            ZMeterUsageHistoryWidget()
+            ZMeterSpendBudgetWidget()
+            ZMeterConfigurableBurnDownWidget()
+            ZMeterProviderSwitcherWidget()
         }
     }
 #endif
@@ -234,6 +351,9 @@ struct ZMeterQuotaWidget: Widget {
 struct ZMeterWidgetBundle: WidgetBundle {
     var body: some Widget {
         ZMeterQuotaWidget()
+        ZMeterUsageHistoryWidget()
+        ZMeterSpendBudgetWidget()
+        ZMeterBurnDownWidget()
     }
 }
 
