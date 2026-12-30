@@ -20,6 +20,18 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         self.supportsLocalZCodeConfig = supportsLocalZCodeConfig
     }
 
+    public var sessionKeychainAccount: String {
+        KeychainStore.providerSessionAccount(for: canonicalKey)
+    }
+
+    public var oauthKeychainAccount: String {
+        KeychainStore.providerOAuthAccount(for: canonicalKey)
+    }
+
+    public var supportedAuthModes: [ProviderAuthMode] {
+        ProviderAuthMode.supportedModes(for: canonicalKey)
+    }
+
     public func displayName(chinese: Bool = prefersChinese) -> String {
         if canonicalKey == "z.ai" {
             return L("Z.ai / Zhipu GLM", chinese: chinese)
@@ -131,9 +143,11 @@ public enum ProviderCredentialRegistry {
     }
 
     /// Resolves a provider's credential in strict priority order:
-    /// 1. macOS Keychain (`descriptor.keychainAccount`)
-    /// 2. Mapped process environment variables (`descriptor.environmentVariables`)
-    /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only.
+    /// 1. macOS Keychain API key (`descriptor.keychainAccount`)
+    /// 2. macOS Keychain Browser OAuth token (`descriptor.oauthKeychainAccount`)
+    /// 3. macOS Keychain Manual Session Key (`descriptor.sessionKeychainAccount`)
+    /// 4. Mapped process environment variables (`descriptor.environmentVariables`)
+    /// 5. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only.
     public static func resolveCredential(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
@@ -144,6 +158,17 @@ public enum ProviderCredentialRegistry {
         if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
             ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
             return (keychainKey, .keychain)
+        }
+        if ProviderAuthMode.supportsBrowserOAuth(for: descriptor.canonicalKey),
+           let oauthPayload = keychain.readOAuthToken(forProvider: descriptor.canonicalKey)
+        {
+            return (oauthPayload.accessToken, .oauthToken)
+        }
+        if ProviderAuthMode.supportsSessionKey(for: descriptor.canonicalKey),
+           let sessionKey = keychain.readSessionKey(forProvider: descriptor.canonicalKey)
+        {
+            ZMeterLogger.registerSensitiveValue(sessionKey, forKey: descriptor.sessionKeychainAccount)
+            return (sessionKey, .sessionKey)
         }
         for envVar in descriptor.environmentVariables {
             if let raw = environment[envVar] {
@@ -160,6 +185,26 @@ public enum ProviderCredentialRegistry {
         }
         ZMeterLogger.registerSensitiveValue(nil, forKey: descriptor.keychainAccount)
         return (nil, .none)
+    }
+
+    /// Resolves a provider's active web-session credential (Browser OAuth token preferred over manual session key).
+    public static func resolveWebSessionCredential(
+        for rawProviderKey: String,
+        keychain: APIKeyStoring
+    ) -> WebSessionCredential? {
+        let descriptor = resolvedDescriptor(for: rawProviderKey)
+        if ProviderAuthMode.supportsBrowserOAuth(for: descriptor.canonicalKey),
+           let oauthPayload = keychain.readOAuthToken(forProvider: descriptor.canonicalKey)
+        {
+            return .oauthToken(oauthPayload)
+        }
+        if ProviderAuthMode.supportsSessionKey(for: descriptor.canonicalKey),
+           let sessionKey = keychain.readSessionKey(forProvider: descriptor.canonicalKey)
+        {
+            ZMeterLogger.registerSensitiveValue(sessionKey, forKey: descriptor.sessionKeychainAccount)
+            return .sessionKey(sessionKey)
+        }
+        return nil
     }
 
     /// Resolved single-provider credential and its isolated environment variable mapping.
@@ -192,11 +237,54 @@ public enum ProviderCredentialRegistry {
         guard let key = resolved.key, !key.isEmpty else {
             return ResolvedProviderEnvironment(environment: [:], key: nil, source: resolved.source)
         }
+        guard !resolved.source.isWebSessionBacked else {
+            return ResolvedProviderEnvironment(environment: [:], key: key, source: resolved.source)
+        }
         var injected: [String: String] = [:]
         for envVar in descriptor.environmentVariables {
             injected[envVar] = key
         }
         return ResolvedProviderEnvironment(environment: injected, key: key, source: resolved.source)
+    }
+
+    /// Resolves only API-key credentials (Keychain API key > Environment > Local Config), skipping web-session slots.
+    public static func resolvedAPIKeyEnvironment(
+        for rawProviderKey: String,
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL
+    ) -> ResolvedProviderEnvironment {
+        let descriptor = resolvedDescriptor(for: rawProviderKey)
+        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
+            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
+            return makeInjectedEnvironment(key: keychainKey, source: .keychain, descriptor: descriptor)
+        }
+        for envVar in descriptor.environmentVariables {
+            if let raw = environment[envVar] {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    ZMeterLogger.registerSensitiveValue(value, forKey: descriptor.keychainAccount)
+                    return makeInjectedEnvironment(key: value, source: .environment, descriptor: descriptor)
+                }
+            }
+        }
+        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
+            ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
+            return makeInjectedEnvironment(key: localKey, source: .localConfig, descriptor: descriptor)
+        }
+        return ResolvedProviderEnvironment(environment: [:], key: nil, source: .none)
+    }
+
+    private static func makeInjectedEnvironment(
+        key: String,
+        source: APIKeySource,
+        descriptor: ProviderCredentialDescriptor
+    ) -> ResolvedProviderEnvironment {
+        var injected: [String: String] = [:]
+        for envVar in descriptor.environmentVariables {
+            injected[envVar] = key
+        }
+        return ResolvedProviderEnvironment(environment: injected, key: key, source: source)
     }
 
     /// Collects all resolved built-in and mapped non-built-in provider credentials into the

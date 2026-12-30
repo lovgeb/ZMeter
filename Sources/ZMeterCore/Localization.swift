@@ -855,7 +855,30 @@ private let zhMap: [String: String] = [
     "Test draft": "测试草稿",
     "Draft verified — click Save & Test to store in Keychain": "草稿已验证 — 点击“保存并测试”存入钥匙串",
     "Draft tested — no %@ quota returned yet. Click Save & Test to store in Keychain":
-        "草稿已测试 — 暂未返回 %@ 配额，点击“保存并测试”存入钥匙串"
+        "草稿已测试 — 暂未返回 %@ 配额，点击“保存并测试”存入钥匙串",
+    "API Key": "API Key",
+    "Session Key": "会话密钥",
+    "Browser OAuth": "浏览器 OAuth",
+    "Web Session": "网页会话",
+    "Paste sessionKey or Cookie header": "粘贴 sessionKey 或 Cookie 请求头",
+    "Session key saved in Keychain — paste to replace": "会话密钥已存入钥匙串 — 粘贴以替换",
+    "Failed to save session key to Keychain": "保存会话密钥到钥匙串失败",
+    "No session key found for this provider": "未找到该服务商的会话密钥",
+    "Not signed in — click Sign In to connect via Browser OAuth": "尚未登录 — 点击登录以通过浏览器 OAuth 连接",
+    "Session expired or invalid — paste a fresh session key": "会话已过期或无效 — 请粘贴新的会话密钥",
+    "Browser OAuth session expired — sign in again": "浏览器 OAuth 会话已过期 — 请重新登录",
+    "Browser OAuth is not supported for this provider": "该服务商暂不支持浏览器 OAuth",
+    "Sign In": "登录",
+    "Sign In Again": "重新登录",
+    "Signing In…": "正在登录…",
+    "Sign Out": "退出登录",
+    "Complete": "完成",
+    "Paste callback URL or code#state": "粘贴回调 URL 或 code#state",
+    "Waiting for browser callback on %@ — or paste callback URL below": "正在 %@ 等待浏览器回调 — 或在下方粘贴回调 URL",
+    "Start Browser OAuth sign-in before pasting a callback URL": "请先开始浏览器 OAuth 登录，再粘贴回调 URL",
+    "OAuth sign-in session expired — please start sign-in again": "OAuth 登录会话已过期 — 请重新开始登录",
+    "Could not open browser automatically — paste the callback URL below after signing in":
+        "无法自动打开浏览器 — 登录后请在下方粘贴回调 URL"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

@@ -76,12 +76,78 @@ public enum ProviderConnectionProbe {
         return ProviderCredentialRegistry.descriptor(for: key) != nil || endpoint(for: key) != nil
     }
 
+    public static func makeEphemeralSessionConfiguration(
+        timeout: TimeInterval = defaultTimeout
+    ) -> URLSessionConfiguration {
+        DirectAPIHTTPTransport.makeSessionConfiguration(timeout: timeout)
+    }
+
     public static func makeRequest(
         for endpoint: ProviderConnectionProbeEndpoint,
         apiKey: String,
         timeout: TimeInterval = defaultTimeout
     ) -> URLRequest {
         DirectAPIBalancePoller.makeAuthorizedRequest(url: endpoint.url, apiKey: apiKey, timeout: timeout)
+    }
+
+    public static func makeSessionRequest(
+        url: URL,
+        cookieHeader: String,
+        timeout: TimeInterval = defaultTimeout,
+        additionalHeaders: [String: String] = [:]
+    ) -> URLRequest {
+        WebSessionQuotaPoller.makeSessionRequest(
+            url: url,
+            cookieHeader: cookieHeader,
+            timeout: timeout,
+            additionalHeaders: additionalHeaders
+        )
+    }
+
+    public static func makeOAuthRequest(
+        url: URL,
+        accessToken: String,
+        tokenType: String = "Bearer",
+        timeout: TimeInterval = defaultTimeout,
+        additionalHeaders: [String: String] = [:]
+    ) -> URLRequest {
+        WebSessionQuotaPoller.makeOAuthRequest(
+            url: url,
+            accessToken: accessToken,
+            tokenType: tokenType,
+            timeout: timeout,
+            additionalHeaders: additionalHeaders
+        )
+    }
+
+    /// Probes a web-session or Browser OAuth credential using ephemeral no-cookie HTTP transport.
+    public static func probeWebSession(
+        providerKey rawProviderKey: String,
+        credential: WebSessionCredential,
+        timeout: TimeInterval = defaultTimeout,
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+    ) -> Result<ProviderConnectionProbeResult, Error> {
+        let providerKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        do {
+            let quota = try WebSessionQuotaPoller.fetchQuota(
+                for: providerKey,
+                credential: credential,
+                timeout: timeout,
+                runner: runner
+            )
+            let status: ProviderConnectionProbeResult.Status = quota.hasWindowQuota
+                ? .connectedWithQuota
+                : .connectedWithoutQuota
+            let quotas = quota.hasWindowQuota ? [quota] : []
+            return .success(ProviderConnectionProbeResult(
+                providerKey: providerKey,
+                source: credential.source,
+                status: status,
+                quotas: quotas
+            ))
+        } catch {
+            return .failure(mapToConnectionError(error))
+        }
     }
 
     public static func evaluateHTTPStatus(

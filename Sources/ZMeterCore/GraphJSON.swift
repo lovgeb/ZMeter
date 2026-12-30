@@ -416,12 +416,13 @@ public enum QuotaParser {
         omp: [ProviderQuota],
         agy: [ProviderQuota] = [],
         extensions: [ProviderQuota] = [],
-        directAPI: [ProviderQuota] = []
+        directAPI: [ProviderQuota] = [],
+        webSession: [ProviderQuota] = []
     ) -> [ProviderQuota] {
         var byKey: [String: ProviderQuota] = [:]
         var keyOrder: [String] = []
 
-        for source in [agy, tokscale, omp, directAPI, extensions] {
+        for source in [agy, tokscale, omp, webSession, directAPI, extensions] {
             for item in source {
                 let key = item.accountKey
                 if let existing = byKey[key] {

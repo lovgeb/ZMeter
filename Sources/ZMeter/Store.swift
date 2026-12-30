@@ -237,7 +237,7 @@ final class Store: ObservableObject {
     }
 
     @Published var loading = false
-    @Published private(set) var isQuotaRefreshing = false
+    @Published var isQuotaRefreshing = false
     @Published var lastError: ScanError? {
         didSet {
             guard !isSyncingError else { return }
@@ -285,6 +285,16 @@ final class Store: ObservableObject {
     @Published var profileStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var providerKeySources: [String: APIKeySource] = [:]
     @Published var providerKeychainPresence: [String: Bool] = [:]
+    @Published var providerWebCredentialPresence: [String: ProviderKeychainPresence] = [:]
+    @Published var providerAuthModes: [String: ProviderAuthMode] = [:]
+    @Published var providerSessionKeyDrafts: [String: String] = [:]
+    @Published var oauthCallbackURLDrafts: [String: String] = [:]
+    @Published var activeOAuthProviderKey: String?
+    @Published var activeOAuthPort: Int?
+    @Published var isExchangingOAuthToken = false
+    var activeOAuthSession: BrowserOAuthSession?
+    var oauthLoopbackListener: OAuthLoopbackListener?
+    var browserURLOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []
@@ -586,7 +596,7 @@ final class Store: ObservableObject {
     private var lastLiveAgentSeen: Date?
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var inflight = false
-    private var quotaFetchGeneration: UInt64 = 0
+    var quotaFetchGeneration: UInt64 = 0
     var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
@@ -1233,16 +1243,13 @@ final class Store: ObservableObject {
     func removeAddedProviderKey(_ rawKey: String) {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return }
-        clearProviderKeyDraft(forProvider: key)
         if settingsExpandedProviderKey == key {
             settingsExpandedProviderKey = nil
         }
         var next = quotaSettings
         next.removeAddedProviderKey(key)
         applyQuotaSettings(next)
-        if hasKeychainKey(forProvider: key) {
-            clearSavedAPIKey(forProvider: key)
-        }
+        clearAllCredentialsAndDrafts(forProvider: key)
     }
 
     @discardableResult
@@ -1257,16 +1264,13 @@ final class Store: ObservableObject {
     func removeCustomProvider(key rawKey: String) {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return }
-        clearProviderKeyDraft(forProvider: key)
         if settingsExpandedProviderKey == key {
             settingsExpandedProviderKey = nil
         }
         var next = quotaSettings
         next.removeCustomProvider(key: key)
         applyQuotaSettings(next)
-        if hasKeychainKey(forProvider: key) {
-            clearSavedAPIKey(forProvider: key)
-        }
+        clearAllCredentialsAndDrafts(forProvider: key)
     }
 
     private static func normalizedDraftProviderKey(_ providerKey: String) -> String {
@@ -1442,6 +1446,7 @@ final class Store: ObservableObject {
                         )
                     )
                 }
+                self.refreshWebSessionKeychainPresence(for: Array(sources.keys), revision: revision)
             }
         }
     }
@@ -1450,6 +1455,7 @@ final class Store: ObservableObject {
         let targetKey: String
         let targetID: String
         let revision: UInt64
+        var authMode: ProviderAuthMode?
         var generation: UInt64 = 0
     }
 
@@ -1481,6 +1487,7 @@ final class Store: ObservableObject {
         if saved {
             providerKeySources[targetKey] = state.source
             providerKeychainPresence[targetKey] = state.hasKeychainKey
+            updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey)
             if providerKeyDraft(forProvider: targetKey).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
                 clearProviderKeyDraft(forProvider: targetKey)
             }
@@ -1506,7 +1513,12 @@ final class Store: ObservableObject {
         let targetKey = normalized.isEmpty ? providerKey : normalized
         let targetID = "provider:\(targetKey)"
         apiKeyStateRevision &+= 1
-        let context = APIKeyTestContext(targetKey: targetKey, targetID: targetID, revision: apiKeyStateRevision)
+        let context = APIKeyTestContext(
+            targetKey: targetKey,
+            targetID: targetID,
+            revision: apiKeyStateRevision,
+            authMode: .apiKey
+        )
         quotaNoticeGeneration &+= 1
         testingKeyTargetID = targetID
         isTestingAPIKey = true
@@ -1549,6 +1561,7 @@ final class Store: ObservableObject {
         }
         providerKeySources[context.targetKey] = state.source
         providerKeychainPresence[context.targetKey] = state.hasKeychainKey
+        updateWebCredentialPresence(for: context.targetKey, hasAPIKey: state.hasKeychainKey)
         if context.targetKey == "z.ai" {
             applyAPIKeyState(state)
         }
@@ -1577,6 +1590,7 @@ final class Store: ObservableObject {
                 guard let self, revision == self.apiKeyStateRevision else { return }
                 self.providerKeySources[targetKey] = state.source
                 self.providerKeychainPresence[targetKey] = state.hasKeychainKey
+                self.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey)
                 if targetKey == "z.ai" {
                     self.applyAPIKeyState(state)
                 }

@@ -110,7 +110,9 @@ struct ProvidersAndKeysSectionView: View {
 
     private func providerCard(for item: ProviderListItem) -> some View {
         let isExpanded = store.settingsExpandedProviderKey == item.key
-        let showCollapsedDraftDot = !isExpanded && store.hasUnsavedProviderKeyDraft(forProvider: item.key)
+        let hasDraft = store.hasUnsavedProviderKeyDraft(forProvider: item.key)
+            || store.hasUnsavedSessionOrOAuthDraft(forProvider: item.key)
+        let showCollapsedDraftDot = !isExpanded && hasDraft
         let source = store.keySource(forProvider: item.key)
         let cardShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
@@ -189,29 +191,34 @@ struct ProvidersAndKeysSectionView: View {
         .animation(ZMotion.micro(reduceMotion: reduceMotion), value: showCollapsedDraftDot)
         .contentShape(Rectangle())
     }
+}
 
-    private func inputBinding(for key: String) -> Binding<String> {
+private extension ProvidersAndKeysSectionView {
+    func inputBinding(for key: String) -> Binding<String> {
         Binding(
             get: { store.providerKeyDraft(forProvider: key) },
             set: { store.setProviderKeyDraft($0, forProvider: key) }
         )
     }
 
-    private func providerEditorBody(for item: ProviderListItem) -> some View {
+    func providerEditorBody(for item: ProviderListItem) -> some View {
         let key = item.key
-        let binding = inputBinding(for: key)
-        let inputValue = binding.wrappedValue
-        let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasKeychain = store.hasKeychainKey(forProvider: key)
-        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey
-        let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
+        let supportedModes = ProviderAuthMode.supportedModes(for: key)
+        let activeMode = store.authMode(forProvider: key)
+        let removeAction: (() -> Void)? = item.isRemovable ? { removeProvider(item) } : nil
 
         return VStack(alignment: .leading, spacing: 6) {
-            KeychainSecretFieldView(placeholder: placeholder, text: binding) {
-                guard canSave else { return }
-                submitProviderKey(for: item)
+            if supportedModes.count > 1 {
+                ProviderAuthModePickerView(modes: supportedModes, selection: authModeBinding(for: key))
             }
-            providerActionRow(for: item, inputValue: inputValue, trimmedDraft: trimmedDraft, hasKeychain: hasKeychain)
+            switch activeMode {
+            case .apiKey:
+                apiKeyEditorControls(for: item, onRemove: removeAction)
+            case .sessionKey:
+                sessionKeyEditorControls(for: item, onRemove: removeAction)
+            case .browserOAuth:
+                browserOAuthEditorControls(for: item, onRemove: removeAction)
+            }
             if let statusURL = store.statusPageURL(forProvider: key) {
                 HStack(spacing: 6) {
                     ProviderStatusLinkButton(
@@ -228,18 +235,44 @@ struct ProvidersAndKeysSectionView: View {
         }
     }
 
+    func apiKeyEditorControls(for item: ProviderListItem, onRemove: (() -> Void)?) -> some View {
+        let key = item.key
+        let binding = inputBinding(for: key)
+        let inputValue = binding.wrappedValue
+        let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasKeychain = store.hasKeychainKey(forProvider: key)
+        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey
+        let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
+
+        return VStack(alignment: .leading, spacing: 6) {
+            KeychainSecretFieldView(placeholder: placeholder, text: binding) {
+                guard canSave else { return }
+                submitProviderKey(for: item)
+            }
+            providerActionRow(
+                for: item,
+                inputValue: inputValue,
+                trimmedDraft: trimmedDraft,
+                hasKeychain: hasKeychain,
+                onRemove: onRemove
+            )
+        }
+    }
+
     private func providerActionRow(
         for item: ProviderListItem,
         inputValue: String,
         trimmedDraft: String,
-        hasKeychain: Bool
+        hasKeychain: Bool,
+        onRemove: (() -> Void)?
     ) -> some View {
         let key = item.key
         let hasDraft = !inputValue.isEmpty
         let hasNonEmptyDraft = !trimmedDraft.isEmpty
         let supportsProbe = ProviderConnectionProbe.supportsConnectionProbe(for: key)
         let source = store.keySource(forProvider: key)
-        let canTest = supportsProbe && (hasNonEmptyDraft || source != .none) && !store.isTestingAPIKey
+        let hasAPIKeyCredential = hasKeychain || source == .environment || source == .localConfig
+        let canTest = supportsProbe && (hasNonEmptyDraft || hasAPIKeyCredential) && !store.isTestingAPIKey
 
         return KeychainActionRowView(
             saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
@@ -259,15 +292,16 @@ struct ProvidersAndKeysSectionView: View {
                 ? {
                     store.testProviderConnection(
                         forProvider: key,
+                        authMode: .apiKey,
                         overrideAPIKey: hasNonEmptyDraft ? trimmedDraft : nil
                     )
                 }
                 : nil,
-            onRemove: item.isRemovable ? { removeProvider(item) } : nil
+            onRemove: onRemove
         )
     }
 
-    private func toggleAddDropdown() {
+    func toggleAddDropdown() {
         let opening = !isAddDropdownOpen
         let apply = {
             isAddDropdownOpen = opening
@@ -279,41 +313,41 @@ struct ProvidersAndKeysSectionView: View {
         if opening { isSearchFocused = true }
     }
 
-    private func closeAddDropdown() {
+    func closeAddDropdown() {
         isAddDropdownOpen = false
         showCustomInput = false
         searchQuery = ""
         customNameInput = ""
     }
 
-    private func selectCatalogEntry(_ entry: ProviderCatalogEntry) {
+    func selectCatalogEntry(_ entry: ProviderCatalogEntry) {
         store.addProviderKey(entry.key)
         closeAddDropdown()
         setExpandedProvider(entry.key)
     }
 
-    private func focusExistingProvider(_ key: String) {
+    func focusExistingProvider(_ key: String) {
         closeAddDropdown()
         setExpandedProvider(key)
     }
 
-    private func createCustomProvider(_ rawName: String) {
+    func createCustomProvider(_ rawName: String) {
         guard let created = store.addCustomProvider(displayName: rawName) else { return }
         closeAddDropdown()
         setExpandedProvider(created.key)
     }
 
-    private func removeProvider(_ item: ProviderListItem) {
+    func removeProvider(_ item: ProviderListItem) {
         store.clearProviderKeyDraft(forProvider: item.key)
         if store.settingsExpandedProviderKey == item.key { store.settingsExpandedProviderKey = nil }
         if item.isCustom { store.removeCustomProvider(key: item.key) } else { store.removeAddedProviderKey(item.key) }
     }
 
-    private func toggleProvider(_ key: String) {
+    func toggleProvider(_ key: String) {
         setExpandedProvider(store.settingsExpandedProviderKey == key ? nil : key)
     }
 
-    private func setExpandedProvider(_ key: String?) {
+    func setExpandedProvider(_ key: String?) {
         if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
             withAnimation(anim) { store.settingsExpandedProviderKey = key }
         } else {
@@ -321,7 +355,7 @@ struct ProvidersAndKeysSectionView: View {
         }
     }
 
-    private func submitProviderKey(for item: ProviderListItem) {
+    func submitProviderKey(for item: ProviderListItem) {
         let value = store.providerKeyDraft(forProvider: item.key).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task { @MainActor in

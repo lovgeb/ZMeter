@@ -35,50 +35,16 @@ public extension TokscaleService {
             let resolvedKey = resolveAPIKeyWithSource()
             let keyState = APIKeyState(source: resolvedKey.source)
             let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)
-            let group = DispatchGroup()
             let concurrent = DispatchQueue.global(qos: .utility)
-
-            var tokscaleResult: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
-            var ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?
-            var agyResult: Result<ProviderQuota?, TokscaleError>?
-            var extensionResults: [(id: String, result: Result<[ProviderQuota], Error>)] = []
-            var directAPIResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
-
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                tokscaleResult = runTokscaleQuota(extraEnvironment: extraEnv)
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                ompResult = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                agyResult = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                extensionResults = runEnabledExtensions(queue: concurrent)
-            }
-            group.enter()
-            concurrent.async { [self] in
-                defer { group.leave() }
-                directAPIResults = pollDirectAPIBalances(profiles: profiles, queue: concurrent)
-            }
-
-            let (profileTokQuotas, profileOmpQuotas) = pollActiveProfiles(profiles, group: group, queue: concurrent)
-            group.wait()
+            let fetched = runConcurrentQuotaSources(profiles: profiles, extraEnv: extraEnv, queue: concurrent)
 
             let assembled = Self.assembleQuotaResult(
-                tokscaleResult: Self.mergeTokscaleResult(tokscaleResult, profileQuotas: profileTokQuotas),
-                ompResult: Self.mergeOmpResult(ompResult, profileQuotas: profileOmpQuotas),
-                agyResult: agyResult,
-                extensionResults: extensionResults,
-                directAPIResults: directAPIResults
+                tokscaleResult: Self.mergeTokscaleResult(fetched.tokscale, profileQuotas: fetched.profileTok),
+                ompResult: Self.mergeOmpResult(fetched.omp, profileQuotas: fetched.profileOmp),
+                agyResult: fetched.agy,
+                extensionResults: fetched.extensions,
+                directAPIResults: fetched.directAPI,
+                webSessionResults: fetched.webSession
             )
             completion(assembled, keyState)
         }
@@ -123,6 +89,7 @@ public extension TokscaleService {
 
     func testProviderConnection(
         forProvider rawProviderKey: String,
+        authMode: ProviderAuthMode? = nil,
         overrideAPIKey: String? = nil,
         completion: @escaping (Result<ProviderConnectionProbeResult, Error>) -> Void
     ) {
@@ -132,7 +99,6 @@ public extension TokscaleService {
                 completion(.failure(ProviderConnectionTestError.missingCredential))
                 return
             }
-
             if let overrideAPIKey {
                 completion(runDraftProviderConnectionProbe(
                     providerKey: targetKey,
@@ -140,18 +106,19 @@ public extension TokscaleService {
                 ))
                 return
             }
-
-            let resolved = ProviderCredentialRegistry.resolvedEnvironment(
-                for: targetKey,
-                keychain: keychain,
-                environment: environmentProvider(),
-                localConfigURL: localConfigURL
-            )
+            if let webSource = webSessionSource(for: authMode) {
+                completion(runWebSessionProbe(providerKey: targetKey, source: webSource))
+                return
+            }
+            let resolved = resolveEnvironmentForProbe(targetKey: targetKey, authMode: authMode)
             guard let apiKey = resolved.key, !apiKey.isEmpty, resolved.source != .none else {
                 completion(.failure(ProviderConnectionTestError.missingCredential))
                 return
             }
-
+            if resolved.source.isWebSessionBacked {
+                completion(runWebSessionProbe(providerKey: targetKey, source: resolved.source))
+                return
+            }
             if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
                 completion(runIsolatedBuiltInProbe(
                     providerKey: targetKey,
@@ -160,16 +127,10 @@ public extension TokscaleService {
                 ))
                 return
             }
-
             if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
-                completion(runHTTPProviderProbe(
-                    endpoint: endpoint,
-                    apiKey: apiKey,
-                    source: resolved.source
-                ))
+                completion(runHTTPProviderProbe(endpoint: endpoint, apiKey: apiKey, source: resolved.source))
                 return
             }
-
             completion(.success(ProviderConnectionProbeResult(
                 providerKey: targetKey,
                 source: resolved.source,
@@ -180,6 +141,34 @@ public extension TokscaleService {
 }
 
 private extension TokscaleService {
+    func webSessionSource(for authMode: ProviderAuthMode?) -> APIKeySource? {
+        switch authMode {
+        case .sessionKey: .sessionKey
+        case .browserOAuth: .oauthToken
+        case .apiKey, nil: nil
+        }
+    }
+
+    func resolveEnvironmentForProbe(
+        targetKey: String,
+        authMode: ProviderAuthMode?
+    ) -> ProviderCredentialRegistry.ResolvedProviderEnvironment {
+        if authMode == .apiKey {
+            return ProviderCredentialRegistry.resolvedAPIKeyEnvironment(
+                for: targetKey,
+                keychain: keychain,
+                environment: environmentProvider(),
+                localConfigURL: localConfigURL
+            )
+        }
+        return ProviderCredentialRegistry.resolvedEnvironment(
+            for: targetKey,
+            keychain: keychain,
+            environment: environmentProvider(),
+            localConfigURL: localConfigURL
+        )
+    }
+
     func validateProfileForQuotaTest(_ profile: AccountProfile) -> AccountProfileQuotaError? {
         switch profile.credentialSource {
         case let .configDirectoryPath(rawPath):
@@ -220,7 +209,9 @@ private extension TokscaleService {
         }
         return env
     }
+}
 
+extension TokscaleService {
     func runEnabledExtensions(
         queue: DispatchQueue
     ) -> [(id: String, result: Result<[ProviderQuota], Error>)] {

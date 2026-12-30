@@ -171,6 +171,7 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
     case agy
     case localExtension(id: String)
     case directAPI(provider: String)
+    case webSession(provider: String)
 
     public var rawValue: String {
         switch self {
@@ -179,6 +180,7 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
         case .agy: "agy"
         case let .localExtension(id): "extension:\(id)"
         case let .directAPI(provider): "direct_api:\(provider)"
+        case let .webSession(provider): "web_session:\(provider)"
         }
     }
 
@@ -200,6 +202,10 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
             let name = ProviderCatalog.entry(for: provider)?.displayName(chinese: chinese)
                 ?? QuotaParser.displayName(forProvider: provider)
             return "\(name) API"
+        case let .webSession(provider):
+            let name = ProviderCatalog.entry(for: provider)?.displayName(chinese: chinese)
+                ?? QuotaParser.displayName(forProvider: provider)
+            return "\(name) \(L("Web Session", chinese: chinese))"
         }
     }
 
@@ -208,7 +214,7 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
         case .omp: "omp login"
         case .agy: "agy login"
         case .tokscale: "tokscale login"
-        case .localExtension, .directAPI: nil
+        case .localExtension, .directAPI, .webSession: nil
         }
     }
 
@@ -227,6 +233,8 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
                 self = .localExtension(id: String(raw.dropFirst("extension:".count)))
             } else if raw.hasPrefix("direct_api:") {
                 self = .directAPI(provider: String(raw.dropFirst("direct_api:".count)))
+            } else if raw.hasPrefix("web_session:") {
+                self = .webSession(provider: String(raw.dropFirst("web_session:".count)))
             } else {
                 throw DecodingError.dataCorruptedError(
                     in: container,
@@ -465,17 +473,31 @@ public struct QuotaFetchResult: Equatable, Sendable {
     }
 }
 
-/// Where the active Z.ai / Zhipu GLM API key was resolved from.
+/// Where the active provider credential was resolved from.
 public enum APIKeySource: String, Codable, Equatable, Sendable {
     case keychain
+    case sessionKey
+    case oauthToken
     case environment
     case localConfig
     case none
+
+    public var isKeychainBacked: Bool {
+        self == .keychain || self == .sessionKey || self == .oauthToken
+    }
+
+    public var isWebSessionBacked: Bool {
+        self == .sessionKey || self == .oauthToken
+    }
 
     public func displayLabel(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .keychain:
             L("Keychain", chinese: chinese)
+        case .sessionKey:
+            L("Session Key", chinese: chinese)
+        case .oauthToken:
+            L("Browser OAuth", chinese: chinese)
         case .environment:
             L("Environment", chinese: chinese)
         case .localConfig:
@@ -569,7 +591,7 @@ public final class TokscaleService {
     let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
-    private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
+    let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
     private let extensionQueue = DispatchQueue(label: "zmeter.tokscale.extensions", qos: .utility)
     let pathLock = NSLock()
     let keychain: APIKeyStoring
@@ -732,6 +754,7 @@ public final class TokscaleService {
         agyResult: Result<ProviderQuota?, TokscaleError>?,
         extensionResults: [(id: String, result: Result<[ProviderQuota], Error>)] = [],
         directAPIResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = [],
+        webSessionResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = [],
         at now: Date = Date(),
         logger: ZMeterLogger = .shared
     ) -> Result<QuotaFetchResult, Error> {
@@ -741,14 +764,17 @@ public final class TokscaleService {
         let agyQuotas = collectAgyResult(agyResult, at: now, into: &sourceHealth, logger: logger)
         let extensionQuotas = collectExtensionResults(extensionResults, at: now, into: &sourceHealth, logger: logger)
         let directAPIQuotas = collectDirectAPIResults(directAPIResults, at: now, into: &sourceHealth, logger: logger)
+        let webSessionQuotas = collectWebSessionResults(webSessionResults, at: now, into: &sourceHealth, logger: logger)
 
         if let tokError {
             let hasFallback = !ompQuotas.isEmpty || !agyQuotas.isEmpty
-                || !extensionQuotas.isEmpty || !directAPIQuotas.isEmpty || !ompUnavailable.isEmpty
+                || !extensionQuotas.isEmpty || !directAPIQuotas.isEmpty
+                || !webSessionQuotas.isEmpty || !ompUnavailable.isEmpty
             if hasFallback {
                 return .success(buildMergedQuotaResult(
                     tokscale: [], omp: ompQuotas, agy: agyQuotas, extensions: extensionQuotas,
-                    directAPI: directAPIQuotas, ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
+                    directAPI: directAPIQuotas, webSession: webSessionQuotas,
+                    ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
                 ))
             }
             if (tokError as? TokscaleError) == .binaryNotFound,
@@ -761,7 +787,8 @@ public final class TokscaleService {
 
         return .success(buildMergedQuotaResult(
             tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas, extensions: extensionQuotas,
-            directAPI: directAPIQuotas, ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
+            directAPI: directAPIQuotas, webSession: webSessionQuotas,
+            ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
         ))
     }
 
@@ -881,12 +908,33 @@ public final class TokscaleService {
         return collected
     }
 
+    private static func collectWebSessionResults(
+        _ results: [(provider: String, result: Result<[ProviderQuota], Error>)],
+        at now: Date,
+        into sourceHealth: inout [SourceHealth],
+        logger: ZMeterLogger
+    ) -> [ProviderQuota] {
+        var collected: [ProviderQuota] = []
+        for item in results {
+            let source = QuotaSource.webSession(provider: item.provider)
+            switch item.result {
+            case let .success(quotas):
+                collected.append(contentsOf: quotas)
+                sourceHealth.append(.healthy(source: source, at: now))
+            case let .failure(error):
+                recordQuotaSourceFailure(source: source, error: error, at: now, into: &sourceHealth, logger: logger)
+            }
+        }
+        return collected
+    }
+
     private static func buildMergedQuotaResult(
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
         agy: [ProviderQuota],
         extensions: [ProviderQuota] = [],
         directAPI: [ProviderQuota] = [],
+        webSession: [ProviderQuota] = [],
         ompUnavailable: [String],
         sourceHealth: [SourceHealth]
     ) -> QuotaFetchResult {
@@ -895,7 +943,8 @@ public final class TokscaleService {
             omp: omp,
             agy: agy,
             extensions: extensions,
-            directAPI: directAPI
+            directAPI: directAPI,
+            webSession: webSession
         )
         let liveKeys = Set(merged.map(\.canonicalKey))
         let unavailable = ompUnavailable.filter { !liveKeys.contains(QuotaParser.canonicalKey(for: $0)) }
