@@ -51,8 +51,8 @@ public enum ProviderConnectionProbe {
     public static let defaultTimeout: TimeInterval = 10
 
     private static let endpointStrings: [String: String] = [
-        "deepseek": "https://api.deepseek.com/models",
-        "openrouter": "https://openrouter.ai/api/v1/auth/key",
+        "deepseek": "https://api.deepseek.com/user/balance",
+        "openrouter": "https://openrouter.ai/api/v1/credits",
         "mistral": "https://api.mistral.ai/v1/models",
         "cohere": "https://api.cohere.com/v2/models",
         "perplexity": "https://api.perplexity.ai/models",
@@ -81,15 +81,7 @@ public enum ProviderConnectionProbe {
         apiKey: String,
         timeout: TimeInterval = defaultTimeout
     ) -> URLRequest {
-        var request = URLRequest(
-            url: endpoint.url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: timeout
-        )
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        return request
+        DirectAPIBalancePoller.makeAuthorizedRequest(url: endpoint.url, apiKey: apiKey, timeout: timeout)
     }
 
     public static func evaluateHTTPStatus(
@@ -111,69 +103,73 @@ public enum ProviderConnectionProbe {
         }
     }
 
-    private final class HTTPProbeBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var statusCode: Int?
-        private var error: Error?
+    /// Performs a bounded HTTP probe for `endpoint`, delegating balance-capable providers
+    /// (such as DeepSeek and OpenRouter) to `DirectAPIBalancePoller` so valid keys return
+    /// `.connectedWithQuota` with live `ProviderQuota` entries.
+    public static func probe(
+        endpoint: ProviderConnectionProbeEndpoint,
+        apiKey: String,
+        source: APIKeySource,
+        timeout: TimeInterval = defaultTimeout,
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+    ) -> Result<ProviderConnectionProbeResult, Error> {
+        let descriptor = ProviderCredentialRegistry.resolvedDescriptor(for: endpoint.providerKey)
+        ZMeterLogger.registerSensitiveValue(apiKey, forKey: descriptor.keychainAccount)
 
-        func record(statusCode: Int?, error: Error?) {
-            lock.lock()
-            self.statusCode = statusCode
-            self.error = error
-            lock.unlock()
+        if DirectAPIBalancePoller.supports(providerKey: endpoint.providerKey) {
+            do {
+                let quota = try DirectAPIBalancePoller.fetchBalance(
+                    for: endpoint.providerKey,
+                    apiKey: apiKey,
+                    timeout: timeout,
+                    runner: runner
+                )
+                return .success(ProviderConnectionProbeResult(
+                    providerKey: endpoint.providerKey,
+                    source: source,
+                    status: .connectedWithQuota,
+                    quotas: [quota]
+                ))
+            } catch {
+                return .failure(mapToConnectionError(error))
+            }
         }
 
-        func snapshot() -> (statusCode: Int?, error: Error?) {
-            lock.lock()
-            defer { lock.unlock() }
-            return (statusCode, error)
+        let request = makeRequest(for: endpoint, apiKey: apiKey, timeout: timeout)
+        do {
+            let response = try runner?(request) ?? performBoundedHTTPProbe(request: request)
+            return evaluateHTTPStatus(response.statusCode, providerKey: endpoint.providerKey, source: source)
+        } catch {
+            return .failure(mapToConnectionError(error))
+        }
+    }
+
+    public static func performBoundedHTTPProbe(request: URLRequest) throws -> DirectAPIHTTPResponse {
+        do {
+            return try DirectAPIHTTPTransport.performRequest(request)
+        } catch {
+            throw mapToConnectionError(error)
         }
     }
 
     public static func performHTTPProbe(request: URLRequest) throws -> Int {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = request.timeoutInterval
-        config.timeoutIntervalForResource = request.timeoutInterval
-        config.httpShouldSetCookies = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        try performBoundedHTTPProbe(request: request).statusCode
+    }
 
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-
-        let semaphore = DispatchSemaphore(value: 0)
-        let box = HTTPProbeBox()
-
-        let task = session.dataTask(with: request) { _, response, error in
-            if let error {
-                box.record(statusCode: nil, error: error)
-            } else if let http = response as? HTTPURLResponse {
-                box.record(statusCode: http.statusCode, error: nil)
-            } else {
-                box.record(
-                    statusCode: nil,
-                    error: ProviderConnectionTestError.networkError("Invalid HTTP response")
-                )
-            }
-            semaphore.signal()
+    public static func mapToConnectionError(_ error: Error) -> ProviderConnectionTestError {
+        if let probeError = error as? ProviderConnectionTestError {
+            return probeError
         }
-        task.resume()
-
-        let waitResult = semaphore.wait(timeout: .now() + request.timeoutInterval + 1)
-        if waitResult == .timedOut {
-            task.cancel()
-            throw ProviderConnectionTestError.timedOut
+        let mapped = DirectAPIHTTPTransport.mapTransportError(error)
+        switch mapped {
+        case let .authenticationFailed(statusCode):
+            return .authenticationFailed(statusCode: statusCode)
+        case let .httpStatus(code):
+            return .httpStatus(code)
+        case .timedOut:
+            return .timedOut
+        case .invalidURL, .disallowedRedirect, .responseTooLarge, .malformedResponse, .networkError:
+            return .networkError(mapped.redactedDescription)
         }
-
-        let (statusCode, error) = box.snapshot()
-        if let error {
-            if let urlError = error as? URLError, urlError.code == .timedOut {
-                throw ProviderConnectionTestError.timedOut
-            }
-            throw ProviderConnectionTestError.networkError(ZMeterLogger.redact(error.localizedDescription))
-        }
-        guard let statusCode else {
-            throw ProviderConnectionTestError.networkError("No HTTP status returned")
-        }
-        return statusCode
     }
 }
