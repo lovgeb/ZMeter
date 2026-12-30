@@ -96,7 +96,10 @@ private let enMap: [String: String] = [
     "Color bars short": "Color Bars",
     "Monochrome bars short": "Mono Bars",
     "Saved (cost)": "Saved",
-    "Off (schedule)": "Off"
+    "Off (schedule)": "Off",
+    "Layout merged": "Merged",
+    "Layout stacked": "Stacked",
+    "Layout separate": "Separate"
 ]
 
 private let zhMap: [String: String] = [
@@ -774,7 +777,13 @@ private let zhMap: [String: String] = [
     "Stale quota data": "配额数据已过期",
     "Follow Menu Bar": "跟随状态栏",
     "+%d more": "+%d 项",
-    "Click to launch and refresh usage.": "点击启动并刷新用量。"
+    "Click to launch and refresh usage.": "点击启动并刷新用量。",
+    "Layout": "布局",
+    "Layout merged": "合并",
+    "Layout stacked": "堆叠",
+    "Layout separate": "独立",
+    "Stacks two providers into two compact rows": "将两个服务堆叠为两行紧凑显示",
+    "Creates one menu bar item per provider": "为每个服务创建独立菜单栏图标"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

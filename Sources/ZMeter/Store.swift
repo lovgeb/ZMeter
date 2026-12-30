@@ -793,13 +793,28 @@ final class Store: ObservableObject {
         }
     }
 
+    private func nextStatusBarCountdownDelay(at currentNow: Date) -> TimeInterval? {
+        let items = statusBarState.content.mode.items
+        if quotaSettings.statusBarLayoutMode == .mergedHorizontal || items.count <= 1 {
+            return Fmt.nextResetCountdownBoundaryDelay(until: primaryResetCountdownDate, now: currentNow)
+        }
+        return items.compactMap { item -> TimeInterval? in
+            let resetDate: Date? = if item.limitingWindow == .weekly {
+                item.quota.weeklyResetsAt ?? item.quota.sessionResetsAt
+            } else {
+                item.quota.sessionResetsAt ?? item.quota.weeklyResetsAt
+            }
+            return Fmt.nextResetCountdownBoundaryDelay(until: resetDate, now: currentNow)
+        }.min()
+    }
+
     private func scheduleReadoutCountdownTimer(at currentNow: Date) {
         readoutCountdownScheduleCount += 1
         readoutCountdownTimer?.invalidate()
         readoutCountdownTimer = nil
         scheduledCountdownDelay = nil
         guard quotaSettings.showsLiveResetCountdownInStatusBar else { return }
-        let nextDelay = Fmt.nextResetCountdownBoundaryDelay(until: primaryResetCountdownDate, now: currentNow)
+        let nextDelay = nextStatusBarCountdownDelay(at: currentNow)
         guard let delay = nextDelay else { return }
         scheduledCountdownDelay = delay
         let interval = max(0.05, delay)
@@ -1928,6 +1943,12 @@ final class Store: ObservableObject {
     func setStatusBarSourceMode(_ mode: StatusBarQuotaSourceMode) {
         var next = quotaSettings
         next.setStatusBarSourceMode(mode)
+        applyQuotaSettings(next)
+    }
+
+    func setStatusBarLayoutMode(_ mode: StatusBarLayoutMode) {
+        var next = quotaSettings
+        next.setStatusBarLayoutMode(mode)
         applyQuotaSettings(next)
     }
 

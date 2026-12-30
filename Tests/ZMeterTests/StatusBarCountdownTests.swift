@@ -4,6 +4,7 @@ import Foundation
 import XCTest
 @testable import ZMeter
 import ZMeterCore
+import ZMeterShared
 
 final class StatusBarCountdownTests: XCTestCase {
     private func makeAnchorDate() -> Date {
@@ -248,5 +249,132 @@ final class StatusBarCountdownTests: XCTestCase {
         let combinedReadout = try XCTUnwrap(store.statusBarState.content.readoutText)
         XCTAssertTrue(combinedReadout.hasPrefix("80% · 4h21m ("))
         XCTAssertTrue(combinedReadout.hasSuffix(")"))
+    }
+}
+
+extension StatusBarCountdownTests {
+    func testStatusBarLayoutModeCodableAndLegacyDefault() throws {
+        let legacyJSON = #"{"statusBarStyle":"rings","readoutMode":"percent"}"#
+        let decodedLegacy = try JSONDecoder().decode(QuotaDisplaySettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.statusBarLayoutMode, .mergedHorizontal)
+
+        for layoutMode in StatusBarLayoutMode.allCases {
+            var settings = QuotaDisplaySettings.default
+            settings.setStatusBarLayoutMode(layoutMode)
+            let data = try JSONEncoder().encode(settings)
+            let roundTripped = try JSONDecoder().decode(QuotaDisplaySettings.self, from: data)
+            XCTAssertEqual(roundTripped.statusBarLayoutMode, layoutMode)
+            XCTAssertEqual(roundTripped.sanitized.statusBarLayoutMode, layoutMode)
+        }
+    }
+
+    func testStatusBarContentSlicingForSeparateProviderItems() throws {
+        let now = makeAnchorDate()
+        let claude = ProviderQuota(
+            provider: "Claude", plan: "Max", sessionRemainingPercent: 72,
+            sessionResetsAt: now.addingTimeInterval(2 * 3600), weeklyRemainingPercent: 55,
+            weeklyResetsAt: nil, metrics: []
+        )
+        let codex = ProviderQuota(
+            provider: "Codex", plan: "Pro", sessionRemainingPercent: 34,
+            sessionResetsAt: now.addingTimeInterval(45 * 60), weeklyRemainingPercent: 80,
+            weeklyResetsAt: nil, metrics: []
+        )
+        let mode = StatusBarQuotaMode(items: [
+            StatusBarQuotaItem(quota: claude, style: .rainbowRings),
+            StatusBarQuotaItem(quota: codex, style: .bars)
+        ])
+        let statusURL = try XCTUnwrap(URL(string: "https://status.anthropic.com"))
+        let content = StatusBarContent(
+            mode: mode, layoutMode: .separateItems, formattedTodayTokens: "12K",
+            readoutMode: .percentAndReset, statusBarNow: now,
+            providerStatuses: ["claude": ProviderServiceStatus(
+                providerKey: "claude",
+                severity: .degraded,
+                summary: "Elevated error rate",
+                checkedAt: now,
+                statusPageURL: statusURL
+            )]
+        )
+
+        let claudeSlice = content.sliced(for: mode.items[0], showMonogram: true)
+        let codexSlice = content.sliced(for: mode.items[1], showMonogram: true)
+        XCTAssertEqual(claudeSlice.mode.items.map(\.quota.accountKey), ["claude"])
+        XCTAssertEqual(claudeSlice.readoutText, "72% · 2h")
+        XCTAssertEqual(claudeSlice.providerStatuses["claude"]?.severity, .degraded)
+        XCTAssertTrue(claudeSlice.showsMonogramForSingleItem)
+        XCTAssertEqual(codexSlice.mode.items.map(\.quota.accountKey), ["codex"])
+        XCTAssertEqual(codexSlice.readoutText, "34% · 45m")
+        XCTAssertTrue(codexSlice.providerStatuses.isEmpty)
+    }
+
+    func testStackedRowReadoutsAndFallbackBehavior() {
+        let now = makeAnchorDate()
+        let first = makeQuota(sessionResetsAt: now.addingTimeInterval(90 * 60))
+        let second = ProviderQuota(
+            provider: "Claude", plan: "Max", sessionRemainingPercent: 45,
+            sessionResetsAt: now.addingTimeInterval(3 * 3600 + 15 * 60), weeklyRemainingPercent: 70,
+            weeklyResetsAt: nil, metrics: []
+        )
+        let third = ProviderQuota(
+            provider: "Codex", plan: "Pro", sessionRemainingPercent: 20,
+            sessionResetsAt: nil, weeklyRemainingPercent: nil, weeklyResetsAt: nil, metrics: []
+        )
+        let twoMode = StatusBarQuotaMode.rings([first, second])
+        func rows(_ mode: StatusBarQuotaMode, _ layout: StatusBarLayoutMode,
+                  _ readout: StatusBarReadoutMode) -> [String]?
+        {
+            StatusBarView.stackedRowReadouts(mode: mode, layoutMode: layout, readoutMode: readout, now: now)
+        }
+
+        XCTAssertEqual(rows(twoMode, .mergedStacked, .percent), ["80%", "45%"])
+        XCTAssertEqual(rows(twoMode, .mergedStacked, .resetCountdown), ["1h30m", "3h15m"])
+        XCTAssertEqual(rows(twoMode, .mergedStacked, .percentAndReset), ["80% · 1h30m", "45% · 3h15m"])
+        XCTAssertNil(rows(twoMode, .mergedStacked, .iconOnly))
+        XCTAssertNil(rows(twoMode, .mergedStacked, .tokens))
+        XCTAssertNil(rows(twoMode, .mergedHorizontal, .percent))
+        XCTAssertNil(rows(StatusBarQuotaMode.rings([first]), .mergedStacked, .percent))
+        XCTAssertNil(rows(StatusBarQuotaMode.rings([first, second, third]), .mergedStacked, .percent))
+    }
+
+    @MainActor
+    func testSeparateStatusItemsLifecycleAutosaveAndPopoverAnchorRouting() throws {
+        let (defaults, suiteName) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let anchor = makeAnchorDate()
+        let first = makeQuota(sessionResetsAt: anchor.addingTimeInterval(3600))
+        let second = ProviderQuota(
+            provider: "Claude", plan: "Max", sessionRemainingPercent: 45,
+            sessionResetsAt: anchor.addingTimeInterval(2 * 3600), weeklyRemainingPercent: 70,
+            weeklyResetsAt: nil, metrics: []
+        )
+        let store = Store(defaults: defaults, now: { anchor })
+        store.quotas = [first, second]
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarLayoutMode: .separateItems, readoutMode: .percent,
+            statusBarProviderKeys: ["z.ai", "claude"], hasCustomized: true, refreshInterval: .manual
+        )
+        let delegate = AppDelegate(store: store, now: { anchor }, activateApp: {})
+        store.onUpdate = { [weak delegate] in delegate?.updateTitle() }
+        delegate.setupStatusItem()
+        delegate.setupPopover()
+        defer { delegate.removeAllStatusItems() }
+
+        XCTAssertEqual(delegate.providerStatusItemOrder, ["z.ai", "claude"])
+        XCTAssertEqual(delegate.statusItem?.isVisible, false)
+        let zController = try XCTUnwrap(delegate.providerStatusItems["z.ai"])
+        let cController = try XCTUnwrap(delegate.providerStatusItems["claude"])
+        XCTAssertEqual(zController.statusItem.autosaveName, "com.zmeter.menubar.statusItem.z.ai")
+        XCTAssertEqual(cController.statusItem.autosaveName, "com.zmeter.menubar.statusItem.claude")
+        let cButton = try XCTUnwrap(cController.statusItem.button)
+        delegate.presentPopover(relativeTo: cButton)
+        XCTAssertTrue(delegate.lastPopoverAnchorButton === cButton)
+        XCTAssertTrue(delegate.activeStatusBarButton() === cButton)
+        delegate.dismissPopover()
+
+        store.quotas = []
+        delegate.updateTitle()
+        XCTAssertTrue(delegate.providerStatusItems.isEmpty)
+        XCTAssertEqual(delegate.statusItem?.isVisible, true)
     }
 }

@@ -256,6 +256,10 @@ struct QuotaSettingsView: View {
 
                 CardHairline()
 
+                menuBarLayoutSection(settings: settings, shownCount: shownStatusBar.count)
+
+                CardHairline()
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L("Readout"))
                         .font(ZType.rowTitle)
@@ -1869,13 +1873,125 @@ private struct QuotaSettingsPreviewWell: View {
             resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
             now: previewNow
         )
+        let stackedRows = StatusBarView.stackedRowReadouts(
+            mode: mode,
+            layoutMode: settings.statusBarLayoutMode,
+            readoutMode: settings.readoutMode,
+            quotaOrientation: settings.quotaOrientation,
+            resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
+            now: previewNow
+        )
+        previewContent(mode: mode, readout: readout, stackedRows: stackedRows, now: previewNow)
+            .opacity(isSample ? 0.5 : 1.0)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.statusBarLayoutMode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.resetTimeDisplayStyle)
+            .fixedSize()
+            .help(tooltip)
+    }
+
+    @ViewBuilder
+    private func previewContent(
+        mode: StatusBarQuotaMode,
+        readout: String?,
+        stackedRows: [String]?,
+        now previewNow: Date
+    ) -> some View {
+        if settings.statusBarLayoutMode == .separateItems,
+           settings.statusBarSourceMode != .autoLimiting,
+           mode.items.count > 1
+        {
+            separateItemsPreview(mode: mode, now: previewNow)
+        } else if let stackedRows, stackedRows.count == 2, mode.items.count == 2 {
+            stackedPreview(mode: mode, stackedRows: stackedRows, now: previewNow)
+        } else {
+            mergedPreview(mode: mode, readout: readout, now: previewNow)
+        }
+    }
+
+    private func separateItemsPreview(mode: StatusBarQuotaMode, now previewNow: Date) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            ForEach(mode.items) { item in
+                let singleMode = StatusBarQuotaMode(
+                    items: [item],
+                    placeholderStyle: mode.placeholderStyle,
+                    quotaOrientation: mode.quotaOrientation,
+                    paceSchedule: mode.paceSchedule
+                )
+                let itemReadout = StatusBarView.readoutText(
+                    mode: singleMode,
+                    tokens: tokens,
+                    spend: spend,
+                    readoutMode: settings.readoutMode,
+                    quotaOrientation: settings.quotaOrientation,
+                    resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
+                    now: previewNow
+                )
+                MetricWell(horizontalPadding: 5, verticalPadding: 4, cornerRadius: 6) {
+                    HStack(alignment: .center, spacing: 3) {
+                        StatusBarQuotaGauge(
+                            mode: singleMode,
+                            quotaOrientation: settings.quotaOrientation,
+                            paceSchedule: settings.paceSchedule,
+                            now: previewNow,
+                            showMonogramForSingleItem: true
+                        )
+                        if let itemReadout {
+                            Text(itemReadout)
+                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                    }
+                    .frame(minHeight: 18, maxHeight: 18, alignment: .center)
+                }
+            }
+        }
+    }
+
+    private func stackedPreview(
+        mode: StatusBarQuotaMode,
+        stackedRows: [String],
+        now previewNow: Date
+    ) -> some View {
+        let gauge = StatusBarQuotaGauge(
+            mode: mode,
+            showsStaleBadge: false,
+            quotaOrientation: settings.quotaOrientation,
+            paceSchedule: settings.paceSchedule,
+            now: previewNow,
+            layoutMode: .mergedStacked
+        )
+        return MetricWell(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 6) {
+            VStack(alignment: .leading, spacing: 0.5) {
+                ForEach(Array(zip(mode.items, stackedRows).enumerated()), id: \.element.0.id) { _, pair in
+                    HStack(alignment: .center, spacing: 3) {
+                        gauge.stackedRowGauge(for: pair.0)
+                        Text(pair.1)
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .frame(height: StatusBarQuotaGauge.stackedRowHeight, alignment: .center)
+                }
+            }
+            .frame(minWidth: 56, minHeight: 20, maxHeight: 20, alignment: .center)
+        }
+    }
+
+    private func mergedPreview(mode: StatusBarQuotaMode, readout: String?, now previewNow: Date) -> some View {
         MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
             HStack(alignment: .center, spacing: 4) {
                 StatusBarQuotaGauge(
                     mode: mode,
                     quotaOrientation: settings.quotaOrientation,
                     paceSchedule: settings.paceSchedule,
-                    now: previewNow
+                    now: previewNow,
+                    layoutMode: settings.statusBarLayoutMode
                 )
                 if let readout {
                     Text(readout)
@@ -1886,14 +2002,7 @@ private struct QuotaSettingsPreviewWell: View {
                 }
             }
             .frame(minWidth: 56, minHeight: 18, maxHeight: 18, alignment: .center)
-            .opacity(isSample ? 0.5 : 1.0)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.resetTimeDisplayStyle)
         }
-        .fixedSize()
-        .help(tooltip)
     }
 }
 
