@@ -260,10 +260,10 @@ extension Store {
             } else if hasSessionKeyInKeychain(forProvider: key) {
                 providerKeySources[key] = .sessionKey
             } else {
-                providerKeySources[key] = .none
+                providerKeySources[key] = APIKeySource.none
             }
         case nil:
-            providerKeySources[key] = .none
+            providerKeySources[key] = APIKeySource.none
             providerKeychainPresence[key] = false
             providerWebCredentialPresence[key] = ProviderKeychainPresence()
         }
