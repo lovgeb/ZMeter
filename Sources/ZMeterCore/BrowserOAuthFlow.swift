@@ -308,20 +308,26 @@ public enum BrowserOAuthCallbackParser {
 
     private static func extractQueryDictionary(from components: URLComponents) -> [String: String] {
         var result: [String: String] = [:]
-        for item in components.queryItems ?? [] {
+        for item in components.percentEncodedQueryItems ?? [] {
             if let value = item.value {
-                result[item.name] = value
+                result[decodeFormQueryValue(item.name)] = decodeFormQueryValue(value)
             }
         }
         if result["code"] == nil, let fragment = components.fragment, fragment.contains("="),
            let fragComponents = URLComponents(string: "http://127.0.0.1/?\(fragment)")
         {
-            for item in fragComponents.queryItems ?? [] {
-                if let value = item.value, result[item.name] == nil {
-                    result[item.name] = value
+            for item in fragComponents.percentEncodedQueryItems ?? [] {
+                let name = decodeFormQueryValue(item.name)
+                if let value = item.value, result[name] == nil {
+                    result[name] = decodeFormQueryValue(value)
                 }
             }
         }
         return result
+    }
+
+    private static func decodeFormQueryValue(_ rawValue: String) -> String {
+        let withSpaces = rawValue.replacingOccurrences(of: "+", with: " ")
+        return withSpaces.removingPercentEncoding ?? withSpaces
     }
 }

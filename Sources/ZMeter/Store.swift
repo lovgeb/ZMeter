@@ -237,7 +237,7 @@ final class Store: ObservableObject {
     }
 
     @Published var loading = false
-    @Published private(set) var isQuotaRefreshing = false
+    @Published var isQuotaRefreshing = false
     @Published var lastError: ScanError? {
         didSet {
             guard !isSyncingError else { return }
@@ -595,7 +595,7 @@ final class Store: ObservableObject {
     private var lastLiveAgentSeen: Date?
     private var launchAtLoginStatusAtFailure: LaunchAtLoginState?
     private var inflight = false
-    private var quotaFetchGeneration: UInt64 = 0
+    var quotaFetchGeneration: UInt64 = 0
     var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?

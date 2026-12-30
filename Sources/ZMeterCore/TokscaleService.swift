@@ -591,7 +591,7 @@ public final class TokscaleService {
     let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
-    private let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
+    let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
     private let extensionQueue = DispatchQueue(label: "zmeter.tokscale.extensions", qos: .utility)
     let pathLock = NSLock()
     let keychain: APIKeyStoring
