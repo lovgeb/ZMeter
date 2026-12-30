@@ -831,7 +831,17 @@ private let zhMap: [String: String] = [
     "Status Page": "状态页",
     "Open %@ status page": "打开 %@ 状态页",
     "Status checks disabled": "状态检查已关闭",
-    "Status not checked yet": "尚未检查状态"
+    "Status not checked yet": "尚未检查状态",
+    "GET STARTED": "开始使用",
+    "Skip for now": "暂时跳过",
+    "DETECTED AGENTS": "检测到的 Agent",
+    "Not set up": "未配置",
+    "Configured": "已配置",
+    "Set up": "去配置",
+    "View all in Providers & Keys": "在服务商与密钥中查看全部",
+    "No local coding agents detected yet. Sign in with the CLI or add a key in Providers & Keys.":
+        "尚未检测到本地编码 Agent。请通过下方 CLI 登录，或在服务商与密钥中添加。",
+    "Show setup checklist": "显示设置清单"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.
