@@ -215,11 +215,11 @@ private extension SpendBudgetSettingsSection {
 
     private func agentCapRow(agentKey: String, capUSD: Double) -> some View {
         let currencyContext = store.currencyDisplayContext
+        let baseCap = "\(SpendBudgetFormatter.capUSD(capUSD))/mo"
         let capLabel: String = if currencyContext.currency != .usd {
-            let localCap = SpendBudgetFormatter.cap(capUSD, currencyContext: currencyContext)
-            "\(SpendBudgetFormatter.capUSD(capUSD))/mo (≈ \(localCap))"
+            "\(baseCap) (≈ \(SpendBudgetFormatter.cap(capUSD, currencyContext: currencyContext)))"
         } else {
-            "\(SpendBudgetFormatter.capUSD(capUSD))/mo"
+            baseCap
         }
 
         return HStack(alignment: .center, spacing: 8) {

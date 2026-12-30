@@ -192,15 +192,15 @@ extension SpendBudgetCurrencyTests {
         ]
         XCTAssertEqual(
             SubscriptionFmt.monthlyTotal(subs, preferredCurrency: .eur),
-            "€18 + $20 /mo"
+            "€18 + $20 \(BillingCycle.monthly.shortUnit)"
         )
         XCTAssertEqual(
             SubscriptionFmt.yearlyTotal(subs, preferredCurrency: .eur),
-            "€216 + $240 /yr"
+            "€216 + $240 \(BillingCycle.yearly.shortUnit)"
         )
         XCTAssertEqual(
             SubscriptionFmt.monthlyTotal(for: subs.values.flatMap { $0 }, preferredCurrency: .eur),
-            "€18 + $20 /mo"
+            "€18 + $20 \(BillingCycle.monthly.shortUnit)"
         )
     }
 
@@ -278,6 +278,13 @@ extension SpendBudgetCurrencyTests {
                 ]
             )
         ]
-        return SnapshotBuilder.build(from: GraphJSON(contributions: contributions), now: now, calendar: cal)
+        let graph = GraphJSON(
+            summary: GraphJSON.Summary(
+                totalTokens: 2000,
+                totalCost: todayCostUSD + earlierMonthCostUSD
+            ),
+            contributions: contributions
+        )
+        return SnapshotBuilder.build(from: graph, now: now, calendar: cal)
     }
 }
