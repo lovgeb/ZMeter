@@ -19,6 +19,14 @@ public enum LocalRuntimeKind: String, Codable, CaseIterable, Identifiable, Hasha
     public var displayName: String {
         AgentNaming.displayName(for: rawValue)
     }
+
+    public func sanitizePort(_ value: Int?) -> Int {
+        let validRange = QuotaDisplaySettings.minLocalAPIPort ... QuotaDisplaySettings.maxLocalAPIPort
+        guard let value, validRange.contains(value) else {
+            return defaultPort
+        }
+        return value
+    }
 }
 
 /// One model currently loaded in memory by a local LLM runtime.
@@ -83,7 +91,7 @@ public struct LocalRuntimeSnapshot: Codable, Equatable, Identifiable, Sendable {
         lastPolledAt: Date = Date()
     ) {
         self.kind = kind
-        self.port = QuotaDisplaySettings.sanitizeLocalAPIPort(port ?? kind.defaultPort)
+        self.port = kind.sanitizePort(port)
         self.isRunning = isRunning
         self.loadedModels = loadedModels
         self.availableModelCount = max(0, availableModelCount)

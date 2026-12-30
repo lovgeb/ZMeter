@@ -98,7 +98,7 @@ struct LocalRuntimesCardView: View {
         let showPort = port != kind.defaultPort
 
         return HStack(alignment: .center, spacing: 6) {
-            AgentIcon(clientID: kind.rawValue, size: 14)
+            AgentIconView(clientID: kind.rawValue, size: 14)
             Text(kind.displayName)
                 .font(ZType.rowTitleBold)
                 .foregroundStyle(.primary)

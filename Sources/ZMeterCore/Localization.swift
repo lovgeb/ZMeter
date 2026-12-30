@@ -779,6 +779,7 @@ private let zhMap: [String: String] = [
     "No models loaded": "未加载模型",
     "Server stopped": "服务已停止",
     "Monitor local models on 127.0.0.1 without affecting cloud spend.": "通过 127.0.0.1 监控本地模型，不影响云端订阅支出。",
+    "Running": "运行中",
     "Not installed": "未安装"
 ]
 

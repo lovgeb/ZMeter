@@ -11,7 +11,7 @@ public struct LocalRuntimeTarget: Equatable, Sendable {
 
     public init(kind: LocalRuntimeKind, port: Int? = nil, isMonitored: Bool) {
         self.kind = kind
-        self.port = QuotaDisplaySettings.sanitizeLocalAPIPort(port ?? kind.defaultPort)
+        self.port = kind.sanitizePort(port)
         self.isMonitored = isMonitored
     }
 }
@@ -59,17 +59,22 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
         self.calendar = calendar
     }
 
-    /// Returns `true` only for plain HTTP URLs targeting loopback (`127.0.0.1`, `localhost`, or `::1`).
+    /// Returns `true` only for plain HTTP URLs targeting loopback (`127.0.0.1`, `localhost`, or `::1`)
+    /// without embedded userinfo (`user` or `password`).
     public static func isLoopbackURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http",
+              url.user == nil,
+              url.password == nil,
               let host = url.host?.lowercased() else { return false }
         return host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
     public static func makeLoopbackURL(port: Int, path: String) -> URL? {
-        let validPort = QuotaDisplaySettings.sanitizeLocalAPIPort(port)
+        guard (QuotaDisplaySettings.minLocalAPIPort ... QuotaDisplaySettings.maxLocalAPIPort).contains(port) else {
+            return nil
+        }
         let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
-        guard let url = URL(string: "http://127.0.0.1:\(validPort)\(normalizedPath)"),
+        guard let url = URL(string: "http://127.0.0.1:\(port)\(normalizedPath)"),
               isLoopbackURL(url) else { return nil }
         return url
     }
@@ -251,27 +256,6 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
     }
 
     private static let defaultHTTPTransport: LocalRuntimeHTTPTransport = { url, timeout in
-        guard isLoopbackURL(url) else { return nil }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeout
-        config.timeoutIntervalForResource = timeout
-        #if !os(Linux)
-            config.waitsForConnectivity = false
-        #endif
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = timeout
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return nil }
-            return (data, http.statusCode)
-        } catch {
-            return nil
-        }
+        await fetchLoopbackHTTP(url: url, timeout: timeout)
     }
 }

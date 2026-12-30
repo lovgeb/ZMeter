@@ -54,7 +54,7 @@ struct LocalRuntimesSettingsSection: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
-                AgentIcon(clientID: kind.rawValue, size: 15)
+                AgentIconView(clientID: kind.rawValue, size: 15)
                 VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 5) {
                         Text(kind.displayName)
