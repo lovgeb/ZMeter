@@ -168,8 +168,26 @@ public enum ProviderCatalog {
         ProviderCatalogEntry(key: "meta", searchAliases: ["llama"])
     ]
 
+    public static let localRuntimeEntries: [ProviderCatalogEntry] = [
+        ProviderCatalogEntry(
+            key: "ollama",
+            agentIDs: ["ollama"],
+            searchAliases: ["ollama_launch", "local", "local llm", "llama", "本地"]
+        ),
+        ProviderCatalogEntry(
+            key: "lmstudio",
+            agentIDs: ["lmstudio"],
+            searchAliases: ["lm studio", "lm-studio", "lms", "local", "local llm", "本地"]
+        ),
+        ProviderCatalogEntry(
+            key: "omlx",
+            agentIDs: ["omlx"],
+            searchAliases: ["o-mlx", "mlx", "apple silicon", "local", "local llm", "本地"]
+        )
+    ]
+
     public static let allEntries: [ProviderCatalogEntry] =
-        builtInEntries + knownAgentEntries + extraAPIProviderEntries
+        builtInEntries + knownAgentEntries + extraAPIProviderEntries + localRuntimeEntries
 
     private static let entriesByKey: [String: ProviderCatalogEntry] = Dictionary(
         uniqueKeysWithValues: allEntries.map { ($0.key, $0) }
@@ -186,6 +204,9 @@ public enum ProviderCatalog {
         switch canonical {
         case "mcode": return "micode"
         case "kilo": return "kilocode"
+        case "ollama_launch", "ollama-launch": return "ollama"
+        case "lm-studio", "lm_studio", "lm studio", "lms": return "lmstudio"
+        case "o-mlx": return "omlx"
         default: return canonical
         }
     }

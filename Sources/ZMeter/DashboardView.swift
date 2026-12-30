@@ -565,6 +565,7 @@ struct DashboardView: View {
                     )
                     .id("card-by-project")
                 }
+                localRuntimesCardSection()
                 SubscriptionSectionView(
                     snapshot: snapshot,
                     period: period,
@@ -591,6 +592,14 @@ struct DashboardView: View {
             } else if !store.isBinaryMissing {
                 emptyStateCard
             }
+        }
+    }
+
+    @ViewBuilder
+    private func localRuntimesCardSection() -> some View {
+        if store.shouldShowLocalRuntimesCard {
+            LocalRuntimesCardView()
+                .id("card-local-runtimes")
         }
     }
 

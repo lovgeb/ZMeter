@@ -82,6 +82,7 @@ struct QuotaSettingsView: View {
         return VStack(alignment: .leading, spacing: 16) {
             providersAndKeysSection()
             AccountProfilesSectionView()
+            LocalRuntimesSettingsSection()
             LocalExtensionsSectionView()
             CustomPricingSectionView()
             diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)

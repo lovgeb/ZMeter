@@ -17,6 +17,7 @@ extension Store {
             isQuotaStale: quotaHealth.isDegraded,
             liveAgents: liveAgents,
             statusBarProviderKeys: statusBarQuotas(using: resolvedContext).map(\.accountKey),
+            localRuntimes: localRuntimes,
             generatedAt: snapshot?.generatedAt ?? capturedAt
         )
         return LocalAPIStateSnapshot(

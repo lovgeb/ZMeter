@@ -192,27 +192,6 @@ public struct QuotaDefaultContext: Equatable, Sendable {
     }
 }
 
-/// User-defined provider entry persisted in `QuotaDisplaySettings` (credentials live strictly in Keychain).
-public struct CustomProviderEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
-    public var id: String { key }
-    public let key: String
-    public var displayName: String
-
-    public init(key: String, displayName: String) {
-        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedKey = ProviderCatalog.normalizeProviderKey(key)
-        self.key = normalizedKey.isEmpty ? ProviderCatalog.slugKey(for: trimmedName, existingKeys: []) : normalizedKey
-        self.displayName = trimmedName.isEmpty ? self.key : trimmedName
-    }
-
-    public var sanitized: CustomProviderEntry? {
-        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedKey = ProviderCatalog.normalizeProviderKey(key)
-        guard !normalizedKey.isEmpty, !trimmedName.isEmpty else { return nil }
-        return CustomProviderEntry(key: normalizedKey, displayName: trimmedName)
-    }
-}
-
 /// User-configured quota display preferences for both the macOS menu bar and
 /// the Today card's supplementary quota section.
 public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
@@ -253,6 +232,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var monthlySpendCapUSD: Double?
     public var agentMonthlySpendCapsUSD: [String: Double] = [:]
     public var preferredCurrency: PreferredCurrency = .auto
+    public var localRuntimeSettings: LocalRuntimeSettings = .default
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -284,7 +264,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         dailySpendCapUSD: Double? = nil,
         monthlySpendCapUSD: Double? = nil,
         agentMonthlySpendCapsUSD: [String: Double] = [:],
-        preferredCurrency: PreferredCurrency = .auto
+        preferredCurrency: PreferredCurrency = .auto,
+        localRuntimeSettings: LocalRuntimeSettings = .default
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -322,6 +303,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.monthlySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD)
         self.agentMonthlySpendCapsUSD = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
         self.preferredCurrency = preferredCurrency
+        self.localRuntimeSettings = localRuntimeSettings.sanitized
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -353,6 +335,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case monthlySpendCapUSD
         case agentMonthlySpendCapsUSD
         case preferredCurrency
+        case localRuntimeSettings
     }
 
     public init(from decoder: Decoder) throws {
@@ -449,6 +432,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             PreferredCurrency.self,
             forKey: .preferredCurrency
         )) ?? .auto
+        localRuntimeSettings = (try? container.decodeIfPresent(
+            LocalRuntimeSettings.self,
+            forKey: .localRuntimeSettings
+        ))?.sanitized ?? .default
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -496,6 +483,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeCustomProviders(customProviders), forKey: .customProviders)
         try encodeSpendCaps(to: &container)
         try container.encode(preferredCurrency, forKey: .preferredCurrency)
+        let sanitizedLocalRuntimes = localRuntimeSettings.sanitized
+        if sanitizedLocalRuntimes != .default {
+            try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
+        }
     }
 
     private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -923,7 +914,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             dailySpendCapUSD: dailySpendCapUSD,
             monthlySpendCapUSD: monthlySpendCapUSD,
             agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD,
-            preferredCurrency: preferredCurrency
+            preferredCurrency: preferredCurrency,
+            localRuntimeSettings: localRuntimeSettings.sanitized
         )
     }
 

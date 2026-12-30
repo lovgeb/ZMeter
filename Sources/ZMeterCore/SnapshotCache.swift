@@ -31,6 +31,7 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
     public let quotas: [ProviderQuota]
     public let statusBarProviderKeys: [String]
     public let periodProjects: [String: [ProjectPeriodUsage]]
+    public let localRuntimes: [LocalRuntimeSnapshot]
 
     public init(
         schemaVersion: Int = CachedSnapshot.currentSchemaVersion,
@@ -46,7 +47,8 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
         liveAgents: [LiveAgent] = [],
         quotas: [ProviderQuota] = [],
         statusBarProviderKeys: [String] = [],
-        periodProjects: [String: [ProjectPeriodUsage]] = [:]
+        periodProjects: [String: [ProjectPeriodUsage]] = [:],
+        localRuntimes: [LocalRuntimeSnapshot] = []
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -62,6 +64,7 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
         self.quotas = quotas
         self.statusBarProviderKeys = statusBarProviderKeys
         self.periodProjects = periodProjects
+        self.localRuntimes = localRuntimes
     }
 
     public init(from decoder: Decoder) throws {
@@ -83,6 +86,10 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
             [String: [ProjectPeriodUsage]].self,
             forKey: .periodProjects
         ) ?? [:]
+        localRuntimes = try container.decodeIfPresent(
+            [LocalRuntimeSnapshot].self,
+            forKey: .localRuntimes
+        ) ?? []
     }
 
     public static func from(
@@ -92,6 +99,7 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
         isQuotaStale: Bool,
         liveAgents: [LiveAgent],
         statusBarProviderKeys: [String],
+        localRuntimes: [LocalRuntimeSnapshot] = [],
         generatedAt: Date = Date()
     ) -> CachedSnapshot {
         var periodProjects: [String: [ProjectPeriodUsage]] = [:]
@@ -114,7 +122,8 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
             liveAgents: liveAgents,
             quotas: quotas,
             statusBarProviderKeys: statusBarProviderKeys,
-            periodProjects: periodProjects
+            periodProjects: periodProjects,
+            localRuntimes: localRuntimes
         )
     }
 
@@ -141,6 +150,7 @@ public struct CachedSnapshot: Codable, Equatable, Sendable {
             && quotas == other.quotas
             && statusBarProviderKeys == other.statusBarProviderKeys
             && periodProjects == other.periodProjects
+            && localRuntimes == other.localRuntimes
     }
 }
 

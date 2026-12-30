@@ -841,7 +841,14 @@ private let zhMap: [String: String] = [
     "View all in Providers & Keys": "在服务商与密钥中查看全部",
     "No local coding agents detected yet. Sign in with the CLI or add a key in Providers & Keys.":
         "尚未检测到本地编码 Agent。请通过下方 CLI 登录，或在服务商与密钥中添加。",
-    "Show setup checklist": "显示设置清单"
+    "Show setup checklist": "显示设置清单",
+    "LOCAL RUNTIMES": "本地模型运行时",
+    "%d/%d live": "%d/%d 运行中",
+    "No models loaded": "未加载模型",
+    "Server stopped": "服务已停止",
+    "Monitor local models on 127.0.0.1 without affecting cloud spend.": "通过 127.0.0.1 监控本地模型，不影响云端订阅支出。",
+    "Running": "运行中",
+    "Not installed": "未安装"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

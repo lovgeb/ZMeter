@@ -209,6 +209,7 @@ final class Store: ObservableObject {
     }
 
     @Published var liveAgents: [LiveAgent] = []
+    @Published var localRuntimes: [LocalRuntimeSnapshot] = []
     @Published var installedAgentInventory: InstalledAgentInventory?
     @Published var subscriptions: [String: [AgentSubscription]] {
         didSet {
@@ -502,6 +503,9 @@ final class Store: ObservableObject {
     var quota: ProviderQuota? {
         statusBarQuotas.first
     }
+
+    let localRuntimeCollector = LocalRuntimeCollector()
+    var localRuntimePollGeneration: UInt64 = 0
 
     func isAgentInstalled(_ clientID: String) -> Bool {
         installedAgentInventory?.isInstalled(clientID) ?? true
@@ -2644,6 +2648,7 @@ final class Store: ObservableObject {
                 print("[ZMeter] installed agents: \(installed)")
             }
             scheduleFlush(installedInventoryChanged: changed)
+            refreshLocalRuntimes(force: false)
         } else {
             checkDebugExport()
         }
@@ -2687,6 +2692,7 @@ final class Store: ObservableObject {
             }
         }
         refreshOmpIfNeeded()
+        refreshLocalRuntimes(force: forceFullScan)
         T3Reader.shared.summary { [weak self] summary in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -2893,10 +2899,11 @@ final class Store: ObservableObject {
                 deveco: deveco,
                 antigravity: antigravity,
                 t3Summary: t3,
-                openchamber: openchamber
+                openchamber: openchamber,
+                localRuntimes: localRuntimes
             ),
             now: currentTime,
-            isAgentInstalled: { self.isAgentInstalled($0) }
+            isAgentInstalled: { self.isAgentInstalled($0) || self.isMonitoredLocalRuntimeID($0) }
         )
         if resolution.hasActiveAgents {
             lastActiveSeen = currentTime

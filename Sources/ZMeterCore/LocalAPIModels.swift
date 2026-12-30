@@ -21,8 +21,65 @@ public struct LocalAPIUsagePayload: Codable, Equatable, Sendable {
     public let all: Bucket
     public let agents: [AgentUsage]
     public let liveAgents: [LiveAgent]
+    public let localRuntimes: [LocalRuntimeSnapshot]
     public let quotas: [ProviderQuota]
     public let statusBarProviderKeys: [String]
+
+    public init(
+        schemaVersion: Int,
+        generatedAt: Date,
+        quotaUpdatedAt: Date?,
+        stale: Bool,
+        isQuotaStale: Bool,
+        ageSeconds: Int,
+        activeDays: Int,
+        today: Bucket,
+        week: Bucket,
+        month: Bucket,
+        all: Bucket,
+        agents: [AgentUsage],
+        liveAgents: [LiveAgent],
+        localRuntimes: [LocalRuntimeSnapshot] = [],
+        quotas: [ProviderQuota],
+        statusBarProviderKeys: [String]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.generatedAt = generatedAt
+        self.quotaUpdatedAt = quotaUpdatedAt
+        self.stale = stale
+        self.isQuotaStale = isQuotaStale
+        self.ageSeconds = ageSeconds
+        self.activeDays = activeDays
+        self.today = today
+        self.week = week
+        self.month = month
+        self.all = all
+        self.agents = agents
+        self.liveAgents = liveAgents
+        self.localRuntimes = localRuntimes
+        self.quotas = quotas
+        self.statusBarProviderKeys = statusBarProviderKeys
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        generatedAt = try container.decode(Date.self, forKey: .generatedAt)
+        quotaUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .quotaUpdatedAt)
+        stale = try container.decode(Bool.self, forKey: .stale)
+        isQuotaStale = try container.decode(Bool.self, forKey: .isQuotaStale)
+        ageSeconds = try container.decode(Int.self, forKey: .ageSeconds)
+        activeDays = try container.decode(Int.self, forKey: .activeDays)
+        today = try container.decode(Bucket.self, forKey: .today)
+        week = try container.decode(Bucket.self, forKey: .week)
+        month = try container.decode(Bucket.self, forKey: .month)
+        all = try container.decode(Bucket.self, forKey: .all)
+        agents = try container.decode([AgentUsage].self, forKey: .agents)
+        liveAgents = try container.decode([LiveAgent].self, forKey: .liveAgents)
+        localRuntimes = try container.decodeIfPresent([LocalRuntimeSnapshot].self, forKey: .localRuntimes) ?? []
+        quotas = try container.decode([ProviderQuota].self, forKey: .quotas)
+        statusBarProviderKeys = try container.decode([String].self, forKey: .statusBarProviderKeys)
+    }
 }
 
 /// JSON payload returned by `GET /v1/quota` and MCP `quota_status`.

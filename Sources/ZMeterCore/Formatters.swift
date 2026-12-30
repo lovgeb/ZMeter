@@ -281,3 +281,39 @@ public enum Fmt {
         return String(format: "%.1fx", roundedTenths / 10)
     }
 }
+
+public extension Fmt {
+    /// Formats a byte count into compact memory units (e.g. `4.7 GB`, `512 MB`).
+    static func memoryBytes(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 MB" }
+        let gigabyte = 1_073_741_824.0
+        let megabyte = 1_048_576.0
+        let value = Double(bytes)
+        if value >= gigabyte {
+            let gigabytes = value / gigabyte
+            if gigabytes >= 100 {
+                return String(format: "%.0f GB", gigabytes)
+            }
+            return String(format: "%.1f GB", gigabytes)
+        }
+        let megabytes = max(1, (value / megabyte).rounded())
+        return String(format: "%.0f MB", megabytes)
+    }
+
+    /// Formats a model context window size into compact K/M notation (e.g. `32K`, `128K`, `1M`).
+    static func contextTokens(_ count: Int) -> String {
+        guard count > 0 else { return "0" }
+        if count >= 1_000_000 {
+            let millions = Double(count) / 1_000_000.0
+            let rounded = (millions * 10).rounded() / 10
+            return rounded.truncatingRemainder(dividingBy: 1) == 0
+                ? String(format: "%.0fM", rounded)
+                : String(format: "%.1fM", rounded)
+        }
+        if count >= 1024 {
+            let kValue = Int((Double(count) / 1024.0).rounded())
+            return "\(kValue)K"
+        }
+        return "\(count)"
+    }
+}

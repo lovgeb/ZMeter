@@ -168,7 +168,7 @@ public enum SubscriptionAttribution {
 
         // Exact-key fallback for all other popular and custom agents (claude, codex,
         // kimi, minimax, opencode, cline, custom agents, etc.).
-        guard !c.isEmpty else { return nil }
+        guard !c.isEmpty, !isExcludedRelayProvider(c) else { return nil }
         return canonicalKey(for: c)
     }
 
@@ -179,7 +179,8 @@ public enum SubscriptionAttribution {
     private static let excludedRelayProviders: Set<String> = [
         "qiniu", "siliconflow", "clinepass", "magpie", "wecom_glm", "web",
         "openrouter", "together", "fireworks", "bedrock", "vertex", "azure",
-        "ollama", "ollama_launch", "litellm"
+        "ollama", "ollama_launch", "ollama-launch", "lmstudio", "lm-studio",
+        "lm_studio", "lms", "omlx", "o-mlx", "litellm"
     ]
 
     private static func isExcludedRelayProvider(_ p: String) -> Bool {
