@@ -226,6 +226,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public static let maxLocalAPIPort = 65535
 
     public var statusBarSourceMode: StatusBarQuotaSourceMode = .pinned
+    public var statusBarLayoutMode: StatusBarLayoutMode = .mergedHorizontal
     public var statusBarStyle: StatusBarQuotaStyle = .rings
     public var ringStyle: StatusBarRingStyle = .rainbowSegments
     public var readoutMode: StatusBarReadoutMode = .tokens
@@ -257,6 +258,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public init(
         statusBarSourceMode: StatusBarQuotaSourceMode = .pinned,
+        statusBarLayoutMode: StatusBarLayoutMode = .mergedHorizontal,
         statusBarStyle: StatusBarQuotaStyle = .rings,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         readoutMode: StatusBarReadoutMode = .tokens,
@@ -285,6 +287,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         preferredCurrency: PreferredCurrency = .auto
     ) {
         self.statusBarSourceMode = statusBarSourceMode
+        self.statusBarLayoutMode = statusBarLayoutMode
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
         self.readoutMode = readoutMode
@@ -323,6 +326,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case statusBarSourceMode
+        case statusBarLayoutMode
         case statusBarStyle
         case ringStyle
         case readoutMode
@@ -357,6 +361,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             StatusBarQuotaSourceMode.self,
             forKey: .statusBarSourceMode
         ) ?? .pinned
+        statusBarLayoutMode = try container.decodeIfPresent(StatusBarLayoutMode.self, forKey: .statusBarLayoutMode)
+            ?? .mergedHorizontal
         statusBarStyle = try container.decodeIfPresent(StatusBarQuotaStyle.self, forKey: .statusBarStyle) ?? .rings
         ringStyle = try container.decodeIfPresent(StatusBarRingStyle.self, forKey: .ringStyle) ?? .rainbowSegments
         readoutMode = try container.decodeIfPresent(StatusBarReadoutMode.self, forKey: .readoutMode) ?? .tokens
@@ -448,6 +454,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(statusBarSourceMode, forKey: .statusBarSourceMode)
+        try container.encode(statusBarLayoutMode, forKey: .statusBarLayoutMode)
         try container.encode(statusBarStyle, forKey: .statusBarStyle)
         try container.encode(ringStyle, forKey: .ringStyle)
         try container.encode(readoutMode, forKey: .readoutMode)
@@ -890,6 +897,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var sanitized: QuotaDisplaySettings {
         QuotaDisplaySettings(
             statusBarSourceMode: statusBarSourceMode,
+            statusBarLayoutMode: statusBarLayoutMode,
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
             readoutMode: readoutMode,

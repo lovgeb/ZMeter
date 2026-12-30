@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     let store: Store
     let hotkeyManager: GlobalHotkeyManager
     var statusItem: NSStatusItem?
+    var providerStatusItemOrder: [String] = []
+    var providerStatusItems: [String: ProviderStatusItemController] = [:]
+    weak var lastPopoverAnchorButton: NSStatusBarButton?
     let popover = NSPopover()
     var logger: ZMeterLogger = .shared
     private let now: () -> Date
@@ -25,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private(set) var isPopoverRootViewAttached = false
     var onDashboardBodyEvaluation: (@MainActor () -> Void)?
     private lazy var ledgerWindowController = SubscriptionLedgerWindowController(store: store)
-    private var statusHosting: NSHostingView<AnyView>?
+    var statusHosting: NSHostingView<AnyView>?
     private var outsideClickMonitor: Any?
     private var popoverKeyMonitor: Any?
     private var popoverAnchorWindow: NSWindow?
@@ -35,9 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private var didAutoOpenSetupPopover = false
     private(set) var activeModalPanelCount = 0
     private var shouldRestorePopoverFocusAfterModal = false
-    private(set) var fitStatusItemCount = 0
-    private var lastFittedStatusBarContent: StatusBarContent?
-    private var isFitStatusItemScheduled = false
+    var fitStatusItemCount = 0
+    var lastFittedStatusBarContent: StatusBarContent?
+    var isFitStatusItemScheduled = false
     private var lastSyncedPopoverAnimates: Bool?
     var shouldReduceMotion: @MainActor () -> Bool = { ZMotion.shouldReduce(false) }
     var terminateApp: @MainActor () -> Void = { NSApp.terminate(nil) }
@@ -128,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         appearanceObservation = nil
         widgetRefreshObserver?.invalidate()
         widgetRefreshObserver = nil
+        removeProviderStatusItems()
     }
 
     func installMainMenu() {
@@ -238,8 +242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     private func presentInteractivePopover() {
         activateApp()
-        if !popover.isShown, statusItem?.button != nil {
-            showPopover()
+        if !popover.isShown, let button = activeStatusBarButton() {
+            showPopover(relativeTo: button)
         }
     }
 
@@ -252,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
         guard !silent else { return }
         activateApp()
-        if !popover.isShown, let button = statusItem?.button {
+        if !popover.isShown, let button = activeStatusBarButton() {
             presentPopover(relativeTo: button)
         }
     }
@@ -306,11 +310,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             button.title = ""
             let hosting = NSHostingView(rootView: AnyView(StatusBarView(state: store.statusBarState)))
             button.addSubview(hosting)
-            button.action = #selector(statusClicked)
+            button.target = self
+            button.action = #selector(statusClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             statusHosting = hosting
         }
         statusItem = item
+        syncStatusItemsForCurrentContent()
         fitStatusItem()
     }
 
@@ -319,22 +325,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     /// screen-pinned window rather than `NSStatusBarWindow`, resizing the
     /// status item never shifts an open popover.
     func fitStatusItem() {
-        guard let hosting = statusHosting, let item = statusItem, let button = item.button else { return }
-        fitStatusItemCount += 1
-        lastFittedStatusBarContent = store.statusBarState.content
-        hosting.layoutSubtreeIfNeeded()
-        let contentWidth = ceil(hosting.fittingSize.width)
-        if item.length < 0 || abs(item.length - contentWidth) > 0.5 {
-            item.length = contentWidth
+        if let hosting = statusHosting, let item = statusItem, let button = item.button, item.isVisible {
+            fitStatusItemCount += 1
+            lastFittedStatusBarContent = store.statusBarState.content
+            fitHostedStatusItem(item: item, button: button, hosting: hosting)
         }
-        let targetFrame = NSRect(x: 0, y: 0, width: contentWidth, height: button.bounds.height)
-        if abs(hosting.frame.origin.x - targetFrame.origin.x) > 0.5
-            || abs(hosting.frame.width - targetFrame.width) > 0.5
-            || abs(hosting.frame.height - targetFrame.height) > 0.5
-        {
-            hosting.frame = targetFrame
-        }
-        hosting.autoresizingMask = [.height]
+        fitProviderStatusItems()
     }
 
     private func scheduleFitStatusItem() {
@@ -343,19 +339,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             isFitStatusItemScheduled = false
-            if store.statusBarState.content != lastFittedStatusBarContent {
+            if needsStatusItemFit() {
                 fitStatusItem()
             }
         }
     }
 
-    @objc private func statusClicked() {
+    @objc func statusClicked(_ sender: Any? = nil) {
+        let button = (sender as? NSStatusBarButton) ?? activeStatusBarButton()
         guard let event = NSApp.currentEvent else {
-            togglePopover()
+            togglePopover(relativeTo: button)
             return
         }
         if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
-            showContextMenu()
+            showContextMenu(relativeTo: button)
         } else if event.type == .leftMouseUp {
             if let suppressed = suppressedToggleEventNumber {
                 suppressedToggleEventNumber = nil
@@ -363,9 +360,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                     return
                 }
             }
-            togglePopover()
+            togglePopover(relativeTo: button)
         } else {
-            togglePopover()
+            togglePopover(relativeTo: button)
         }
     }
 
@@ -396,14 +393,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.globalHotkeyState = hotkeyManager.state
     }
 
-    func togglePopover(activateOnOpen: Bool = true) {
+    func togglePopover(activateOnOpen: Bool = true, relativeTo button: NSStatusBarButton? = nil) {
         if popover.isShown {
             popover.performClose(nil)
         } else {
             if activateOnOpen {
                 activateApp()
             }
-            showPopover()
+            showPopover(relativeTo: button)
         }
     }
 
@@ -413,16 +410,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    private func showPopover() {
-        guard let button = statusItem?.button else { return }
+    private func showPopover(relativeTo button: NSStatusBarButton? = nil) {
+        guard let targetButton = button ?? activeStatusBarButton() else { return }
         store.performPopoverRefreshIfAllowed(.show)
-        presentPopover(relativeTo: button)
+        presentPopover(relativeTo: targetButton)
     }
 
     /// Anchors `NSPopover` to a dedicated transparent window pinned at the
     /// status-item button's screen frame so resizing `statusItem.length`
     /// while the popover is open never repositions the popover.
     func presentPopover(relativeTo button: NSStatusBarButton) {
+        lastPopoverAnchorButton = button
         suppressedToggleEventNumber = nil
         preparePopoverContentSize()
         if let buttonWindow = button.window {
@@ -655,13 +653,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         return menu
     }
 
-    private func showContextMenu() {
+    private func showContextMenu(relativeTo button: NSStatusBarButton? = nil) {
         if popover.isShown { popover.performClose(nil) }
         store.refreshLaunchAtLoginStatus()
         let menu = makeContextMenu()
         statusMenu = menu
-        if let button = statusItem?.button {
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 5), in: button)
+        if let targetButton = button ?? activeStatusBarButton() {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: targetButton.bounds.maxY + 5), in: targetButton)
         }
     }
 
@@ -792,7 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     func popoverWillClose(_: Notification) {
         if let event = NSApp.currentEvent,
            event.type == .leftMouseDown,
-           event.window === statusItem?.button?.window
+           isStatusItemWindow(event.window)
         {
             suppressedToggleEventNumber = event.eventNumber
         }
@@ -967,29 +965,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     /// The status item's numbers live in the hosting view (auto-updates via
     /// Store); this only maintains the tooltip.
     func updateTitle() {
-        guard let button = statusItem?.button else { return }
-        let tooltip = Self.statusTooltip(
-            snapshot: store.snapshot,
-            installedInventory: store.installedAgentInventory,
-            statusBarQuotas: store.statusBarQuotas,
-            activeQuotas: store.activeQuotas,
-            statusBarStyle: store.quotaSettings.statusBarStyle,
-            ringStyle: store.quotaSettings.ringStyle,
-            providerStyles: store.quotaSettings.providerStyles,
-            quotaOrientation: store.quotaSettings.quotaOrientation,
-            resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
-            paceSchedule: store.quotaSettings.paceSchedule,
-            lastError: store.lastError,
-            errorMessage: store.errorMessage,
-            quotaHealth: store.quotaHealth,
-            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
-            providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:],
-            limitingSelection: store.limitingQuotaSelection
-        )
-        if button.toolTip != tooltip {
-            button.toolTip = tooltip
+        syncStatusItemsForCurrentContent()
+        if let button = statusItem?.button, statusItem?.isVisible != false {
+            let tooltip = Self.statusTooltip(
+                snapshot: store.snapshot,
+                installedInventory: store.installedAgentInventory,
+                statusBarQuotas: store.statusBarQuotas,
+                activeQuotas: store.activeQuotas,
+                statusBarStyle: store.quotaSettings.statusBarStyle,
+                ringStyle: store.quotaSettings.ringStyle,
+                providerStyles: store.quotaSettings.providerStyles,
+                quotaOrientation: store.quotaSettings.quotaOrientation,
+                resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
+                paceSchedule: store.quotaSettings.paceSchedule,
+                lastError: store.lastError,
+                errorMessage: store.errorMessage,
+                quotaHealth: store.quotaHealth,
+                lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+                providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:],
+                limitingSelection: store.limitingQuotaSelection
+            )
+            if button.toolTip != tooltip {
+                button.toolTip = tooltip
+            }
         }
-        if store.statusBarState.content != lastFittedStatusBarContent {
+        updateProviderStatusItemTooltips()
+        if needsStatusItemFit() {
             scheduleFitStatusItem()
         }
     }

@@ -83,6 +83,7 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
         to incoming: QuotaDisplaySettings
     ) -> Int {
         let diffs = [
+            current.statusBarLayoutMode != incoming.statusBarLayoutMode,
             current.statusBarStyle != incoming.statusBarStyle,
             current.ringStyle != incoming.ringStyle,
             current.readoutMode != incoming.readoutMode,

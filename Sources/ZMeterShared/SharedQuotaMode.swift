@@ -240,6 +240,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         public var paceSchedule: QuotaPaceSchedule
         public var now: Date
         public var providerSeverities: [String: ProviderServiceSeverity]
+        public var layoutMode: StatusBarLayoutMode
+        public var showMonogramForSingleItem: Bool
 
         @Environment(\.colorScheme) private var colorScheme
 
@@ -250,7 +252,9 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             quotaOrientation: StatusBarQuotaOrientation? = nil,
             paceSchedule: QuotaPaceSchedule? = nil,
             now: Date = Date(),
-            providerSeverities: [String: ProviderServiceSeverity] = [:]
+            providerSeverities: [String: ProviderServiceSeverity] = [:],
+            layoutMode: StatusBarLayoutMode = .mergedHorizontal,
+            showMonogramForSingleItem: Bool = false
         ) {
             self.mode = mode
             self.isStale = isStale
@@ -259,6 +263,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             self.paceSchedule = (paceSchedule ?? mode.paceSchedule).sanitized
             self.now = now
             self.providerSeverities = providerSeverities
+            self.layoutMode = layoutMode
+            self.showMonogramForSingleItem = showMonogramForSingleItem
         }
 
         public static func interItemSpacing(
@@ -312,22 +318,21 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             if items.isEmpty {
                 singleGauge(quota: nil, style: mode.placeholderStyle, compact: false, showMonogram: false)
             } else if items.count == 1, let single = items.first {
-                singleGauge(quota: single.quota, style: single.style, compact: false, showMonogram: false)
+                singleGauge(
+                    quota: single.quota,
+                    style: single.style,
+                    compact: false,
+                    showMonogram: showMonogramForSingleItem
+                )
+            } else if layoutMode == .mergedStacked, items.count == 2 {
+                stackedGaugeContent(items: items)
             } else {
-                HStack(alignment: .center, spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        if index > 0 {
-                            Spacer()
-                                .frame(width: Self.interItemSpacing(from: items[index - 1].style, to: item.style))
-                        }
-                        singleGauge(quota: item.quota, style: item.style, compact: true, showMonogram: true)
-                    }
-                }
+                horizontalGaugeContent(items: items)
             }
         }
 
         @ViewBuilder
-        private func singleGauge(
+        func singleGauge(
             quota: ProviderQuota?,
             style: StatusBarProviderStyle,
             compact: Bool,
