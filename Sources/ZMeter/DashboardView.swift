@@ -1485,7 +1485,7 @@ struct DashboardView: View {
 
     private static func quotaRowMetricItem(
         for metric: QuotaMetricItem,
-        orientation: QuotaOrientation,
+        orientation: StatusBarQuotaOrientation,
         paceSchedule: QuotaPaceSchedule,
         now: Date
     ) -> QuotaRowMetricItem? {

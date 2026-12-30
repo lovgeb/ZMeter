@@ -5,7 +5,7 @@ import XCTest
     import FoundationNetworking
 #endif
 
-private final class DirectAPIMockKeychain: APIKeyStoring, @unchecked Sendable {
+final class DirectAPIMockKeychain: APIKeyStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String: String] = [:]
 
@@ -32,7 +32,7 @@ private final class DirectAPIMockKeychain: APIKeyStoring, @unchecked Sendable {
     }
 }
 
-private final class LockedList<Element>: @unchecked Sendable {
+final class LockedList<Element>: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [Element] = []
 
