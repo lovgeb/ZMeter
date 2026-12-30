@@ -221,14 +221,29 @@ struct ZMeterWidgetStateContainer<Content: View>: View {
 
 struct ZMeterWidgetQuotaSectionHeader: View {
     let orientation: StatusBarQuotaOrientation
+    var showsResetColumn: Bool = false
+    var horizontalPadding: CGFloat = 2
+    var trailingSpacing: CGFloat = 7
 
     var body: some View {
         let suffix = QuotaOrientationFormatter.suffixLabel(orientation: orientation)
-        Text("\(widgetL("Quota", zh: "配额")) · \(suffix)")
-            .font(.system(size: 9.5, weight: .medium))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 2)
+        HStack(spacing: 6) {
+            Text(widgetL("Provider", zh: "服务商"))
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            HStack(spacing: trailingSpacing) {
+                Text(suffix)
+                    .lineLimit(1)
+                if showsResetColumn {
+                    Text(widgetL("Reset", zh: "重置"))
+                        .frame(minWidth: 46, alignment: .trailing)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .font(.system(size: 9.5, weight: .medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, horizontalPadding)
     }
 }
 

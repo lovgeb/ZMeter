@@ -83,7 +83,12 @@ struct ZMeterMediumWidgetView: View {
                 let rowSpacing: CGFloat = isCompactList ? 5 : 6
                 VStack(alignment: .leading, spacing: rowSpacing) {
                     if !isCompactList {
-                        ZMeterWidgetQuotaSectionHeader(orientation: orientation)
+                        ZMeterWidgetQuotaSectionHeader(
+                            orientation: orientation,
+                            showsResetColumn: true,
+                            horizontalPadding: 10,
+                            trailingSpacing: 7
+                        )
                     }
                     ForEach(items) { item in
                         providerRow(

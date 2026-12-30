@@ -148,6 +148,14 @@ struct ZMeterWidgetTokenBreakdownStrip: View {
         let dividerOpacity: Double = renderingMode.isFullColor ? 0.12 : 0.28
 
         HStack(spacing: 0) {
+            Text(L("Today"))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.trailing, 8)
+            Rectangle()
+                .fill(Color.primary.opacity(dividerOpacity))
+                .frame(width: 1, height: 12)
             tokenColumn(
                 label: widgetL("Input", zh: "输入"),
                 value: SharedTokenFormatter.tokens(totals.todayInputTokens)

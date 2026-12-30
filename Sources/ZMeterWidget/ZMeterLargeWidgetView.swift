@@ -60,7 +60,6 @@ struct ZMeterLargeWidgetView: View {
     ) -> some View {
         let isThreeCards = items.count == 3
         return VStack(alignment: .leading, spacing: isThreeCards ? 8 : 10) {
-            ZMeterWidgetQuotaSectionHeader(orientation: orientation)
             ForEach(items) { item in
                 ZMeterLargeRichProviderCard(
                     item: item,
@@ -88,7 +87,12 @@ struct ZMeterLargeWidgetView: View {
         let rowSpacing: CGFloat = isCompactLayout ? 5 : 8
         let verticalPadding: CGFloat = isCompactLayout ? 5 : 7
         return VStack(alignment: .leading, spacing: rowSpacing) {
-            ZMeterWidgetQuotaSectionHeader(orientation: orientation)
+            ZMeterWidgetQuotaSectionHeader(
+                orientation: orientation,
+                showsResetColumn: true,
+                horizontalPadding: 10,
+                trailingSpacing: 10
+            )
             ForEach(slice.items) { item in
                 largeProviderRow(
                     item: item,
@@ -267,6 +271,8 @@ private struct ZMeterLargeRichProviderCard: View {
                     orientation: orientation,
                     resetTimeDisplayStyle: resetTimeDisplayStyle,
                     now: now,
+                    showsOrientationLabel: true,
+                    useFullResetLabel: true,
                     valueFontSize: compact ? 14.5 : 16,
                     barHeight: compact ? 5.5 : 6
                 )
@@ -281,6 +287,8 @@ private struct ZMeterLargeRichProviderCard: View {
                     orientation: orientation,
                     resetTimeDisplayStyle: resetTimeDisplayStyle,
                     now: now,
+                    showsOrientationLabel: true,
+                    useFullResetLabel: true,
                     valueFontSize: compact ? 14.5 : 16,
                     barHeight: compact ? 5.5 : 6
                 )
