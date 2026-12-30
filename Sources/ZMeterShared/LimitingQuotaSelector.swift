@@ -84,7 +84,7 @@ public enum LimitingQuotaSelector {
     ) -> LimitingQuotaSelection? {
         let hiddenSet = Set(
             hiddenProviderKeys
-                .map { QuotaParser.canonicalKey(for: $0) }
+                .map { QuotaParser.accountKey(for: $0) }
                 .filter { !$0.isEmpty }
         )
         let eligible = uniqueEligibleWindowQuotas(from: quotas, hiddenSet: hiddenSet)
@@ -111,8 +111,8 @@ public enum LimitingQuotaSelector {
     ) -> [ProviderQuota] {
         var result: [ProviderQuota] = []
         var seen = Set<String>()
-        for quota in quotas where quota.hasWindowQuota && !hiddenSet.contains(quota.canonicalKey) {
-            if seen.insert(quota.canonicalKey).inserted {
+        for quota in quotas where quota.hasWindowQuota && !hiddenSet.contains(quota.accountKey) {
+            if seen.insert(quota.accountKey).inserted {
                 result.append(quota)
             }
         }
@@ -168,8 +168,8 @@ public enum LimitingQuotaSelector {
         }
 
         return LimitingQuotaSelection(
-            providerKey: quota.canonicalKey,
-            providerName: quota.provider,
+            providerKey: quota.accountKey,
+            providerName: quota.displayTitle,
             window: window,
             tier: tier,
             remainingPercent: clamped,

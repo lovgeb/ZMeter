@@ -15,32 +15,40 @@ public extension WidgetSnapshot {
             return .followMenuBar(uncapped ? allQuotaItems : statusBarQuotaMode.items)
         }
 
-        let normalized = QuotaParser.canonicalKey(for: trimmed)
+        let normalized = QuotaParser.accountKey(for: trimmed)
         let lookupKey = normalized.isEmpty ? trimmed.lowercased() : normalized
-        if let matched = allQuotaItems.first(where: { $0.quota.canonicalKey == lookupKey }) {
+        let items = allQuotaItems
+        if let matched = items.first(where: { $0.quota.accountKey == lookupKey })
+            ?? items.first(where: { $0.quota.canonicalKey == lookupKey })
+        {
             return .pinned(matched)
         }
 
         let displayName = providerDisplayName(forKey: trimmed)
         let hiddenSet = Set(displaySettings.hiddenProviderKeys)
-        if hiddenSet.contains(lookupKey) {
+        let matchingQuotas = quotas.filter { $0.canonicalKey == lookupKey }
+        let allMatchingHidden = !matchingQuotas.isEmpty
+            && matchingQuotas.allSatisfy { hiddenSet.contains($0.accountKey) }
+        if hiddenSet.contains(lookupKey) || allMatchingHidden {
             return .pinnedHidden(canonicalKey: lookupKey, displayName: displayName)
         }
         return .pinnedAbsent(canonicalKey: lookupKey, displayName: displayName)
     }
 
     /// Returns the best human-readable provider label for `rawKey` using matching snapshot entries
-    /// (including hidden or non-window providers) before falling back to canonical key formatting.
+    /// (including hidden or non-window providers) before falling back to account key formatting.
     func providerDisplayName(forKey rawKey: String) -> String {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let normalized = QuotaParser.canonicalKey(for: trimmed)
+        let normalized = QuotaParser.accountKey(for: trimmed)
         let lookupKey = normalized.isEmpty ? trimmed.lowercased() : normalized
 
-        if let matched = quotas.first(where: { $0.canonicalKey == lookupKey }) {
-            let trimmedProvider = matched.provider.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedProvider.isEmpty {
-                return matched.provider
+        if let matched = quotas.first(where: { $0.accountKey == lookupKey })
+            ?? quotas.first(where: { $0.canonicalKey == lookupKey })
+        {
+            let trimmedTitle = matched.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedTitle.isEmpty {
+                return matched.displayTitle
             }
         }
         return Self.fallbackProviderDisplayName(for: trimmed)
@@ -50,9 +58,9 @@ public extension WidgetSnapshot {
     static func fallbackProviderDisplayName(for rawKey: String) -> String {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let normalized = QuotaParser.canonicalKey(for: trimmed)
+        let normalized = QuotaParser.accountKey(for: trimmed)
         let lookupKey = normalized.isEmpty ? trimmed.lowercased() : normalized
-        let known = QuotaParser.displayName(forProvider: lookupKey)
+        let known = QuotaParser.displayName(forAccountKey: lookupKey)
         if known != lookupKey {
             return known
         }
@@ -93,9 +101,9 @@ public enum WidgetProviderPickerResolver {
         guard let snapshot else { return options }
         var seen: Set<String> = [WidgetProviderOption.followMenuBarID]
         for item in snapshot.allQuotaItems {
-            let key = item.quota.canonicalKey
+            let key = item.quota.accountKey
             guard !key.isEmpty, seen.insert(key).inserted else { continue }
-            options.append(WidgetProviderOption(id: key, displayName: item.quota.provider))
+            options.append(WidgetProviderOption(id: key, displayName: item.quota.displayTitle))
         }
         return options
     }

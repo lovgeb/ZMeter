@@ -84,13 +84,14 @@ struct ZMeterLargeWidgetView: View {
             )
 
             ZMeterProviderIdentityView(
-                title: quota.provider,
+                title: quota.displayTitle,
                 plan: quota.plan,
                 spacing: 1.5,
                 providerFontSize: 12,
                 planFontSize: 10,
                 minWidth: 84
             )
+            .layoutPriority(0)
 
             Spacer(minLength: 6)
 
