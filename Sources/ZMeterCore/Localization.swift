@@ -821,7 +821,12 @@ private let zhMap: [String: String] = [
     "turn": "轮",
     "turns": "轮",
     "cached": "已缓存",
-    "total": "总计"
+    "total": "总计",
+    "Cache": "缓存",
+    "Cache %": "缓存率",
+    "Input": "输入",
+    "Output": "输出",
+    "Time": "时间"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

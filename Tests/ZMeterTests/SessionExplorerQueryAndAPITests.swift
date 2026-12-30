@@ -117,6 +117,8 @@ final class SessionExplorerQueryAndAPITests: XCTestCase {
         let okRequest = LocalHTTPRequest(
             method: "GET",
             target: "/v1/sessions?date=2026-12-28&sort=cost",
+            routePath: "/v1/sessions",
+            queryItems: ["date": "2026-12-28", "sort": "cost"],
             headers: ["host": "127.0.0.1:4319"],
             body: Data()
         )
@@ -132,6 +134,8 @@ final class SessionExplorerQueryAndAPITests: XCTestCase {
         let searchRequest = LocalHTTPRequest(
             method: "GET",
             target: "/v1/sessions?agent=codex&model=gpt-5-codex&search=codex",
+            routePath: "/v1/sessions",
+            queryItems: ["agent": "codex", "model": "gpt-5-codex", "search": "codex"],
             headers: ["host": "127.0.0.1:4319"],
             body: Data()
         )
@@ -143,6 +147,7 @@ final class SessionExplorerQueryAndAPITests: XCTestCase {
         let badHost = LocalHTTPRequest(
             method: "GET",
             target: "/v1/sessions",
+            routePath: "/v1/sessions",
             headers: ["host": "evil.example.com:4319"],
             body: Data()
         )
@@ -151,6 +156,7 @@ final class SessionExplorerQueryAndAPITests: XCTestCase {
         let postMethod = LocalHTTPRequest(
             method: "POST",
             target: "/v1/sessions",
+            routePath: "/v1/sessions",
             headers: ["host": "127.0.0.1:4319"],
             body: Data()
         )
