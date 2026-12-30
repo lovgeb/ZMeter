@@ -1240,6 +1240,7 @@ struct StackedBars: View {
     var highlightedSeries: String?
     var dateLabel: ((String) -> String)?
     var onHoverDay: ((DayContribution?) -> Void)?
+    var onSelectDay: ((DayContribution) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1285,8 +1286,13 @@ struct StackedBars: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onSelectDay?(day)
+                    }
                     .transaction { $0.animation = nil }
                     .accessibilityElement()
+                    .accessibilityAddTraits(onSelectDay != nil ? .isButton : [])
                     .accessibilityLabel(
                         "\(dateLabel?(day.date) ?? day.date), \(Fmt.tokens(day.totalTokens)) \(L("tok"))"
                     )

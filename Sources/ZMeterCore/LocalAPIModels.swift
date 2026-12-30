@@ -94,6 +94,7 @@ public struct LocalAPIStateSnapshot: Equatable, Sendable {
     public let quotaHealth: QuotaHealthState
     public let providerStatuses: [String: ProviderServiceStatus]
     public let quotaHistory: QuotaHistorySnapshot
+    public let sessions: [IndexedSession]
     public let capturedAt: Date
 
     public init(
@@ -103,6 +104,7 @@ public struct LocalAPIStateSnapshot: Equatable, Sendable {
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         providerStatuses: [String: ProviderServiceStatus] = [:],
         quotaHistory: QuotaHistorySnapshot = QuotaHistorySnapshot(updatedAt: Date(timeIntervalSince1970: 0)),
+        sessions: [IndexedSession] = [],
         capturedAt: Date? = nil
     ) {
         self.cachedSnapshot = cachedSnapshot
@@ -111,6 +113,7 @@ public struct LocalAPIStateSnapshot: Equatable, Sendable {
         self.quotaHealth = quotaHealth
         self.providerStatuses = providerStatuses
         self.quotaHistory = quotaHistory
+        self.sessions = sessions
         self.capturedAt = capturedAt ?? cachedSnapshot.generatedAt
     }
 

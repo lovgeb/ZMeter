@@ -430,6 +430,16 @@ struct DashboardView: View {
             .disabled(!canGoForward)
             .help(L("Next period"))
             .accessibilityLabel(L("Next period"))
+
+            Button {
+                store.openSessionExplorer()
+            } label: {
+                Image(systemName: "list.bullet.rectangle.portrait")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .buttonStyle(ChromeIconButtonStyle())
+            .help(L("Session Explorer"))
+            .accessibilityLabel(L("Session Explorer"))
         }
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.top, extraTopEmpty ? 9 : 7)
@@ -535,6 +545,18 @@ struct DashboardView: View {
                     currencyContext: store.currencyDisplayContext
                 )
                 .id("card-by-agent")
+                if !snapshot.agentRecentDays.isEmpty {
+                    DailySpikeBarStripView(
+                        days: snapshot.agentRecentDays,
+                        onSelectDay: { day in
+                            store.openSessionExplorer(dayKey: day.date)
+                        },
+                        onOpenExplorer: {
+                            store.openSessionExplorer()
+                        }
+                    )
+                    .id("card-daily-spikes")
+                }
                 if !period.projectTotals.isEmpty {
                     ProjectsBreakdownCardView(
                         period: period,

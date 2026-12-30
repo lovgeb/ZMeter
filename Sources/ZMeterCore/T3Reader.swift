@@ -204,7 +204,7 @@ public final class T3Reader {
         self.cacheDir = cacheDir
     }
 
-    private var dbURL: URL {
+    var dbURL: URL {
         customDBURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".t3/userdata/statev2.sqlite")
     }
@@ -290,7 +290,7 @@ public final class T3Reader {
         return resolveHostedAgents(sessions: sessions, turns: turns, now: now)
     }
 
-    private func agentID(for provider: String) -> String {
+    func agentID(for provider: String) -> String {
         if let mapped = Self.providerMap[provider] { return mapped }
         var id = provider.lowercased()
         for suffix in Self.providerSuffixes where id.hasSuffix(suffix) {

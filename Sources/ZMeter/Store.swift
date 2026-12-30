@@ -287,6 +287,9 @@ final class Store: ObservableObject {
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []
     @Published var localPricingResolver: LocalPricingResolver
+    @Published var indexedSessions: [IndexedSession] = []
+    @Published var isRefreshingSessionIndex = false
+    var sessionIndexLastRefreshedAt: Date?
     @Published var extensionSecretSources: [String: APIKeySource] = [:]
     @Published var extensionSecretKeychainPresence: [String: Bool] = [:]
     @Published var extensionStatusNotices: [String: QuotaStatusNotice] = [:]
@@ -513,6 +516,7 @@ final class Store: ObservableObject {
 
     var onUpdate: (() -> Void)?
     var onOpenSubscriptionLedger: ((Int) -> Void)?
+    var onOpenSessionExplorer: ((String?) -> Void)?
     var onOpenSettings: ((SettingsTab?) -> Void)?
     var onGlobalHotkeyCommit: ((GlobalHotkey?) -> Bool)?
     var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?
@@ -555,6 +559,7 @@ final class Store: ObservableObject {
     private let installedAgentDetector: InstalledAgentDetector
     private let ompReader: OmpReader
     private let projectScanner: ProjectSessionScanner
+    let sessionIndexScanner: SessionIndexScanner
     let now: () -> Date
     private let snapshotCache: SnapshotCache
     private let quotaHistoryStore: QuotaHistoryStore
@@ -663,34 +668,34 @@ final class Store: ObservableObject {
         powerAssertionManager: PowerAssertionManaging? = nil,
         exchangeRateStore: ExchangeRateStore? = nil,
         customPricingFileURL: URL? = nil,
-        customPricingDirectoryURL: URL? = nil
+        customPricingDirectoryURL: URL? = nil,
+        sessionIndexScanner: SessionIndexScanner = .shared
     ) {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
-        let resolvedPricingDir = customPricingDirectoryURL ?? LocalPricingResolver.defaultDirectoryURL
-        let resolvedPricingFile = customPricingFileURL
-            ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
-        self.customPricingDirectoryURL = resolvedPricingDir
-        self.customPricingFileURL = resolvedPricingFile
-        let autoPriceLocal = LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
+        customPricingDirectoryURL = customPricingDirectoryURL ?? LocalPricingResolver.defaultDirectoryURL
+        customPricingFileURL = customPricingFileURL
+            ?? self.customPricingDirectoryURL.appending(
+                component: LocalPricingResolver.fileName,
+                directoryHint: .notDirectory
+            )
         localPricingResolver = LocalPricingResolver.load(
-            from: resolvedPricingFile,
-            allowedDirectory: resolvedPricingDir,
-            autoPriceLocalModels: autoPriceLocal
+            from: self.customPricingFileURL,
+            allowedDirectory: self.customPricingDirectoryURL,
+            autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
         )
-        let resolvedFXStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
-        self.exchangeRateStore = resolvedFXStore
-        exchangeRates = resolvedFXStore.loadCached()
-        let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
-        AppLanguage.setUserPreference(loadedSettings.appLanguage)
-        quotaSettings = loadedSettings
+        exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
+        exchangeRates = self.exchangeRateStore.loadCached()
+        quotaSettings = QuotaDisplayPersistence.load(from: defaults)
+        AppLanguage.setUserPreference(quotaSettings.appLanguage)
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
         dismissedProviderIncidents = DismissedProviderIncidentPersistence.load(from: defaults)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
         self.projectScanner = projectScanner
+        self.sessionIndexScanner = sessionIndexScanner
         self.now = now
         let initialNow = now()
         _statusBarNow = initialNow

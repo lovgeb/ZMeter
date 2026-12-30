@@ -26,6 +26,7 @@ extension Store {
             quotaHealth: quotaHealth,
             providerStatuses: quotaSettings.providerStatusChecksEnabled ? providerStatuses : [:],
             quotaHistory: quotaHistory,
+            sessions: indexedSessions,
             capturedAt: capturedAt
         )
     }
@@ -83,6 +84,7 @@ extension Store {
 
     private func startLocalAPIServer(port: Int) {
         syncLocalAPIState()
+        refreshSessionIndexIfNeeded()
         localAPIServer?.stopSynchronously()
         localAPIServerStatusGeneration &+= 1
         let generation = localAPIServerStatusGeneration

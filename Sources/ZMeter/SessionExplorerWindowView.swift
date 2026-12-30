@@ -1,0 +1,146 @@
+import AppKit
+import SwiftUI
+import ZMeterCore
+
+/// Detached macOS Session Explorer window matching the approved dark utility design:
+/// top search/filter toolbar, left high-density sortable session table, and right
+/// persistent session inspector with token distribution and turn breakdown.
+struct SessionExplorerWindowView: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject var state: SessionExplorerWindowState
+    @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var isSearchFocused: Bool
+
+    private var activeCalendar: Calendar {
+        store.snapshot?.calendar ?? .current
+    }
+
+    private var referenceDate: Date {
+        store.snapshot?.generatedAt ?? Date()
+    }
+
+    var body: some View {
+        let allSessions = store.indexedSessions
+        let visibleSessions = state.filteredSessions(
+            from: allSessions,
+            referenceDate: referenceDate,
+            calendar: activeCalendar
+        )
+        let selectedSession = resolvedSelection(in: visibleSessions)
+
+        VStack(spacing: 0) {
+            SessionExplorerToolbarView(
+                state: state,
+                isSearchFocused: $isSearchFocused,
+                visibleSessions: visibleSessions,
+                agentOptions: availableAgents(in: allSessions),
+                modelOptions: availableModels(in: allSessions),
+                paneBorder: paneBorder
+            )
+            CardHairline()
+            splitBody(
+                visibleSessions: visibleSessions,
+                selectedSession: selectedSession
+            )
+        }
+        .frame(
+            minWidth: ZMetrics.ledgerWindowMinWidth,
+            minHeight: ZMetrics.ledgerWindowMinHeight
+        )
+        .background(windowBackground)
+        .background {
+            Button("") {
+                state.requestSearchFocus()
+            }
+            .keyboardShortcut("/", modifiers: [])
+            .opacity(0.001)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+        .onChange(of: state.focusSearchTrigger) { _ in
+            isSearchFocused = true
+        }
+        .onAppear {
+            store.refreshSessionIndexIfNeeded()
+        }
+    }
+
+    private var windowBackground: Color {
+        colorScheme == .dark
+            ? Color(red: 0.075, green: 0.075, blue: 0.082)
+            : Color(nsColor: .windowBackgroundColor)
+    }
+
+    private var paneBackground: Color {
+        colorScheme == .dark
+            ? Color(red: 0.122, green: 0.122, blue: 0.129)
+            : Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var paneBorder: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.09)
+            : Color.black.opacity(0.09)
+    }
+
+    private func splitBody(
+        visibleSessions: [IndexedSession],
+        selectedSession: IndexedSession?
+    ) -> some View {
+        GeometryReader { geo in
+            let inspectorWidth = max(290, min(380, geo.size.width * 0.34))
+            HStack(spacing: 12) {
+                SessionExplorerTableView(
+                    state: state,
+                    visibleSessions: visibleSessions,
+                    selectedSessionID: selectedSession?.id,
+                    isRefreshing: store.isRefreshingSessionIndex,
+                    currencyContext: store.currencyDisplayContext,
+                    paneBackground: paneBackground,
+                    paneBorder: paneBorder
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                SessionExplorerInspectorView(
+                    session: selectedSession,
+                    currencyContext: store.currencyDisplayContext
+                )
+                .frame(width: inspectorWidth)
+                .frame(maxHeight: .infinity)
+            }
+            .padding(14)
+        }
+    }
+
+    private func resolvedSelection(in visible: [IndexedSession]) -> IndexedSession? {
+        if let selectedID = state.selectedSessionID,
+           let match = visible.first(where: { $0.id == selectedID })
+        {
+            return match
+        }
+        return visible.first
+    }
+
+    private func availableAgents(in sessions: [IndexedSession]) -> [String] {
+        var totals: [String: Double] = [:]
+        for session in sessions {
+            totals[session.agentID, default: 0] += session.estimatedCostUSD + Double(session.totalTokens) * 1e-9
+        }
+        return totals
+            .sorted { $0.value > $1.value }
+            .prefix(5)
+            .map(\.key)
+    }
+
+    private func availableModels(in sessions: [IndexedSession]) -> [String] {
+        var totals: [String: Int] = [:]
+        for session in sessions {
+            totals[session.primaryModel, default: 0] = totals[session.primaryModel, default: 0]
+                .addingSaturating(session.totalTokens)
+        }
+        return totals
+            .sorted { $0.value > $1.value }
+            .prefix(12)
+            .map(\.key)
+    }
+}
