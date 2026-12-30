@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
-import ZMeterShared
+@testable import ZMeterShared
 
 @MainActor
 final class ResetTimeDisplayStyleTests: XCTestCase {
@@ -197,5 +197,81 @@ final class ResetTimeDisplayStyleTests: XCTestCase {
             lastSuccessfulQuotaFetch: fixture.now
         )
         XCTAssertNotEqual(baseSnapshot.renderFingerprint, clockSnapshot.renderFingerprint)
+    }
+}
+
+extension ResetTimeDisplayStyleTests {
+    private func makeIsolatedDefaults() throws -> (defaults: UserDefaults, suiteName: String) {
+        let suiteName = "com.zmeter.tests.reset-style.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        return (defaults, suiteName)
+    }
+
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(component: "ZMeterResetStyleTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    private func waitUntil(timeout: TimeInterval = 2.0, condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+
+    func testSetResetTimeDisplayStyleTriggersImmediateWidgetSync() throws {
+        let fixture = try makeFixture()
+        let (defaults, suiteName) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let dir = try makeTempDir()
+        let fileURL = dir.appending(component: "widget-snapshot.json", directoryHint: .notDirectory)
+        let snapshotStore = WidgetSnapshotStore(fileURL: fileURL)
+        var reloadCount = 0
+        let reloader = DebouncedWidgetReloader(
+            debounceInterval: 0,
+            minimumReloadInterval: 900,
+            now: { fixture.now },
+            reloadHandler: { reloadCount += 1 }
+        )
+        defer { reloader.cancel() }
+
+        let store = Store(
+            defaults: defaults,
+            now: { fixture.now },
+            widgetSnapshotStore: snapshotStore,
+            widgetReloader: reloader
+        )
+        store.quotas = [fixture.quota]
+
+        store.flushUpdates()
+        waitUntil { reloadCount == 1 }
+        snapshotStore.waitForPendingWrites()
+        XCTAssertEqual(reloadCount, 1)
+        XCTAssertEqual(snapshotStore.load()?.displaySettings.resetTimeDisplayStyle, .countdown)
+
+        store.setResetTimeDisplayStyle(.clockTime)
+        waitUntil { reloadCount == 2 }
+        snapshotStore.waitForPendingWrites()
+        XCTAssertEqual(reloadCount, 2)
+        XCTAssertEqual(snapshotStore.load()?.displaySettings.resetTimeDisplayStyle, .clockTime)
+
+        store.setResetTimeDisplayStyle(.clockTime)
+        snapshotStore.waitForPendingWrites()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(reloadCount, 2)
+        XCTAssertEqual(snapshotStore.writeAttemptCount, 2)
+
+        store.setResetTimeDisplayStyle(.countdownAndClock)
+        waitUntil { reloadCount == 3 }
+        snapshotStore.waitForPendingWrites()
+        XCTAssertEqual(reloadCount, 3)
+        XCTAssertEqual(snapshotStore.load()?.displaySettings.resetTimeDisplayStyle, .countdownAndClock)
     }
 }

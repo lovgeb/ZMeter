@@ -2154,6 +2154,7 @@ final class Store: ObservableObject {
             || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
             || previous.providerStyles != sanitized.providerStyles
             || previous.defaultProviderStyle != sanitized.defaultProviderStyle
+            || previous.resetTimeDisplayStyle != sanitized.resetTimeDisplayStyle
             || previous.paceSchedule != sanitized.paceSchedule
             || previous.dailySpendCapUSD != sanitized.dailySpendCapUSD
             || previous.monthlySpendCapUSD != sanitized.monthlySpendCapUSD
