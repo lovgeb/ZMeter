@@ -297,6 +297,7 @@ struct SubscriptionLedgerWindowView: View {
             disabled: disabled
         ) {
             let subscriptions = store.subscriptions
+            let currencyContext = store.currencyDisplayContext
             let label = prefersChinese
                 ? "\(year)年 " + L("Subscription ledger")
                 : "\(year) " + L("Subscription ledger")
@@ -304,7 +305,8 @@ struct SubscriptionLedgerWindowView: View {
                 if await SubscriptionLedgerExporter.copyImage(
                     year: year,
                     subscriptions: subscriptions,
-                    calendar: calendar
+                    calendar: calendar,
+                    currencyContext: currencyContext
                 ) {
                     store.notifyCopiedImage(label: label)
                 }
@@ -319,11 +321,13 @@ struct SubscriptionLedgerWindowView: View {
             disabled: disabled
         ) {
             let subscriptions = store.subscriptions
+            let currencyContext = store.currencyDisplayContext
             Task {
                 if let url = await SubscriptionLedgerExporter.saveImage(
                     year: year,
                     subscriptions: subscriptions,
-                    calendar: calendar
+                    calendar: calendar,
+                    currencyContext: currencyContext
                 ) {
                     store.notifyExported(url: url)
                 }

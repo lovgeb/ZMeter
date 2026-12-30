@@ -200,7 +200,8 @@ struct QuotaSettingsView: View {
         let previewSpend = SpendBudgetFormatter.menuBarReadout(
             todaySpendUSD: store.snapshot?.today.estimatedCostUSD ?? 12.40,
             monthSpendUSD: store.snapshot?.period(.month).estimatedCostUSD ?? 64.20,
-            settings: settings
+            settings: settings,
+            currencyContext: store.currencyDisplayContext
         )
 
         return VStack(alignment: .leading, spacing: 16) {

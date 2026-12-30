@@ -224,6 +224,7 @@ struct ReportCardView<D: ReportData>: View, ExportCardStyled {
     let data: D
     let generatedAt: Date
     var subscriptions: [String: [AgentSubscription]] = [:]
+    var currencyContext: CurrencyDisplayContext = .usdFallback
 
     // brand accent for the report eyebrow; same blue as ModelColor rank #1
     private let accent = ModelColor.palette[0]
@@ -305,10 +306,13 @@ struct ReportCardView<D: ReportData>: View, ExportCardStyled {
         }
         let subTotal: String? = {
             guard !subs.isEmpty else { return nil }
+            let preferred = currencyContext.currency
             if hasDatedOrSubMonthCycle, let window {
-                return SubscriptionFmt.periodTotal(subs, in: window)
+                return SubscriptionFmt.periodTotal(subs, in: window, preferredCurrency: preferred)
             }
-            return isMonth ? SubscriptionFmt.monthlyTotal(subs) : SubscriptionFmt.yearlyTotal(subs)
+            return isMonth
+                ? SubscriptionFmt.monthlyTotal(subs, preferredCurrency: preferred)
+                : SubscriptionFmt.yearlyTotal(subs, preferredCurrency: preferred)
         }()
         let isSubIncome: Bool = {
             if let window {
@@ -865,9 +869,12 @@ struct ReportCardView<D: ReportData>: View, ExportCardStyled {
                     sub.allocatedAmount(for: win).map { AllocatedSubscription(subscription: sub, allocatedAmount: $0) }
                 }
             } ?? []
+            let preferred = currencyContext.currency
             let net: String? = (hasDatedOrSubMonth && !allocated.isEmpty)
-                ? SubscriptionFmt.periodTotal(for: allocated)
-                : (isMonth ? SubscriptionFmt.monthlyTotal(for: agentSubs) : SubscriptionFmt.yearlyTotal(for: agentSubs))
+                ? SubscriptionFmt.periodTotal(for: allocated, preferredCurrency: preferred)
+                : (isMonth
+                    ? SubscriptionFmt.monthlyTotal(for: agentSubs, preferredCurrency: preferred)
+                    : SubscriptionFmt.yearlyTotal(for: agentSubs, preferredCurrency: preferred))
             let isIncome = !allocated.isEmpty
                 ? SubscriptionFmt.isNetIncome(for: allocated)
                 : SubscriptionFmt.isNetIncome(for: agentSubs)
@@ -1138,11 +1145,13 @@ enum ReportExporter {
     static func saveImage(
         _ data: some ReportData,
         subscriptions: [String: [AgentSubscription]] = [:],
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         onExportStateChange: ((Bool) -> Void)? = nil
     ) async -> URL? {
         await saveImage(
             data,
             subscriptions: subscriptions,
+            currencyContext: currencyContext,
             chooseURL: { ExportPipeline.savePanel(name: "ZMeter-\(data.key).png", type: .png) },
             onError: { ExportPipeline.presentError($0, logPrefix: errorLogPrefix) },
             onExportStateChange: onExportStateChange
@@ -1153,6 +1162,7 @@ enum ReportExporter {
     static func saveImage(
         _ data: some ReportData,
         subscriptions: [String: [AgentSubscription]] = [:],
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chooseURL: () -> URL?,
         writeData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) },
         onError: (Error) -> Void,
@@ -1160,7 +1170,13 @@ enum ReportExporter {
     ) async -> URL? {
         await ExportPipeline.saveImage(
             chooseURL: chooseURL,
-            captureImage: { await captureCGImage(for: data, subscriptions: subscriptions) },
+            captureImage: {
+                await captureCGImage(
+                    for: data,
+                    subscriptions: subscriptions,
+                    currencyContext: currencyContext
+                )
+            },
             writeData: writeData,
             onError: onError,
             onExportStateChange: onExportStateChange
@@ -1194,31 +1210,49 @@ enum ReportExporter {
     static func captureCGImage(
         for data: some ReportData,
         subscriptions: [String: [AgentSubscription]] = [:],
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         generatedAt: Date = Date()
     ) async -> Result<CGImage, ReportExportError> {
         let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
         await AgentIcon.prewarmAsync(clientIDs: clientIDs)
         return ExportPipeline.renderCGImage(
-            ReportCardView(data: data, generatedAt: generatedAt, subscriptions: subscriptions)
+            ReportCardView(
+                data: data,
+                generatedAt: generatedAt,
+                subscriptions: subscriptions,
+                currencyContext: currencyContext
+            )
         )
     }
 
     private static func renderPNGData(
         for data: some ReportData,
-        subscriptions: [String: [AgentSubscription]] = [:]
+        subscriptions: [String: [AgentSubscription]] = [:],
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> Result<Data, ReportExportError> {
         let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
         AgentIcon.prewarmSync(clientIDs: clientIDs)
         return ExportPipeline.renderPNGResult(
-            ReportCardView(data: data, generatedAt: Date(), subscriptions: subscriptions)
+            ReportCardView(
+                data: data,
+                generatedAt: Date(),
+                subscriptions: subscriptions,
+                currencyContext: currencyContext
+            )
         )
     }
 
     #if DEBUG
-        private static func imageData(for data: some ReportData,
-                                      subscriptions: [String: [AgentSubscription]] = [:]) -> Data?
-        {
-            try? renderPNGData(for: data, subscriptions: subscriptions).get()
+        private static func imageData(
+            for data: some ReportData,
+            subscriptions: [String: [AgentSubscription]] = [:],
+            currencyContext: CurrencyDisplayContext = .usdFallback
+        ) -> Data? {
+            try? renderPNGData(
+                for: data,
+                subscriptions: subscriptions,
+                currencyContext: currencyContext
+            ).get()
         }
     #endif
 

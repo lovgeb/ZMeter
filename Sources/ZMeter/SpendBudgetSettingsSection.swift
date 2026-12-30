@@ -36,8 +36,19 @@ struct SpendBudgetSettingsSection: View {
     }
 
     var body: some View {
+        let currencyContext = store.currencyDisplayContext
+        let isNonUSD = currencyContext.currency != .usd
+        let headerBadge = isNonUSD ? "USD · ≈ \(currencyContext.currency.isoCode)" : "USD"
+        let footerCaption: String = if isNonUSD {
+            prefersChinese
+                ? "以美元存储，按每日汇率换算为 \(currencyContext.currency.isoCode) 显示。"
+                : "Stored in USD. Displayed in \(currencyContext.currency.isoCode) using daily FX rates."
+        } else {
+            L("Evaluated in USD against local API cost estimates.")
+        }
+
         SettingsGroupCard(L("SPEND BUDGET")) {
-            Text("USD")
+            Text(headerBadge)
                 .font(ZType.microMedium.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6.5)
@@ -72,7 +83,7 @@ struct SpendBudgetSettingsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text(L("Evaluated in USD against local API cost estimates."))
+            Text(footerCaption)
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -95,10 +106,26 @@ private extension SpendBudgetSettingsSection {
         onApply: @escaping () -> Void,
         onClear: @escaping () -> Void
     ) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(title)
-                .font(ZType.rowTitle)
-                .foregroundStyle(.primary)
+        let currencyContext = store.currencyDisplayContext
+        let equivalentText: String? = if currencyContext.currency != .usd,
+                                         let parsed = SpendBudgetSanitizer.parseCapUSD(text.wrappedValue)
+        {
+            "≈ \(SpendBudgetFormatter.cap(parsed, currencyContext: currencyContext))"
+        } else {
+            nil
+        }
+
+        return HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                if let equivalentText {
+                    Text(equivalentText)
+                        .font(ZType.micro.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
             Spacer(minLength: 6)
             HStack(spacing: 6) {
                 usdInputField(placeholder: L("No limit"), text: text, onSubmit: onApply)
@@ -170,11 +197,32 @@ private extension SpendBudgetSettingsSection {
                     baseOpacity: 0.10
                 ))
             }
+
+            if store.currencyDisplayContext.currency != .usd,
+               let parsedAgentCap = SpendBudgetSanitizer.parseCapUSD(agentCapInput)
+            {
+                let localCap = SpendBudgetFormatter.cap(
+                    parsedAgentCap,
+                    currencyContext: store.currencyDisplayContext
+                )
+                Text("≈ \(localCap)/mo")
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
     }
 
     private func agentCapRow(agentKey: String, capUSD: Double) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        let currencyContext = store.currencyDisplayContext
+        let capLabel: String = if currencyContext.currency != .usd {
+            let localCap = SpendBudgetFormatter.cap(capUSD, currencyContext: currencyContext)
+            "\(SpendBudgetFormatter.capUSD(capUSD))/mo (≈ \(localCap))"
+        } else {
+            "\(SpendBudgetFormatter.capUSD(capUSD))/mo"
+        }
+
+        return HStack(alignment: .center, spacing: 8) {
             AgentIconView(
                 clientID: agentKey,
                 size: 16,
@@ -185,7 +233,7 @@ private extension SpendBudgetSettingsSection {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text("\(SpendBudgetFormatter.capUSD(capUSD))/mo")
+            Text(capLabel)
                 .font(ZType.microMedium.monospacedDigit())
                 .foregroundStyle(.secondary)
             Button {

@@ -424,7 +424,7 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    private func syncStatusBarState() -> Bool {
+    func syncStatusBarState() -> Bool {
         statusBarSyncCount += 1
         let context = quotaDefaultContext
         let previousLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? limitingQuotaSelection : nil
@@ -448,7 +448,8 @@ final class Store: ObservableObject {
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: quotaSettings.providerStatusChecksEnabled ? providerStatuses : [:],
             statusBarNow: _statusBarNow,
-            resolvedMode: resolvedMode
+            resolvedMode: resolvedMode,
+            currencyContext: currencyDisplayContext
         )
         if localAPIServer != nil {
             syncLocalAPIState(context: context)

@@ -783,7 +783,10 @@ struct SubscriptionSectionView: View {
                 }
             }
             if let agentBudget {
-                AgentSpendBudgetSubbarView(evaluation: agentBudget)
+                AgentSpendBudgetSubbarView(
+                    evaluation: agentBudget,
+                    currencyContext: store.currencyDisplayContext
+                )
             }
         }
     }
@@ -838,7 +841,7 @@ struct SubscriptionSectionView: View {
                 }
             }
             if let agentBudget {
-                AgentSpendBudgetSubbarView(evaluation: agentBudget)
+                AgentSpendBudgetSubbarView(evaluation: agentBudget, currencyContext: store.currencyDisplayContext)
                     .padding(.top, -4)
             }
 

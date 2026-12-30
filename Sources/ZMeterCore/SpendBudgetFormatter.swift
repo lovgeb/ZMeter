@@ -1,43 +1,81 @@
 import Foundation
 
-/// Compact USD and status string formatting for spend budgets and menu bar readouts.
+/// Compact currency and status string formatting for spend budgets and menu bar readouts.
 public enum SpendBudgetFormatter {
-    public static func capUSD(_ value: Double) -> String {
-        guard value.isFinite, value >= 0.005 else { return "$0" }
-        let roundedCents = (value * 100).rounded()
+    public static func cap(
+        _ usdValue: Double,
+        currencyContext: CurrencyDisplayContext = .usdFallback
+    ) -> String {
+        let currency = currencyContext.currency
+        let sym = currency.symbol
+        guard usdValue.isFinite else { return "\(sym)0" }
+        let converted = currencyContext.exchangeRates.convertFromUSD(usdValue, to: currency)
+        if currency.usesZeroDecimals {
+            guard converted.isFinite, converted >= 0.5 else { return "\(sym)0" }
+            return String(format: "%@%.0f", sym, converted.rounded())
+        }
+        guard converted.isFinite, converted >= 0.005 else { return "\(sym)0" }
+        let roundedCents = (converted * 100).rounded()
         if roundedCents >= 100_000 {
-            return String(format: "$%.0f", value.rounded())
+            return String(format: "%@%.0f", sym, converted.rounded())
         }
-        let wholeDollars = (roundedCents / 100).rounded()
-        if abs(roundedCents - wholeDollars * 100) < 0.5 {
-            return String(format: "$%.0f", wholeDollars)
+        let whole = (roundedCents / 100).rounded()
+        if abs(roundedCents - whole * 100) < 0.5 {
+            return String(format: "%@%.0f", sym, whole)
         }
-        return String(format: "$%.2f", roundedCents / 100)
+        return String(format: "%@%.2f", sym, roundedCents / 100)
+    }
+
+    public static func capUSD(_ value: Double) -> String {
+        cap(value, currencyContext: .usdFallback)
+    }
+
+    public static func compactMenuBar(
+        _ usdValue: Double,
+        currencyContext: CurrencyDisplayContext = .usdFallback
+    ) -> String {
+        let currency = currencyContext.currency
+        let sym = currency.symbol
+        guard usdValue.isFinite else { return "\(sym)0" }
+        let converted = currencyContext.exchangeRates.convertFromUSD(usdValue, to: currency)
+        let threshold = currency.usesZeroDecimals ? 0.5 : 0.005
+        guard converted.isFinite, abs(converted) >= threshold else { return "\(sym)0" }
+        if !currency.usesZeroDecimals {
+            let mag = abs(converted)
+            let roundedCents = (mag * 100).rounded()
+            let whole = (roundedCents / 100).rounded()
+            if roundedCents < 1000, abs(roundedCents - whole * 100) < 0.5 {
+                let sign = converted < 0 ? "-" : ""
+                return String(format: "%@%@%.0f", sign, sym, whole)
+            }
+        }
+        return Fmt.amountCompact(converted, currency: currency)
     }
 
     public static func compactMenuBarUSD(_ value: Double) -> String {
-        guard value.isFinite, abs(value) >= 0.005 else { return "$0" }
-        let mag = abs(value)
-        let roundedCents = (mag * 100).rounded()
-        let wholeDollars = (roundedCents / 100).rounded()
-        if roundedCents < 1000, abs(roundedCents - wholeDollars * 100) < 0.5 {
-            let sign = value < 0 ? "-" : ""
-            return String(format: "%@$%.0f", sign, wholeDollars)
-        }
-        return Fmt.usdCompact(value)
+        compactMenuBar(value, currencyContext: .usdFallback)
     }
 
-    public static func overageLabel(_ overageUSD: Double, chinese: Bool = prefersChinese) -> String {
-        let formatted = capUSD(max(0, overageUSD))
+    public static func overageLabel(
+        _ overageUSD: Double,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let formatted = cap(max(0, overageUSD), currencyContext: currencyContext)
         return chinese ? "超出 +\(formatted)" : "+\(formatted) over"
     }
 
     public static func statusSummary(
         for evaluation: SpendBudgetEvaluation,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String {
         if evaluation.severity == .overage {
-            let over = overageLabel(evaluation.overageUSD, chinese: chinese)
+            let over = overageLabel(
+                evaluation.overageUSD,
+                currencyContext: currencyContext,
+                chinese: chinese
+            )
             return chinese
                 ? "已用 \(evaluation.percentUsed)% · \(over)"
                 : "\(evaluation.percentUsed)% used · \(over)"
@@ -55,6 +93,7 @@ public enum SpendBudgetFormatter {
             for: pace,
             severity: evaluation.severity,
             overageUSD: evaluation.overageUSD,
+            currencyContext: currencyContext,
             chinese: chinese
         )
         return "\(usedText) · \(paceText)"
@@ -64,6 +103,7 @@ public enum SpendBudgetFormatter {
         for pace: SpendBudgetPace,
         severity: SpendBudgetSeverity,
         overageUSD: Double,
+        currencyContext: CurrencyDisplayContext,
         chinese: Bool
     ) -> String {
         switch pace {
@@ -75,17 +115,19 @@ public enum SpendBudgetFormatter {
         case .aheadOfPace:
             return L("High pace", chinese: chinese)
         case .overBudget:
-            return overageLabel(overageUSD, chinese: chinese)
+            return overageLabel(overageUSD, currencyContext: currencyContext, chinese: chinese)
         }
     }
 
     public static func agentCapBadgeText(
         for evaluation: SpendBudgetEvaluation,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String {
-        let capPrefix = "\(L("Cap", chinese: chinese)) \(capUSD(evaluation.capUSD))"
+        let capPrefix = "\(L("Cap", chinese: chinese)) \(cap(evaluation.capUSD, currencyContext: currencyContext))"
         if evaluation.severity == .overage {
-            return "\(capPrefix) · \(overageLabel(evaluation.overageUSD, chinese: chinese))"
+            let over = overageLabel(evaluation.overageUSD, currencyContext: currencyContext, chinese: chinese)
+            return "\(capPrefix) · \(over)"
         }
         return "\(capPrefix) · \(evaluation.percentUsed)%"
     }
@@ -93,20 +135,25 @@ public enum SpendBudgetFormatter {
     public static func menuBarReadout(
         todaySpendUSD: Double?,
         monthSpendUSD: Double?,
-        settings: QuotaDisplaySettings
+        settings: QuotaDisplaySettings,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> String {
         if let monthlyCap = SpendBudgetSanitizer.sanitizeCapUSD(settings.monthlySpendCapUSD),
            let monthSpendUSD, monthSpendUSD.isFinite
         {
-            return "\(compactMenuBarUSD(max(0, monthSpendUSD)))/\(compactMenuBarUSD(monthlyCap))"
+            let spent = compactMenuBar(max(0, monthSpendUSD), currencyContext: currencyContext)
+            let capText = compactMenuBar(monthlyCap, currencyContext: currencyContext)
+            return "\(spent)/\(capText)"
         }
         if let dailyCap = SpendBudgetSanitizer.sanitizeCapUSD(settings.dailySpendCapUSD),
            let todaySpendUSD, todaySpendUSD.isFinite
         {
-            return "\(compactMenuBarUSD(max(0, todaySpendUSD)))/\(compactMenuBarUSD(dailyCap))"
+            let spent = compactMenuBar(max(0, todaySpendUSD), currencyContext: currencyContext)
+            let capText = compactMenuBar(dailyCap, currencyContext: currencyContext)
+            return "\(spent)/\(capText)"
         }
         if let todaySpendUSD, todaySpendUSD.isFinite {
-            return compactMenuBarUSD(max(0, todaySpendUSD))
+            return compactMenuBar(max(0, todaySpendUSD), currencyContext: currencyContext)
         }
         return "—"
     }
@@ -115,50 +162,71 @@ public enum SpendBudgetFormatter {
         todaySpendUSD: Double?,
         monthSpendUSD: Double?,
         settings: QuotaDisplaySettings,
+        currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String? {
         if let monthlyCap = SpendBudgetSanitizer.sanitizeCapUSD(settings.monthlySpendCapUSD),
            let monthSpendUSD, monthSpendUSD.isFinite,
            let eval = SpendBudgetEvaluator.evaluate(spentUSD: monthSpendUSD, capUSD: monthlyCap, period: .month)
         {
-            return monthlyAccessibilityText(eval: eval, chinese: chinese)
+            return monthlyAccessibilityText(eval: eval, currencyContext: currencyContext, chinese: chinese)
         }
         if let dailyCap = SpendBudgetSanitizer.sanitizeCapUSD(settings.dailySpendCapUSD),
            let todaySpendUSD, todaySpendUSD.isFinite,
            let eval = SpendBudgetEvaluator.evaluate(spentUSD: todaySpendUSD, capUSD: dailyCap, period: .day)
         {
-            return dailyAccessibilityText(eval: eval, chinese: chinese)
+            return dailyAccessibilityText(eval: eval, currencyContext: currencyContext, chinese: chinese)
         }
         guard settings.readoutMode == .spend, let todaySpendUSD, todaySpendUSD.isFinite else { return nil }
-        let formatted = Fmt.usd(max(0, todaySpendUSD))
+        let formatted = Fmt.currency(
+            max(0, todaySpendUSD),
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
         return chinese ? "今日花费 \(formatted)" : "today spend \(formatted)"
     }
 
-    private static func monthlyAccessibilityText(eval: SpendBudgetEvaluation, chinese: Bool) -> String {
-        let spent = Fmt.usd(eval.spentUSD)
-        let cap = capUSD(eval.capUSD)
+    private static func monthlyAccessibilityText(
+        eval: SpendBudgetEvaluation,
+        currencyContext: CurrencyDisplayContext,
+        chinese: Bool
+    ) -> String {
+        let spent = Fmt.currency(
+            eval.spentUSD,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
+        let capText = cap(eval.capUSD, currencyContext: currencyContext)
         if eval.severity == .overage {
-            let over = overageLabel(eval.overageUSD, chinese: chinese)
+            let over = overageLabel(eval.overageUSD, currencyContext: currencyContext, chinese: chinese)
             return chinese
-                ? "本月花费 \(spent) / \(cap)（\(over)）"
-                : "monthly spend \(spent) of \(cap) (\(over))"
+                ? "本月花费 \(spent) / \(capText)（\(over)）"
+                : "monthly spend \(spent) of \(capText) (\(over))"
         }
         return chinese
-            ? "本月花费 \(spent) / \(cap)（已用 \(eval.percentUsed)%）"
-            : "monthly spend \(spent) of \(cap) (\(eval.percentUsed)% used)"
+            ? "本月花费 \(spent) / \(capText)（已用 \(eval.percentUsed)%）"
+            : "monthly spend \(spent) of \(capText) (\(eval.percentUsed)% used)"
     }
 
-    private static func dailyAccessibilityText(eval: SpendBudgetEvaluation, chinese: Bool) -> String {
-        let spent = Fmt.usd(eval.spentUSD)
-        let cap = capUSD(eval.capUSD)
+    private static func dailyAccessibilityText(
+        eval: SpendBudgetEvaluation,
+        currencyContext: CurrencyDisplayContext,
+        chinese: Bool
+    ) -> String {
+        let spent = Fmt.currency(
+            eval.spentUSD,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
+        let capText = cap(eval.capUSD, currencyContext: currencyContext)
         if eval.severity == .overage {
-            let over = overageLabel(eval.overageUSD, chinese: chinese)
+            let over = overageLabel(eval.overageUSD, currencyContext: currencyContext, chinese: chinese)
             return chinese
-                ? "今日花费 \(spent) / \(cap)（\(over)）"
-                : "daily spend \(spent) of \(cap) (\(over))"
+                ? "今日花费 \(spent) / \(capText)（\(over)）"
+                : "daily spend \(spent) of \(capText) (\(over))"
         }
         return chinese
-            ? "今日花费 \(spent) / \(cap)（已用 \(eval.percentUsed)%）"
-            : "daily spend \(spent) of \(cap) (\(eval.percentUsed)% used)"
+            ? "今日花费 \(spent) / \(capText)（已用 \(eval.percentUsed)%）"
+            : "daily spend \(spent) of \(capText) (\(eval.percentUsed)% used)"
     }
 }

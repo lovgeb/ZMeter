@@ -288,7 +288,8 @@ final class StatusBarState: ObservableObject {
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
         statusBarNow: Date = .distantPast,
-        resolvedMode: StatusBarQuotaMode? = nil
+        resolvedMode: StatusBarQuotaMode? = nil,
+        currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> Bool {
         let mode = resolvedMode ?? StatusBarQuotaMode.resolve(
             from: quotas,
@@ -301,12 +302,14 @@ final class StatusBarState: ObservableObject {
         let formattedSpend = SpendBudgetFormatter.menuBarReadout(
             todaySpendUSD: todaySpendUSD,
             monthSpendUSD: monthSpendUSD,
-            settings: quotaSettings
+            settings: quotaSettings,
+            currencyContext: currencyContext
         )
         let spendSummary = SpendBudgetFormatter.menuBarAccessibilitySummary(
             todaySpendUSD: todaySpendUSD,
             monthSpendUSD: monthSpendUSD,
-            settings: quotaSettings
+            settings: quotaSettings,
+            currencyContext: currencyContext
         )
         let next = StatusBarContent(
             mode: mode,

@@ -2527,10 +2527,12 @@ private extension BottomDockBarView {
                     Button(month.title) {
                         guard !store.isExporting else { return }
                         let subscriptions = store.subscriptions
+                        let currencyContext = store.currencyDisplayContext
                         Task {
                             if let url = await ReportExporter.saveImage(
                                 month,
                                 subscriptions: subscriptions,
+                                currencyContext: currencyContext,
                                 onExportStateChange: { store.setExporting($0) }
                             ) {
                                 store.notifyExported(url: url)
@@ -2546,10 +2548,12 @@ private extension BottomDockBarView {
                     Button(year.title) {
                         guard !store.isExporting else { return }
                         let subscriptions = store.subscriptions
+                        let currencyContext = store.currencyDisplayContext
                         Task {
                             if let url = await ReportExporter.saveImage(
                                 year,
                                 subscriptions: subscriptions,
+                                currencyContext: currencyContext,
                                 onExportStateChange: { store.setExporting($0) }
                             ) {
                                 store.notifyExported(url: url)
@@ -2579,14 +2583,17 @@ private extension BottomDockBarView {
         availability: ExportMenuAvailability
     ) -> some View {
         if availability.showCopyImage {
+            let currencyContext = store.currencyDisplayContext
             Section(L("Copy image")) {
                 if availability.showMonthlyImage {
                     Menu(L("Monthly image")) {
                         ForEach(Array(snapshot.months.prefix(12))) { month in
                             Button(month.title) {
-                                let subscriptions = store.subscriptions
+                                let subs = store.subscriptions
                                 runCopyImageTask(label: month.title) {
-                                    await ReportExporter.copyImage(month, subscriptions: subscriptions)
+                                    await ReportExporter.copyImage(
+                                        month, subscriptions: subs, currencyContext: currencyContext
+                                    )
                                 }
                             }
                         }
@@ -2596,9 +2603,11 @@ private extension BottomDockBarView {
                     Menu(L("Yearly image")) {
                         ForEach(Array(snapshot.years.prefix(5))) { year in
                             Button(year.title) {
-                                let subscriptions = store.subscriptions
+                                let subs = store.subscriptions
                                 runCopyImageTask(label: year.title) {
-                                    await ReportExporter.copyImage(year, subscriptions: subscriptions)
+                                    await ReportExporter.copyImage(
+                                        year, subscriptions: subs, currencyContext: currencyContext
+                                    )
                                 }
                             }
                         }
@@ -2609,13 +2618,11 @@ private extension BottomDockBarView {
                         ? "\(activeYear)年 " + L("Subscription ledger")
                         : "\(activeYear) " + L("Subscription ledger")
                     Button(ledgerLabel) {
-                        let subscriptions = store.subscriptions
-                        let calendar = snapshot.calendar
+                        let subs = store.subscriptions
+                        let cal = snapshot.calendar
                         runCopyImageTask(label: ledgerLabel) {
                             await SubscriptionLedgerExporter.copyImage(
-                                year: activeYear,
-                                subscriptions: subscriptions,
-                                calendar: calendar
+                                year: activeYear, subscriptions: subs, calendar: cal, currencyContext: currencyContext
                             )
                         }
                     }
@@ -2682,11 +2689,13 @@ private extension BottomDockBarView {
                     guard !store.isExporting else { return }
                     let subscriptions = store.subscriptions
                     let calendar = snapshot.calendar
+                    let currencyContext = store.currencyDisplayContext
                     Task {
                         if let url = await SubscriptionLedgerExporter.saveImage(
                             year: activeYear,
                             subscriptions: subscriptions,
                             calendar: calendar,
+                            currencyContext: currencyContext,
                             onExportStateChange: { store.setExporting($0) }
                         ) {
                             store.notifyExported(url: url)
