@@ -9980,7 +9980,7 @@ final class ZMeterTests: XCTestCase {
             )
         ]
         let positiveROI = SubscriptionROI.evaluate(items: usdItems, estimatedAPIUSD: 96.40)
-        XCTAssertTrue(positiveROI.isPureUSDComparison)
+        XCTAssertTrue(positiveROI.isComparable)
         XCTAssertEqual(positiveROI.netSavingsUSD ?? 0, 56.40, accuracy: 0.001)
         XCTAssertEqual(positiveROI.valueMultiple ?? 0, 2.41, accuracy: 0.001)
         XCTAssertEqual(positiveROI.headerSubtitle(chinese: false)?.text, "+$56.40 saved (2.4x)")
@@ -9990,7 +9990,7 @@ final class ZMeterTests: XCTestCase {
 
         // Pure USD negative ROI (API value below paid subscription)
         let negativeROI = SubscriptionROI.evaluate(items: usdItems, estimatedAPIUSD: 18.00)
-        XCTAssertTrue(negativeROI.isPureUSDComparison)
+        XCTAssertTrue(negativeROI.isComparable)
         XCTAssertEqual(negativeROI.netSavingsUSD ?? 0, -22.00, accuracy: 0.001)
         XCTAssertEqual(negativeROI.headerSubtitle(chinese: false)?.text, "-$22.00 (0.5x)")
         XCTAssertEqual(negativeROI.headerSubtitle(chinese: false)?.isPositive, false)
@@ -10004,7 +10004,7 @@ final class ZMeterTests: XCTestCase {
             )
         ]
         let cnyROI = SubscriptionROI.evaluate(items: cnyItems, estimatedAPIUSD: 96.40)
-        XCTAssertFalse(cnyROI.isPureUSDComparison)
+        XCTAssertFalse(cnyROI.isComparable)
         XCTAssertNil(cnyROI.netSavingsUSD)
         XCTAssertNil(cnyROI.valueMultiple)
         XCTAssertEqual(cnyROI.headerSubtitle(chinese: false)?.text, "USD API est.")
@@ -10013,7 +10013,7 @@ final class ZMeterTests: XCTestCase {
 
         // Mixed CNY + USD: no fabricated FX conversion
         let mixedROI = SubscriptionROI.evaluate(items: usdItems + cnyItems, estimatedAPIUSD: 96.40)
-        XCTAssertFalse(mixedROI.isPureUSDComparison)
+        XCTAssertFalse(mixedROI.isComparable)
         XCTAssertNil(mixedROI.netSavingsUSD)
         XCTAssertEqual(mixedROI.headerSubtitle(chinese: false)?.text, "USD API est.")
 
@@ -10025,7 +10025,7 @@ final class ZMeterTests: XCTestCase {
             )
         ]
         let incomeROI = SubscriptionROI.evaluate(items: incomeItems, estimatedAPIUSD: 50.00)
-        XCTAssertFalse(incomeROI.isPureUSDComparison)
+        XCTAssertFalse(incomeROI.isComparable)
         XCTAssertNil(incomeROI.netSavingsUSD)
     }
 

@@ -126,14 +126,6 @@ enum ZMeterLogFileSecurity {
         let size: Int64
     }
 
-    /// Reads `logURL` using `O_RDONLY | O_NOFOLLOW | O_CLOEXEC` after verifying both
-    /// the parent directory (`lstat` `S_IFDIR`) and the opened descriptor (`fstat` `S_IFREG`).
-    static func readSecureRegularFile(at logURL: URL) -> Data? {
-        guard let opened = openSecureRegularFile(at: logURL) else { return nil }
-        defer { close(opened.descriptor) }
-        return POSIXFileSecurity.readAll(from: opened.descriptor)
-    }
-
     /// Reads trailing chunks of `logURL` backwards from EOF until at least `maxLines` complete
     /// non-empty lines are captured or byte offset 0 is reached. Enforces the same `lstat`
     /// directory check, `O_RDONLY | O_NOFOLLOW | O_CLOEXEC`, and `fstat` `S_IFREG` checks.

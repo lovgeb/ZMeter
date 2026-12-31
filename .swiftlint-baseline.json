@@ -3285,27 +3285,12 @@
     }
   },
   {
-    "text": "        {",
-    "violation": {
-      "location": {
-        "character": 9,
-        "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 374
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
     "text": "public enum SubscriptionFmt {",
     "violation": {
       "location": {
         "character": 8,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 483
+        "line": 473
       },
       "reason": "Enum body should span 250 lines or less excluding comments and whitespace: currently spans 348 lines",
       "ruleDescription": "Type bodies should not span too many lines",
@@ -3320,7 +3305,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 520
+        "line": 510
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3335,7 +3320,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 526
+        "line": 516
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 22",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -3350,7 +3335,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 526
+        "line": 516
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 85 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -3365,7 +3350,22 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 554
+        "line": 544
+      },
+      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
+      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
+      "ruleIdentifier": "opening_brace",
+      "ruleName": "Opening Brace Spacing",
+      "severity": "warning"
+    }
+  },
+  {
+    "text": "                {",
+    "violation": {
+      "location": {
+        "character": 17,
+        "file": "Sources/ZMeterCore/Subscriptions.swift",
+        "line": 553
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3390,12 +3390,12 @@
     }
   },
   {
-    "text": "                {",
+    "text": "        {",
     "violation": {
       "location": {
-        "character": 17,
+        "character": 9,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 573
+        "line": 602
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3410,7 +3410,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 612
+        "line": 627
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3425,7 +3425,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 637
+        "line": 658
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3440,22 +3440,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 668
-      },
-      "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
-      "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
-      "ruleIdentifier": "opening_brace",
-      "ruleName": "Opening Brace Spacing",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        {",
-    "violation": {
-      "location": {
-        "character": 9,
-        "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 674
+        "line": 664
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -3470,9 +3455,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Subscriptions.swift",
-        "line": 914
+        "line": 904
       },
-      "reason": "File should contain 400 lines or less: currently contains 914",
+      "reason": "File should contain 400 lines or less: currently contains 904",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

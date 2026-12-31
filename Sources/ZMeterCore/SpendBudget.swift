@@ -243,10 +243,6 @@ public enum SpendBudgetEvaluator {
 }
 
 public extension QuotaDisplaySettings {
-    var hasAnySpendCap: Bool {
-        dailySpendCapUSD != nil || monthlySpendCapUSD != nil || !agentMonthlySpendCapsUSD.isEmpty
-    }
-
     func monthlySpendCapUSD(forAgent rawKey: String) -> Double? {
         let key = SubscriptionAttribution.canonicalKey(for: rawKey)
         guard !key.isEmpty else { return nil }

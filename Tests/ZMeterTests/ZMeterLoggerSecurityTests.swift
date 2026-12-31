@@ -189,8 +189,8 @@ extension ZMeterLoggerSecurityTests {
         ]
 
         for testCase in cases {
-            try Data(testCase.content.utf8).write(to: logURL)
-            let fullData = try XCTUnwrap(ZMeterLogFileSecurity.readSecureRegularFile(at: logURL))
+            let fullData = Data(testCase.content.utf8)
+            try fullData.write(to: logURL)
             let tailData = try XCTUnwrap(
                 ZMeterLogFileSecurity.readSecureTailOfRegularFile(
                     at: logURL,

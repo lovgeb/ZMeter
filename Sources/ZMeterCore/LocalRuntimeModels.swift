@@ -130,17 +130,8 @@ public struct LocalRuntimeSettings: Codable, Equatable, Sendable {
         enabledOverrides[kind.rawValue] ?? isInstalled
     }
 
-    public func isExplicitlyEnabled(_ kind: LocalRuntimeKind) -> Bool {
-        enabledOverrides[kind.rawValue] == true
-    }
-
     public func port(for kind: LocalRuntimeKind) -> Int {
         portOverrides[kind.rawValue] ?? kind.defaultPort
-    }
-
-    public func hasCustomPort(for kind: LocalRuntimeKind) -> Bool {
-        guard let override = portOverrides[kind.rawValue] else { return false }
-        return override != kind.defaultPort
     }
 
     public mutating func setEnabled(_ enabled: Bool?, for kind: LocalRuntimeKind) {
