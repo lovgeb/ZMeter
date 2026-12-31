@@ -254,33 +254,52 @@ private extension ProjectBreakdownCodexBranchTests {
         let days: [NormalizedDay] = [
             NormalizedDay(
                 date: "2026-04-10",
-                totals: GraphJSON.Totals(tokens: 2500, cost: 25.0, messages: 3),
+                totals: GraphJSON.Totals(tokens: 2500, messages: 3, cost: 25.0),
                 rows: [
-                    NormalizedClientRow(
-                        client: "codex", canonicalModel: "gpt-5-codex", rawModelId: "gpt-5-codex",
-                        providerId: "openai", tokens: GraphJSON.TokenBreakdown(input: 600, output: 400), cost: 10.0
+                    makeRow(
+                        client: "codex", model: "gpt-5-codex", provider: "openai",
+                        tokens: (input: 600, output: 400), cost: 10
                     ),
-                    NormalizedClientRow(
-                        client: "claude", canonicalModel: "claude-sonnet-4-6", rawModelId: "claude-sonnet-4-6",
-                        providerId: "anthropic", tokens: GraphJSON.TokenBreakdown(input: 300, output: 200), cost: 5.0
+                    makeRow(
+                        client: "claude", model: "claude-sonnet-4-6", provider: "anthropic",
+                        tokens: (input: 300, output: 200), cost: 5
                     ),
-                    NormalizedClientRow(
-                        client: "cursor", canonicalModel: "claude-sonnet-4-6", rawModelId: "claude-sonnet-4-6",
-                        providerId: "anthropic", tokens: GraphJSON.TokenBreakdown(input: 700, output: 300), cost: 10.0
+                    makeRow(
+                        client: "cursor", model: "claude-sonnet-4-6", provider: "anthropic",
+                        tokens: (input: 700, output: 300), cost: 10
                     )
                 ]
             ),
             NormalizedDay(
                 date: "2026-04-09",
-                totals: GraphJSON.Totals(tokens: 900, cost: 9.0, messages: 1),
+                totals: GraphJSON.Totals(tokens: 900, messages: 1, cost: 9.0),
                 rows: [
-                    NormalizedClientRow(
-                        client: "cursor", canonicalModel: "gemini-2.5-pro", rawModelId: "gemini-2.5-pro",
-                        providerId: "google", tokens: GraphJSON.TokenBreakdown(input: 600, output: 300), cost: 9.0
+                    makeRow(
+                        client: "cursor", model: "gemini-2.5-pro", provider: "google",
+                        tokens: (input: 600, output: 300), cost: 9
                     )
                 ]
             )
         ]
         return (projectUsage, days)
+    }
+
+    func makeRow(
+        client: String,
+        model: String,
+        provider: String,
+        tokens: (input: Int, output: Int),
+        cost: Double
+    ) -> NormalizedClientRow {
+        NormalizedClientRow(
+            client: client,
+            canonicalModel: model,
+            rawModelId: model,
+            providerId: provider,
+            tokens: GraphJSON.TokenBreakdown(
+                input: tokens.input, output: tokens.output, cacheRead: 0, cacheWrite: 0, reasoning: 0
+            ),
+            cost: cost
+        )
     }
 }
