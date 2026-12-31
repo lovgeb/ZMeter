@@ -128,6 +128,7 @@ final class LocalRuntimeCollectorTests: XCTestCase {
         let omlx = snapshots.first { $0.kind == .omlx }
         XCTAssertEqual(omlx?.isRunning, true)
         XCTAssertEqual(omlx?.loadedModels.map(\.name), ["mlx-community/Qwen2.5-Coder-32B"])
+        XCTAssertEqual(omlx?.loadedModels.first?.memoryBytes, 19_327_352_832)
         XCTAssertEqual(omlx?.dailyTokens, 1250)
     }
 

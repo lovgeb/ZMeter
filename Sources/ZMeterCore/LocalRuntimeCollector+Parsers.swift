@@ -216,6 +216,9 @@ public extension LocalRuntimeCollector {
         guard let number = raw as? NSNumber else { return nil }
         let value = number.doubleValue
         guard value.isFinite, value > 0 else { return nil }
-        return Int64((value * 1_048_576.0).rounded())
+        let scaled = value * 1_048_576.0
+        if !scaled.isFinite || scaled <= 0 { return nil }
+        guard let bytes = SafeNumerics.safeRoundedInt64(scaled), bytes > 0 else { return nil }
+        return bytes
     }
 }
