@@ -115,6 +115,7 @@ public extension LocalAPIRouter {
             dateFilter: dateFilter,
             agentFilter: queryItems["agent"],
             modelFilter: queryItems["model"],
+            projectFilter: queryItems["project"],
             searchText: queryItems["search"] ?? queryItems["q"] ?? "",
             sortField: parsedSort.field,
             sortAscending: parsedSort.ascending

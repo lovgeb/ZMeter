@@ -15,6 +15,7 @@ import Foundation
 public final class SessionIndexScanner: @unchecked Sendable {
     public static let shared = SessionIndexScanner()
     public static let defaultMaxTurnsPerSession = 250
+    public static let defaultCacheName = "session-index-v2.json"
 
     enum SourceKind: String, Codable, Equatable {
         case claude
@@ -36,6 +37,8 @@ public final class SessionIndexScanner: @unchecked Sendable {
         var offset: UInt64
         var lastActivitySec: Double?
         var activeModel: String?
+        var activeProject: ProjectIdentity?
+        var activeBranch: String?
         var session: IndexedSession?
     }
 
@@ -77,7 +80,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
         ompRoots: [URL]? = nil,
         codexRoots: [URL]? = nil,
         t3Reader: T3Reader? = nil,
-        cacheName: String? = "session-index-v1.json",
+        cacheName: String? = SessionIndexScanner.defaultCacheName,
         cacheDir: URL = ReaderDiskCache.cacheDir,
         coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval,
         maxTurnsPerSession: Int = SessionIndexScanner.defaultMaxTurnsPerSession

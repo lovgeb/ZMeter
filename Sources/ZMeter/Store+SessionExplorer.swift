@@ -3,9 +3,14 @@ import ZMeterCore
 
 @MainActor
 extension Store {
-    /// Opens the detached Session Explorer window, optionally pre-filtered to a spike day (`yyyy-MM-dd`).
-    func openSessionExplorer(dayKey: String? = nil) {
-        onOpenSessionExplorer?(dayKey)
+    /// Opens the detached Session Explorer window, optionally pre-filtered to a spike day (`yyyy-MM-dd`)
+    /// or a specific sanitized project (`projectKey` / `projectName`).
+    func openSessionExplorer(
+        dayKey: String? = nil,
+        projectKey: String? = nil,
+        projectName: String? = nil
+    ) {
+        onOpenSessionExplorer?(dayKey, projectKey, projectName)
     }
 
     /// Triggers an incremental background session scan if the cached index is older than `ttl`.

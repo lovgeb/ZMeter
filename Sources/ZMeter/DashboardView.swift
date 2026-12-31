@@ -551,7 +551,10 @@ struct DashboardView: View {
                 if !period.projectTotals.isEmpty {
                     ProjectsBreakdownCardView(
                         period: period,
-                        currencyContext: store.currencyDisplayContext
+                        currencyContext: store.currencyDisplayContext,
+                        onOpenProjectExplorer: { projectKey, projectName in
+                            store.openSessionExplorer(projectKey: projectKey, projectName: projectName)
+                        }
                     )
                     .id("card-by-project")
                 }

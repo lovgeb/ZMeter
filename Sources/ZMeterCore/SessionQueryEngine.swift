@@ -9,6 +9,7 @@ public enum SessionQueryEngine {
     ) -> [IndexedSession] {
         let normalizedAgent = normalizeOptional(query.agentFilter)
         let normalizedModel = normalizeOptional(query.modelFilter)
+        let normalizedProject = normalizeOptional(query.projectFilter)
         let searchTokens = query.searchText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -22,6 +23,7 @@ public enum SessionQueryEngine {
             guard query.dateFilter.matches(dayKey: session.dayKey) else { continue }
             if let normalizedAgent, !matchesAgent(session, target: normalizedAgent) { continue }
             if let normalizedModel, !matchesModel(session, target: normalizedModel) { continue }
+            if let normalizedProject, !matchesProject(session, target: normalizedProject) { continue }
             if !searchTokens.isEmpty, !matchesSearch(session, tokens: searchTokens) { continue }
             filtered.append(session)
         }
@@ -34,6 +36,10 @@ public enum SessionQueryEngine {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func matchesProject(_ session: IndexedSession, target: String) -> Bool {
+        session.projectKey?.lowercased() == target
     }
 
     private static func matchesAgent(_ session: IndexedSession, target: String) -> Bool {

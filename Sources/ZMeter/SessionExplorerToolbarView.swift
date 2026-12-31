@@ -16,7 +16,8 @@ struct SessionExplorerToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var usesTwoRowLayout: Bool {
-        let singleRowThreshold = CGFloat(860 + max(0, agentOptions.count - 2) * 85)
+        let projectPillExtra = state.selectedProjectKey != nil ? 120 : 0
+        let singleRowThreshold = CGFloat(860 + max(0, agentOptions.count - 2) * 85 + projectPillExtra)
         return availableWidth < singleRowThreshold
     }
 
@@ -39,6 +40,9 @@ struct SessionExplorerToolbarView: View {
                         if !modelOptions.isEmpty {
                             modelFilterMenu
                         }
+                        if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
+                            projectFilterPill(label: state.selectedProjectName ?? projectKey)
+                        }
                         dateFilterControl
                         Spacer(minLength: 0)
                     }
@@ -49,6 +53,9 @@ struct SessionExplorerToolbarView: View {
                     agentFilterBar
                     if !modelOptions.isEmpty {
                         modelFilterMenu
+                    }
+                    if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
+                        projectFilterPill(label: state.selectedProjectName ?? projectKey)
                     }
                     dateFilterControl
                     Spacer(minLength: 4)
@@ -184,6 +191,35 @@ struct SessionExplorerToolbarView: View {
 }
 
 private extension SessionExplorerToolbarView {
+    func projectFilterPill(label: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let fill = Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.10)
+        return HStack(spacing: 5) {
+            Image(systemName: "folder")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(Color.orange)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.orange)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 160, alignment: .leading)
+            Button { state.clearProjectFilter() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L("Clear project filter"))
+            .accessibilityLabel(L("Clear project filter"))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(fill, in: shape)
+        .overlay { shape.strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.6) }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     @ViewBuilder
     var dateFilterControl: some View {
         switch state.datePreset {

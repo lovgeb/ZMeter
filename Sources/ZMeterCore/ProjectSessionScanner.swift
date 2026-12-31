@@ -20,38 +20,45 @@ public struct ProjectSessionScanStats: Equatable, Sendable {
     }
 }
 
-/// Incremental, zero-PII local session scanner that extracts per-project token
-/// usage from Claude Code (`~/.claude/projects/**/*.jsonl`) and Oh My Pi
-/// (`~/.omp/agent/sessions/**/*.jsonl`) transcripts.
+/// Incremental, zero-PII local session scanner that extracts per-project and
+/// per-branch token usage from Claude Code (`~/.claude/projects/**/*.jsonl`),
+/// Oh My Pi (`~/.omp/agent/sessions/**/*.jsonl`), and Codex
+/// (`~/.codex/sessions/**/*.jsonl`) transcripts.
 ///
 /// Cache keys are SHA-256 digests of file paths and all working directories are
 /// sanitized to leaf folder names + opaque hashes before touching memory or disk.
 public final class ProjectSessionScanner: @unchecked Sendable {
     public static let shared = ProjectSessionScanner()
+    public static let defaultCacheName = "project-sessions-v2.json"
 
     enum SourceKind {
         case claude
         case omp
+        case codex
 
         var clientID: String {
             switch self {
             case .claude: "claude"
             case .omp: OmpReader.clientID
+            case .codex: "codex"
             }
         }
     }
 
-    private struct CachedSessionFile: Codable, Equatable {
+    struct CachedSessionFile: Codable, Equatable {
         var mtime: Double
         var size: Int
         var offset: UInt64
         var last: Double?
         var lastProject: ProjectIdentity?
+        var lastModel: String?
+        var lastBranch: String?
         var identities: [String: ProjectIdentity]
         var daily: ProjectDailyUsageTable
+        var dailyByBranch: ProjectDailyBranchUsageTable
     }
 
-    private struct DiscoveredFile {
+    struct DiscoveredFile {
         let url: URL
         let cacheKey: String
         let kind: SourceKind
@@ -62,11 +69,19 @@ public final class ProjectSessionScanner: @unchecked Sendable {
     static let cwdNeedle = Data("\"cwd\"".utf8)
     static let usageNeedle = Data("\"usage\"".utf8)
     static let workingDirNeedle = Data("\"workingDirectory\"".utf8)
+    static let projectDirNeedle = Data("\"projectDir\"".utf8)
+    static let workspaceNeedle = Data("\"workspace\"".utf8)
+    static let tokenUsageNeedle = Data("token_usage".utf8)
+    static let modelNeedle = Data("\"model\"".utf8)
+    static let gitBranchNeedle = Data("\"gitBranch\"".utf8)
+    static let gitBranchSnakeNeedle = Data("\"git_branch\"".utf8)
+    static let branchNeedle = Data("\"branch\"".utf8)
 
     private let queue = DispatchQueue(label: "zmeter.project.scanner", qos: .utility)
     private let lock = NSLock()
     private let customClaudeRoots: [URL]?
     private let customOmpRoots: [URL]?
+    private let customCodexRoots: [URL]?
     private let cacheName: String?
     private let cacheDir: URL
     private var cache: PartitionedDictionaryCache<CachedSessionFile>
@@ -81,12 +96,14 @@ public final class ProjectSessionScanner: @unchecked Sendable {
     public init(
         claudeRoots: [URL]? = nil,
         ompRoots: [URL]? = nil,
-        cacheName: String? = "project-sessions-v1.json",
+        codexRoots: [URL]? = nil,
+        cacheName: String? = ProjectSessionScanner.defaultCacheName,
         cacheDir: URL = ReaderDiskCache.cacheDir,
         coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
     ) {
         customClaudeRoots = claudeRoots
         customOmpRoots = ompRoots
+        customCodexRoots = codexRoots
         self.cacheName = cacheName
         self.cacheDir = cacheDir
         cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
@@ -174,6 +191,14 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         ]
     }
 
+    private var codexRoots: [URL] {
+        if let customCodexRoots { return customCodexRoots }
+        return [
+            FileManager.default.homeDirectoryForCurrentUser
+                .appending(path: ".codex/sessions", directoryHint: .isDirectory)
+        ]
+    }
+
     private func loadCacheIfNeeded(now: Date) {
         guard !cache.loaded else { return }
         cache.loaded = true
@@ -193,6 +218,9 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         }
         for root in ompRoots {
             collectJSONLFiles(under: root, kind: .omp, into: &discovered, stats: &stats)
+        }
+        for root in codexRoots {
+            collectJSONLFiles(under: root, kind: .codex, into: &discovered, stats: &stats)
         }
         return discovered
     }
@@ -278,71 +306,25 @@ public final class ProjectSessionScanner: @unchecked Sendable {
 }
 
 private extension ProjectSessionScanner {
-    private func parseSessionFile(
-        _ file: DiscoveredFile,
-        existing: CachedSessionFile?
-    ) -> CachedSessionFile? {
-        var daily = existing?.daily ?? [:]
-        var identities = existing?.identities ?? [:]
-        var activeProject = existing?.lastProject
-        var lastSec = existing?.last
-        let startOffset = existing?.offset ?? 0
-        let clientID = file.kind.clientID
-
-        let newOffset: UInt64
-        do {
-            newOffset = try JSONLStream.forEachLine(
-                in: file.url,
-                fromOffset: startOffset,
-                followSymlinks: false
-            ) { lineData in
-                guard Self.mightContainProjectOrUsage(lineData) else { return true }
-                guard let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
-                    return false
-                }
-                if let extractedProject = Self.extractProjectIdentity(from: json) {
-                    activeProject = extractedProject
-                    identities[extractedProject.projectKey] = extractedProject
-                }
-                guard let project = activeProject,
-                      let record = extractUsageRecord(from: json, kind: file.kind) else { return true }
-
-                let dayKey = dates.dayKey(for: record.date)
-                let modelKey = record.model.lowercased()
-                daily[dayKey, default: [:]][project.projectKey, default: [:]][clientID, default: [:]][
-                    modelKey,
-                    default: ProjectDayUsage()
-                ].add(record.usage)
-                identities[project.projectKey] = project
-
-                let tsSec = record.date.timeIntervalSince1970
-                if tsSec > (lastSec ?? -Double.infinity) {
-                    lastSec = tsSec
-                }
-                return true
-            }
-        } catch {
-            return nil
-        }
-
-        return CachedSessionFile(
-            mtime: file.mtime.timeIntervalSince1970,
-            size: file.size,
-            offset: newOffset,
-            last: lastSec,
-            lastProject: activeProject,
-            identities: identities,
-            daily: daily
-        )
-    }
-
     private func buildSummary() -> ProjectUsageSummary {
         var merged = ProjectUsageSummary(revision: revision)
         for entry in cache.hot.values {
-            merged.merge(ProjectUsageSummary(identities: entry.identities, daily: entry.daily))
+            merged.merge(
+                ProjectUsageSummary(
+                    identities: entry.identities,
+                    daily: entry.daily,
+                    dailyByBranch: entry.dailyByBranch
+                )
+            )
         }
         for entry in cache.cold.values {
-            merged.merge(ProjectUsageSummary(identities: entry.identities, daily: entry.daily))
+            merged.merge(
+                ProjectUsageSummary(
+                    identities: entry.identities,
+                    daily: entry.daily,
+                    dailyByBranch: entry.dailyByBranch
+                )
+            )
         }
         return merged
     }
