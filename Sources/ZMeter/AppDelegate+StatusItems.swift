@@ -220,7 +220,9 @@ extension AppDelegate {
                 quotaHealth: store.quotaHealth,
                 lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
                 providerStatuses: scopedStatuses,
-                limitingSelection: item.limitingWindow != nil ? store.limitingQuotaSelection : nil
+                limitingSelection: item.limitingWindow != nil ? store.limitingQuotaSelection : nil,
+                allQuotas: store.quotas,
+                hidePersonalInfo: store.quotaSettings.hidePersonalInfo
             )
             if button.toolTip != tooltip {
                 button.toolTip = tooltip

@@ -634,6 +634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         menu.addItem(makeMenuItem(for: .settings))
         menu.addItem(makeKeepAwakeMenuItem())
         menu.addItem(makeProviderStatusMenuItem())
+        menu.addItem(makeHidePersonalInfoMenuItem())
 
         let login = NSMenuItem(
             title: Self.launchAtLoginMenuTitle(for: store.launchAtLoginState),
@@ -1002,7 +1003,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 quotaHealth: store.quotaHealth,
                 lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
                 providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:],
-                limitingSelection: store.limitingQuotaSelection
+                limitingSelection: store.limitingQuotaSelection,
+                allQuotas: store.quotas,
+                hidePersonalInfo: store.quotaSettings.hidePersonalInfo
             )
             if button.toolTip != tooltip {
                 button.toolTip = tooltip
@@ -1031,6 +1034,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
         limitingSelection: LimitingQuotaSelection? = nil,
+        allQuotas: [ProviderQuota] = [],
+        hidePersonalInfo: Bool = false,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
@@ -1077,42 +1082,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
                 + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
         )
+        let resolvedAllQuotas = allQuotas.isEmpty ? (activeQuotas.isEmpty ? statusBarQuotas : activeQuotas) : allQuotas
         let sectionContext = TooltipSectionContext(
+            statusBarStyle: statusBarStyle,
+            ringStyle: ringStyle,
+            providerStyles: providerStyles,
             quotaOrientation: quotaOrientation,
             resetTimeDisplayStyle: resetTimeDisplayStyle,
             paceSchedule: paceSchedule,
+            allQuotas: resolvedAllQuotas,
+            hidePersonalInfo: hidePersonalInfo,
             chinese: chinese,
             calendar: calendar,
             now: now
         )
-        if !statusBarQuotas.isEmpty {
-            lines.append("")
-            appendLimitingTooltipLine(limitingSelection, context: sectionContext, to: &lines)
-            if statusBarQuotas.count >= 2 {
-                let orderNames = statusBarQuotas.map(\.provider).joined(separator: " → ")
-                lines.append(chinese ? "从左到右：\(orderNames)" : "Left to right: \(orderNames)")
-            }
-            let defaultStyle = StatusBarProviderStyle(quotaStyle: statusBarStyle, ringStyle: ringStyle)
-            var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
-            for quota in statusBarQuotas {
-                let style = providerStyles[quota.accountKey] ?? defaultStyle
-                if let idx = groups.firstIndex(where: { $0.style == style }) {
-                    groups[idx].providers.append(quota.displayTitle)
-                } else {
-                    groups.append((style: style, providers: [quota.displayTitle]))
-                }
-            }
-            if groups.count == 1, let only = groups.first {
-                lines.append(only.style.legend(orientation: quotaOrientation, chinese: chinese))
-            } else {
-                let sep = chinese ? "：" : ": "
-                for group in groups {
-                    let names = group.providers.joined(separator: " / ")
-                    let legend = group.style.legend(orientation: quotaOrientation, chinese: chinese)
-                    lines.append("\(names)\(sep)\(legend)")
-                }
-            }
-        }
+        appendStatusBarSummary(
+            statusBarQuotas: statusBarQuotas,
+            limitingSelection: limitingSelection,
+            context: sectionContext,
+            to: &lines
+        )
         let statusBarKeys = Set(statusBarQuotas.map(\.accountKey))
         let menuBarQuotas = activeQuotas.filter { statusBarKeys.contains($0.accountKey) }
         let popoverHeaderQuotas = activeQuotas.filter { !statusBarKeys.contains($0.accountKey) }
@@ -1136,12 +1125,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     }
 
     private struct TooltipSectionContext {
+        let statusBarStyle: StatusBarQuotaStyle
+        let ringStyle: StatusBarRingStyle
+        let providerStyles: [String: StatusBarProviderStyle]
         let quotaOrientation: StatusBarQuotaOrientation
         let resetTimeDisplayStyle: ResetTimeDisplayStyle
         let paceSchedule: QuotaPaceSchedule
+        let allQuotas: [ProviderQuota]
+        let hidePersonalInfo: Bool
         let chinese: Bool
         let calendar: Calendar
         let now: Date
+    }
+
+    private static func appendStatusBarSummary(
+        statusBarQuotas: [ProviderQuota],
+        limitingSelection: LimitingQuotaSelection?,
+        context: TooltipSectionContext,
+        to lines: inout [String]
+    ) {
+        guard !statusBarQuotas.isEmpty else { return }
+        lines.append("")
+        appendLimitingTooltipLine(limitingSelection, context: context, to: &lines)
+        if statusBarQuotas.count >= 2 {
+            let orderNames = statusBarQuotas.map(\.provider).joined(separator: " → ")
+            lines.append(context.chinese ? "从左到右：\(orderNames)" : "Left to right: \(orderNames)")
+        }
+        let defaultStyle = StatusBarProviderStyle(quotaStyle: context.statusBarStyle, ringStyle: context.ringStyle)
+        var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
+        for quota in statusBarQuotas {
+            let style = context.providerStyles[quota.accountKey] ?? defaultStyle
+            let title = quota.displayTitle(in: context.allQuotas, hidePersonalInfo: context.hidePersonalInfo)
+            if let idx = groups.firstIndex(where: { $0.style == style }) {
+                groups[idx].providers.append(title)
+            } else {
+                groups.append((style: style, providers: [title]))
+            }
+        }
+        if groups.count == 1, let only = groups.first {
+            lines.append(only.style.legend(orientation: context.quotaOrientation, chinese: context.chinese))
+        } else {
+            let sep = context.chinese ? "：" : ": "
+            for group in groups {
+                let names = group.providers.joined(separator: " / ")
+                let legend = group.style.legend(orientation: context.quotaOrientation, chinese: context.chinese)
+                lines.append("\(names)\(sep)\(legend)")
+            }
+        }
     }
 
     private static func appendLimitingTooltipLine(
@@ -1150,11 +1180,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         to lines: inout [String]
     ) {
         guard let selection else { return }
+        let providerName = PersonalInfoRedaction.limitingProviderName(
+            providerKey: selection.providerKey,
+            fallbackName: selection.providerName,
+            in: context.allQuotas,
+            hidePersonalInfo: context.hidePersonalInfo
+        )
         lines.append(
             LimitingQuotaFormatter.tooltipHeaderLine(
                 for: selection,
                 orientation: context.quotaOrientation,
                 resetTimeDisplayStyle: context.resetTimeDisplayStyle,
+                providerNameOverride: providerName,
                 now: context.now,
                 calendar: context.calendar,
                 chinese: context.chinese
@@ -1175,7 +1212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             if index > 0 {
                 lines.append("")
             }
-            lines.append(quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)")
+            lines.append(quota.headerTitle(in: context.allQuotas, hidePersonalInfo: context.hidePersonalInfo))
             for metric in quota.metrics {
                 let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
                     .flatMap(SafeNumerics.clampedRoundedPercent)

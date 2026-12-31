@@ -114,6 +114,7 @@ struct ProjectsBreakdownCardView: View {
 
     let period: PeriodSnapshot
     var currencyContext: CurrencyDisplayContext = .usdFallback
+    var hidePersonalInfo: Bool = false
     var chinese: Bool = prefersChinese
     var onOpenProjectExplorer: ((String, String) -> Void)?
 
@@ -211,23 +212,21 @@ private extension ProjectsBreakdownCardView {
     private func projectRows(model: ProjectCardDisplayModel) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(model.primaryProjects.enumerated()), id: \.element.id) { index, project in
-                projectRowBlock(project: project, dotColor: projectColor(at: index), isMuted: false)
+                projectRowBlock(
+                    project: project,
+                    position: index + 1,
+                    dotColor: projectColor(at: index),
+                    isMuted: false
+                )
             }
-
             if let otherSummary = model.otherSummary {
                 otherRow(summary: otherSummary, overflow: model.overflowProjects)
             }
-
             if let unattributed = model.unattributed {
                 if !model.primaryProjects.isEmpty || model.otherSummary != nil {
-                    CardHairline()
-                        .padding(.vertical, 2)
+                    CardHairline().padding(.vertical, 2)
                 }
-                projectRowBlock(
-                    project: unattributed,
-                    dotColor: mutedDotColor,
-                    isMuted: true
-                )
+                projectRowBlock(project: unattributed, position: 0, dotColor: mutedDotColor, isMuted: true)
             }
         }
     }
@@ -271,6 +270,7 @@ private extension ProjectsBreakdownCardView {
                 ForEach(Array(overflow.enumerated()), id: \.element.id) { idx, project in
                     projectRowBlock(
                         project: project,
+                        position: ProjectCardDisplayModel.maxPrimaryProjects + idx + 1,
                         dotColor: projectColor(at: ProjectCardDisplayModel.maxPrimaryProjects + idx),
                         isMuted: false
                     )
@@ -281,10 +281,14 @@ private extension ProjectsBreakdownCardView {
     }
 
     @ViewBuilder
-    private func projectRowBlock(project: ProjectPeriodUsage, dotColor: Color, isMuted: Bool) -> some View {
+    private func projectRowBlock(project: ProjectPeriodUsage, position: Int, dotColor: Color,
+                                 isMuted: Bool) -> some View
+    {
         let isExpandable = !project.breakdown.isEmpty || (!project.isUnattributed && !project.branchBreakdown.isEmpty)
         let isExpanded = expandedProjectIDs.contains(project.id)
-        let title = project.isUnattributed ? L("Unattributed", chinese: chinese) : project.name
+        let title = PersonalInfoRedaction.projectDisplayTitle(
+            for: project, position: position, hidePersonalInfo: hidePersonalInfo, chinese: chinese
+        )
         let metrics = metricsText(for: project)
         let tooltip = project.isUnattributed
             ? L("Usage from agents that do not write local project directory logs.", chinese: chinese)
@@ -316,7 +320,7 @@ private extension ProjectsBreakdownCardView {
             }
 
             if isExpanded, isExpandable {
-                breakdownPanel(for: project)
+                breakdownPanel(for: project, displayTitle: title)
             }
         }
     }

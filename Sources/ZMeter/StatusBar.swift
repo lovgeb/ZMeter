@@ -178,6 +178,8 @@ struct StatusBarContent: Equatable {
     let quotaHealth: QuotaHealthState
     let lastSuccessfulQuotaFetch: Date?
     let providerStatuses: [String: ProviderServiceStatus]
+    let allQuotas: [ProviderQuota]
+    let hidePersonalInfo: Bool
 
     init(
         mode: StatusBarQuotaMode,
@@ -193,7 +195,9 @@ struct StatusBarContent: Equatable {
         statusBarNow: Date = .distantPast,
         quotaHealth: QuotaHealthState = QuotaHealthState(),
         lastSuccessfulQuotaFetch: Date? = nil,
-        providerStatuses: [String: ProviderServiceStatus] = [:]
+        providerStatuses: [String: ProviderServiceStatus] = [:],
+        allQuotas: [ProviderQuota] = [],
+        hidePersonalInfo: Bool = false
     ) {
         self.mode = mode
         self.layoutMode = layoutMode
@@ -215,33 +219,21 @@ struct StatusBarContent: Equatable {
         self.quotaHealth = normalizedHealth
         self.lastSuccessfulQuotaFetch = normalizedLastFetch
         self.providerStatuses = activeIncidents
+        self.allQuotas = allQuotas
+        self.hidePersonalInfo = hidePersonalInfo
         readoutText = StatusBarView.readoutText(
-            mode: mode,
-            tokens: formattedTodayTokens,
-            spend: formattedSpendReadout,
-            readoutMode: readoutMode,
-            quotaOrientation: quotaOrientation,
-            resetTimeDisplayStyle: resetTimeDisplayStyle,
-            now: statusBarNow
+            mode: mode, tokens: formattedTodayTokens, spend: formattedSpendReadout, readoutMode: readoutMode,
+            quotaOrientation: quotaOrientation, resetTimeDisplayStyle: resetTimeDisplayStyle, now: statusBarNow
         )
         stackedRowReadouts = StatusBarView.stackedRowReadouts(
-            mode: mode,
-            layoutMode: layoutMode,
-            readoutMode: readoutMode,
-            quotaOrientation: quotaOrientation,
-            resetTimeDisplayStyle: resetTimeDisplayStyle,
-            now: statusBarNow
+            mode: mode, layoutMode: layoutMode, readoutMode: readoutMode,
+            quotaOrientation: quotaOrientation, resetTimeDisplayStyle: resetTimeDisplayStyle, now: statusBarNow
         )
         accessibilityText = StatusBarView.accessibilityText(
-            tokens: formattedTodayTokens,
-            mode: mode,
-            quotaOrientation: quotaOrientation,
-            paceSchedule: resolvedSchedule,
-            quotaHealth: normalizedHealth,
-            lastSuccessfulQuotaFetch: normalizedLastFetch,
-            providerStatuses: activeIncidents,
-            spendSummary: spendAccessibilitySummary,
-            now: statusBarNow
+            tokens: formattedTodayTokens, mode: mode, allQuotas: allQuotas, hidePersonalInfo: hidePersonalInfo,
+            quotaOrientation: quotaOrientation, paceSchedule: resolvedSchedule, quotaHealth: normalizedHealth,
+            lastSuccessfulQuotaFetch: normalizedLastFetch, providerStatuses: activeIncidents,
+            spendSummary: spendAccessibilitySummary, now: statusBarNow
         )
     }
 
@@ -262,6 +254,7 @@ struct StatusBarContent: Equatable {
             && lhs.quotaHealth == rhs.quotaHealth
             && lhs.lastSuccessfulQuotaFetch == rhs.lastSuccessfulQuotaFetch
             && lhs.providerStatuses == rhs.providerStatuses
+            && lhs.hidePersonalInfo == rhs.hidePersonalInfo
     }
 }
 
@@ -324,7 +317,9 @@ final class StatusBarState: ObservableObject {
             statusBarNow: statusBarNow,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            providerStatuses: providerStatuses
+            providerStatuses: providerStatuses,
+            allQuotas: quotas,
+            hidePersonalInfo: quotaSettings.hidePersonalInfo
         )
         return update(content: next)
     }
@@ -472,91 +467,7 @@ struct StatusBarView: View {
         )
     }
 
-    static func accessibilityText(
-        tokens: String,
-        mode: StatusBarQuotaMode,
-        quotaOrientation: StatusBarQuotaOrientation = .remaining,
-        paceSchedule: QuotaPaceSchedule? = nil,
-        quotaHealth: QuotaHealthState = QuotaHealthState(),
-        lastSuccessfulQuotaFetch: Date? = nil,
-        providerStatuses: [String: ProviderServiceStatus] = [:],
-        spendSummary: String? = nil,
-        now: Date = Date(),
-        chinese: Bool = prefersChinese
-    ) -> String {
-        accessibilityText(
-            tokens: tokens,
-            quotas: mode.displayedQuotas,
-            limitingSelection: mode.limitingSelection,
-            quotaOrientation: quotaOrientation,
-            paceSchedule: paceSchedule ?? mode.paceSchedule,
-            quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            providerStatuses: providerStatuses,
-            spendSummary: spendSummary,
-            now: now,
-            chinese: chinese
-        )
-    }
-
-    static func accessibilityText(
-        tokens: String,
-        quotas: [ProviderQuota],
-        limitingSelection: LimitingQuotaSelection? = nil,
-        quotaOrientation: StatusBarQuotaOrientation = .remaining,
-        paceSchedule: QuotaPaceSchedule = .default,
-        quotaHealth: QuotaHealthState = QuotaHealthState(),
-        lastSuccessfulQuotaFetch: Date? = nil,
-        providerStatuses: [String: ProviderServiceStatus] = [:],
-        spendSummary: String? = nil,
-        now: Date = Date(),
-        chinese: Bool = prefersChinese
-    ) -> String {
-        var parts = [chinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
-        if let spendSummary, !spendSummary.isEmpty {
-            parts.append(spendSummary)
-        }
-        if let limitingSelection {
-            parts.append(LimitingQuotaFormatter.accessibilityFragment(for: limitingSelection, chinese: chinese))
-        }
-        for quota in quotas {
-            let qParts = [
-                windowAccessibilityText(
-                    remainingPercent: quota.sessionRemainingPercent,
-                    label: (english: "5h", chinese: "5小时"),
-                    quotaOrientation: quotaOrientation,
-                    chinese: chinese
-                ) {
-                    QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
-                },
-                windowAccessibilityText(
-                    remainingPercent: quota.weeklyRemainingPercent,
-                    label: (english: "weekly", chinese: "本周"),
-                    quotaOrientation: quotaOrientation,
-                    chinese: chinese
-                ) {
-                    QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
-                }
-            ].compactMap { $0 }
-            if !qParts.isEmpty {
-                parts.append("\(quota.displayTitle) " + qParts.joined(separator: ", "))
-            }
-        }
-        if let healthPart = quotaHealthAccessibilityPart(
-            quotaHealth: quotaHealth,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            now: now,
-            chinese: chinese
-        ) {
-            parts.append(healthPart)
-        }
-        parts.append(contentsOf: ProviderServiceStatus.sortedIncidents(from: providerStatuses).map {
-            $0.formattedIncident(style: .accessibility, chinese: chinese)
-        })
-        return parts.joined(separator: ", ")
-    }
-
-    private static func windowAccessibilityText(
+    static func windowAccessibilityText(
         remainingPercent: Double?,
         label: (english: String, chinese: String),
         quotaOrientation: StatusBarQuotaOrientation,
@@ -578,7 +489,7 @@ struct StatusBarView: View {
         return text
     }
 
-    private static func quotaHealthAccessibilityPart(
+    static func quotaHealthAccessibilityPart(
         quotaHealth: QuotaHealthState,
         lastSuccessfulQuotaFetch: Date?,
         now: Date,

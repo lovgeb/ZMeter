@@ -27,7 +27,7 @@ extension ProjectCardDisplayModel {
 }
 
 extension ProjectsBreakdownCardView {
-    func breakdownPanel(for project: ProjectPeriodUsage) -> some View {
+    func breakdownPanel(for project: ProjectPeriodUsage, displayTitle: String? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let hasBranches = !project.isUnattributed && !project.branchBreakdown.isEmpty
         let activeMode: BreakdownMode = hasBranches
@@ -55,7 +55,11 @@ extension ProjectsBreakdownCardView {
             } else if let onOpenProjectExplorer {
                 CardHairline()
                     .padding(.top, 2)
-                viewSessionsButton(project: project, action: onOpenProjectExplorer)
+                viewSessionsButton(
+                    project: project,
+                    displayTitle: displayTitle ?? project.name,
+                    action: onOpenProjectExplorer
+                )
             }
         }
         .padding(.horizontal, 9)
@@ -165,12 +169,13 @@ extension ProjectsBreakdownCardView {
 
     private func viewSessionsButton(
         project: ProjectPeriodUsage,
+        displayTitle: String,
         action: @escaping (String, String) -> Void
     ) -> some View {
         HStack {
             Spacer(minLength: 0)
             Button {
-                action(project.id, project.name)
+                action(project.id, displayTitle)
             } label: {
                 HStack(spacing: 4) {
                     Text(L("View sessions", chinese: chinese))

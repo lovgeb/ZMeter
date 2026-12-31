@@ -26,15 +26,17 @@ enum LimitingQuotaFormatter {
     static func settingsBannerText(
         for selection: LimitingQuotaSelection,
         orientation: StatusBarQuotaOrientation = .remaining,
+        providerNameOverride: String? = nil,
         chinese: Bool = prefersChinese
     ) -> String {
+        let providerName = providerNameOverride ?? selection.providerName
         let windowTitle = selection.window.displayTitle(chinese: chinese)
         let detail = statusDetail(for: selection, orientation: orientation, chinese: chinese)
         let prefix = L("Currently limiting", chinese: chinese)
         if chinese {
-            return "\(prefix)：\(selection.providerName) · \(windowTitle)（\(detail)）"
+            return "\(prefix)：\(providerName) · \(windowTitle)（\(detail)）"
         }
-        return "\(prefix): \(selection.providerName) · \(windowTitle) (\(detail))"
+        return "\(prefix): \(providerName) · \(windowTitle) (\(detail))"
     }
 
     /// Top limiting summary line rendered in the menu bar hover tooltip, e.g.:
@@ -44,11 +46,13 @@ enum LimitingQuotaFormatter {
         for selection: LimitingQuotaSelection,
         orientation: StatusBarQuotaOrientation = .remaining,
         resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
+        providerNameOverride: String? = nil,
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
         chinese: Bool = prefersChinese
     ) -> String {
+        let providerName = providerNameOverride ?? selection.providerName
         let prefix = L("Limiting", chinese: chinese)
         let windowTitle = selection.window.displayTitle(chinese: chinese)
         let percentLabel = percentFragment(
@@ -79,20 +83,22 @@ enum LimitingQuotaFormatter {
         }
         let body = segments.joined(separator: " · ")
         if chinese {
-            return "\(prefix)：\(selection.providerName) · \(body)"
+            return "\(prefix)：\(providerName) · \(body)"
         }
-        return "\(prefix): \(selection.providerName) · \(body)"
+        return "\(prefix): \(providerName) · \(body)"
     }
 
     /// Concise VoiceOver fragment naming the active limiting provider and window.
     static func accessibilityFragment(
         for selection: LimitingQuotaSelection,
+        providerNameOverride: String? = nil,
         chinese: Bool = prefersChinese
     ) -> String {
+        let providerName = providerNameOverride ?? selection.providerName
         let windowTitle = selection.window.lowercaseTitle(chinese: chinese)
         let base = chinese
-            ? "当前受限 \(selection.providerName) \(windowTitle)"
-            : "limiting \(selection.providerName) \(windowTitle)"
+            ? "当前受限 \(providerName) \(windowTitle)"
+            : "limiting \(providerName) \(windowTitle)"
         guard let paceNote = paceDetail(for: selection, chinese: chinese) else {
             return base
         }

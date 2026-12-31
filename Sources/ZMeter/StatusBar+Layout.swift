@@ -66,12 +66,136 @@ extension StatusBarContent {
             statusBarNow: paceReferenceDate,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            providerStatuses: scopedStatuses
+            providerStatuses: scopedStatuses,
+            allQuotas: allQuotas,
+            hidePersonalInfo: hidePersonalInfo
         )
     }
 }
 
 extension StatusBarView {
+    static func accessibilityText(
+        tokens: String,
+        mode: StatusBarQuotaMode,
+        allQuotas: [ProviderQuota] = [],
+        hidePersonalInfo: Bool = false,
+        quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule? = nil,
+        quotaHealth: QuotaHealthState = QuotaHealthState(),
+        lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:],
+        spendSummary: String? = nil,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        accessibilityText(
+            tokens: tokens,
+            quotas: mode.displayedQuotas,
+            allQuotas: allQuotas,
+            hidePersonalInfo: hidePersonalInfo,
+            limitingSelection: mode.limitingSelection,
+            quotaOrientation: quotaOrientation,
+            paceSchedule: paceSchedule ?? mode.paceSchedule,
+            quotaHealth: quotaHealth,
+            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
+            providerStatuses: providerStatuses,
+            spendSummary: spendSummary,
+            now: now,
+            chinese: chinese
+        )
+    }
+
+    static func accessibilityText(
+        tokens: String,
+        quotas: [ProviderQuota],
+        allQuotas: [ProviderQuota] = [],
+        hidePersonalInfo: Bool = false,
+        limitingSelection: LimitingQuotaSelection? = nil,
+        quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        paceSchedule: QuotaPaceSchedule = .default,
+        quotaHealth: QuotaHealthState = QuotaHealthState(),
+        lastSuccessfulQuotaFetch: Date? = nil,
+        providerStatuses: [String: ProviderServiceStatus] = [:],
+        spendSummary: String? = nil,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let resolvedAll = allQuotas.isEmpty ? quotas : allQuotas
+        var parts = [chinese ? "ZMeter 今日 \(tokens) token" : "ZMeter today \(tokens) tokens"]
+        if let spendSummary, !spendSummary.isEmpty { parts.append(spendSummary) }
+        if let limitingSelection {
+            let name = PersonalInfoRedaction.limitingProviderName(
+                providerKey: limitingSelection.providerKey,
+                fallbackName: limitingSelection.providerName,
+                in: resolvedAll,
+                hidePersonalInfo: hidePersonalInfo
+            )
+            parts.append(LimitingQuotaFormatter.accessibilityFragment(
+                for: limitingSelection,
+                providerNameOverride: name,
+                chinese: chinese
+            ))
+        }
+        let fragmentContext = AccessibilityFragmentContext(
+            allQuotas: resolvedAll,
+            hidePersonalInfo: hidePersonalInfo,
+            quotaOrientation: quotaOrientation,
+            paceSchedule: paceSchedule,
+            now: now,
+            chinese: chinese
+        )
+        for quota in quotas {
+            if let fragment = quotaAccessibilityFragment(quota: quota, context: fragmentContext) {
+                parts.append(fragment)
+            }
+        }
+        if let healthPart = quotaHealthAccessibilityPart(
+            quotaHealth: quotaHealth, lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch, now: now, chinese: chinese
+        ) {
+            parts.append(healthPart)
+        }
+        parts.append(contentsOf: ProviderServiceStatus.sortedIncidents(from: providerStatuses).map {
+            $0.formattedIncident(style: .accessibility, chinese: chinese)
+        })
+        return parts.joined(separator: ", ")
+    }
+
+    private struct AccessibilityFragmentContext {
+        let allQuotas: [ProviderQuota]
+        let hidePersonalInfo: Bool
+        let quotaOrientation: StatusBarQuotaOrientation
+        let paceSchedule: QuotaPaceSchedule
+        let now: Date
+        let chinese: Bool
+    }
+
+    private static func quotaAccessibilityFragment(
+        quota: ProviderQuota,
+        context: AccessibilityFragmentContext
+    ) -> String? {
+        let qParts = [
+            windowAccessibilityText(
+                remainingPercent: quota.sessionRemainingPercent,
+                label: (english: "5h", chinese: "5小时"),
+                quotaOrientation: context.quotaOrientation,
+                chinese: context.chinese
+            ) {
+                QuotaPaceCalculator.evaluateSession(for: quota, now: context.now, schedule: context.paceSchedule)
+            },
+            windowAccessibilityText(
+                remainingPercent: quota.weeklyRemainingPercent,
+                label: (english: "weekly", chinese: "本周"),
+                quotaOrientation: context.quotaOrientation,
+                chinese: context.chinese
+            ) {
+                QuotaPaceCalculator.evaluateWeekly(for: quota, now: context.now, schedule: context.paceSchedule)
+            }
+        ].compactMap { $0 }
+        guard !qParts.isEmpty else { return nil }
+        let title = quota.displayTitle(in: context.allQuotas, hidePersonalInfo: context.hidePersonalInfo)
+        return "\(title) " + qParts.joined(separator: ", ")
+    }
+
     /// Returns two per-provider compact readout strings when `mergedStacked` is active with
     /// exactly two providers and a per-provider readout mode (`.percent`, `.resetCountdown`,
     /// `.percentAndReset`). Returns `nil` for 0/1/3 providers or global/icon-only readouts.
