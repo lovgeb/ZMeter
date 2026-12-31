@@ -238,6 +238,8 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
         }
         store?.refreshSessionIndexIfNeeded()
         hostingWindowController.show()
+        // Keep initial focus off the toolbar search field so `/` and `↑↓` triage work immediately.
+        window?.makeFirstResponder(nil)
         installKeyMonitorIfNeeded()
     }
 
