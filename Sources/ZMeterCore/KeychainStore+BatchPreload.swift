@@ -70,10 +70,9 @@ extension KeychainStore {
                 continue
             }
             let decoded = decodeKeyString(from: entry[kSecValueData as String])
-            if let existing = values[account], existing != nil, decoded == nil {
-                continue
+            if values[account] == nil || decoded != nil {
+                values[account] = decoded
             }
-            values[account] = decoded
         }
         return values
     }
@@ -89,15 +88,14 @@ extension KeychainStore {
         defer { cacheLock.unlock() }
         guard globalGeneration == expectedGlobalGeneration else { return }
 
-        var excluded: Set<String> = []
-        for (account, currentGeneration) in accountGenerations {
-            if currentGeneration != (expectedAccountGenerations[account] ?? 0) {
-                excluded.insert(account)
-            }
-        }
+        let excluded = Set(accountGenerations.compactMap { account, currentGeneration in
+            currentGeneration != (expectedAccountGenerations[account] ?? 0) ? account : nil
+        })
 
-        for account in Array(cache.keys) where !excluded.contains(account) && loadedValues[account] == nil {
-            cache.removeValue(forKey: account)
+        for account in Array(cache.keys) where !excluded.contains(account) {
+            if loadedValues[account] == nil {
+                cache.removeValue(forKey: account)
+            }
         }
         for (account, value) in loadedValues where !excluded.contains(account) {
             cache[account] = CacheEntry(value: value, expiresAt: expiresAt)

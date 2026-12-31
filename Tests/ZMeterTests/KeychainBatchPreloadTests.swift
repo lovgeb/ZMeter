@@ -24,53 +24,57 @@ final class BatchKeychainTestBackend: @unchecked Sendable {
 
     func makeOperations() -> KeychainStore.Operations {
         KeychainStore.Operations(
-            copyMatching: { [self] query in
-                let isBatch = query[kSecMatchLimit as String] as? String == kSecMatchLimitAll as String
-                let (status, snapshot) = lock.withLock { () -> (OSStatus?, [String: Data]) in
-                    copyMatchingCount += 1
-                    return (forcedReadStatus, storage)
-                }
-                if isBatch {
-                    onBatchCopyMatchingBeforeReturn?()
-                }
-                if let status {
-                    return (status, nil)
-                }
-                if isBatch {
-                    guard !snapshot.isEmpty else { return (errSecItemNotFound, nil) }
-                    let items: [[String: Any]] = snapshot.map {
-                        [kSecAttrAccount as String: $0.key, kSecValueData as String: $0.value]
-                    }
-                    return (errSecSuccess, items)
-                }
-                guard let account = query[kSecAttrAccount as String] as? String,
-                      let data = snapshot[account] else { return (errSecItemNotFound, nil) }
-                return (errSecSuccess, data)
-            },
-            update: { [self] query, attributes in
-                lock.withLock {
-                    guard let account = query[kSecAttrAccount as String] as? String else { return errSecParam }
-                    guard storage[account] != nil else { return errSecItemNotFound }
-                    guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
-                    storage[account] = data
-                    return errSecSuccess
-                }
-            },
-            add: { [self] query in
-                lock.withLock {
-                    guard let account = query[kSecAttrAccount as String] as? String,
-                          let data = query[kSecValueData as String] as? Data else { return errSecParam }
-                    storage[account] = data
-                    return errSecSuccess
-                }
-            },
-            delete: { [self] query in
-                lock.withLock {
-                    guard let account = query[kSecAttrAccount as String] as? String else { return errSecParam }
-                    return storage.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess
-                }
-            }
+            copyMatching: { [self] in handleCopyMatching($0) },
+            update: { [self] in handleUpdate($0, attributes: $1) },
+            add: { [self] in handleAdd($0) },
+            delete: { [self] in handleDelete($0) }
         )
+    }
+
+    private func handleCopyMatching(_ query: [String: Any]) -> (OSStatus, Any?) {
+        let isBatch = query[kSecMatchLimit as String] as? String == kSecMatchLimitAll as String
+        let (status, snapshot) = lock.withLock { () -> (OSStatus?, [String: Data]) in
+            copyMatchingCount += 1
+            return (forcedReadStatus, storage)
+        }
+        if isBatch { onBatchCopyMatchingBeforeReturn?() }
+        if let status { return (status, nil) }
+        if isBatch {
+            guard !snapshot.isEmpty else { return (errSecItemNotFound, nil) }
+            let items: [[String: Any]] = snapshot.map {
+                [kSecAttrAccount as String: $0.key, kSecValueData as String: $0.value]
+            }
+            return (errSecSuccess, items)
+        }
+        guard let account = query[kSecAttrAccount as String] as? String,
+              let data = snapshot[account] else { return (errSecItemNotFound, nil) }
+        return (errSecSuccess, data)
+    }
+
+    private func handleUpdate(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
+        lock.withLock {
+            guard let account = query[kSecAttrAccount as String] as? String else { return errSecParam }
+            guard storage[account] != nil else { return errSecItemNotFound }
+            guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
+            storage[account] = data
+            return errSecSuccess
+        }
+    }
+
+    private func handleAdd(_ query: [String: Any]) -> OSStatus {
+        lock.withLock {
+            guard let account = query[kSecAttrAccount as String] as? String,
+                  let data = query[kSecValueData as String] as? Data else { return errSecParam }
+            storage[account] = data
+            return errSecSuccess
+        }
+    }
+
+    private func handleDelete(_ query: [String: Any]) -> OSStatus {
+        lock.withLock {
+            guard let account = query[kSecAttrAccount as String] as? String else { return errSecParam }
+            return storage.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess
+        }
     }
 }
 
