@@ -274,3 +274,117 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
         }
     }
 }
+
+extension WebSessionAndBrowserOAuthTests {
+    func testOAuthTokenAndRefreshRequestEncodings() throws {
+        let jsonConfig = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "claude"))
+        let formConfig = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "codex"))
+        let jsonSession = try XCTUnwrap(BrowserOAuthPKCE.makeSession(config: jsonConfig, loopbackPort: 43211))
+        let formSession = try XCTUnwrap(BrowserOAuthPKCE.makeSession(config: formConfig, loopbackPort: 43212))
+
+        let jsonTokenReq = try BrowserOAuthTokenExchanger.makeTokenRequest(
+            config: jsonConfig, code: "code-json", session: jsonSession, timeout: 7
+        )
+        XCTAssertEqual(jsonTokenReq.httpMethod, "POST")
+        XCTAssertEqual(jsonTokenReq.cachePolicy, .reloadIgnoringLocalCacheData)
+        XCTAssertEqual(jsonTokenReq.timeoutInterval, 7)
+        XCTAssertEqual(jsonTokenReq.value(forHTTPHeaderField: "Accept"), "application/json")
+        XCTAssertEqual(jsonTokenReq.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let jsonTokenBody = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(jsonTokenReq.httpBody)) as? [String: String]
+        )
+        XCTAssertEqual(jsonTokenBody["grant_type"], "authorization_code")
+        XCTAssertEqual(jsonTokenBody["code"], "code-json")
+        XCTAssertEqual(jsonTokenBody["state"], jsonSession.state)
+
+        let formTokenReq = try BrowserOAuthTokenExchanger.makeTokenRequest(
+            config: formConfig, code: "code-form", session: formSession
+        )
+        XCTAssertEqual(formTokenReq.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
+        let formTokenData = try XCTUnwrap(formTokenReq.httpBody)
+        let formTokenBody = try XCTUnwrap(String(bytes: formTokenData, encoding: .utf8))
+        XCTAssertTrue(formTokenBody.contains("grant_type=authorization_code"))
+        XCTAssertTrue(formTokenBody.contains("code=code-form"))
+        XCTAssertFalse(formTokenBody.contains("state="))
+
+        let jsonRefreshReq = try BrowserOAuthTokenExchanger.makeRefreshRequest(
+            config: jsonConfig, refreshToken: "ref-json", timeout: 8
+        )
+        XCTAssertEqual(jsonRefreshReq.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let jsonRefreshBody = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(jsonRefreshReq.httpBody)) as? [String: String]
+        )
+        XCTAssertEqual(jsonRefreshBody["grant_type"], "refresh_token")
+        XCTAssertEqual(jsonRefreshBody["refresh_token"], "ref-json")
+        XCTAssertEqual(jsonRefreshBody["client_id"], jsonConfig.clientID)
+
+        let formRefreshReq = try BrowserOAuthTokenExchanger.makeRefreshRequest(
+            config: formConfig, refreshToken: "ref-form"
+        )
+        XCTAssertEqual(formRefreshReq.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
+        let formRefreshData = try XCTUnwrap(formRefreshReq.httpBody)
+        let formRefreshBody = try XCTUnwrap(String(bytes: formRefreshData, encoding: .utf8))
+        XCTAssertTrue(formRefreshBody.contains("grant_type=refresh_token"))
+        XCTAssertTrue(formRefreshBody.contains("refresh_token=ref-form"))
+    }
+
+    func testOAuthExchangeAndRefreshHTTPErrorPrefixes() throws {
+        let config = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "claude"))
+        let session = try XCTUnwrap(BrowserOAuthPKCE.makeSession(config: config, loopbackPort: 43213))
+
+        XCTAssertThrowsError(
+            try BrowserOAuthTokenExchanger.exchangeCode(
+                "transient-code-secret-12345", config: config, session: session,
+                runner: { _ in DirectAPIHTTPResponse(statusCode: 400, body: Data()) }
+            )
+        ) { error in
+            XCTAssertEqual(error as? BrowserOAuthError, .tokenExchangeFailed("Token exchange failed (HTTP 400)"))
+        }
+
+        XCTAssertThrowsError(
+            try BrowserOAuthTokenExchanger.refreshToken(
+                "refresh-secret-67890", config: config,
+                runner: { _ in DirectAPIHTTPResponse(statusCode: 502, body: Data()) }
+            )
+        ) { error in
+            XCTAssertEqual(error as? BrowserOAuthError, .tokenExchangeFailed("Token refresh failed (HTTP 502)"))
+        }
+    }
+
+    func testOAuthExchangeAndRefreshRedactionAndRefreshPreservation() throws {
+        let config = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "claude"))
+        let session = try XCTUnwrap(BrowserOAuthPKCE.makeSession(config: config, loopbackPort: 43214))
+
+        let transientCode = "oauth-code-secret-xyz98765"
+        XCTAssertThrowsError(
+            try BrowserOAuthTokenExchanger.exchangeCode(
+                transientCode, config: config, session: session,
+                runner: { _ in throw DirectAPIBalanceError.networkError("Leak \(transientCode)") }
+            )
+        ) { error in
+            let message = (error as? BrowserOAuthError)?.redactedDescription ?? ""
+            XCTAssertFalse(message.contains(transientCode))
+            XCTAssertTrue(message.contains("[REDACTED]"))
+        }
+
+        let originalRefresh = "oauth-refresh-secret-abc54321"
+        XCTAssertThrowsError(
+            try BrowserOAuthTokenExchanger.refreshToken(
+                originalRefresh, config: config,
+                runner: { _ in throw DirectAPIBalanceError.networkError("Leak \(originalRefresh)") }
+            )
+        ) { error in
+            let message = (error as? BrowserOAuthError)?.redactedDescription ?? ""
+            XCTAssertFalse(message.contains(originalRefresh))
+            XCTAssertTrue(message.contains("[REDACTED]"))
+        }
+
+        let noRefreshJSON = #"{"access_token":"new-access-tok","expires_in":1800}"#
+        let preserved = try BrowserOAuthTokenExchanger.refreshToken(
+            originalRefresh, config: config,
+            runner: { _ in DirectAPIHTTPResponse(statusCode: 200, body: Data(noRefreshJSON.utf8)) }
+        )
+        XCTAssertEqual(preserved.accessToken, "new-access-tok")
+        XCTAssertEqual(preserved.refreshToken, originalRefresh)
+    }
+}
