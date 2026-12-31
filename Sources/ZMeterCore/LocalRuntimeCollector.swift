@@ -34,8 +34,13 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
         var lastSnapshot: LocalRuntimeSnapshot?
     }
 
+    private static let logQueueKey = DispatchSpecificKey<UInt8>()
+    private static let logQueueMarker: UInt8 = 1
+
     private let lock = NSLock()
     private var states: [LocalRuntimeKind: RuntimePollState] = [:]
+    private let logQueue = DispatchQueue(label: "zmeter.local-runtime.logs", qos: .utility)
+    private let logReader = LocalRuntimeIncrementalLogReader()
     private let transport: LocalRuntimeHTTPTransport
     private let timeout: TimeInterval
     private let lmStudioLogsDirectory: URL
@@ -57,6 +62,7 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
         self.omlxLogFile = omlxLogFile
         clock = now ?? { Date() }
         self.calendar = calendar
+        logQueue.setSpecific(key: Self.logQueueKey, value: Self.logQueueMarker)
     }
 
     /// Returns `true` only for plain HTTP URLs targeting loopback (`127.0.0.1`, `localhost`, or `::1`)
@@ -146,7 +152,7 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
             return snapshot
         }
 
-        let dailyTokens = readDailyTokens(for: target.kind, now: now)
+        let dailyTokens = await readDailyTokens(for: target.kind, now: now)
         return recordFailure(for: target, dailyTokens: dailyTokens, now: now)
     }
 
@@ -156,6 +162,9 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
             states.removeValue(forKey: kind)
         }
         lock.unlock()
+        logQueue.async { [logReader] in
+            logReader.pruneUnmonitored(keeping: monitored)
+        }
     }
 
     private func backedOffSnapshot(for target: LocalRuntimeTarget, now: Date) -> LocalRuntimeSnapshot? {
@@ -236,26 +245,46 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
         return await transport(url, timeout)
     }
 
-    func readDailyTokens(for kind: LocalRuntimeKind, now: Date) -> Int {
-        switch kind {
-        case .ollama:
-            0
-        case .lmstudio:
-            LocalRuntimeLogParser.parseLMStudioDailyTokens(
-                logsDirectory: lmStudioLogsDirectory,
-                now: now,
-                calendar: calendar
-            )
-        case .omlx:
-            LocalRuntimeLogParser.parseOMLXDailyTokens(
-                logFileURL: omlxLogFile,
-                now: now,
-                calendar: calendar
-            )
+    private static let defaultHTTPTransport: LocalRuntimeHTTPTransport = { url, timeout in
+        await fetchLoopbackHTTP(url: url, timeout: timeout, session: sharedLoopbackSession)
+    }
+}
+
+extension LocalRuntimeCollector {
+    func readDailyTokens(for kind: LocalRuntimeKind, now: Date) async -> Int {
+        if kind == .ollama {
+            return 0
+        }
+        return await withCheckedContinuation { continuation in
+            logQueue.async { [logReader, lmStudioLogsDirectory, omlxLogFile, calendar] in
+                let isOnLogQueue = DispatchQueue.getSpecific(key: Self.logQueueKey) == Self.logQueueMarker
+                logReader.recordQueueExecution(isOnLogQueue: isOnLogQueue)
+                let tokens: Int = switch kind {
+                case .ollama:
+                    0
+                case .lmstudio:
+                    logReader.readLMStudioDailyTokens(
+                        logsDirectory: lmStudioLogsDirectory,
+                        now: now,
+                        calendar: calendar
+                    )
+                case .omlx:
+                    logReader.readOMLXDailyTokens(
+                        logFileURL: omlxLogFile,
+                        now: now,
+                        calendar: calendar
+                    )
+                }
+                continuation.resume(returning: tokens)
+            }
         }
     }
 
-    private static let defaultHTTPTransport: LocalRuntimeHTTPTransport = { url, timeout in
-        await fetchLoopbackHTTP(url: url, timeout: timeout, session: sharedLoopbackSession)
+    func snapshotLogReadMetrics() async -> LocalRuntimeLogReadMetrics {
+        await withCheckedContinuation { continuation in
+            logQueue.async { [logReader] in
+                continuation.resume(returning: logReader.snapshotMetrics())
+            }
+        }
     }
 }
