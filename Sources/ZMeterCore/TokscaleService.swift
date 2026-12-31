@@ -608,6 +608,8 @@ public final class TokscaleService {
     let pathLock = NSLock()
     let keychain: APIKeyStoring
     let localConfigURL: URL
+    let cursorStateDBURL: URL?
+    let ghAuthTokenProvider: (() -> String?)?
     let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
     let now: () -> Date
@@ -654,6 +656,8 @@ public final class TokscaleService {
     public init(
         keychain: APIKeyStoring = KeychainStore.shared,
         localConfigURL: URL? = nil,
+        cursorStateDBURL: URL? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil,
         extensionsDirectoryURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
         negativeCacheTTL: TimeInterval = 900,
@@ -661,7 +665,7 @@ public final class TokscaleService {
         tokscaleCandidatePaths: [String]? = nil,
         ompCandidatePaths: [String]? = nil,
         agyCandidatePaths: [String]? = nil,
-        environmentProvider: @escaping () -> [String: String] = { ProcessInfo.processInfo.environment },
+        environmentProvider: (() -> [String: String])? = nil,
         shellWhichProvider: ((String) -> String?)? = nil,
         isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
         commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil,
@@ -677,6 +681,14 @@ public final class TokscaleService {
         self.keychain = keychain
         self.localConfigURL = localConfigURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".zcode/cli/config.json")
+        let hasInjectedRuntime = localConfigURL != nil || shellWhichProvider != nil || commandRunner != nil
+            || tokscaleCandidatePaths != nil || ompCandidatePaths != nil || agyCandidatePaths != nil
+            || directAPIResponseRunner != nil || connectionProbeRunner != nil || userDefaults !== UserDefaults.standard
+        let useProductionLocalFallbacks = !hasInjectedRuntime
+        self.cursorStateDBURL = cursorStateDBURL
+            ?? (useProductionLocalFallbacks ? CursorLocalTokenReader.defaultStateDBURL : nil)
+        self.ghAuthTokenProvider = ghAuthTokenProvider
+            ?? (useProductionLocalFallbacks ? { ProviderCredentialRegistry.readGitHubCLIToken() } : nil)
         self.userDefaults = userDefaults
         self.negativeCacheTTL = negativeCacheTTL
         self.now = now
@@ -700,6 +712,7 @@ public final class TokscaleService {
             home + "/bin/agy"
         ]
         self.environmentProvider = environmentProvider
+            ?? (useProductionLocalFallbacks ? { ProcessInfo.processInfo.environment } : { [:] })
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
         self.isExecutableFile = isExecutableFile
         self.commandRunner = commandRunner
@@ -1251,7 +1264,9 @@ public final class TokscaleService {
             for: providerKey,
             keychain: keychain,
             environment: environmentProvider(),
-            localConfigURL: localConfigURL
+            localConfigURL: localConfigURL,
+            cursorStateDBURL: cursorStateDBURL,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
     }
 

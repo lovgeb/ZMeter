@@ -149,6 +149,22 @@ private extension TokscaleService {
             }
             return
         }
+        if DirectAPIBalancePoller.supports(providerKey: targetKey),
+           let endpoint = ProviderConnectionProbe.endpoint(for: targetKey)
+        {
+            Task(priority: .utility) { [self] in
+                await completion(runHTTPProviderProbeAsync(
+                    endpoint: endpoint,
+                    apiKey: apiKey,
+                    source: resolved.source
+                ))
+            }
+            return
+        }
+        if targetKey == "cursor" {
+            completion(runCursorTokenProbe(token: apiKey, source: resolved.source))
+            return
+        }
         if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
             completion(runIsolatedBuiltInProbe(
                 providerKey: targetKey,
@@ -191,14 +207,18 @@ private extension TokscaleService {
                 for: targetKey,
                 keychain: keychain,
                 environment: environmentProvider(),
-                localConfigURL: localConfigURL
+                localConfigURL: localConfigURL,
+                cursorStateDBURL: cursorStateDBURL,
+                ghAuthTokenProvider: ghAuthTokenProvider
             )
         }
         return ProviderCredentialRegistry.resolvedEnvironment(
             for: targetKey,
             keychain: keychain,
             environment: environmentProvider(),
-            localConfigURL: localConfigURL
+            localConfigURL: localConfigURL,
+            cursorStateDBURL: cursorStateDBURL,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
     }
 

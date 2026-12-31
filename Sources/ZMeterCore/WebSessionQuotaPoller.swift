@@ -10,12 +10,14 @@ public enum WebSessionQuotaPoller {
     public static let defaultMaxConcurrency = 3
     public static let supportedProviderKeys: [String] = [
         "claude",
-        "codex"
+        "codex",
+        "cursor"
     ]
 
     static let claudeOrgsURLString = "https://claude.ai/api/organizations"
     static let claudeOAuthUsageURLString = "https://api.anthropic.com/api/oauth/usage"
     static let codexUsageURLString = "https://chatgpt.com/backend-api/wham/usage"
+    static let cursorUsageSummaryURLString = "https://cursor.com/api/usage-summary"
 
     private static let orgCacheLock = NSLock()
     private static var claudeOrgCache: [String: String] = [:]
@@ -102,6 +104,8 @@ public enum WebSessionQuotaPoller {
             return try fetchClaudeQuota(credential: credential, timeout: timeout, runner: execute)
         case "codex":
             return try fetchCodexQuota(credential: credential, timeout: timeout, runner: execute)
+        case "cursor":
+            return try fetchCursorQuota(credential: credential, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.malformedResponse(
                 "Web-session quota polling is not supported for \(providerKey)"
@@ -145,7 +149,8 @@ public enum WebSessionQuotaPoller {
         pausedProviderKeys: Set<String> = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
-        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        cursorStateDBURL: URL? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let group = DispatchGroup()
         let resultLock = NSLock()
@@ -156,7 +161,8 @@ public enum WebSessionQuotaPoller {
             maxConcurrency: maxConcurrency,
             queue: queue,
             group: group,
-            runner: runner
+            runner: runner,
+            cursorStateDBURL: cursorStateDBURL
         ) { snapshot in
             resultLock.lock()
             results = snapshot
@@ -176,6 +182,7 @@ public enum WebSessionQuotaPoller {
         switch providerKey {
         case "claude": "sessionKey"
         case "codex": "__Secure-next-auth.session-token"
+        case "cursor": "WorkosCursorSessionToken"
         default: "sessionKey"
         }
     }
@@ -189,7 +196,8 @@ public enum WebSessionQuotaPoller {
 
     static func resolvePollTargets(
         keychain: APIKeyStoring,
-        pausedProviderKeys: Set<String>
+        pausedProviderKeys: Set<String>,
+        cursorStateDBURL: URL? = nil
     ) -> [(provider: String, credential: WebSessionCredential)] {
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
         var targets: [(provider: String, credential: WebSessionCredential)] = []
@@ -198,7 +206,8 @@ public enum WebSessionQuotaPoller {
             guard !normalizedPaused.contains(providerKey) else { continue }
             if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
                 for: providerKey,
-                keychain: keychain
+                keychain: keychain,
+                cursorStateDBURL: cursorStateDBURL
             ) {
                 targets.append((provider: providerKey, credential: credential))
             }
@@ -241,9 +250,14 @@ extension WebSessionQuotaPoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         group: DispatchGroup,
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        cursorStateDBURL: URL? = nil,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
     ) {
-        let targets = resolvePollTargets(keychain: keychain, pausedProviderKeys: pausedProviderKeys)
+        let targets = resolvePollTargets(
+            keychain: keychain,
+            pausedProviderKeys: pausedProviderKeys,
+            cursorStateDBURL: cursorStateDBURL
+        )
         guard !targets.isEmpty else {
             completion([])
             return

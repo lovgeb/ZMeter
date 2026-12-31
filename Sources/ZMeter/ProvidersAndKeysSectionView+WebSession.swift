@@ -30,8 +30,9 @@ extension ProvidersAndKeysSectionView {
         let hasDraft = !inputValue.isEmpty
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSavedSession = store.hasSessionKeyInKeychain(forProvider: key)
+        let hasLocalSession = key == "cursor" && store.keySource(forProvider: key) == .localConfig
         let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey
-        let canTest = hasSavedSession && !store.isTestingAPIKey
+        let canTest = (hasSavedSession || hasLocalSession) && !store.isTestingAPIKey
         let placeholder = hasSavedSession
             ? L("Session key saved in Keychain — paste to replace")
             : L("Paste sessionKey or Cookie header")

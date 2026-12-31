@@ -51,6 +51,8 @@ public enum ProviderConnectionProbe {
     public static let defaultTimeout: TimeInterval = 10
 
     private static let endpointStrings: [String: String] = [
+        "copilot": "https://api.github.com/copilot_internal/user",
+        "cursor": "https://cursor.com/api/usage-summary",
         "deepseek": "https://api.deepseek.com/user/balance",
         "openrouter": "https://openrouter.ai/api/v1/credits",
         "mistral": "https://api.mistral.ai/v1/models",
@@ -135,10 +137,11 @@ public enum ProviderConnectionProbe {
                 timeout: timeout,
                 runner: runner
             )
-            let status: ProviderConnectionProbeResult.Status = quota.hasWindowQuota
+            let hasQuota = quota.hasWindowQuota || !quota.metrics.isEmpty
+            let status: ProviderConnectionProbeResult.Status = hasQuota
                 ? .connectedWithQuota
                 : .connectedWithoutQuota
-            let quotas = quota.hasWindowQuota ? [quota] : []
+            let quotas = hasQuota ? [quota] : []
             return .success(ProviderConnectionProbeResult(
                 providerKey: providerKey,
                 source: credential.source,
@@ -165,10 +168,11 @@ public enum ProviderConnectionProbe {
                 timeout: timeout,
                 runner: runner
             )
-            let status: ProviderConnectionProbeResult.Status = quota.hasWindowQuota
+            let hasQuota = quota.hasWindowQuota || !quota.metrics.isEmpty
+            let status: ProviderConnectionProbeResult.Status = hasQuota
                 ? .connectedWithQuota
                 : .connectedWithoutQuota
-            let quotas = quota.hasWindowQuota ? [quota] : []
+            let quotas = hasQuota ? [quota] : []
             return .success(ProviderConnectionProbeResult(
                 providerKey: providerKey,
                 source: credential.source,

@@ -21,6 +21,8 @@ public extension WebSessionQuotaPoller {
             return try await fetchClaudeQuotaAsync(credential: credential, timeout: timeout, runner: execute)
         case "codex":
             return try await fetchCodexQuotaAsync(credential: credential, timeout: timeout, runner: execute)
+        case "cursor":
+            return try await fetchCursorQuotaAsync(credential: credential, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.malformedResponse(
                 "Web-session quota polling is not supported for \(providerKey)"
@@ -66,9 +68,14 @@ public extension WebSessionQuotaPoller {
         keychain: APIKeyStoring,
         pausedProviderKeys: Set<String> = [],
         maxConcurrency: Int = defaultMaxConcurrency,
-        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
+        cursorStateDBURL: URL? = nil
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let targets = resolvePollTargets(keychain: keychain, pausedProviderKeys: pausedProviderKeys)
+        let targets = resolvePollTargets(
+            keychain: keychain,
+            pausedProviderKeys: pausedProviderKeys,
+            cursorStateDBURL: cursorStateDBURL
+        )
         guard !targets.isEmpty else { return [] }
 
         let limit = max(1, maxConcurrency)

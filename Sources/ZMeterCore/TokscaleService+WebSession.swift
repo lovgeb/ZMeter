@@ -284,6 +284,7 @@ extension TokscaleService {
             queue: queue,
             group: group,
             runner: directAPIResponseRunner,
+            cursorStateDBURL: cursorStateDBURL,
             completion: completion
         )
     }
@@ -363,7 +364,8 @@ extension TokscaleService {
         return await WebSessionQuotaPoller.pollAllAsync(
             keychain: keychain,
             pausedProviderKeys: pausedProviders,
-            runner: resolvedAsyncDirectAPIRunner
+            runner: resolvedAsyncDirectAPIRunner,
+            cursorStateDBURL: cursorStateDBURL
         )
     }
 
@@ -393,7 +395,11 @@ extension TokscaleService {
         case .sessionKey:
             keychain.readSessionKey(forProvider: providerKey).map { .sessionKey($0) }
         default:
-            ProviderCredentialRegistry.resolveWebSessionCredential(for: providerKey, keychain: keychain)
+            ProviderCredentialRegistry.resolveWebSessionCredential(
+                for: providerKey,
+                keychain: keychain,
+                cursorStateDBURL: cursorStateDBURL
+            )
         }
         guard let credential else {
             return .failure(ProviderConnectionTestError.missingCredential)
@@ -424,8 +430,16 @@ extension TokscaleService {
             keychain.readOAuthToken(forProvider: providerKey).map { .oauthToken($0) }
         case .sessionKey:
             keychain.readSessionKey(forProvider: providerKey).map { .sessionKey($0) }
+                ?? ProviderCredentialRegistry.resolveLocalWebSessionCredential(
+                    for: providerKey,
+                    cursorStateDBURL: cursorStateDBURL
+                )
         default:
-            ProviderCredentialRegistry.resolveWebSessionCredential(for: providerKey, keychain: keychain)
+            ProviderCredentialRegistry.resolveWebSessionCredential(
+                for: providerKey,
+                keychain: keychain,
+                cursorStateDBURL: cursorStateDBURL
+            )
         }
         guard let credential else {
             return .failure(ProviderConnectionTestError.missingCredential)

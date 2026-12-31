@@ -19,11 +19,12 @@ public struct DirectAPICategorizedError: Equatable, Sendable {
 /// Native direct HTTP API balance poller with typed provider adapters for pay-as-you-go API keys.
 public enum DirectAPIBalancePoller {
     public static let defaultMaxConcurrency = 3
-    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter"]
+    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter", "copilot"]
 
     static let deepSeekBalanceURLString = "https://api.deepseek.com/user/balance"
     static let openRouterCreditsURLString = "https://openrouter.ai/api/v1/credits"
     static let openRouterAuthKeyURLString = "https://openrouter.ai/api/v1/auth/key"
+    static let copilotUserURLString = "https://api.github.com/copilot_internal/user"
 
     public static func supports(providerKey rawProviderKey: String) -> Bool {
         let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
@@ -36,6 +37,8 @@ public enum DirectAPIBalancePoller {
             URL(string: deepSeekBalanceURLString)
         case "openrouter":
             URL(string: openRouterCreditsURLString)
+        case "copilot":
+            URL(string: copilotUserURLString)
         default:
             nil
         }
@@ -44,13 +47,22 @@ public enum DirectAPIBalancePoller {
     public static func makeAuthorizedRequest(
         url: URL,
         apiKey: String,
-        timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout
+        timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
+        additionalHeaders: [String: String] = [:],
+        httpShouldHandleCookies: Bool? = nil
     ) -> URLRequest {
-        QuotaPollingSupport.makeJSONGetRequest(
+        var request = QuotaPollingSupport.makeJSONGetRequest(
             url: url,
             timeout: timeout,
             headers: ["Authorization": "Bearer \(apiKey)"]
         )
+        if let httpShouldHandleCookies {
+            request.httpShouldHandleCookies = httpShouldHandleCookies
+        }
+        for (name, value) in additionalHeaders {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        return request
     }
 
     /// Fetches and parses live credit balance for a single supported provider.
@@ -77,14 +89,16 @@ public enum DirectAPIBalancePoller {
             return try fetchDeepSeekBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "openrouter":
             return try fetchOpenRouterBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "copilot":
+            return try fetchCopilotQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.invalidURL
         }
     }
 
     /// Resolves credentials for all supported direct API providers (Keychain first, then mapped
-    /// environment variables), skips paused or unconfigured providers, and polls them concurrently
-    /// with a bounded concurrency cap.
+    /// environment variables and local fallbacks), skips paused or unconfigured providers, and polls
+    /// them concurrently with a bounded concurrency cap.
     public static func pollAll(
         keychain: APIKeyStoring,
         environment: [String: String],
@@ -92,7 +106,8 @@ public enum DirectAPIBalancePoller {
         pausedProviderKeys: Set<String> = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
-        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let group = DispatchGroup()
         let resultLock = NSLock()
@@ -105,7 +120,8 @@ public enum DirectAPIBalancePoller {
             maxConcurrency: maxConcurrency,
             queue: queue,
             group: group,
-            runner: runner
+            runner: runner,
+            ghAuthTokenProvider: ghAuthTokenProvider
         ) { snapshot in
             resultLock.lock()
             results = snapshot
@@ -114,8 +130,10 @@ public enum DirectAPIBalancePoller {
         group.wait()
         return results
     }
+}
 
-    public static func categorizeError(_ error: Error) -> DirectAPICategorizedError? {
+public extension DirectAPIBalancePoller {
+    static func categorizeError(_ error: Error) -> DirectAPICategorizedError? {
         if let directError = error as? DirectAPIBalanceError {
             return categorizeDirectError(directError)
         }
@@ -128,7 +146,7 @@ public enum DirectAPIBalancePoller {
         return nil
     }
 
-    public static func formatCurrency(_ amount: Double, currency rawCurrency: String) -> String {
+    static func formatCurrency(_ amount: Double, currency rawCurrency: String) -> String {
         let safeAmount = amount.isFinite ? amount : 0
         let sign = safeAmount < 0 ? "-" : ""
         let magnitude = abs(safeAmount)
@@ -147,16 +165,26 @@ public enum DirectAPIBalancePoller {
             return code.isEmpty ? "\(sign)$\(formatted)" : "\(sign)\(code) \(formatted)"
         }
     }
+}
 
+extension DirectAPIBalancePoller {
     // MARK: - Helpers
 
     static func executeHTTP(
         url: URL,
         apiKey: String,
         timeout: TimeInterval,
+        additionalHeaders: [String: String] = [:],
+        httpShouldHandleCookies: Bool? = nil,
         runner: DirectAPIHTTPTransport.ResponseRunner
     ) throws -> DirectAPIHTTPResponse {
-        let request = makeAuthorizedRequest(url: url, apiKey: apiKey, timeout: timeout)
+        let request = makeAuthorizedRequest(
+            url: url,
+            apiKey: apiKey,
+            timeout: timeout,
+            additionalHeaders: additionalHeaders,
+            httpShouldHandleCookies: httpShouldHandleCookies
+        )
         return try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
@@ -164,7 +192,8 @@ public enum DirectAPIBalancePoller {
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
-        pausedProviderKeys: Set<String>
+        pausedProviderKeys: Set<String>,
+        ghAuthTokenProvider: (() -> String?)? = nil
     ) -> [(provider: String, apiKey: String)] {
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
         var targets: [(provider: String, apiKey: String)] = []
@@ -175,7 +204,8 @@ public enum DirectAPIBalancePoller {
                 for: providerKey,
                 keychain: keychain,
                 environment: environment,
-                localConfigURL: localConfigURL
+                localConfigURL: localConfigURL,
+                ghAuthTokenProvider: ghAuthTokenProvider
             )
             if let key = resolved.key, !key.isEmpty {
                 targets.append((provider: providerKey, apiKey: key))
@@ -276,13 +306,15 @@ extension DirectAPIBalancePoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         group: DispatchGroup,
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
     ) {
         let targets = resolvePollTargets(
             keychain: keychain,
             environment: environment,
             localConfigURL: localConfigURL,
-            pausedProviderKeys: pausedProviderKeys
+            pausedProviderKeys: pausedProviderKeys,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
         guard !targets.isEmpty else {
             completion([])

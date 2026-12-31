@@ -171,13 +171,14 @@ extension WebSessionAndBrowserOAuthTests {
     }
 
     func testUnsupportedProvidersAndEmptyPayloadsAreRejectedInsteadOfHealthy() throws {
-        XCTAssertFalse(ProviderAuthMode.supportsSessionKey(for: "cursor"))
+        XCTAssertTrue(ProviderAuthMode.supportsSessionKey(for: "cursor"))
+        XCTAssertFalse(ProviderAuthMode.supportsBrowserOAuth(for: "cursor"))
         XCTAssertFalse(ProviderAuthMode.supportsSessionKey(for: "minimax"))
-        XCTAssertFalse(WebSessionQuotaPoller.supports(providerKey: "cursor"))
+        XCTAssertFalse(WebSessionQuotaPoller.supports(providerKey: "minimax"))
 
         XCTAssertThrowsError(try WebSessionQuotaPoller.fetchQuota(
-            for: "cursor",
-            credential: .sessionKey("cursor-session"),
+            for: "minimax",
+            credential: .sessionKey("minimax-session"),
             runner: { _ in DirectAPIHTTPResponse(statusCode: 200, body: Data("<html>login</html>".utf8)) }
         ))
 

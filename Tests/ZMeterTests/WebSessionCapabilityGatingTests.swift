@@ -137,10 +137,12 @@ final class WebSessionCapabilityGatingTests: XCTestCase {
         XCTAssertFalse(service.hasOAuthTokenInKeychain(forProvider: "cursor"))
 
         let reads = recordingStore.recordedReads()
-        for provider in ["z.ai", "kimi", "cursor", "minimax", "openrouter"] {
+        for provider in ["z.ai", "kimi", "minimax", "openrouter"] {
             XCTAssertFalse(reads.contains(KeychainStore.providerSessionAccount(for: provider)))
             XCTAssertFalse(reads.contains(KeychainStore.providerOAuthAccount(for: provider)))
         }
+        XCTAssertTrue(reads.contains(KeychainStore.providerSessionAccount(for: "cursor")))
+        XCTAssertFalse(reads.contains(KeychainStore.providerOAuthAccount(for: "cursor")))
         XCTAssertTrue(reads.contains(KeychainStore.providerSessionAccount(for: "claude")))
         XCTAssertTrue(reads.contains(KeychainStore.providerOAuthAccount(for: "claude")))
         XCTAssertTrue(reads.contains(KeychainStore.providerSessionAccount(for: "codex")))

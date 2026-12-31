@@ -24,6 +24,8 @@ public extension DirectAPIBalancePoller {
         }
 
         switch providerKey {
+        case "copilot":
+            return try await fetchCopilotQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "deepseek":
             return try await fetchDeepSeekBalanceAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "openrouter":
@@ -41,13 +43,15 @@ public extension DirectAPIBalancePoller {
         localConfigURL: URL,
         pausedProviderKeys: Set<String> = [],
         maxConcurrency: Int = defaultMaxConcurrency,
-        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let targets = resolvePollTargets(
             keychain: keychain,
             environment: environment,
             localConfigURL: localConfigURL,
-            pausedProviderKeys: pausedProviderKeys
+            pausedProviderKeys: pausedProviderKeys,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
         guard !targets.isEmpty else { return [] }
 
@@ -101,9 +105,17 @@ extension DirectAPIBalancePoller {
         url: URL,
         apiKey: String,
         timeout: TimeInterval,
+        additionalHeaders: [String: String] = [:],
+        httpShouldHandleCookies: Bool? = nil,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner
     ) async throws -> DirectAPIHTTPResponse {
-        let request = makeAuthorizedRequest(url: url, apiKey: apiKey, timeout: timeout)
+        let request = makeAuthorizedRequest(
+            url: url,
+            apiKey: apiKey,
+            timeout: timeout,
+            additionalHeaders: additionalHeaders,
+            httpShouldHandleCookies: httpShouldHandleCookies
+        )
         do {
             return try await runner(request)
         } catch is CancellationError {
