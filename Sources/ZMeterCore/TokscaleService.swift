@@ -963,7 +963,7 @@ public final class TokscaleService {
         }
         let resolvedEnv = LocalExtensionHost.resolvedEnvironment(
             for: discovered,
-            keychain: keychain,
+            keychain: keychain.nonInteractive,
             environment: environmentProvider()
         )
         if !resolvedEnv.missingRequiredSecrets.isEmpty {
@@ -1241,13 +1241,17 @@ public final class TokscaleService {
     }
 
     /// Resolves a provider's API key in priority order:
-    /// 1. macOS Keychain (`KeychainStore.providerAccount(for:)`)
-    /// 2. Mapped process environment variables
-    /// 3. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only.
-    public func resolveAPIKeyWithSource(forProvider providerKey: String) -> (key: String?, source: APIKeySource) {
-        ProviderCredentialRegistry.resolveCredential(
+    /// 1. Mapped process environment variables
+    /// 2. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only
+    /// 3. macOS Keychain (`KeychainStore.providerAccount(for:)`) and web-session slots.
+    public func resolveAPIKeyWithSource(
+        forProvider providerKey: String,
+        interactionMode: KeychainInteractionMode = .interactive
+    ) -> (key: String?, source: APIKeySource) {
+        let activeKeychain = interactionMode == .backgroundNonInteractive ? keychain.nonInteractive : keychain
+        return ProviderCredentialRegistry.resolveCredential(
             for: providerKey,
-            keychain: keychain,
+            keychain: activeKeychain,
             environment: environmentProvider(),
             localConfigURL: localConfigURL
         )
@@ -1258,12 +1262,17 @@ public final class TokscaleService {
         resolveAPIKeyWithSource(forProvider: "z.ai")
     }
 
-    public func currentAPIKeySource(forProvider providerKey: String) -> APIKeySource {
-        resolveAPIKeyWithSource(forProvider: providerKey).source
+    public func currentAPIKeySource(
+        forProvider providerKey: String,
+        interactionMode: KeychainInteractionMode = .interactive
+    ) -> APIKeySource {
+        resolveAPIKeyWithSource(forProvider: providerKey, interactionMode: interactionMode).source
     }
 
-    public func resolveAPIKeyState() -> APIKeyState {
-        let resolved = resolveAPIKeyWithSource()
+    public func resolveAPIKeyState(
+        interactionMode: KeychainInteractionMode = .interactive
+    ) -> APIKeyState {
+        let resolved = resolveAPIKeyWithSource(forProvider: "z.ai", interactionMode: interactionMode)
         return APIKeyState(source: resolved.source)
     }
 
@@ -1290,11 +1299,12 @@ public final class TokscaleService {
         completion: @escaping ([String: Bool]) -> Void
     ) {
         credentialQueue.async { [self] in
+            let backgroundKeychain = keychain.nonInteractive
             var presence: [String: Bool] = [:]
             for rawAccount in accounts {
                 let account = rawAccount.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !account.isEmpty, presence[account] == nil else { continue }
-                presence[account] = hasKeychainAPIKey(account: account)
+                presence[account] = backgroundKeychain.readKey(account: account) != nil
             }
             completion(presence)
         }
@@ -1306,7 +1316,7 @@ public final class TokscaleService {
 
     public func loadAPIKeyState(completion: @escaping (APIKeyState) -> Void) {
         credentialQueue.async { [self] in
-            completion(resolveAPIKeyState())
+            completion(resolveAPIKeyState(interactionMode: .backgroundNonInteractive))
         }
     }
 
@@ -1341,9 +1351,10 @@ public final class TokscaleService {
     ) {
         credentialQueue.async { [self] in
             let saved = saveAPIKeyToKeychain(value, forProvider: providerKey)
+            let source = currentAPIKeySource(forProvider: providerKey, interactionMode: .backgroundNonInteractive)
             let state = saved
-                ? APIKeyState(source: .keychain, hasKeychainKey: true)
-                : APIKeyState(source: currentAPIKeySource(forProvider: providerKey))
+                ? APIKeyState(source: source, hasKeychainKey: true)
+                : APIKeyState(source: source)
             completion(saved, state)
         }
     }
@@ -1422,10 +1433,12 @@ public final class TokscaleService {
                 guard !key.isEmpty, seen.insert(key).inserted else { continue }
                 allKeys.append(key)
             }
+            let backgroundKeychain = keychain.nonInteractive
             for key in allKeys {
-                let source = currentAPIKeySource(forProvider: key)
+                let source = currentAPIKeySource(forProvider: key, interactionMode: .backgroundNonInteractive)
                 sources[key] = source
-                presence[key] = source == .keychain
+                let apiAccount = KeychainStore.providerAccount(for: key)
+                presence[key] = backgroundKeychain.readKey(account: apiAccount) != nil
             }
             var extSources: [String: APIKeySource] = [:]
             var extPresence: [String: Bool] = [:]
@@ -1433,7 +1446,12 @@ public final class TokscaleService {
                 guard let manifest = ext.manifest else { continue }
                 for secret in manifest.secrets {
                     let slot = "\(manifest.id)::\(secret.id)"
-                    let source = resolveExtensionSecret(secret, extensionID: manifest.id).source
+                    let source = LocalExtensionHost.resolveSecret(
+                        secret,
+                        extensionID: manifest.id,
+                        keychain: backgroundKeychain,
+                        environment: environmentProvider()
+                    ).source
                     extSources[slot] = source
                     extPresence[slot] = source == .keychain
                 }
@@ -1573,7 +1591,7 @@ public final class TokscaleService {
             defer { group.leave() }
             omp = resolveBinary(for: .omp)
         }
-        let keyState = resolveAPIKeyState()
+        let keyState = resolveAPIKeyState(interactionMode: .backgroundNonInteractive)
         group.wait()
 
         return PrerequisiteStatus(

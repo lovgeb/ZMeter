@@ -67,6 +67,7 @@ struct BrowserOAuthSignInControlsView: View {
     let isAwaitingCallback: Bool
     let listeningPort: Int?
     let isBusy: Bool
+    var isDisabled: Bool = false
     @Binding var callbackURLText: String
     let onSignIn: () -> Void
     let onCancel: () -> Void
@@ -104,17 +105,17 @@ struct BrowserOAuthSignInControlsView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4.5)
-                .background(Color.accentColor.opacity(isBusy ? 0.55 : 0.92), in: Capsule())
+                .background(Color.accentColor.opacity(isBusy || isDisabled ? 0.42 : 0.92), in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(isBusy)
+            .disabled(isBusy || isDisabled)
 
             if isSignedIn, !isAwaitingCallback {
                 Button(action: onTest) {
                     Text(L("Test"))
                         .font(ZType.microMedium)
-                        .foregroundStyle(isBusy ? Color.secondary.opacity(0.6) : Color.accentColor)
+                        .foregroundStyle(isBusy || isDisabled ? Color.secondary.opacity(0.6) : Color.accentColor)
                         .lineLimit(1)
                 }
                 .buttonStyle(HoverPillButtonStyle(
@@ -123,12 +124,12 @@ struct BrowserOAuthSignInControlsView: View {
                     cornerRadius: 6,
                     baseOpacity: 0.10
                 ))
-                .disabled(isBusy)
+                .disabled(isBusy || isDisabled)
 
                 Button(action: onClear) {
                     Text(L("Sign Out"))
                         .font(ZType.microMedium)
-                        .foregroundStyle(isBusy ? Color.secondary.opacity(0.6) : Color.primary)
+                        .foregroundStyle(isBusy || isDisabled ? Color.secondary.opacity(0.6) : Color.primary)
                         .lineLimit(1)
                 }
                 .buttonStyle(HoverPillButtonStyle(
@@ -137,7 +138,7 @@ struct BrowserOAuthSignInControlsView: View {
                     cornerRadius: 6,
                     baseOpacity: 0.10
                 ))
-                .disabled(isBusy)
+                .disabled(isBusy || isDisabled)
             }
 
             Spacer(minLength: 0)
@@ -214,6 +215,7 @@ struct KeychainSecretFieldView: View {
     @Environment(\.colorScheme) private var colorScheme
     let placeholder: String
     @Binding var text: String
+    var isDisabled: Bool = false
     let onSubmit: () -> Void
 
     var body: some View {
@@ -223,6 +225,7 @@ struct KeychainSecretFieldView: View {
                 .textFieldStyle(.plain)
                 .font(ZType.caption)
                 .foregroundStyle(.primary)
+                .disabled(isDisabled)
                 .onSubmit(onSubmit)
 
             HStack(spacing: 3) {
@@ -240,6 +243,7 @@ struct KeychainSecretFieldView: View {
         .overlay {
             inputShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09), lineWidth: 0.5)
         }
+        .opacity(isDisabled ? 0.55 : 1)
     }
 }
 

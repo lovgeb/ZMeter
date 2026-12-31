@@ -104,29 +104,35 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
         XCTAssertEqual(envOnly.source, .environment)
 
         XCTAssertTrue(keychain.saveSessionKey("sk-ant-sid01-session-secret", forProvider: "claude"))
-        let session = ProviderCredentialRegistry.resolveCredential(
+        let envWinsOverSession = ProviderCredentialRegistry.resolveCredential(
             for: "claude", keychain: keychain, environment: env, localConfigURL: missing
+        )
+        XCTAssertEqual(envWinsOverSession.source, .environment)
+        XCTAssertEqual(envWinsOverSession.key, "sk-ant-env-key-123456")
+
+        let session = ProviderCredentialRegistry.resolveCredential(
+            for: "claude", keychain: keychain, environment: [:], localConfigURL: missing
         )
         XCTAssertEqual(session.source, .sessionKey)
         XCTAssertEqual(session.key, "sk-ant-sid01-session-secret")
         XCTAssertTrue(ProviderCredentialRegistry.resolvedEnvironment(
-            for: "claude", keychain: keychain, environment: env, localConfigURL: missing
+            for: "claude", keychain: keychain, environment: [:], localConfigURL: missing
         ).environment.isEmpty)
 
         let oauth = OAuthTokenPayload(accessToken: "oauth-access-live-99999", refreshToken: "oauth-refresh-99999")
         XCTAssertTrue(keychain.saveOAuthToken(oauth, forProvider: "claude"))
         let oauthRes = ProviderCredentialRegistry.resolveCredential(
-            for: "claude", keychain: keychain, environment: env, localConfigURL: missing
+            for: "claude", keychain: keychain, environment: [:], localConfigURL: missing
         )
         XCTAssertEqual(oauthRes.source, .oauthToken)
         XCTAssertEqual(oauthRes.key, "oauth-access-live-99999")
         XCTAssertTrue(ProviderCredentialRegistry.resolvedEnvironment(
-            for: "claude", keychain: keychain, environment: env, localConfigURL: missing
+            for: "claude", keychain: keychain, environment: [:], localConfigURL: missing
         ).environment.isEmpty)
 
         XCTAssertTrue(keychain.saveKey("sk-ant-api-key-top", account: KeychainStore.providerAccount(for: "claude")))
         let apiRes = ProviderCredentialRegistry.resolvedEnvironment(
-            for: "claude", keychain: keychain, environment: env, localConfigURL: missing
+            for: "claude", keychain: keychain, environment: [:], localConfigURL: missing
         )
         XCTAssertEqual(apiRes.source, .keychain)
         XCTAssertEqual(apiRes.environment["ANTHROPIC_API_KEY"], "sk-ant-api-key-top")

@@ -888,7 +888,16 @@ private let zhMap: [String: String] = [
     "No indexed sessions match your current search or filters.": "没有已索引会话匹配当前搜索或筛选条件。",
     "Refresh Index": "刷新索引",
     "Show All Sessions": "显示全部会话",
-    "Reset Filters": "重置筛选"
+    "Reset Filters": "重置筛选",
+    "KEYCHAIN ACCESS": "钥匙串访问",
+    "Disable Keychain access": "禁用钥匙串访问",
+    "Skip macOS Keychain and use environment variables or local config": "跳过 macOS 钥匙串，改用环境变量或本地配置",
+    "Overridden by ZMETER_DISABLE_KEYCHAIN_ACCESS environment variable": "当前由 ZMETER_DISABLE_KEYCHAIN_ACCESS 环境变量覆盖",
+    "Background refreshes never prompt for Keychain passwords. Also supports ZMETER_DISABLE_KEYCHAIN_ACCESS=1.":
+        "后台刷新不会弹出钥匙串密码提示。同时支持 ZMETER_DISABLE_KEYCHAIN_ACCESS=1。",
+    "Enable Keychain access above to save keys in macOS Keychain": "在上方启用钥匙串访问以将密钥保存到 macOS 钥匙串",
+    "Keychain access is disabled. Credentials resolve from environment variables and local config.":
+        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

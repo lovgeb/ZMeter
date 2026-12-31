@@ -86,9 +86,9 @@ public enum DirectAPIBalancePoller {
         }
     }
 
-    /// Resolves credentials for all supported direct API providers (Keychain first, then mapped
-    /// environment variables), skips paused or unconfigured providers, and polls them concurrently
-    /// with a bounded concurrency cap.
+    /// Resolves credentials for all supported direct API providers (mapped environment variables
+    /// first, then non-interactive Keychain fallback), skips paused or unconfigured providers,
+    /// and polls them concurrently with a bounded concurrency cap.
     public static func pollAll(
         keychain: APIKeyStoring,
         environment: [String: String],
@@ -98,6 +98,7 @@ public enum DirectAPIBalancePoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
+        let backgroundKeychain = keychain.nonInteractive
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
         var targets: [(provider: String, apiKey: String)] = []
 
@@ -105,7 +106,7 @@ public enum DirectAPIBalancePoller {
             guard !normalizedPaused.contains(providerKey) else { continue }
             let resolved = ProviderCredentialRegistry.resolveCredential(
                 for: providerKey,
-                keychain: keychain,
+                keychain: backgroundKeychain,
                 environment: environment,
                 localConfigURL: localConfigURL
             )

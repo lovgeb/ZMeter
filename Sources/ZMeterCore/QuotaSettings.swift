@@ -233,6 +233,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var agentMonthlySpendCapsUSD: [String: Double] = [:]
     public var preferredCurrency: PreferredCurrency = .auto
     public var localRuntimeSettings: LocalRuntimeSettings = .default
+    public var disableKeychainAccess: Bool = false
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -265,7 +266,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         monthlySpendCapUSD: Double? = nil,
         agentMonthlySpendCapsUSD: [String: Double] = [:],
         preferredCurrency: PreferredCurrency = .auto,
-        localRuntimeSettings: LocalRuntimeSettings = .default
+        localRuntimeSettings: LocalRuntimeSettings = .default,
+        disableKeychainAccess: Bool = false
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -304,6 +306,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.agentMonthlySpendCapsUSD = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
         self.preferredCurrency = preferredCurrency
         self.localRuntimeSettings = localRuntimeSettings.sanitized
+        self.disableKeychainAccess = disableKeychainAccess
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -336,6 +339,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case agentMonthlySpendCapsUSD
         case preferredCurrency
         case localRuntimeSettings
+        case disableKeychainAccess
     }
 
     public init(from decoder: Decoder) throws {
@@ -436,6 +440,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             LocalRuntimeSettings.self,
             forKey: .localRuntimeSettings
         ))?.sanitized ?? .default
+        disableKeychainAccess = try container.decodeIfPresent(Bool.self, forKey: .disableKeychainAccess) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -487,6 +492,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         if sanitizedLocalRuntimes != .default {
             try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
         }
+        try container.encode(disableKeychainAccess, forKey: .disableKeychainAccess)
     }
 
     private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -850,6 +856,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         localAPIPort = Self.sanitizeLocalAPIPort(port)
     }
 
+    public mutating func setDisableKeychainAccess(_ disabled: Bool) {
+        disableKeychainAccess = disabled
+    }
+
     public mutating func addProviderKey(_ rawKey: String) {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty, !addedProviderKeys.contains(key) else { return }
@@ -915,7 +925,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             monthlySpendCapUSD: monthlySpendCapUSD,
             agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD,
             preferredCurrency: preferredCurrency,
-            localRuntimeSettings: localRuntimeSettings.sanitized
+            localRuntimeSettings: localRuntimeSettings.sanitized,
+            disableKeychainAccess: disableKeychainAccess
         )
     }
 

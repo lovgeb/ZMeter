@@ -1,7 +1,10 @@
 import Foundation
 
 public extension TokscaleService {
-    func extraEnvironment(for profile: AccountProfile) -> [String: String]? {
+    func extraEnvironment(
+        for profile: AccountProfile,
+        interactionMode: KeychainInteractionMode = .interactive
+    ) -> [String: String]? {
         switch profile.credentialSource {
         case .defaultEnvironment:
             return nil
@@ -12,7 +15,8 @@ public extension TokscaleService {
             return [envVar: trimmed]
         case let .keychainSlot(rawSlot):
             let slot = rawSlot.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !slot.isEmpty, let key = keychain.readKey(account: slot), !key.isEmpty else { return nil }
+            let activeKeychain = interactionMode == .backgroundNonInteractive ? keychain.nonInteractive : keychain
+            guard !slot.isEmpty, let key = activeKeychain.readKey(account: slot), !key.isEmpty else { return nil }
             ZMeterLogger.registerSensitiveValue(key, forKey: slot)
             return ["GLM_API_KEY": key, "ZAI_API_KEY": key]
         }
@@ -32,7 +36,10 @@ public extension TokscaleService {
         completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
     ) {
         quotaQueue.async { [self] in
-            let resolvedKey = resolveAPIKeyWithSource()
+            let resolvedKey = resolveAPIKeyWithSource(
+                forProvider: "z.ai",
+                interactionMode: .backgroundNonInteractive
+            )
             let keyState = APIKeyState(source: resolvedKey.source)
             let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)
             let concurrent = DispatchQueue.global(qos: .utility)
@@ -59,7 +66,10 @@ public extension TokscaleService {
                 completion(.failure(validationError))
                 return
             }
-            guard let profileEnv = extraEnvironment(for: profile) else {
+            if let account = profile.credentialSource.keychainAccount {
+                keychain.clearDenialCooldown(account: account)
+            }
+            guard let profileEnv = extraEnvironment(for: profile, interactionMode: .interactive) else {
                 let error: AccountProfileQuotaError = profile.credentialSource.keychainAccount != nil
                     ? .missingAPIKey
                     : .missingConfigFolder(providerKey: profile.providerKey)
@@ -106,6 +116,10 @@ public extension TokscaleService {
                 ))
                 return
             }
+            let descriptor = ProviderCredentialRegistry.resolvedDescriptor(for: targetKey)
+            keychain.clearDenialCooldown(account: descriptor.keychainAccount)
+            keychain.clearDenialCooldown(account: descriptor.oauthKeychainAccount)
+            keychain.clearDenialCooldown(account: descriptor.sessionKeychainAccount)
             if let webSource = webSessionSource(for: authMode) {
                 completion(runWebSessionProbe(providerKey: targetKey, source: webSource))
                 return
@@ -199,7 +213,7 @@ private extension TokscaleService {
             return Self.quotaExtraEnvironment(for: apiKey)
         }
         var env = ProviderCredentialRegistry.resolvedTokscaleEnvironment(
-            keychain: keychain,
+            keychain: keychain.nonInteractive,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             excludingProvider: "z.ai"
@@ -252,7 +266,10 @@ extension TokscaleService {
         let innerGroup = DispatchGroup()
 
         for profile in activeProfiles {
-            guard let profileEnv = extraEnvironment(for: profile) else { continue }
+            guard let profileEnv = extraEnvironment(
+                for: profile,
+                interactionMode: .backgroundNonInteractive
+            ) else { continue }
             innerGroup.enter()
             queue.async { [self] in
                 semaphore.wait()

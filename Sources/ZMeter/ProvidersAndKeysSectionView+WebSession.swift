@@ -23,6 +23,13 @@ extension ProvidersAndKeysSectionView {
         )
     }
 
+    func keychainDisabledNotice() -> some View {
+        Text(L("Enable Keychain access above to save keys in macOS Keychain"))
+            .font(ZType.micro)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     func sessionKeyEditorControls(for item: ProviderListItem, onRemove: (() -> Void)?) -> some View {
         let key = item.key
         let binding = sessionKeyBinding(for: key)
@@ -30,14 +37,15 @@ extension ProvidersAndKeysSectionView {
         let hasDraft = !inputValue.isEmpty
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSavedSession = store.hasSessionKeyInKeychain(forProvider: key)
-        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey
-        let canTest = hasSavedSession && !store.isTestingAPIKey
+        let keychainDisabled = store.isKeychainAccessDisabled
+        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey && !keychainDisabled
+        let canTest = hasSavedSession && !store.isTestingAPIKey && !keychainDisabled
         let placeholder = hasSavedSession
             ? L("Session key saved in Keychain — paste to replace")
             : L("Paste sessionKey or Cookie header")
 
         return VStack(alignment: .leading, spacing: 6) {
-            KeychainSecretFieldView(placeholder: placeholder, text: binding) {
+            KeychainSecretFieldView(placeholder: placeholder, text: binding, isDisabled: keychainDisabled) {
                 guard canSave else { return }
                 submitSessionKey(for: item)
             }
@@ -48,7 +56,7 @@ extension ProvidersAndKeysSectionView {
                 hasDraft: hasDraft,
                 canDiscard: hasDraft && !store.isTestingAPIKey,
                 hasSavedKey: hasSavedSession,
-                canRemoveSavedKey: hasSavedSession && !store.isTestingAPIKey,
+                canRemoveSavedKey: hasSavedSession && !store.isTestingAPIKey && !keychainDisabled,
                 onSave: { submitSessionKey(for: item) },
                 onDiscard: { store.clearSessionKeyDraft(forProvider: key) },
                 onRemoveSavedKey: { store.clearSavedSessionKey(forProvider: key) },
@@ -57,6 +65,9 @@ extension ProvidersAndKeysSectionView {
                 onTest: { store.testProviderConnection(forProvider: key, authMode: .sessionKey) },
                 onRemove: onRemove
             )
+            if keychainDisabled {
+                keychainDisabledNotice()
+            }
         }
     }
 
@@ -64,25 +75,35 @@ extension ProvidersAndKeysSectionView {
         let key = item.key
         let isSignedIn = store.hasOAuthTokenInKeychain(forProvider: key)
         let isAwaiting = store.activeOAuthProviderKey == key
+        let keychainDisabled = store.isKeychainAccessDisabled
         let isBusy = (isAwaiting && store.isExchangingOAuthToken)
             || store.isTestingKeyTarget("provider-oauth:\(key)")
             || store.isTestingKeyTarget("provider-test:\(key)")
 
-        return BrowserOAuthSignInControlsView(
-            isSignedIn: isSignedIn,
-            isAwaitingCallback: isAwaiting,
-            listeningPort: isAwaiting ? store.activeOAuthPort : nil,
-            isBusy: isBusy,
-            callbackURLText: oauthCallbackBinding(for: key),
-            onSignIn: { store.startBrowserOAuthSignIn(forProvider: key) },
-            onCancel: { store.cancelBrowserOAuthSignIn(forProvider: key) },
-            onSubmitCallback: {
-                store.completeBrowserOAuthWithCallbackURL(store.oauthCallbackDraft(forProvider: key), forProvider: key)
-            },
-            onTest: { store.testProviderConnection(forProvider: key, authMode: .browserOAuth) },
-            onClear: { store.clearSavedOAuthToken(forProvider: key) },
-            onRemove: onRemove
-        )
+        return VStack(alignment: .leading, spacing: 6) {
+            BrowserOAuthSignInControlsView(
+                isSignedIn: isSignedIn,
+                isAwaitingCallback: isAwaiting,
+                listeningPort: isAwaiting ? store.activeOAuthPort : nil,
+                isBusy: isBusy,
+                isDisabled: keychainDisabled,
+                callbackURLText: oauthCallbackBinding(for: key),
+                onSignIn: { store.startBrowserOAuthSignIn(forProvider: key) },
+                onCancel: { store.cancelBrowserOAuthSignIn(forProvider: key) },
+                onSubmitCallback: {
+                    store.completeBrowserOAuthWithCallbackURL(
+                        store.oauthCallbackDraft(forProvider: key),
+                        forProvider: key
+                    )
+                },
+                onTest: { store.testProviderConnection(forProvider: key, authMode: .browserOAuth) },
+                onClear: { store.clearSavedOAuthToken(forProvider: key) },
+                onRemove: onRemove
+            )
+            if keychainDisabled {
+                keychainDisabledNotice()
+            }
+        }
     }
 
     private func submitSessionKey(for item: ProviderListItem) {

@@ -251,11 +251,12 @@ private extension ProvidersAndKeysSectionView {
         let inputValue = binding.wrappedValue
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
-        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey
+        let keychainDisabled = store.isKeychainAccessDisabled
+        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey && !keychainDisabled
         let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
         return VStack(alignment: .leading, spacing: 6) {
-            KeychainSecretFieldView(placeholder: placeholder, text: binding) {
+            KeychainSecretFieldView(placeholder: placeholder, text: binding, isDisabled: keychainDisabled) {
                 guard canSave else { return }
                 submitProviderKey(for: item)
             }
@@ -266,6 +267,9 @@ private extension ProvidersAndKeysSectionView {
                 hasKeychain: hasKeychain,
                 onRemove: onRemove
             )
+            if keychainDisabled {
+                keychainDisabledNotice()
+            }
         }
     }
 
@@ -281,17 +285,18 @@ private extension ProvidersAndKeysSectionView {
         let hasNonEmptyDraft = !trimmedDraft.isEmpty
         let supportsProbe = ProviderConnectionProbe.supportsConnectionProbe(for: key)
         let source = store.keySource(forProvider: key)
+        let keychainDisabled = store.isKeychainAccessDisabled
         let hasAPIKeyCredential = hasKeychain || source == .environment || source == .localConfig
         let canTest = supportsProbe && (hasNonEmptyDraft || hasAPIKeyCredential) && !store.isTestingAPIKey
 
         return KeychainActionRowView(
             saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
             isTesting: store.isTestingKeyTarget("provider:\(key)"),
-            canSave: hasNonEmptyDraft && !store.isTestingAPIKey,
+            canSave: hasNonEmptyDraft && !store.isTestingAPIKey && !keychainDisabled,
             hasDraft: hasDraft,
             canDiscard: hasDraft && !store.isTestingAPIKey,
             hasSavedKey: hasKeychain,
-            canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey,
+            canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey && !keychainDisabled,
             onSave: { submitProviderKey(for: item) },
             onDiscard: { store.clearProviderKeyDraft(forProvider: key) },
             onRemoveSavedKey: { store.clearSavedAPIKey(forProvider: key) },

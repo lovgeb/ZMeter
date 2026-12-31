@@ -159,6 +159,7 @@ public enum WebSessionQuotaPoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
+        let backgroundKeychain = keychain.nonInteractive
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
         var targets: [(provider: String, credential: WebSessionCredential)] = []
 
@@ -166,7 +167,7 @@ public enum WebSessionQuotaPoller {
             guard !normalizedPaused.contains(providerKey) else { continue }
             if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
                 for: providerKey,
-                keychain: keychain
+                keychain: backgroundKeychain
             ) {
                 targets.append((provider: providerKey, credential: credential))
             }

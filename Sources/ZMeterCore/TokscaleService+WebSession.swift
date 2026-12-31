@@ -115,11 +115,16 @@ public extension TokscaleService {
         keychain.readOAuthToken(forProvider: providerKey) != nil
     }
 
-    func keychainPresence(forProvider providerKey: String) -> ProviderKeychainPresence {
-        ProviderKeychainPresence(
-            hasAPIKey: hasKeychainAPIKey(forProvider: providerKey),
-            hasSessionKey: hasSessionKeyInKeychain(forProvider: providerKey),
-            hasOAuthToken: hasOAuthTokenInKeychain(forProvider: providerKey)
+    func keychainPresence(
+        forProvider providerKey: String,
+        keychainStore: APIKeyStoring? = nil
+    ) -> ProviderKeychainPresence {
+        let activeKeychain = keychainStore ?? keychain
+        let apiAccount = KeychainStore.providerAccount(for: providerKey)
+        return ProviderKeychainPresence(
+            hasAPIKey: activeKeychain.readKey(account: apiAccount) != nil,
+            hasSessionKey: activeKeychain.readSessionKey(forProvider: providerKey) != nil,
+            hasOAuthToken: activeKeychain.readOAuthToken(forProvider: providerKey) != nil
         )
     }
 
@@ -128,11 +133,12 @@ public extension TokscaleService {
         completion: @escaping ([String: ProviderKeychainPresence]) -> Void
     ) {
         credentialQueue.async { [self] in
+            let backgroundKeychain = keychain.nonInteractive
             var result: [String: ProviderKeychainPresence] = [:]
             for rawKey in providerKeys {
                 let key = ProviderCatalog.normalizeProviderKey(rawKey)
                 guard !key.isEmpty, result[key] == nil else { continue }
-                result[key] = keychainPresence(forProvider: key)
+                result[key] = keychainPresence(forProvider: key, keychainStore: backgroundKeychain)
             }
             completion(result)
         }
@@ -230,7 +236,7 @@ extension TokscaleService {
                 .map(\.providerKey)
         )
         return WebSessionQuotaPoller.pollAll(
-            keychain: keychain,
+            keychain: keychain.nonInteractive,
             pausedProviderKeys: pausedProviders,
             queue: queue,
             runner: directAPIResponseRunner

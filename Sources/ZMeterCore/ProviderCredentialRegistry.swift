@@ -143,11 +143,11 @@ public enum ProviderCredentialRegistry {
     }
 
     /// Resolves a provider's credential in strict priority order:
-    /// 1. macOS Keychain API key (`descriptor.keychainAccount`)
-    /// 2. macOS Keychain Browser OAuth token (`descriptor.oauthKeychainAccount`)
-    /// 3. macOS Keychain Manual Session Key (`descriptor.sessionKeychainAccount`)
-    /// 4. Mapped process environment variables (`descriptor.environmentVariables`)
-    /// 5. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only.
+    /// 1. Mapped process environment variables (`descriptor.environmentVariables`)
+    /// 2. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only
+    /// 3. macOS Keychain API key (`descriptor.keychainAccount`)
+    /// 4. macOS Keychain Browser OAuth token (`descriptor.oauthKeychainAccount`)
+    /// 5. macOS Keychain Manual Session Key (`descriptor.sessionKeychainAccount`).
     public static func resolveCredential(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
@@ -155,6 +155,19 @@ public enum ProviderCredentialRegistry {
         localConfigURL: URL
     ) -> (key: String?, source: APIKeySource) {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
+        for envVar in descriptor.environmentVariables {
+            if let raw = environment[envVar] {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    ZMeterLogger.registerSensitiveValue(value, forKey: descriptor.keychainAccount)
+                    return (value, .environment)
+                }
+            }
+        }
+        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
+            ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
+            return (localKey, .localConfig)
+        }
         if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
             ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
             return (keychainKey, .keychain)
@@ -169,19 +182,6 @@ public enum ProviderCredentialRegistry {
         {
             ZMeterLogger.registerSensitiveValue(sessionKey, forKey: descriptor.sessionKeychainAccount)
             return (sessionKey, .sessionKey)
-        }
-        for envVar in descriptor.environmentVariables {
-            if let raw = environment[envVar] {
-                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty {
-                    ZMeterLogger.registerSensitiveValue(value, forKey: descriptor.keychainAccount)
-                    return (value, .environment)
-                }
-            }
-        }
-        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
-            ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
-            return (localKey, .localConfig)
         }
         ZMeterLogger.registerSensitiveValue(nil, forKey: descriptor.keychainAccount)
         return (nil, .none)
@@ -247,7 +247,7 @@ public enum ProviderCredentialRegistry {
         return ResolvedProviderEnvironment(environment: injected, key: key, source: resolved.source)
     }
 
-    /// Resolves only API-key credentials (Keychain API key > Environment > Local Config), skipping web-session slots.
+    /// Resolves only API-key credentials (Environment > Local Config > Keychain API key), skipping web-session slots.
     public static func resolvedAPIKeyEnvironment(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
@@ -255,10 +255,6 @@ public enum ProviderCredentialRegistry {
         localConfigURL: URL
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
-        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
-            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
-            return makeInjectedEnvironment(key: keychainKey, source: .keychain, descriptor: descriptor)
-        }
         for envVar in descriptor.environmentVariables {
             if let raw = environment[envVar] {
                 let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,6 +267,10 @@ public enum ProviderCredentialRegistry {
         if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
             return makeInjectedEnvironment(key: localKey, source: .localConfig, descriptor: descriptor)
+        }
+        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
+            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
+            return makeInjectedEnvironment(key: keychainKey, source: .keychain, descriptor: descriptor)
         }
         return ResolvedProviderEnvironment(environment: [:], key: nil, source: .none)
     }
