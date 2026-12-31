@@ -49,25 +49,82 @@ public final class ZMeterLogger: @unchecked Sendable {
     public let maxFileSizeBytes: UInt64
     public let maxRotatedFiles: Int
 
-    private let lock = NSLock()
+    static let defaultMaxPendingEntries = 1024
+
+    private struct PendingLogItem: Sendable {
+        let level: Level
+        let category: String
+        let stage: String?
+        let code: Int32?
+        let message: String
+        let metadata: [String: String]?
+        let date: Date
+    }
+
+    private let queue: DispatchQueue
+    private let pendingLock = NSLock()
+    private var pendingCount = 0
+    private var droppedCount = 0
+    private let maxPendingEntries: Int
     private let osLogger: Logger
     private let homePath: String
+    private let writer: ZMeterLogFileWriter
+    private let timestampFormatter: ISO8601DateFormatter
     private let encoder: JSONEncoder = {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return enc
     }()
 
-    public init(
+    struct Configuration {
+        let logURL: URL
+        let maxFileSizeBytes: UInt64
+        let maxRotatedFiles: Int
+        let homePath: String
+        let maxPendingEntries: Int
+        let validationInterval: Int
+    }
+
+    private struct DiagnosticQueueSnapshot {
+        let timestamp: String
+        let lastSuccessfulQuotaFetch: String?
+        let tailData: Data?
+    }
+
+    public convenience init(
         logURL: URL = ZMeterLogger.defaultLogURL,
         maxFileSizeBytes: UInt64 = ZMeterLogger.defaultMaxFileSizeBytes,
         maxRotatedFiles: Int = ZMeterLogger.defaultMaxRotatedFiles,
         homePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
     ) {
-        self.logURL = logURL
-        self.maxFileSizeBytes = max(1024, maxFileSizeBytes)
-        self.maxRotatedFiles = max(1, maxRotatedFiles)
-        self.homePath = Self.normalizeHomePath(homePath)
+        self.init(
+            configuration: Configuration(
+                logURL: logURL,
+                maxFileSizeBytes: maxFileSizeBytes,
+                maxRotatedFiles: maxRotatedFiles,
+                homePath: homePath,
+                maxPendingEntries: Self.defaultMaxPendingEntries,
+                validationInterval: ZMeterLogFileWriter.defaultValidationInterval
+            )
+        )
+    }
+
+    init(configuration: Configuration) {
+        let resolvedMaxFileSize = max(1024, configuration.maxFileSizeBytes)
+        let resolvedMaxRotatedFiles = max(1, configuration.maxRotatedFiles)
+        logURL = configuration.logURL
+        maxFileSizeBytes = resolvedMaxFileSize
+        maxRotatedFiles = resolvedMaxRotatedFiles
+        homePath = Self.normalizeHomePath(configuration.homePath)
+        maxPendingEntries = max(1, configuration.maxPendingEntries)
+        queue = DispatchQueue(label: "com.zmeter.logger", qos: .utility)
+        writer = ZMeterLogFileWriter(
+            logURL: configuration.logURL,
+            maxFileSizeBytes: resolvedMaxFileSize,
+            maxRotatedFiles: resolvedMaxRotatedFiles,
+            validationInterval: configuration.validationInterval
+        )
+        timestampFormatter = Self.makeISO8601DateFormatter()
         osLogger = Logger(
             subsystem: Bundle.main.bundleIdentifier ?? "com.zmeter.app",
             category: "ZMeter"
@@ -83,28 +140,40 @@ public final class ZMeterLogger: @unchecked Sendable {
         metadata: [String: String]? = nil,
         at date: Date = Date()
     ) {
-        let snapshot = Self.makeRedactionSnapshot(homePath: homePath)
-        let safeMessage = Self.redact(message, using: snapshot)
-        let safeMeta: [String: String]? = metadata.map { dict in
-            var cleaned: [String: String] = [:]
-            for (key, value) in dict {
-                cleaned[key] = Self.redact(value, using: snapshot)
-            }
-            return cleaned
+        pendingLock.lock()
+        if pendingCount >= maxPendingEntries {
+            droppedCount += 1
+            pendingLock.unlock()
+            return
         }
+        pendingCount += 1
+        pendingLock.unlock()
 
-        let entry = LogEntry(
-            timestamp: Self.isoTimestamp(date),
+        let item = PendingLogItem(
             level: level,
             category: category,
             stage: stage,
             code: code,
-            message: safeMessage,
-            metadata: safeMeta
+            message: message,
+            metadata: metadata,
+            date: date
         )
+        queue.async {
+            defer {
+                self.pendingLock.lock()
+                self.pendingCount -= 1
+                self.pendingLock.unlock()
+            }
+            self.processQueuedItem(item)
+        }
+    }
 
-        emitOSLog(entry)
-        writeJSONL(entry)
+    /// Synchronously waits for all previously enqueued log entries to be processed and written,
+    /// then closes any cached file descriptor.
+    public func flush() {
+        queue.sync {
+            writer.closeDescriptor()
+        }
     }
 
     public func debug(
@@ -153,10 +222,13 @@ public final class ZMeterLogger: @unchecked Sendable {
     }
 
     private func recentLines(maxLines: Int, snapshot: RedactionSnapshot?) -> [String] {
-        guard maxLines > 0 else { return [] }
-        lock.lock()
-        let data = ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: logURL, maxLines: maxLines)
-        lock.unlock()
+        guard maxLines > 0 else {
+            queue.sync {}
+            return []
+        }
+        let data = queue.sync {
+            ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: logURL, maxLines: maxLines)
+        }
 
         guard let data, let content = String(bytes: data, encoding: .utf8) else { return [] }
         let keptLines = content.split(whereSeparator: \.isNewline).suffix(maxLines)
@@ -187,13 +259,27 @@ public final class ZMeterLogger: @unchecked Sendable {
                 message: item.message.map { Self.redact($0, using: snapshot) }
             )
         }
+
+        let queueSnapshot: DiagnosticQueueSnapshot = queue.sync {
+            let timestamp = timestampFormatter.string(from: date)
+            let lastFetch = lastSuccessfulQuotaFetch.map { timestampFormatter.string(from: $0) }
+            let data = maxLogLines > 0
+                ? ZMeterLogFileSecurity.readSecureTailOfRegularFile(at: logURL, maxLines: maxLogLines)
+                : nil
+            return DiagnosticQueueSnapshot(
+                timestamp: timestamp,
+                lastSuccessfulQuotaFetch: lastFetch,
+                tailData: data
+            )
+        }
+
         let header = DiagnosticHeader(
             type: "diagnostics_header",
-            timestamp: Self.isoTimestamp(date),
+            timestamp: queueSnapshot.timestamp,
             appVersion: appVersion,
             osVersion: Self.redact(osVersion, using: snapshot),
             isQuotaStale: quotaHealth.isDegraded,
-            lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch.map { Self.isoTimestamp($0) },
+            lastSuccessfulQuotaFetch: queueSnapshot.lastSuccessfulQuotaFetch,
             errorMessage: errorMessage.map { Self.redact($0, using: snapshot) },
             sourceHealth: redactedSources
         )
@@ -202,167 +288,50 @@ public final class ZMeterLogger: @unchecked Sendable {
         if let data = try? encoder.encode(header), let headerLine = String(bytes: data, encoding: .utf8) {
             lines.append(Self.redact(headerLine, using: snapshot))
         }
-        lines.append(contentsOf: recentLines(maxLines: maxLogLines, snapshot: snapshot))
+        if let tailData = queueSnapshot.tailData, let content = String(bytes: tailData, encoding: .utf8) {
+            let keptLines = content.split(whereSeparator: \.isNewline).suffix(maxLogLines)
+            lines.append(contentsOf: keptLines.map { Self.redact(String($0), using: snapshot) })
+        }
         return lines.joined(separator: "\n")
     }
 
     /// Ensures the log directory and file exist so Finder always has a file to reveal.
     public func ensureLogFileExists() {
-        lock.lock()
-        let exists = FileManager.default.fileExists(atPath: logURL.path(percentEncoded: false))
-        lock.unlock()
+        let exists = queue.sync {
+            FileManager.default.fileExists(atPath: logURL.path(percentEncoded: false))
+        }
         if !exists {
             info("ZMeter log initialized", category: "diagnostics")
+            queue.sync {}
         }
-    }
-
-    // MARK: - Redaction
-
-    private static let secretsLock = NSLock()
-    private static var registeredSensitiveValuesByKey: [String: String] = [:]
-
-    /// Registers or clears an in-memory sensitive value under a logical key (for example,
-    /// `KeychainStore.glmAccount`). Passing `nil` or a value shorter than 4 characters clears the slot.
-    public static func registerSensitiveValue(_ value: String?, forKey key: String) {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        secretsLock.lock()
-        defer { secretsLock.unlock() }
-        if let trimmed, trimmed.count >= 4 {
-            registeredSensitiveValuesByKey[key] = trimmed
-        } else {
-            registeredSensitiveValuesByKey.removeValue(forKey: key)
-        }
-    }
-
-    private static func activeSensitiveValues() -> [String] {
-        secretsLock.lock()
-        defer { secretsLock.unlock() }
-        return Array(registeredSensitiveValuesByKey.values)
-    }
-
-    private static let nonSecretZMeterEnvKeys: Set<String> = [
-        "ZMETER_DEBUG",
-        "ZMETER_WINDOW",
-        "ZMETER_LANG",
-        "ZMETER_SETTINGS",
-        "ZMETER_SETUP",
-        "ZMETER_UNCLIPPED",
-        "ZMETER_AGENT",
-        "ZMETER_SUBS",
-        "ZMETER_EXPORT_TEST"
-    ]
-
-    private static let envKeyRegex = #/
-        (?i)\b(
-            GLM_API_KEY|ZAI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|
-            GOOGLE_API_KEY|GEMINI_API_KEY|GITHUB_TOKEN|COPILOT_API_KEY|
-            MOONSHOT_API_KEY|KIMI_API_KEY|MINIMAX_API_KEY|OPENCODE_API_KEY|
-            CURSOR_API_KEY|
-            ZMETER_(?!
-                AGENT\b|DEBUG\b|EXPORT_TEST\b|LANG\b|SETTINGS\b|
-                SETUP\b|SUBS\b|UNCLIPPED\b|WINDOW\b
-            )[A-Z0-9_]+
-        )(\s*[:=]\s*["']?)([^\s"',\x3B\}]+)(["']?)
-    /#
-
-    private static let bearerHeaderRegex = #/(?i)(Authorization\s*:\s*Bearer\s+)[^\s"',\x3B\}]+/#
-    private static let bearerTokenRegex = #/(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/#
-    private static let cookieHeaderRegex = #/(?i)(Cookie\s*:\s*)[^\r\n]+/#
-    private static let sessionKeyRegex = #/(?i)\b(session[_-]?key\s*=\s*)[^\s"',\x3B\}]+/#
-    private static let secretFieldRegex = #/
-        (?i)("?(?:
-            api[_-]?key|access[_-]?token|refresh[_-]?token|oauth[_-]?token|
-            id[_-]?token|client[_-]?secret|auth[_-]?token|token|secret
-        )"?\s*[:=]\s*"?)([^\s"',\x3B\}]+)("?)
-    /#
-    private static let tokenPrefixRegex = #/
-        \b(?:
-            sk-[A-Za-z0-9_\-]{12,}|
-            gh[pousr]_[A-Za-z0-9_]{12,}|
-            AIza[A-Za-z0-9_\-]{16,}|
-            ya29\.[A-Za-z0-9_\-\.]{16,}|
-            eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}
-        )\b
-    /#
-    private static let macUserPathRegex = #//Users/[^/\s"']+/#
-    private static let linuxUserPathRegex = #//home/[^/\s"']+/#
-
-    private struct RedactionSnapshot: Sendable {
-        let sortedSecrets: [String]
-        let normalizedHomePath: String?
-    }
-
-    public static func redact(
-        _ input: String,
-        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
-        extraSecrets: [String] = []
-    ) -> String {
-        guard !input.isEmpty else { return input }
-        let snapshot = makeRedactionSnapshot(homePath: homePath, extraSecrets: extraSecrets)
-        return redact(input, using: snapshot)
-    }
-
-    private static func makeRedactionSnapshot(
-        homePath: String,
-        extraSecrets: [String] = []
-    ) -> RedactionSnapshot {
-        let env = ProcessInfo.processInfo.environment
-        var secretSet = Set(extraSecrets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-        secretSet.formUnion(activeSensitiveValues())
-        for key in ProviderCredentialRegistry.allEnvironmentVariables {
-            if let value = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), value.count >= 4 {
-                secretSet.insert(value)
-            }
-        }
-        for (key, rawValue) in env where key.hasPrefix("ZMETER_") && !nonSecretZMeterEnvKeys.contains(key) {
-            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.count >= 4 {
-                secretSet.insert(value)
-            }
-        }
-        let sortedSecrets = secretSet
-            .filter { $0.count >= 4 }
-            .sorted { $0.count > $1.count }
-        let normalized = normalizeHomePath(homePath)
-        let effectiveHomePath = (!homePath.isEmpty && normalized != "/") ? normalized : nil
-        return RedactionSnapshot(sortedSecrets: sortedSecrets, normalizedHomePath: effectiveHomePath)
-    }
-
-    private static func redact(_ input: String, using snapshot: RedactionSnapshot) -> String {
-        guard !input.isEmpty else { return input }
-        var result = input
-
-        // 1. Strip registered active secrets, live environment API keys, and caller-supplied secrets.
-        for secret in snapshot.sortedSecrets {
-            result = result.replacingOccurrences(of: secret, with: "[REDACTED]")
-        }
-
-        // 2. Strip named API key env assignments.
-        result = result.replacing(envKeyRegex) { "\($0.output.1)\($0.output.2)[REDACTED]\($0.output.4)" }
-
-        // 3. Strip Bearer / Authorization and Cookie / sessionKey headers.
-        result = result.replacing(bearerHeaderRegex) { "\($0.output.1)[REDACTED]" }
-        result = result.replacing(bearerTokenRegex) { "\($0.output.1)[REDACTED]" }
-        result = result.replacing(cookieHeaderRegex) { "\($0.output.1)[REDACTED]" }
-        result = result.replacing(sessionKeyRegex) { "\($0.output.1)[REDACTED]" }
-
-        // 4. Strip JSON / key-value secret fields.
-        result = result.replacing(secretFieldRegex) { "\($0.output.1)[REDACTED]\($0.output.3)" }
-
-        // 5. Strip known API key / OAuth / JWT token formats.
-        result = result.replacing(tokenPrefixRegex, with: "[REDACTED]")
-
-        // 6. Strip home directory path and macOS/Linux usernames.
-        if let normalizedHomePath = snapshot.normalizedHomePath {
-            result = result.replacingOccurrences(of: normalizedHomePath, with: "~")
-        }
-        result = result.replacing(macUserPathRegex, with: "/Users/<redacted>")
-        result = result.replacing(linuxUserPathRegex, with: "/home/<redacted>")
-
-        return result
     }
 
     // MARK: - Persistence & Rotation
+
+    private func processQueuedItem(_ item: PendingLogItem) {
+        let snapshot = Self.makeRedactionSnapshot(homePath: homePath)
+        let safeMessage = Self.redact(item.message, using: snapshot)
+        let safeMeta: [String: String]? = item.metadata.map { dict in
+            var cleaned: [String: String] = [:]
+            for (key, value) in dict {
+                cleaned[key] = Self.redact(value, using: snapshot)
+            }
+            return cleaned
+        }
+
+        let entry = LogEntry(
+            timestamp: timestampFormatter.string(from: item.date),
+            level: item.level,
+            category: item.category,
+            stage: item.stage,
+            code: item.code,
+            message: safeMessage,
+            metadata: safeMeta
+        )
+
+        emitOSLog(entry)
+        writeJSONL(entry)
+    }
 
     private func emitOSLog(_ entry: LogEntry) {
         let stagePart = entry.stage.map { " [\($0)]" } ?? ""
@@ -383,72 +352,33 @@ public final class ZMeterLogger: @unchecked Sendable {
     private func writeJSONL(_ entry: LogEntry) {
         guard var lineData = try? encoder.encode(entry) else { return }
         lineData.append(0x0A) // newline
-
-        lock.lock()
-        defer { lock.unlock() }
-
-        let fileManager = FileManager.default
-        let dir = logURL.deletingLastPathComponent()
-        guard ZMeterLogFileSecurity.prepareSecureDirectory(at: dir, fileManager: fileManager) else { return }
-
-        rotateIfNeeded(appendingBytes: UInt64(lineData.count), fileManager: fileManager)
-
-        ZMeterLogFileSecurity.appendSecurely(lineData, to: logURL)
-    }
-
-    private func rotateIfNeeded(appendingBytes: UInt64, fileManager: FileManager) {
-        guard let attrs = try? fileManager.attributesOfItem(atPath: logURL.path(percentEncoded: false)) else { return }
-        let isRegular = (attrs[.type] as? FileAttributeType) == .typeRegular
-        let currentSize = attrs[.size] as? UInt64 ?? 0
-        guard isRegular, currentSize + appendingBytes > maxFileSizeBytes else { return }
-
-        let rotatedPaths = (1 ... maxRotatedFiles).map { rotatedURL(index: $0).path(percentEncoded: false) }
-        guard rotatedPaths.allSatisfy(ZMeterLogFileSecurity.isAbsentOrRegularFile) else { return }
-
-        // Remove oldest rotated file if at limit
-        let oldest = rotatedURL(index: maxRotatedFiles)
-        if ZMeterLogFileSecurity.isRegularFile(atPath: oldest.path(percentEncoded: false)) {
-            try? fileManager.removeItem(at: oldest)
-        }
-
-        // Shift .2 -> .3, .1 -> .2
-        if maxRotatedFiles > 1 {
-            for index in stride(from: maxRotatedFiles - 1, through: 1, by: -1) {
-                moveRegularLogFile(from: rotatedURL(index: index), to: rotatedURL(index: index + 1), using: fileManager)
-            }
-        }
-
-        // Move active zmeter.log -> zmeter.log.1
-        moveRegularLogFile(from: logURL, to: rotatedURL(index: 1), using: fileManager)
-    }
-
-    private func moveRegularLogFile(from source: URL, to destination: URL, using fileManager: FileManager) {
-        guard ZMeterLogFileSecurity.isRegularFile(atPath: source.path(percentEncoded: false)) else { return }
-        ZMeterLogFileSecurity.tightenRegularFilePermissions(atPath: source.path(percentEncoded: false))
-        if ZMeterLogFileSecurity.isRegularFile(atPath: destination.path(percentEncoded: false)) {
-            try? fileManager.removeItem(at: destination)
-        }
-        try? fileManager.moveItem(at: source, to: destination)
+        writer.write(lineData)
     }
 
     public func rotatedURL(index: Int) -> URL {
-        logURL.appendingPathExtension("\(index)")
+        writer.rotatedURL(index: index)
     }
 
-    private static func isoTimestamp(_ date: Date) -> String {
+    // MARK: - Testing Hooks
+
+    var descriptorOpenCountForTesting: Int {
+        queue.sync { writer.openCount }
+    }
+
+    var droppedEntryCountForTesting: Int {
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        return droppedCount
+    }
+
+    func enqueueBlockForTesting(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
+    }
+
+    private static func makeISO8601DateFormatter() -> ISO8601DateFormatter {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(identifier: "UTC")
-        return formatter.string(from: date)
-    }
-}
-
-private extension ZMeterLogger {
-    static func normalizeHomePath(_ path: String) -> String {
-        var normalized = path
-        while normalized.count > 1, normalized.hasSuffix("/") {
-            normalized.removeLast()
-        }
-        return normalized
+        return formatter
     }
 }

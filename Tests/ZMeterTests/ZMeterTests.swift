@@ -9394,6 +9394,7 @@ final class ZMeterTests: XCTestCase {
                 code: 403
             )
         }
+        logger.flush()
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path(percentEncoded: false)))
         XCTAssertTrue(FileManager.default.fileExists(atPath: logger.rotatedURL(index: 1).path(percentEncoded: false)))

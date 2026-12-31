@@ -46,6 +46,7 @@ final class ZMeterLoggerSecurityTests: XCTestCase {
         for index in 0 ..< 25 {
             logger.info("entry-\(index) \(padding)", category: "security")
         }
+        logger.flush()
 
         XCTAssertEqual(try posixMode(atPath: logDir.path(percentEncoded: false)), 0o700)
         XCTAssertEqual(try posixMode(atPath: logURL.path(percentEncoded: false)), 0o600)
@@ -72,6 +73,7 @@ final class ZMeterLoggerSecurityTests: XCTestCase {
 
         let logger = ZMeterLogger(logURL: logURL, maxFileSizeBytes: 1024, maxRotatedFiles: 3)
         logger.warning("migrated entry", category: "security")
+        logger.flush()
 
         XCTAssertEqual(try posixMode(atPath: logDir.path(percentEncoded: false)), 0o700)
         XCTAssertEqual(try posixMode(atPath: logURL.path(percentEncoded: false)), 0o600)
@@ -94,6 +96,7 @@ final class ZMeterLoggerSecurityTests: XCTestCase {
 
         let logger = ZMeterLogger(logURL: logURL, maxFileSizeBytes: 1024, maxRotatedFiles: 3)
         logger.error("attempted symlink overwrite", category: "security")
+        logger.flush()
 
         XCTAssertTrue(isSymbolicLink(atPath: logURL.path(percentEncoded: false)))
         XCTAssertEqual(try String(contentsOf: targetURL, encoding: .utf8), sentinel)
@@ -111,6 +114,7 @@ final class ZMeterLoggerSecurityTests: XCTestCase {
 
         let logger = ZMeterLogger(logURL: logURL, maxFileSizeBytes: 1024, maxRotatedFiles: 3)
         logger.error("attempted broken symlink create", category: "security")
+        logger.flush()
 
         XCTAssertTrue(isSymbolicLink(atPath: logURL.path(percentEncoded: false)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: nonExistentTarget.path(percentEncoded: false)))
@@ -130,6 +134,7 @@ final class ZMeterLoggerSecurityTests: XCTestCase {
         let logURL = symlinkDir.appending(component: "zmeter.log")
         let logger = ZMeterLogger(logURL: logURL, maxFileSizeBytes: 1024, maxRotatedFiles: 3)
         logger.error("attempted write via symlink dir", category: "security")
+        logger.flush()
 
         XCTAssertEqual(try String(contentsOf: targetLog, encoding: .utf8), "secret-target-line\n")
         XCTAssertEqual(logger.recentLines(maxLines: 10), [])
@@ -153,6 +158,7 @@ final class ZMeterLoggerSecurityTests: XCTestCase {
         for index in 0 ..< 10 {
             logger.info("rotation-test-\(index) \(padding)", category: "security")
         }
+        logger.flush()
 
         XCTAssertTrue(isSymbolicLink(atPath: rotatedFirst.path(percentEncoded: false)))
         XCTAssertEqual(try String(contentsOf: sentinelURL, encoding: .utf8), sentinel)

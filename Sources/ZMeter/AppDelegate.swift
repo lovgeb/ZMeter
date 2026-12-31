@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         widgetRefreshObserver?.invalidate()
         widgetRefreshObserver = nil
         removeProviderStatusItems()
+        logger.flush()
     }
 
     func installMainMenu() {

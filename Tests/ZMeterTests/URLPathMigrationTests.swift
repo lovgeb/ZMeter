@@ -30,6 +30,7 @@ final class URLPathMigrationTests: XCTestCase {
         let logURL = dir.appending(component: "trailing-home.log")
         let logger = ZMeterLogger(logURL: logURL, homePath: "/Users/alice/")
         logger.info("Opened /Users/alice/foo", category: "diagnostics")
+        logger.flush()
         let content = try String(contentsOf: logURL, encoding: .utf8)
         XCTAssertTrue(content.contains("~/foo"))
         XCTAssertFalse(content.contains("/Users/alice"))

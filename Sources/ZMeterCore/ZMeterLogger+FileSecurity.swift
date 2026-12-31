@@ -73,6 +73,60 @@ enum ZMeterLogFileSecurity {
         return true
     }
 
+    struct OpenedAppendFile {
+        let fileDescriptor: Int32
+        let size: UInt64
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    /// Prepares the parent directory (`0o700`, non-symlink), opens `logURL` with
+    /// `O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC` and mode `0o600`,
+    /// verifies `S_ISREG`, and tightens permissions with `fchmod(fd, 0o600)`.
+    static func openSecureAppendDescriptor(at logURL: URL, fileManager: FileManager) -> OpenedAppendFile? {
+        let dir = logURL.deletingLastPathComponent()
+        guard prepareSecureDirectory(at: dir, fileManager: fileManager) else { return nil }
+
+        let flags = O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC
+        guard case let .opened(opened) = POSIXFileSecurity.openVerified(
+            path: logURL.path(percentEncoded: false),
+            flags: flags,
+            mode: fileMode,
+            expectedType: .regularFile
+        ) else {
+            return nil
+        }
+
+        POSIXFileSecurity.tightenPermissions(
+            fileDescriptor: opened.fileDescriptor,
+            fileStat: opened.fileStat,
+            mode: fileMode,
+            requireEffectiveUserOwnership: false
+        )
+
+        return OpenedAppendFile(
+            fileDescriptor: opened.fileDescriptor,
+            size: UInt64(max(0, opened.fileStat.st_size)),
+            device: opened.fileStat.st_dev,
+            inode: opened.fileStat.st_ino
+        )
+    }
+
+    /// Verifies via `lstat` that `logURL` still exists as a regular file matching `(expectedDevice, expectedInode)`.
+    /// Returns its current byte size if valid, or `nil` if deleted, replaced, or turned into a symlink.
+    static func validateOpenAppendDescriptor(
+        at logURL: URL,
+        expectedDevice: dev_t,
+        expectedInode: ino_t
+    ) -> UInt64? {
+        let cleanPath = POSIXFileSecurity.trimmedTrailingSlash(logURL.path(percentEncoded: false))
+        var pathStat = stat()
+        if lstat(cleanPath, &pathStat) != 0 { return nil }
+        if (pathStat.st_mode & S_IFMT) != S_IFREG { return nil }
+        if pathStat.st_dev != expectedDevice || pathStat.st_ino != expectedInode { return nil }
+        return UInt64(max(0, pathStat.st_size))
+    }
+
     /// Opens `logURL` with `O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC` and mode `0o600`,
     /// verifies `S_ISREG`, tightens permissions with `fchmod(fd, 0o600)`, and writes all bytes.
     @discardableResult
