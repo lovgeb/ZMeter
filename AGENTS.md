@@ -48,13 +48,12 @@
 - `main` 分支保护规则以代码形式维护在 `.github/rulesets/main.json`（作用于 `~DEFAULT_BRANCH`），默认启用以下护栏：
   - 禁止删除分支（`deletion`）与强制推送（`non_fast_forward`）。
   - 要求通过 Pull Request 合并（`required_approving_review_count: 0`，便于单人维护者在检查通过后合并）；仓库管理员（`RepositoryRole` / `actor_id: 5`）保持默认的 `"bypass_mode": "always"`，确保单人维护者在本机验收后可直接合回推送 `main`（非协作者仍受仓库写权限限制，无法推送）。
-  - 要求必需状态检查 `SwiftFormat` 与 `SwiftLint`（与 `.github/workflows/lint.yml` 中的 job 名称一致，且均锁定 GitHub Actions 的 `integration_id: 15368`）全部通过后方可合并；`Build and test (macOS)` 保持为**非必需检查**，避免 GitHub 托管 macOS runner 排队或取消阻塞本机已验收的合入。
-- 仓库管理员可通过幂等脚本同步或核验该规则集（需提前完成 `gh auth login`，且仓库为公开仓库或已启用支持 Repository Rulesets 的付费计划）：
+  - 要求三项 `ubuntu-latest` 必需状态检查 `SwiftFormat`、`SwiftLint`（与 `.github/workflows/lint.yml` 中的 job 名称一致）与 `Validate version metadata`（与 `.github/workflows/ci.yml` 中的 job 名称一致，三项均锁定 GitHub Actions 的 `integration_id: 15368`）全部通过后方可合并；`Build and test (macOS)` 保持为**非必需检查**，避免 GitHub 托管 macOS runner 排队或取消阻塞本机已验收的合入。
+- 合入规则集变更后，仓库管理员可通过幂等脚本同步并核验该规则集（需提前完成 `gh auth login`，且仓库为公开仓库或已启用支持 Repository Rulesets 的付费计划）：
   ```bash
-  ./scripts/apply-main-ruleset.sh
-  ./scripts/apply-main-ruleset.sh --check
+  ./scripts/apply-main-ruleset.sh && ./scripts/apply-main-ruleset.sh --check
   ```
-  - `--check` 仅拉取远端 `Repository` / `branch` 规则集并与 `.github/rulesets/main.json` 规范化字段对比，不会调用写接口；若缺失或发生漂移则打印差异并以非零状态退出。
+  - 也可分步执行 `./scripts/apply-main-ruleset.sh` 与 `./scripts/apply-main-ruleset.sh --check`；`--check` 仅拉取远端 `Repository` / `branch` 规则集并与 `.github/rulesets/main.json` 规范化字段对比，不会调用写接口；若缺失或发生漂移则打印差异并以非零状态退出。
   - 如需指定其他仓库，可传参：`./scripts/apply-main-ruleset.sh owner/repo` 或 `./scripts/apply-main-ruleset.sh --check owner/repo`。
 
 ## CI 与 Release Runner 配置

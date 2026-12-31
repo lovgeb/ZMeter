@@ -47,6 +47,10 @@
           {
             "context": "SwiftLint",
             "integration_id": 15368
+          },
+          {
+            "context": "Validate version metadata",
+            "integration_id": 15368
           }
         ]
       }
