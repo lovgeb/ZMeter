@@ -115,32 +115,49 @@ public extension TokscaleService {
                 completion(.failure(ProviderConnectionTestError.missingCredential))
                 return
             }
-            if resolved.source.isWebSessionBacked {
-                completion(runWebSessionProbe(providerKey: targetKey, source: resolved.source))
-                return
-            }
-            if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
-                completion(runIsolatedBuiltInProbe(
-                    providerKey: targetKey,
-                    source: resolved.source,
-                    extraEnv: resolved.environment
-                ))
-                return
-            }
-            if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
-                completion(runHTTPProviderProbe(endpoint: endpoint, apiKey: apiKey, source: resolved.source))
-                return
-            }
-            completion(.success(ProviderConnectionProbeResult(
-                providerKey: targetKey,
-                source: resolved.source,
-                status: .credentialVerifiedNoEndpoint
-            )))
+            completion(routeResolvedProviderProbe(
+                targetKey: targetKey,
+                apiKey: apiKey,
+                resolved: resolved
+            ))
         }
     }
 }
 
 private extension TokscaleService {
+    func routeResolvedProviderProbe(
+        targetKey: String,
+        apiKey: String,
+        resolved: ProviderCredentialRegistry.ResolvedProviderEnvironment
+    ) -> Result<ProviderConnectionProbeResult, Error> {
+        if resolved.source.isWebSessionBacked {
+            return runWebSessionProbe(providerKey: targetKey, source: resolved.source)
+        }
+        if DirectAPIBalancePoller.supports(providerKey: targetKey),
+           let endpoint = ProviderConnectionProbe.endpoint(for: targetKey)
+        {
+            return runHTTPProviderProbe(endpoint: endpoint, apiKey: apiKey, source: resolved.source)
+        }
+        if targetKey == "cursor" {
+            return runCursorTokenProbe(token: apiKey, source: resolved.source)
+        }
+        if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
+            return runIsolatedBuiltInProbe(
+                providerKey: targetKey,
+                source: resolved.source,
+                extraEnv: resolved.environment
+            )
+        }
+        if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
+            return runHTTPProviderProbe(endpoint: endpoint, apiKey: apiKey, source: resolved.source)
+        }
+        return .success(ProviderConnectionProbeResult(
+            providerKey: targetKey,
+            source: resolved.source,
+            status: .credentialVerifiedNoEndpoint
+        ))
+    }
+
     func webSessionSource(for authMode: ProviderAuthMode?) -> APIKeySource? {
         switch authMode {
         case .sessionKey: .sessionKey
@@ -158,14 +175,18 @@ private extension TokscaleService {
                 for: targetKey,
                 keychain: keychain,
                 environment: environmentProvider(),
-                localConfigURL: localConfigURL
+                localConfigURL: localConfigURL,
+                cursorStateDBURL: cursorStateDBURL,
+                ghAuthTokenProvider: ghAuthTokenProvider
             )
         }
         return ProviderCredentialRegistry.resolvedEnvironment(
             for: targetKey,
             keychain: keychain,
             environment: environmentProvider(),
-            localConfigURL: localConfigURL
+            localConfigURL: localConfigURL,
+            cursorStateDBURL: cursorStateDBURL,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
     }
 

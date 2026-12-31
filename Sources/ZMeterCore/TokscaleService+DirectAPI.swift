@@ -14,6 +14,7 @@ extension TokscaleService {
             keychain: keychain,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
+            ghAuthTokenProvider: ghAuthTokenProvider,
             pausedProviderKeys: pausedDirectProviders,
             queue: queue,
             runner: directAPIResponseRunner
@@ -61,6 +62,20 @@ extension TokscaleService {
         let resolvedDescriptor = ProviderCredentialRegistry.resolvedDescriptor(for: providerKey)
         ZMeterLogger.registerSensitiveValue(overrideKey, forKey: "\(resolvedDescriptor.keychainAccount).draft-probe")
 
+        if DirectAPIBalancePoller.supports(providerKey: providerKey),
+           let endpoint = ProviderConnectionProbe.endpoint(for: providerKey)
+        {
+            return runHTTPProviderProbe(
+                endpoint: endpoint,
+                apiKey: overrideKey,
+                source: .none
+            )
+        }
+
+        if providerKey == "cursor" {
+            return runCursorTokenProbe(token: overrideKey, source: .none)
+        }
+
         if let builtInDescriptor = ProviderCredentialRegistry.descriptor(for: providerKey) {
             var extraEnv: [String: String] = [:]
             for envVar in builtInDescriptor.environmentVariables {
@@ -86,6 +101,27 @@ extension TokscaleService {
             source: .none,
             status: .credentialVerifiedNoEndpoint
         ))
+    }
+
+    func runCursorTokenProbe(
+        token: String,
+        source: APIKeySource
+    ) -> Result<ProviderConnectionProbeResult, Error> {
+        let credential: WebSessionCredential = source == .localConfig
+            ? .localToken(token)
+            : .sessionKey(token)
+        return ProviderConnectionProbe.probeWebSession(
+            providerKey: "cursor",
+            credential: credential,
+            runner: directAPIResponseRunner
+        ).map { result in
+            ProviderConnectionProbeResult(
+                providerKey: result.providerKey,
+                source: source,
+                status: result.status,
+                quotas: result.quotas
+            )
+        }
     }
 
     func runIsolatedBuiltInProbe(

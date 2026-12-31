@@ -322,7 +322,8 @@ final class LocalExtensionHostCacheTests: XCTestCase {
         wait(for: [firstPoll], timeout: 5)
         let expectedFirstPollReads = 13
             + ProviderCredentialRegistry.extraProviderEnvironmentVariables.count
-            + (WebSessionQuotaPoller.supportedProviderKeys.count * 2)
+            + ProviderAuthMode.sessionKeySupportedProviders.count
+            + ProviderAuthMode.browserOAuthSupportedProviders.count
         XCTAssertEqual(mock.readCount(), expectedFirstPollReads)
 
         mock.resetReadCount()

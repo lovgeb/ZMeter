@@ -596,6 +596,8 @@ public final class TokscaleService {
     let pathLock = NSLock()
     let keychain: APIKeyStoring
     let localConfigURL: URL
+    let cursorStateDBURL: URL?
+    let ghAuthTokenProvider: (() -> String?)?
     let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
     private let now: () -> Date
@@ -641,6 +643,8 @@ public final class TokscaleService {
     public init(
         keychain: APIKeyStoring = KeychainStore.shared,
         localConfigURL: URL? = nil,
+        cursorStateDBURL: URL? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil,
         extensionsDirectoryURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
         negativeCacheTTL: TimeInterval = 900,
@@ -663,6 +667,11 @@ public final class TokscaleService {
         self.keychain = keychain
         self.localConfigURL = localConfigURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".zcode/cli/config.json")
+        let useProductionLocalFallbacks = localConfigURL == nil && shellWhichProvider == nil
+        self.cursorStateDBURL = cursorStateDBURL
+            ?? (useProductionLocalFallbacks ? CursorLocalTokenReader.defaultStateDBURL : nil)
+        self.ghAuthTokenProvider = ghAuthTokenProvider
+            ?? (useProductionLocalFallbacks ? { ProviderCredentialRegistry.readGitHubCLIToken() } : nil)
         self.userDefaults = userDefaults
         self.negativeCacheTTL = negativeCacheTTL
         self.now = now
@@ -1249,7 +1258,9 @@ public final class TokscaleService {
             for: providerKey,
             keychain: keychain,
             environment: environmentProvider(),
-            localConfigURL: localConfigURL
+            localConfigURL: localConfigURL,
+            cursorStateDBURL: cursorStateDBURL,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
     }
 

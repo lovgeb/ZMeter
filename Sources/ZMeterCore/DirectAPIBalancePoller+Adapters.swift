@@ -224,7 +224,7 @@ private extension DirectAPIBalancePoller {
     }
 }
 
-private struct FlexDouble: Decodable {
+struct DirectAPIFlexDouble: Decodable {
     let value: Double
 
     init(from decoder: Decoder) throws {
@@ -259,9 +259,9 @@ private struct DeepSeekBalanceResponse: Decodable {
 
 private struct DeepSeekBalanceInfo: Decodable {
     let currency: String
-    let totalBalance: FlexDouble?
-    let grantedBalance: FlexDouble?
-    let toppedUpBalance: FlexDouble?
+    let totalBalance: DirectAPIFlexDouble?
+    let grantedBalance: DirectAPIFlexDouble?
+    let toppedUpBalance: DirectAPIFlexDouble?
 
     enum CodingKeys: String, CodingKey {
         case currency
@@ -284,8 +284,8 @@ private struct DeepSeekBalanceInfo: Decodable {
 }
 
 private struct OpenRouterCreditsPayload: Decodable {
-    let totalCredits: FlexDouble?
-    let totalUsage: FlexDouble?
+    let totalCredits: DirectAPIFlexDouble?
+    let totalUsage: DirectAPIFlexDouble?
 
     enum CodingKeys: String, CodingKey {
         case totalCredits = "total_credits"
@@ -298,9 +298,9 @@ private struct OpenRouterCreditsResponse: Decodable {
 }
 
 private struct OpenRouterAuthKeyPayload: Decodable {
-    let usage: FlexDouble?
-    let limit: FlexDouble?
-    let limitRemaining: FlexDouble?
+    let usage: DirectAPIFlexDouble?
+    let limit: DirectAPIFlexDouble?
+    let limitRemaining: DirectAPIFlexDouble?
     let isFreeTier: Bool?
 
     enum CodingKeys: String, CodingKey {

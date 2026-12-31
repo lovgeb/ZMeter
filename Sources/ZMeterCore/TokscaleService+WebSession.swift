@@ -231,6 +231,7 @@ extension TokscaleService {
         )
         return WebSessionQuotaPoller.pollAll(
             keychain: keychain,
+            cursorStateDBURL: cursorStateDBURL,
             pausedProviderKeys: pausedProviders,
             queue: queue,
             runner: directAPIResponseRunner
@@ -246,8 +247,16 @@ extension TokscaleService {
             keychain.readOAuthToken(forProvider: providerKey).map { .oauthToken($0) }
         case .sessionKey:
             keychain.readSessionKey(forProvider: providerKey).map { .sessionKey($0) }
+                ?? ProviderCredentialRegistry.resolveLocalWebSessionCredential(
+                    for: providerKey,
+                    cursorStateDBURL: cursorStateDBURL
+                )
         default:
-            ProviderCredentialRegistry.resolveWebSessionCredential(for: providerKey, keychain: keychain)
+            ProviderCredentialRegistry.resolveWebSessionCredential(
+                for: providerKey,
+                keychain: keychain,
+                cursorStateDBURL: cursorStateDBURL
+            )
         }
         guard let credential else {
             return .failure(ProviderConnectionTestError.missingCredential)

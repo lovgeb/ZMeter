@@ -10,12 +10,14 @@ public enum WebSessionQuotaPoller {
     public static let defaultMaxConcurrency = 3
     public static let supportedProviderKeys: [String] = [
         "claude",
-        "codex"
+        "codex",
+        "cursor"
     ]
 
     static let claudeOrgsURLString = "https://claude.ai/api/organizations"
     static let claudeOAuthUsageURLString = "https://api.anthropic.com/api/oauth/usage"
     static let codexUsageURLString = "https://chatgpt.com/backend-api/wham/usage"
+    static let cursorUsageSummaryURLString = "https://cursor.com/api/usage-summary"
 
     private static let orgCacheLock = NSLock()
     private static var claudeOrgCache: [String: String] = [:]
@@ -114,6 +116,8 @@ public enum WebSessionQuotaPoller {
             return try fetchClaudeQuota(credential: credential, timeout: timeout, runner: execute)
         case "codex":
             return try fetchCodexQuota(credential: credential, timeout: timeout, runner: execute)
+        case "cursor":
+            return try fetchCursorQuota(credential: credential, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.malformedResponse(
                 "Web-session quota polling is not supported for \(providerKey)"
@@ -157,7 +161,8 @@ public enum WebSessionQuotaPoller {
         pausedProviderKeys: Set<String> = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
-        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        cursorStateDBURL: URL? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
         var targets: [(provider: String, credential: WebSessionCredential)] = []
@@ -166,7 +171,8 @@ public enum WebSessionQuotaPoller {
             guard !normalizedPaused.contains(providerKey) else { continue }
             if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
                 for: providerKey,
-                keychain: keychain
+                keychain: keychain,
+                cursorStateDBURL: cursorStateDBURL
             ) {
                 targets.append((provider: providerKey, credential: credential))
             }
@@ -216,6 +222,7 @@ public enum WebSessionQuotaPoller {
         switch providerKey {
         case "claude": "sessionKey"
         case "codex": "__Secure-next-auth.session-token"
+        case "cursor": "WorkosCursorSessionToken"
         default: "sessionKey"
         }
     }

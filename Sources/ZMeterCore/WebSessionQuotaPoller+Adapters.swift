@@ -46,6 +46,9 @@ extension WebSessionQuotaPoller {
             }
             try DirectAPIBalancePoller.validateSuccessStatus(usageResp.statusCode)
             return try parseClaudeUsageResponse(usageResp.body)
+
+        case .localToken:
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
         }
     }
 
@@ -127,6 +130,8 @@ extension WebSessionQuotaPoller {
                 throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
             }
             request = makeSessionRequest(url: url, cookieHeader: cookieHeader, timeout: timeout)
+        case .localToken:
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
         }
         let response = try executeRequest(request, runner: runner)
         try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)

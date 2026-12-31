@@ -22,7 +22,8 @@ public enum ProviderAuthMode: String, Codable, CaseIterable, Identifiable, Equat
     /// Built-in web subscription providers that support manual session key entry with parsed quota adapters.
     public static let sessionKeySupportedProviders: Set<String> = [
         "claude",
-        "codex"
+        "codex",
+        "cursor"
     ]
 
     /// Built-in web subscription providers that support system-browser OAuth sign-in.
@@ -54,11 +55,14 @@ public enum ProviderAuthMode: String, Codable, CaseIterable, Identifiable, Equat
     }
 
     public static func defaultMode(for source: APIKeySource, providerKey: String) -> ProviderAuthMode {
-        let supported = supportedModes(for: providerKey)
+        let key = ProviderCatalog.normalizeProviderKey(providerKey)
+        let supported = supportedModes(for: key)
         switch source {
         case .oauthToken where supported.contains(.browserOAuth):
             return .browserOAuth
         case .sessionKey where supported.contains(.sessionKey):
+            return .sessionKey
+        case .localConfig where key == "cursor" && supported.contains(.sessionKey):
             return .sessionKey
         default:
             return .apiKey
@@ -146,15 +150,17 @@ public struct ProviderKeychainPresence: Equatable, Sendable {
     }
 }
 
-/// Active web-session credential resolved from macOS Keychain.
+/// Active web-session credential resolved from macOS Keychain or local editor state.
 public enum WebSessionCredential: Equatable, Sendable {
     case sessionKey(String)
     case oauthToken(OAuthTokenPayload)
+    case localToken(String)
 
     public var source: APIKeySource {
         switch self {
         case .sessionKey: .sessionKey
         case .oauthToken: .oauthToken
+        case .localToken: .localConfig
         }
     }
 }

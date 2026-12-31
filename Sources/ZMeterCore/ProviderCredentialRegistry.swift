@@ -7,17 +7,23 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
     public let keychainAccount: String
     public let environmentVariables: [String]
     public let supportsLocalZCodeConfig: Bool
+    public let supportsLocalGHCLI: Bool
+    public let supportsLocalCursorState: Bool
 
     public init(
         canonicalKey: String,
         keychainAccount: String,
         environmentVariables: [String],
-        supportsLocalZCodeConfig: Bool = false
+        supportsLocalZCodeConfig: Bool = false,
+        supportsLocalGHCLI: Bool = false,
+        supportsLocalCursorState: Bool = false
     ) {
         self.canonicalKey = canonicalKey
         self.keychainAccount = keychainAccount
         self.environmentVariables = environmentVariables
         self.supportsLocalZCodeConfig = supportsLocalZCodeConfig
+        self.supportsLocalGHCLI = supportsLocalGHCLI
+        self.supportsLocalCursorState = supportsLocalCursorState
     }
 
     public var sessionKeychainAccount: String {
@@ -76,7 +82,8 @@ public enum ProviderCredentialRegistry {
         ProviderCredentialDescriptor(
             canonicalKey: "copilot",
             keychainAccount: KeychainStore.providerAccount(for: "copilot"),
-            environmentVariables: ["GITHUB_TOKEN", "COPILOT_API_KEY"]
+            environmentVariables: ["GITHUB_TOKEN", "COPILOT_API_KEY"],
+            supportsLocalGHCLI: true
         ),
         ProviderCredentialDescriptor(
             canonicalKey: "kimi",
@@ -96,7 +103,8 @@ public enum ProviderCredentialRegistry {
         ProviderCredentialDescriptor(
             canonicalKey: "cursor",
             keychainAccount: KeychainStore.providerAccount(for: "cursor"),
-            environmentVariables: ["CURSOR_API_KEY"]
+            environmentVariables: ["CURSOR_API_KEY"],
+            supportsLocalCursorState: true
         )
     ]
 
@@ -147,12 +155,15 @@ public enum ProviderCredentialRegistry {
     /// 2. macOS Keychain Browser OAuth token (`descriptor.oauthKeychainAccount`)
     /// 3. macOS Keychain Manual Session Key (`descriptor.sessionKeychainAccount`)
     /// 4. Mapped process environment variables (`descriptor.environmentVariables`)
-    /// 5. `~/.zcode/cli/config.json` (`model.main.apiKey`) for Z.ai only.
+    /// 5. Provider-specific local configuration (`~/.zcode/cli/config.json` for Z.ai,
+    ///    bounded `gh auth token` CLI fallback for Copilot, or `state.vscdb` for Cursor).
     public static func resolveCredential(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
         environment: [String: String],
-        localConfigURL: URL
+        localConfigURL: URL,
+        cursorStateDBURL: URL? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil
     ) -> (key: String?, source: APIKeySource) {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
         if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
@@ -179,7 +190,12 @@ public enum ProviderCredentialRegistry {
                 }
             }
         }
-        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
+        if let localKey = resolveLocalConfigCredential(
+            for: descriptor,
+            localConfigURL: localConfigURL,
+            cursorStateDBURL: cursorStateDBURL,
+            ghAuthTokenProvider: ghAuthTokenProvider
+        ) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
             return (localKey, .localConfig)
         }
@@ -187,10 +203,12 @@ public enum ProviderCredentialRegistry {
         return (nil, .none)
     }
 
-    /// Resolves a provider's active web-session credential (Browser OAuth token preferred over manual session key).
+    /// Resolves a provider's active web-session credential (Browser OAuth token preferred over
+    /// manual session key, falling back to local editor state for Cursor).
     public static func resolveWebSessionCredential(
         for rawProviderKey: String,
-        keychain: APIKeyStoring
+        keychain: APIKeyStoring,
+        cursorStateDBURL: URL? = nil
     ) -> WebSessionCredential? {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
         if ProviderAuthMode.supportsBrowserOAuth(for: descriptor.canonicalKey),
@@ -204,7 +222,10 @@ public enum ProviderCredentialRegistry {
             ZMeterLogger.registerSensitiveValue(sessionKey, forKey: descriptor.sessionKeychainAccount)
             return .sessionKey(sessionKey)
         }
-        return nil
+        return resolveLocalWebSessionCredential(
+            for: descriptor.canonicalKey,
+            cursorStateDBURL: cursorStateDBURL
+        )
     }
 
     /// Resolved single-provider credential and its isolated environment variable mapping.
@@ -225,19 +246,24 @@ public enum ProviderCredentialRegistry {
         for rawProviderKey: String,
         keychain: APIKeyStoring,
         environment: [String: String],
-        localConfigURL: URL
+        localConfigURL: URL,
+        cursorStateDBURL: URL? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
         let resolved = resolveCredential(
             for: descriptor.canonicalKey,
             keychain: keychain,
             environment: environment,
-            localConfigURL: localConfigURL
+            localConfigURL: localConfigURL,
+            cursorStateDBURL: cursorStateDBURL,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
         guard let key = resolved.key, !key.isEmpty else {
             return ResolvedProviderEnvironment(environment: [:], key: nil, source: resolved.source)
         }
-        guard !resolved.source.isWebSessionBacked else {
+        guard !resolved.source.isWebSessionBacked,
+              !(descriptor.supportsLocalCursorState && resolved.source == .localConfig) else {
             return ResolvedProviderEnvironment(environment: [:], key: key, source: resolved.source)
         }
         var injected: [String: String] = [:]
@@ -252,7 +278,9 @@ public enum ProviderCredentialRegistry {
         for rawProviderKey: String,
         keychain: APIKeyStoring,
         environment: [String: String],
-        localConfigURL: URL
+        localConfigURL: URL,
+        cursorStateDBURL: URL? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
         if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
@@ -268,8 +296,16 @@ public enum ProviderCredentialRegistry {
                 }
             }
         }
-        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
+        if let localKey = resolveLocalConfigCredential(
+            for: descriptor,
+            localConfigURL: localConfigURL,
+            cursorStateDBURL: cursorStateDBURL,
+            ghAuthTokenProvider: ghAuthTokenProvider
+        ) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
+            if descriptor.supportsLocalCursorState {
+                return ResolvedProviderEnvironment(environment: [:], key: localKey, source: .localConfig)
+            }
             return makeInjectedEnvironment(key: localKey, source: .localConfig, descriptor: descriptor)
         }
         return ResolvedProviderEnvironment(environment: [:], key: nil, source: .none)
@@ -312,6 +348,30 @@ public enum ProviderCredentialRegistry {
             }
         }
         return injected
+    }
+
+    private static func resolveLocalConfigCredential(
+        for descriptor: ProviderCredentialDescriptor,
+        localConfigURL: URL,
+        cursorStateDBURL: URL?,
+        ghAuthTokenProvider: (() -> String?)?
+    ) -> String? {
+        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
+            return localKey
+        }
+        if descriptor.supportsLocalGHCLI,
+           let rawToken = ghAuthTokenProvider?()?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawToken.isEmpty
+        {
+            return rawToken
+        }
+        if descriptor.supportsLocalCursorState,
+           let dbURL = cursorStateDBURL,
+           let localToken = CursorLocalTokenReader.readAccessToken(at: dbURL)
+        {
+            return localToken
+        }
+        return nil
     }
 
     private static func readLocalZCodeAPIKey(at localConfigURL: URL) -> String? {
