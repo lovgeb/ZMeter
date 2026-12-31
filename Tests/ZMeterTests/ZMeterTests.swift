@@ -2821,10 +2821,8 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(L("Month (tab)", chinese: true), "月")
         XCTAssertEqual(L("cacheW (legend)", chinese: true), "缓存写")
         XCTAssertEqual(L("reason (legend)", chinese: true), "推理")
-        XCTAssertEqual(L("SETTINGS", chinese: true), "设置")
         XCTAssertEqual(L("Settings", chinese: true), "设置")
         XCTAssertEqual(L("POPOVER HEADER", chinese: true), "弹窗顶部栏")
-        XCTAssertEqual(L("SETTINGS", chinese: false), "SETTINGS")
         XCTAssertEqual(L("Settings", chinese: false), "Settings")
         XCTAssertEqual(L("POPOVER HEADER", chinese: false), "POPOVER HEADER")
         XCTAssertEqual(L("Segmented", chinese: false), "Segmented")
@@ -9376,8 +9374,6 @@ final class ZMeterTests: XCTestCase {
             "Install in Terminal",
             "Choose Binary…",
             "Re-check",
-            "Provider API Keys",
-            "Optional for quota",
             "PROVIDERS & KEYS",
             "Z.ai / Zhipu GLM",
             "Keychain",
@@ -9996,14 +9992,14 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testSubscriptionROICalculationUSDAndCNYSideBySide() {
-        XCTAssertEqual(Fmt.usd(96.4), "$96.40")
-        XCTAssertEqual(Fmt.usd(0), "$0.00")
-        XCTAssertEqual(Fmt.usd(1250.4), "$1250")
-        XCTAssertEqual(Fmt.usdSigned(56.4), "+$56.40")
-        XCTAssertEqual(Fmt.usdSigned(-22.0), "-$22.00")
-        XCTAssertEqual(Fmt.usdCompact(96.4), "$96")
-        XCTAssertEqual(Fmt.usdCompact(2.67), "$2.67")
-        XCTAssertEqual(Fmt.usdCompact(1450), "$1.5K")
+        XCTAssertEqual(Fmt.amount(96.4, currency: .usd), "$96.40")
+        XCTAssertEqual(Fmt.amount(0, currency: .usd), "$0.00")
+        XCTAssertEqual(Fmt.amount(1250.4, currency: .usd), "$1250")
+        XCTAssertEqual(Fmt.amountSigned(56.4, currency: .usd), "+$56.40")
+        XCTAssertEqual(Fmt.amountSigned(-22.0, currency: .usd), "-$22.00")
+        XCTAssertEqual(Fmt.amountCompact(96.4, currency: .usd), "$96")
+        XCTAssertEqual(Fmt.amountCompact(2.67, currency: .usd), "$2.67")
+        XCTAssertEqual(Fmt.amountCompact(1450, currency: .usd), "$1.5K")
         XCTAssertEqual(Fmt.roiMultiple(2.41), "2.4x")
         XCTAssertEqual(Fmt.roiMultiple(12.3), "12x")
 
@@ -10069,41 +10065,41 @@ final class ZMeterTests: XCTestCase {
     }
 
     func testFmtCurrencyAndROIBoundaryPromotion() {
-        XCTAssertEqual(Fmt.usd(999.994), "$999.99")
-        XCTAssertEqual(Fmt.usd(999.995), "$1000")
-        XCTAssertEqual(Fmt.usd(-999.994), "-$999.99")
-        XCTAssertEqual(Fmt.usd(-999.995), "-$1000")
-        XCTAssertEqual(Fmt.usd(0.0049), "$0.00")
-        XCTAssertEqual(Fmt.usd(-0.0049), "$0.00")
-        XCTAssertEqual(Fmt.usd(0.005), "$0.01")
-        XCTAssertEqual(Fmt.usd(.nan), "$0.00")
-        XCTAssertEqual(Fmt.usd(.infinity), "$0.00")
-        XCTAssertEqual(Fmt.usd(-.infinity), "$0.00")
+        XCTAssertEqual(Fmt.amount(999.994, currency: .usd), "$999.99")
+        XCTAssertEqual(Fmt.amount(999.995, currency: .usd), "$1000")
+        XCTAssertEqual(Fmt.amount(-999.994, currency: .usd), "-$999.99")
+        XCTAssertEqual(Fmt.amount(-999.995, currency: .usd), "-$1000")
+        XCTAssertEqual(Fmt.amount(0.0049, currency: .usd), "$0.00")
+        XCTAssertEqual(Fmt.amount(-0.0049, currency: .usd), "$0.00")
+        XCTAssertEqual(Fmt.amount(0.005, currency: .usd), "$0.01")
+        XCTAssertEqual(Fmt.amount(.nan, currency: .usd), "$0.00")
+        XCTAssertEqual(Fmt.amount(.infinity, currency: .usd), "$0.00")
+        XCTAssertEqual(Fmt.amount(-.infinity, currency: .usd), "$0.00")
 
-        XCTAssertEqual(Fmt.usdSigned(999.994), "+$999.99")
-        XCTAssertEqual(Fmt.usdSigned(999.995), "+$1000")
-        XCTAssertEqual(Fmt.usdSigned(-999.994), "-$999.99")
-        XCTAssertEqual(Fmt.usdSigned(-999.995), "-$1000")
-        XCTAssertEqual(Fmt.usdSigned(0.0049), "$0.00")
-        XCTAssertEqual(Fmt.usdSigned(.nan), "$0.00")
-        XCTAssertEqual(Fmt.usdSigned(.infinity), "$0.00")
+        XCTAssertEqual(Fmt.amountSigned(999.994, currency: .usd), "+$999.99")
+        XCTAssertEqual(Fmt.amountSigned(999.995, currency: .usd), "+$1000")
+        XCTAssertEqual(Fmt.amountSigned(-999.994, currency: .usd), "-$999.99")
+        XCTAssertEqual(Fmt.amountSigned(-999.995, currency: .usd), "-$1000")
+        XCTAssertEqual(Fmt.amountSigned(0.0049, currency: .usd), "$0.00")
+        XCTAssertEqual(Fmt.amountSigned(.nan, currency: .usd), "$0.00")
+        XCTAssertEqual(Fmt.amountSigned(.infinity, currency: .usd), "$0.00")
 
-        XCTAssertEqual(Fmt.usdCompact(0.0049), "$0")
-        XCTAssertEqual(Fmt.usdCompact(-0.0049), "$0")
-        XCTAssertEqual(Fmt.usdCompact(0.005), "$0.01")
-        XCTAssertEqual(Fmt.usdCompact(9.994), "$9.99")
-        XCTAssertEqual(Fmt.usdCompact(9.996), "$10")
-        XCTAssertEqual(Fmt.usdCompact(-9.996), "-$10")
-        XCTAssertEqual(Fmt.usdCompact(999.4), "$999")
-        XCTAssertEqual(Fmt.usdCompact(999.5), "$1.0K")
-        XCTAssertEqual(Fmt.usdCompact(-999.5), "-$1.0K")
-        XCTAssertEqual(Fmt.usdCompact(999_949), "$999.9K")
-        XCTAssertEqual(Fmt.usdCompact(999_950), "$1.0M")
-        XCTAssertEqual(Fmt.usdCompact(-999_950), "-$1.0M")
-        XCTAssertEqual(Fmt.usdCompact(1_250_000), "$1.3M")
-        XCTAssertEqual(Fmt.usdCompact(.nan), "$0")
-        XCTAssertEqual(Fmt.usdCompact(.infinity), "$0")
-        XCTAssertEqual(Fmt.usdCompact(-.infinity), "$0")
+        XCTAssertEqual(Fmt.amountCompact(0.0049, currency: .usd), "$0")
+        XCTAssertEqual(Fmt.amountCompact(-0.0049, currency: .usd), "$0")
+        XCTAssertEqual(Fmt.amountCompact(0.005, currency: .usd), "$0.01")
+        XCTAssertEqual(Fmt.amountCompact(9.994, currency: .usd), "$9.99")
+        XCTAssertEqual(Fmt.amountCompact(9.996, currency: .usd), "$10")
+        XCTAssertEqual(Fmt.amountCompact(-9.996, currency: .usd), "-$10")
+        XCTAssertEqual(Fmt.amountCompact(999.4, currency: .usd), "$999")
+        XCTAssertEqual(Fmt.amountCompact(999.5, currency: .usd), "$1.0K")
+        XCTAssertEqual(Fmt.amountCompact(-999.5, currency: .usd), "-$1.0K")
+        XCTAssertEqual(Fmt.amountCompact(999_949, currency: .usd), "$999.9K")
+        XCTAssertEqual(Fmt.amountCompact(999_950, currency: .usd), "$1.0M")
+        XCTAssertEqual(Fmt.amountCompact(-999_950, currency: .usd), "-$1.0M")
+        XCTAssertEqual(Fmt.amountCompact(1_250_000, currency: .usd), "$1.3M")
+        XCTAssertEqual(Fmt.amountCompact(.nan, currency: .usd), "$0")
+        XCTAssertEqual(Fmt.amountCompact(.infinity, currency: .usd), "$0")
+        XCTAssertEqual(Fmt.amountCompact(-.infinity, currency: .usd), "$0")
 
         XCTAssertEqual(Fmt.roiMultiple(0), "0x")
         XCTAssertEqual(Fmt.roiMultiple(-1), "0x")
@@ -14464,23 +14460,6 @@ final class ZMeterTests: XCTestCase {
 
         let todayDate = try XCTUnwrap(calendar.date(bySettingHour: 7, minute: 5, second: 0, of: Date()))
         XCTAssertEqual(Fmt.timeHHMM(todayDate), "07:05")
-        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .monthDayAmbient, calendar: calendar), "07:05")
-        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .monthDayPOSIX, calendar: calendar), "07:05")
-        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .numericMonthDay, calendar: calendar), "07:05")
-        XCTAssertEqual(Fmt.resetStamp(todayDate, style: .numericMonthDayTime, calendar: calendar), "07:05")
-
-        let nonTodayDate = try XCTUnwrap(
-            calendar.date(from: DateComponents(year: 2025, month: 4, day: 5, hour: 9, minute: 8))
-        )
-        let expectedAmbientFormatter = DateFormatter()
-        expectedAmbientFormatter.dateFormat = "MMM d"
-        XCTAssertEqual(
-            Fmt.resetStamp(nonTodayDate, style: .monthDayAmbient, calendar: calendar),
-            expectedAmbientFormatter.string(from: nonTodayDate)
-        )
-        XCTAssertEqual(Fmt.resetStamp(nonTodayDate, style: .monthDayPOSIX, calendar: calendar), "Apr 5")
-        XCTAssertEqual(Fmt.resetStamp(nonTodayDate, style: .numericMonthDay, calendar: calendar), "4/5")
-        XCTAssertEqual(Fmt.resetStamp(nonTodayDate, style: .numericMonthDayTime, calendar: calendar), "4/5 09:08")
     }
 
     func testFmtShortDayAndDashboardFormatDayKey() {

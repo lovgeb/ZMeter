@@ -1,47 +1,11 @@
 import Foundation
 
 public enum Fmt {
-    public enum ResetStampStyle: Sendable {
-        /// Non-today format `"MMM d"` using the ambient locale (matches `AppDelegate` tooltips).
-        case monthDayAmbient
-        /// Non-today format `"MMM d"` using `en_US_POSIX` locale (matches English quota alerts).
-        case monthDayPOSIX
-        /// Non-today format `"M/d"` using the ambient locale (matches Chinese quota alerts).
-        case numericMonthDay
-        /// Non-today format `"M/d HH:mm"` using the ambient locale (matches `DashboardView` rows/tooltips).
-        case numericMonthDayTime
-    }
-
     private static let dateFormatterLock = NSLock()
 
     private static let timeHHMMFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let monthDayAmbientFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
-
-    private static let monthDayPOSIXFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
-
-    private static let numericMonthDayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d"
-        return formatter
-    }()
-
-    private static let numericMonthDayTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d HH:mm"
         return formatter
     }()
 
@@ -55,31 +19,6 @@ public enum Fmt {
     public static func timeHHMM(_ date: Date) -> String {
         withDateFormatterLock {
             timeHHMMFormatter.string(from: date)
-        }
-    }
-
-    /// Formats a reset timestamp as `"HH:mm"` when `date` falls on today in `calendar`,
-    /// or using `style` otherwise.
-    public static func resetStamp(
-        _ date: Date,
-        style: ResetStampStyle,
-        calendar: Calendar = .current
-    ) -> String {
-        if calendar.isDateInToday(date) {
-            return timeHHMM(date)
-        }
-        return withDateFormatterLock {
-            let formatter: DateFormatter = switch style {
-            case .monthDayAmbient:
-                monthDayAmbientFormatter
-            case .monthDayPOSIX:
-                monthDayPOSIXFormatter
-            case .numericMonthDay:
-                numericMonthDayFormatter
-            case .numericMonthDayTime:
-                numericMonthDayTimeFormatter
-            }
-            return formatter.string(from: date)
         }
     }
 
@@ -163,18 +102,6 @@ public enum Fmt {
         }
         let nextThresholdSeconds = Double(nextTotalMinutes) * 60.0
         return max(0, remaining - nextThresholdSeconds)
-    }
-
-    public static func usd(_ value: Double) -> String {
-        amount(value, currency: .usd)
-    }
-
-    public static func usdSigned(_ value: Double) -> String {
-        amountSigned(value, currency: .usd)
-    }
-
-    public static func usdCompact(_ value: Double) -> String {
-        amountCompact(value, currency: .usd)
     }
 
     public static func currency(

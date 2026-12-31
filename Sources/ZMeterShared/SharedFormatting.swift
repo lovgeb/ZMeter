@@ -90,24 +90,6 @@ public enum SharedDateFormatter {
         )
     }
 
-    /// Formats a detailed reset timestamp: localized time on the same day as `now`,
-    /// otherwise localized short month/day plus time.
-    public static func detailedResetStamp(
-        for date: Date,
-        now: Date = Date(),
-        calendar: Calendar = .current,
-        locale: Locale? = nil,
-        chinese: Bool = prefersChinese
-    ) -> String {
-        let template = calendar.isDate(date, inSameDayAs: now) ? "jm" : "Mdjm"
-        return format(
-            date,
-            template: template,
-            calendar: calendar,
-            locale: resolvedLocale(chinese: chinese, locale: locale)
-        )
-    }
-
     /// Formats an exported report timestamp using locale-aware year, month, day, and time.
     public static func exportTimestamp(
         for date: Date,
