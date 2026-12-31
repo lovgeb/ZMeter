@@ -394,6 +394,10 @@ extension TokscaleService {
             keychain.readOAuthToken(forProvider: providerKey).map { .oauthToken($0) }
         case .sessionKey:
             keychain.readSessionKey(forProvider: providerKey).map { .sessionKey($0) }
+                ?? ProviderCredentialRegistry.resolveLocalWebSessionCredential(
+                    for: providerKey,
+                    cursorStateDBURL: cursorStateDBURL
+                )
         default:
             ProviderCredentialRegistry.resolveWebSessionCredential(
                 for: providerKey,

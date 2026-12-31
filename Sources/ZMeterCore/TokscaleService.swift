@@ -681,10 +681,9 @@ public final class TokscaleService {
         self.keychain = keychain
         self.localConfigURL = localConfigURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".zcode/cli/config.json")
-        let hasInjectedRuntime = localConfigURL != nil || shellWhichProvider != nil || commandRunner != nil
-            || tokscaleCandidatePaths != nil || ompCandidatePaths != nil || agyCandidatePaths != nil
-            || directAPIResponseRunner != nil || connectionProbeRunner != nil || userDefaults !== UserDefaults.standard
-        let useProductionLocalFallbacks = !hasInjectedRuntime
+        let useProductionLocalFallbacks = localConfigURL == nil && shellWhichProvider == nil && commandRunner == nil
+            && tokscaleCandidatePaths == nil && ompCandidatePaths == nil && agyCandidatePaths == nil
+            && directAPIResponseRunner == nil && connectionProbeRunner == nil && userDefaults === UserDefaults.standard
         self.cursorStateDBURL = cursorStateDBURL
             ?? (useProductionLocalFallbacks ? CursorLocalTokenReader.defaultStateDBURL : nil)
         self.ghAuthTokenProvider = ghAuthTokenProvider

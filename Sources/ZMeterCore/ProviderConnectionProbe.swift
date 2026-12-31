@@ -308,8 +308,10 @@ public enum ProviderConnectionProbe {
     public static func performHTTPProbe(request: URLRequest) throws -> Int {
         try performBoundedHTTPProbe(request: request).statusCode
     }
+}
 
-    public static func mapToConnectionError(_ error: Error) -> ProviderConnectionTestError {
+public extension ProviderConnectionProbe {
+    static func mapToConnectionError(_ error: Error) -> ProviderConnectionTestError {
         if let probeError = error as? ProviderConnectionTestError {
             return probeError
         }
