@@ -227,7 +227,8 @@ private extension LocalAPIConcurrencyAndCacheTests {
             sessionRemainingPercent: 72,
             sessionResetsAt: Self.anchorDate.addingTimeInterval(3600),
             weeklyRemainingPercent: 60,
-            weeklyResetsAt: Self.anchorDate.addingTimeInterval(86400 * 3)
+            weeklyResetsAt: Self.anchorDate.addingTimeInterval(86400 * 3),
+            metrics: []
         )
         let cached = CachedSnapshot(
             generatedAt: Self.anchorDate,
