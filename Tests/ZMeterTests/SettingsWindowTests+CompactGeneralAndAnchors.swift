@@ -58,6 +58,17 @@ final class SettingsWindowAnchorTests: XCTestCase {
         XCTAssertEqual(store.selectedSettingsTab, .general)
         XCTAssertEqual(store.pendingSettingsSectionAnchor, .keepAwake)
 
+        store.openSettings(section: .localRuntimes)
+        XCTAssertEqual(store.selectedSettingsTab, .providers)
+        XCTAssertEqual(store.pendingSettingsSectionAnchor, .localRuntimes)
+        XCTAssertEqual(
+            DashboardView.resolveSettingsScrollTarget(
+                isShowingSettings: store.isShowingSettings,
+                pendingAnchor: store.pendingSettingsSectionAnchor
+            ),
+            .section(.localRuntimes)
+        )
+
         store.closeSettings()
         XCTAssertFalse(store.isShowingSettings)
         XCTAssertNil(store.pendingSettingsSectionAnchor)

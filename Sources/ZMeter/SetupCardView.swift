@@ -18,6 +18,7 @@ struct SetupCardView: View {
         let warningColor = ZColor.warning(for: colorScheme)
         let positiveColor = ZColor.positive(for: colorScheme)
         let detectedProviders = store.onboardingDetectedProviders()
+        let localRuntimes = store.onboardingLocalRuntimes()
 
         VStack(alignment: .leading, spacing: 10) {
             headerRow(warningColor: warningColor)
@@ -28,6 +29,15 @@ struct SetupCardView: View {
                 warningColor: warningColor,
                 positiveColor: positiveColor
             )
+            if !localRuntimes.isEmpty {
+                CardHairline()
+                OnboardingLocalRuntimesSectionView(
+                    items: localRuntimes,
+                    warningColor: warningColor,
+                    positiveColor: positiveColor
+                )
+            }
+            OnboardingCLILoginStripView(positiveColor: positiveColor)
             CardHairline()
             footerActions
         }

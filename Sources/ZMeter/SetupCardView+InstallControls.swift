@@ -167,18 +167,14 @@ struct TokscaleInstallControlsView: View {
     }
 }
 
-/// Detected local coding agents list and CLI sign-in hint shown inside `SetupCardView`.
+/// Detected local coding agents list shown inside `SetupCardView`.
 struct OnboardingDetectedAgentsSectionView: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let items: [OnboardingDetectedProviderItem]
     let warningColor: Color
     let positiveColor: Color
-
-    @State private var copiedLoginCommand = false
-    @State private var loginCopyResetWorkItem: DispatchWorkItem?
 
     var body: some View {
         let visibleItems = Array(items.prefix(SetupCardView.maxVisibleDetectedAgents))
@@ -201,11 +197,6 @@ struct OnboardingDetectedAgentsSectionView: View {
                     viewAllProvidersLink
                 }
             }
-            cliLoginStrip
-        }
-        .onDisappear {
-            loginCopyResetWorkItem?.cancel()
-            loginCopyResetWorkItem = nil
         }
     }
 
@@ -290,54 +281,6 @@ struct OnboardingDetectedAgentsSectionView: View {
             }
         }
         .padding(.vertical, 3)
-    }
-
-    private var cliLoginStrip: some View {
-        MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
-            HStack(alignment: .center, spacing: 6) {
-                Text("$ \(Store.tokscaleLoginCommand)")
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(Color.primary.opacity(0.84))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                Spacer(minLength: 4)
-                Button {
-                    copyLoginCommand()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: copiedLoginCommand ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text(copiedLoginCommand ? L("Copied") : L("Copy"))
-                            .font(ZType.microSemibold)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(copiedLoginCommand ? positiveColor : Color.primary)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 7,
-                    verticalPadding: 2.5,
-                    cornerRadius: 999,
-                    baseOpacity: 0.11
-                ))
-                .fixedSize()
-            }
-        }
-    }
-
-    private func copyLoginCommand() {
-        store.copyTokscaleLoginCommand()
-        loginCopyResetWorkItem?.cancel()
-        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            copiedLoginCommand = true
-        }
-        let item = DispatchWorkItem {
-            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                copiedLoginCommand = false
-            }
-        }
-        loginCopyResetWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
     }
 }
 

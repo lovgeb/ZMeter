@@ -133,7 +133,14 @@ final class OnboardingChecklistTests: XCTestCase {
             "Configured",
             "Set up",
             "View all in Providers & Keys",
-            "Show setup checklist"
+            "Show setup checklist",
+            "LOCAL RUNTIMES",
+            "Running",
+            "Monitored",
+            "Paused",
+            "Manage",
+            "Run in Terminal",
+            "tokscale CLI is not installed. Reopen the setup checklist to install it later."
         ]
         for key in keys {
             let english = L(key, chinese: false)
@@ -142,5 +149,104 @@ final class OnboardingChecklistTests: XCTestCase {
             XCTAssertFalse(chinese.isEmpty)
             XCTAssertNotEqual(english, chinese)
         }
+        XCTAssertTrue(Store.canRunInTerminal(Store.tokscaleLoginCommand))
+    }
+
+    @MainActor
+    func testEmptySnapshotCardStateHonorsDismissalEvenWhenBinaryIsMissing() {
+        XCTAssertEqual(
+            DashboardView.resolveEmptySnapshotCardState(
+                isBinaryMissing: true,
+                isOnboardingDismissed: false,
+                hasError: false,
+                isLoading: false
+            ),
+            .setupChecklist
+        )
+        XCTAssertEqual(
+            DashboardView.resolveEmptySnapshotCardState(
+                isBinaryMissing: true,
+                isOnboardingDismissed: true,
+                hasError: false,
+                isLoading: false
+            ),
+            .dismissedEmptyState(isBinaryMissing: true)
+        )
+        XCTAssertEqual(
+            DashboardView.resolveEmptySnapshotCardState(
+                isBinaryMissing: false,
+                isOnboardingDismissed: true,
+                hasError: false,
+                isLoading: false
+            ),
+            .dismissedEmptyState(isBinaryMissing: false)
+        )
+        XCTAssertEqual(
+            DashboardView.resolveEmptySnapshotCardState(
+                isBinaryMissing: false,
+                isOnboardingDismissed: false,
+                hasError: true,
+                isLoading: false
+            ),
+            .initialLoadRecovery
+        )
+        XCTAssertEqual(
+            DashboardView.resolveEmptySnapshotCardState(
+                isBinaryMissing: false,
+                isOnboardingDismissed: false,
+                hasError: false,
+                isLoading: true
+            ),
+            .loading
+        )
+    }
+
+    @MainActor
+    func testOnboardingSeparatesLocalRuntimesFromCloudProvidersAndComputesStatuses() throws {
+        let defaults = try makeIsolatedDefaults()
+        let store = Store(defaults: defaults)
+        store.installedAgentInventory = InstalledAgentInventory(
+            installedKnownIDs: ["claude", "ollama", "lmstudio", "omlx"],
+            checkedDynamicIDs: [:],
+            installedAppNames: [],
+            applicationsDirectoryMtimes: [:],
+            scannedAt: Date()
+        )
+        store.providerKeySources = ["claude": .none]
+        store.localRuntimes = [
+            LocalRuntimeSnapshot(kind: .ollama, isRunning: true)
+        ]
+        var nextSettings = store.quotaSettings
+        nextSettings.localRuntimeSettings.setEnabled(false, for: .omlx)
+        store.quotaSettings = nextSettings
+
+        let cloudProviders = store.onboardingDetectedProviders(chinese: false)
+        XCTAssertEqual(cloudProviders.map(\.key), ["claude"])
+
+        let localRuntimes = store.onboardingLocalRuntimes(chinese: false)
+        XCTAssertEqual(localRuntimes.map(\.kind), [.ollama, .lmstudio, .omlx])
+        XCTAssertEqual(localRuntimes.map(\.status), [.running, .monitored, .paused])
+        XCTAssertTrue(store.shouldShowLocalRuntimesCard)
+    }
+
+    @MainActor
+    func testOpenLocalRuntimesSettingsAndProviderSetupGuardTargetLocalRuntimesAnchor() throws {
+        let defaults = try makeIsolatedDefaults()
+        let store = Store(defaults: defaults)
+        store.settingsExpandedProviderKey = "claude"
+
+        store.openLocalRuntimesSettings()
+        XCTAssertTrue(store.isShowingSettings)
+        XCTAssertEqual(store.selectedSettingsTab, .providers)
+        XCTAssertEqual(store.pendingSettingsSectionAnchor, .localRuntimes)
+        XCTAssertNil(store.settingsExpandedProviderKey)
+
+        store.closeSettings()
+        store.settingsExpandedProviderKey = "codex"
+        store.openProviderSetup(forProvider: "ollama")
+        XCTAssertTrue(store.isShowingSettings)
+        XCTAssertEqual(store.selectedSettingsTab, .providers)
+        XCTAssertEqual(store.pendingSettingsSectionAnchor, .localRuntimes)
+        XCTAssertNil(store.settingsExpandedProviderKey)
     }
 }

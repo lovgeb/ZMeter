@@ -501,12 +501,42 @@ struct DashboardView: View {
         }
     }
 
+    enum EmptySnapshotCardState: Equatable {
+        case setupChecklist
+        case dismissedEmptyState(isBinaryMissing: Bool)
+        case initialLoadRecovery
+        case loading
+    }
+
+    static func resolveEmptySnapshotCardState(
+        isBinaryMissing: Bool,
+        isOnboardingDismissed: Bool,
+        hasError: Bool,
+        isLoading: Bool
+    ) -> EmptySnapshotCardState {
+        if isBinaryMissing {
+            if isOnboardingDismissed {
+                return isLoading ? .loading : .dismissedEmptyState(isBinaryMissing: true)
+            }
+            return .setupChecklist
+        }
+        if hasError {
+            return .initialLoadRecovery
+        }
+        if isLoading {
+            return .loading
+        }
+        return isOnboardingDismissed
+            ? .dismissedEmptyState(isBinaryMissing: false)
+            : .setupChecklist
+    }
+
     private func cardStack(
         period: PeriodSnapshot,
         periodSummary: PeriodSubscriptionSummary
     ) -> some View {
         VStack(spacing: ZMetrics.sectionSpacing) {
-            if store.isBinaryMissing {
+            if store.snapshot != nil, store.isBinaryMissing, !store.isOnboardingDismissed {
                 SetupCardView()
             } else if store.snapshot != nil, let error = store.lastError {
                 CachedErrorBanner(
@@ -520,7 +550,7 @@ struct DashboardView: View {
             if !store.visibleProviderIncidents.isEmpty {
                 ProviderOutageBannerListView()
             }
-            if store.quotaHealth.isDegraded && !store.quotaHealth.isDismissed {
+            if store.quotaHealth.isDegraded, !store.quotaHealth.isDismissed {
                 quotaHealthBanner()
             }
             if let snapshot = store.snapshot {
@@ -563,25 +593,52 @@ struct DashboardView: View {
                     periodSummary: periodSummary
                 )
                 .id("card-subscriptions")
-            } else if !store.isBinaryMissing, let error = store.lastError {
+            } else {
+                localRuntimesCardSection()
+                emptySnapshotCard
+            }
+        }
+        .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.isOnboardingDismissed)
+    }
+
+    @ViewBuilder
+    private var emptySnapshotCard: some View {
+        switch Self.resolveEmptySnapshotCardState(
+            isBinaryMissing: store.isBinaryMissing,
+            isOnboardingDismissed: store.isOnboardingDismissed,
+            hasError: store.lastError != nil,
+            isLoading: store.loading
+        ) {
+        case .setupChecklist:
+            SetupCardView()
+        case let .dismissedEmptyState(isBinaryMissing):
+            DismissedEmptyStateCard(
+                isBinaryMissing: isBinaryMissing,
+                onScan: { store.refresh(force: true) },
+                onShowSetup: {
+                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                        store.resetOnboardingDismissal()
+                    }
+                }
+            )
+        case .initialLoadRecovery:
+            if let error = store.lastError {
                 InitialLoadRecoveryCard(
                     error: error,
                     loading: store.loading,
                     onRetry: { store.refresh(force: true) },
                     onRunInTerminal: terminalAction(for: error.remediationCommand)
                 )
-            } else if store.loading {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(L("Scanning agent sessions…"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-            } else if !store.isBinaryMissing {
-                emptyStateCard
             }
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L("Scanning agent sessions…"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
         }
     }
 
@@ -590,22 +647,6 @@ struct DashboardView: View {
         if store.shouldShowLocalRuntimesCard {
             LocalRuntimesCardView()
                 .id("card-local-runtimes")
-        }
-    }
-
-    @ViewBuilder
-    private var emptyStateCard: some View {
-        if store.isOnboardingDismissed {
-            DismissedEmptyStateCard(
-                onScan: { store.refresh(force: true) },
-                onShowSetup: {
-                    withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                        store.resetOnboardingDismissal()
-                    }
-                }
-            )
-        } else {
-            SetupCardView()
         }
     }
 
@@ -1396,6 +1437,7 @@ struct DashboardView: View {
     }
 
     private struct DismissedEmptyStateCard: View {
+        let isBinaryMissing: Bool
         let onScan: () -> Void
         let onShowSetup: () -> Void
 
@@ -1408,10 +1450,15 @@ struct DashboardView: View {
                     Text(L("No usage data yet"))
                         .font(ZType.rowTitleBold)
                         .foregroundStyle(.primary)
-                    Text(L("Run a scan to inspect your local agent sessions."))
-                        .font(ZType.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    Text(
+                        isBinaryMissing
+                            ? L("tokscale CLI is not installed. Reopen the setup checklist to install it later.")
+                            : L("Run a scan to inspect your local agent sessions.")
+                    )
+                    .font(ZType.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
                     Button(action: onScan) {
