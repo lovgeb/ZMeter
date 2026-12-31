@@ -113,13 +113,13 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
         private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> Error {
             switch error {
             case .invalidResponse, .noResponse:
-                return ProviderStatusTransportError.invalidResponse
+                ProviderStatusTransportError.invalidResponse
             case .disallowedRedirect:
-                return ProviderStatusTransportError.disallowedRedirect
+                ProviderStatusTransportError.disallowedRedirect
             case let .responseTooLarge(maxBytes):
-                return ProviderStatusTransportError.responseTooLarge(maxBytes: maxBytes)
+                ProviderStatusTransportError.responseTooLarge(maxBytes: maxBytes)
             case .timedOut:
-                return URLError(.timedOut)
+                URLError(.timedOut)
             }
         }
     #endif

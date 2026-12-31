@@ -233,13 +233,13 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
         private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> Error {
             switch error {
             case .invalidResponse, .noResponse:
-                return ExchangeRateError.invalidPayload
+                ExchangeRateError.invalidPayload
             case .disallowedRedirect:
-                return ExchangeRateError.disallowedRedirect
+                ExchangeRateError.disallowedRedirect
             case let .responseTooLarge(maxBytes):
-                return ExchangeRateError.responseTooLarge(maxBytes: maxBytes)
+                ExchangeRateError.responseTooLarge(maxBytes: maxBytes)
             case .timedOut:
-                return URLError(.timedOut)
+                URLError(.timedOut)
             }
         }
     #endif

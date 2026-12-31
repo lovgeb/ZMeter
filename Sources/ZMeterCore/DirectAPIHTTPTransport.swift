@@ -140,15 +140,15 @@ public enum DirectAPIHTTPTransport {
     private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
         switch error {
         case .invalidResponse:
-            return .networkError("Invalid HTTP response")
+            .networkError("Invalid HTTP response")
         case .noResponse:
-            return .networkError("No HTTP response returned")
+            .networkError("No HTTP response returned")
         case .disallowedRedirect:
-            return .disallowedRedirect
+            .disallowedRedirect
         case let .responseTooLarge(maxBytes):
-            return .responseTooLarge(maxBytes: maxBytes)
+            .responseTooLarge(maxBytes: maxBytes)
         case .timedOut:
-            return .timedOut
+            .timedOut
         }
     }
 

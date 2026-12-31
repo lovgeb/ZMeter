@@ -273,7 +273,9 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
             XCTFail("Expected acceptError when provider error includes matching state")
         }
     }
+}
 
+extension WebSessionAndBrowserOAuthTests {
     func testOAuthTokenAndRefreshRequestEncodings() throws {
         let jsonConfig = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "claude"))
         let formConfig = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "codex"))
@@ -299,7 +301,7 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
             config: formConfig, code: "code-form", session: formSession
         )
         XCTAssertEqual(formTokenReq.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
-        let formTokenBody = try XCTUnwrap(String(data: XCTUnwrap(formTokenReq.httpBody), encoding: .utf8))
+        let formTokenBody = try String(decoding: XCTUnwrap(formTokenReq.httpBody), as: UTF8.self)
         XCTAssertTrue(formTokenBody.contains("grant_type=authorization_code"))
         XCTAssertTrue(formTokenBody.contains("code=code-form"))
         XCTAssertFalse(formTokenBody.contains("state="))
@@ -319,7 +321,7 @@ final class WebSessionAndBrowserOAuthTests: XCTestCase {
             config: formConfig, refreshToken: "ref-form"
         )
         XCTAssertEqual(formRefreshReq.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
-        let formRefreshBody = try XCTUnwrap(String(data: XCTUnwrap(formRefreshReq.httpBody), encoding: .utf8))
+        let formRefreshBody = try String(decoding: XCTUnwrap(formRefreshReq.httpBody), as: UTF8.self)
         XCTAssertTrue(formRefreshBody.contains("grant_type=refresh_token"))
         XCTAssertTrue(formRefreshBody.contains("refresh_token=ref-form"))
     }

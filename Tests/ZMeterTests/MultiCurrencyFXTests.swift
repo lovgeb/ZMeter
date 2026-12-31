@@ -277,7 +277,9 @@ final class MultiCurrencyFXTests: XCTestCase {
         )
         XCTAssertEqual(preview.displayChangeCount, 1)
     }
+}
 
+extension MultiCurrencyFXTests {
     private func makeStubFXSession() -> URLSession {
         let config = URLSessionExchangeRateTransport.makeDefaultSessionConfiguration(timeout: 2.0)
         config.protocolClasses = [StubExchangeRateURLProtocol.self]
