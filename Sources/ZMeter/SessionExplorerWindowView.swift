@@ -6,27 +6,14 @@ import ZMeterCore
 /// top search/filter toolbar, left high-density sortable session table, and right
 /// persistent session inspector with token distribution and turn breakdown.
 struct SessionExplorerWindowView: View {
-    @EnvironmentObject var store: Store
+    @ObservedObject var viewModel: SessionExplorerViewModel
     @ObservedObject var state: SessionExplorerWindowState
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isSearchFocused: Bool
 
-    private var activeCalendar: Calendar {
-        store.snapshot?.calendar ?? .current
-    }
-
-    private var referenceDate: Date {
-        store.snapshot?.generatedAt ?? Date()
-    }
-
     var body: some View {
-        let allSessions = store.indexedSessions
-        let visibleSessions = state.filteredSessions(
-            from: allSessions,
-            referenceDate: referenceDate,
-            calendar: activeCalendar
-        )
-        let selectedSession = resolvedSelection(in: visibleSessions)
+        let visibleSessions = viewModel.visibleSessions
+        let selectedSession = viewModel.resolvedSelection(for: state.selectedSessionID)
 
         GeometryReader { geo in
             let contentWidth = max(0, geo.size.width - 28 - 12)
@@ -38,14 +25,17 @@ struct SessionExplorerWindowView: View {
                     state: state,
                     isSearchFocused: $isSearchFocused,
                     visibleSessions: visibleSessions,
-                    agentOptions: availableAgents(in: allSessions),
-                    modelOptions: availableModels(in: allSessions),
+                    agentOptions: viewModel.agentOptions,
+                    modelOptions: viewModel.modelOptions,
+                    isRefreshing: viewModel.isRefreshingSessionIndex,
+                    currencyContext: viewModel.currencyDisplayContext,
                     paneBorder: paneBorder,
-                    availableWidth: geo.size.width
+                    availableWidth: geo.size.width,
+                    onRefreshIndex: { viewModel.refreshSessionIndex(forceFullScan: true) }
                 )
                 CardHairline()
                 splitBody(
-                    totalIndexedCount: allSessions.count,
+                    totalIndexedCount: viewModel.totalIndexedCount,
                     visibleSessions: visibleSessions,
                     selectedSession: selectedSession,
                     tableWidth: tableWidth,
@@ -66,7 +56,7 @@ struct SessionExplorerWindowView: View {
             isSearchFocused = false
         }
         .onAppear {
-            store.refreshSessionIndexIfNeeded()
+            viewModel.refreshSessionIndexIfNeeded()
         }
     }
 
@@ -101,54 +91,22 @@ struct SessionExplorerWindowView: View {
                 totalIndexedCount: totalIndexedCount,
                 visibleSessions: visibleSessions,
                 selectedSessionID: selectedSession?.id,
-                isRefreshing: store.isRefreshingSessionIndex,
-                currencyContext: store.currencyDisplayContext,
+                isRefreshing: viewModel.isRefreshingSessionIndex,
+                currencyContext: viewModel.currencyDisplayContext,
                 paneBackground: paneBackground,
                 paneBorder: paneBorder,
                 availableWidth: tableWidth,
-                onRefreshIndex: { store.refreshSessionIndex(forceFullScan: true) }
+                onRefreshIndex: { viewModel.refreshSessionIndex(forceFullScan: true) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             SessionExplorerInspectorView(
                 session: selectedSession,
-                currencyContext: store.currencyDisplayContext
+                currencyContext: viewModel.currencyDisplayContext
             )
             .frame(width: inspectorWidth)
             .frame(maxHeight: .infinity)
         }
         .padding(14)
-    }
-
-    private func resolvedSelection(in visible: [IndexedSession]) -> IndexedSession? {
-        if let selectedID = state.selectedSessionID,
-           let match = visible.first(where: { $0.id == selectedID })
-        {
-            return match
-        }
-        return visible.first
-    }
-
-    private func availableAgents(in sessions: [IndexedSession]) -> [String] {
-        var totals: [String: Double] = [:]
-        for session in sessions {
-            totals[session.agentID, default: 0] += session.estimatedCostUSD + Double(session.totalTokens) * 1e-9
-        }
-        return totals
-            .sorted { $0.value > $1.value }
-            .prefix(5)
-            .map(\.key)
-    }
-
-    private func availableModels(in sessions: [IndexedSession]) -> [String] {
-        var totals: [String: Int] = [:]
-        for session in sessions {
-            totals[session.primaryModel, default: 0] = totals[session.primaryModel, default: 0]
-                .addingSaturating(session.totalTokens)
-        }
-        return totals
-            .sorted { $0.value > $1.value }
-            .prefix(12)
-            .map(\.key)
     }
 }
