@@ -676,7 +676,6 @@ struct DashboardView: View {
         }
     }
 
-    @ViewBuilder
     private func localRuntimesCardSection() -> some View {
         DualStoreObserverView<LiveActivityStore, QuotaStore, _> {
             if store.shouldShowLocalRuntimesCard {

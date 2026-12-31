@@ -268,9 +268,9 @@ struct DualStoreObserverView<
     }
 }
 
+@MainActor
 extension View {
     /// Injects `Store` and all of its domain-scoped `ObservableObject` sub-stores into the SwiftUI environment.
-    @MainActor
     func environmentObjects(from store: Store) -> some View {
         environmentObject(store)
             .environmentObject(store.usageStore)

@@ -870,19 +870,9 @@ final class Store: ObservableObject {
             ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
         self.customPricingDirectoryURL = resolvedPricingDir
         self.customPricingFileURL = resolvedPricingFile
-        let loadedPricingResolver = LocalPricingResolver.load(
-            from: resolvedPricingFile,
-            allowedDirectory: resolvedPricingDir,
-            autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
-        )
         self.exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
-        let loadedExchangeRates = self.exchangeRateStore.loadCached()
         let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
         AppLanguage.setUserPreference(loadedSettings.appLanguage)
-        let loadedSubscriptions = SubscriptionPersistence.load(from: defaults)
-        let loadedAccountProfiles = AccountProfilePersistence.load(from: defaults)
-        let loadedDismissedIncidents = DismissedProviderIncidentPersistence.load(from: defaults)
-        let loadedOnboardingDismissed = defaults.bool(forKey: Self.onboardingDismissedDefaultsKey)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
         self.projectScanner = projectScanner
@@ -892,7 +882,6 @@ final class Store: ObservableObject {
         _statusBarNow = initialNow
         self.snapshotCache = snapshotCache
         self.quotaHistoryStore = quotaHistoryStore
-        let loadedQuotaHistory = quotaHistoryStore.load()
         customSnapshotBuilder = snapshotBuilder
         lastActiveSeen = initialNow
         self.widgetSnapshotStore = widgetSnapshotStore
@@ -902,24 +891,45 @@ final class Store: ObservableObject {
             manager: powerAssertionManager ?? SystemPowerAssertionManager(),
             now: now
         )
-        let initialLaunchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
-        usageStore = UsageStore(
-            localPricingResolver: loadedPricingResolver,
-            exchangeRates: loadedExchangeRates
+        usageStore = Self.makeUsageStore(
+            pricingFile: resolvedPricingFile,
+            pricingDir: resolvedPricingDir,
+            defaults: defaults,
+            exchangeRateStore: self.exchangeRateStore
         )
         quotaStore = QuotaStore(
             quotaSettings: loadedSettings,
-            dismissedProviderIncidents: loadedDismissedIncidents,
-            quotaHistory: loadedQuotaHistory
+            dismissedProviderIncidents: DismissedProviderIncidentPersistence.load(from: defaults),
+            quotaHistory: quotaHistoryStore.load()
         )
         liveActivityStore = LiveActivityStore()
-        subscriptionStore = SubscriptionStore(subscriptions: loadedSubscriptions)
+        subscriptionStore = SubscriptionStore(subscriptions: SubscriptionPersistence.load(from: defaults))
         sessionExplorerStore = SessionExplorerStore()
         settingsStore = SettingsStore(
-            isOnboardingDismissed: loadedOnboardingDismissed,
-            accountProfiles: loadedAccountProfiles,
-            launchAtLoginState: initialLaunchAtLoginState
+            isOnboardingDismissed: defaults.bool(forKey: Self.onboardingDismissedDefaultsKey),
+            accountProfiles: AccountProfilePersistence.load(from: defaults),
+            launchAtLoginState: LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
         )
+        finishInitialization()
+    }
+
+    private static func makeUsageStore(
+        pricingFile: URL,
+        pricingDir: URL,
+        defaults: UserDefaults,
+        exchangeRateStore: ExchangeRateStore
+    ) -> UsageStore {
+        UsageStore(
+            localPricingResolver: LocalPricingResolver.load(
+                from: pricingFile,
+                allowedDirectory: pricingDir,
+                autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
+            ),
+            exchangeRates: exchangeRateStore.loadCached()
+        )
+    }
+
+    private func finishInitialization() {
         bindSubStoreSideEffects()
         refreshDiscoveredExtensions(notifyIfChangedOnly: true)
         refreshAPIKeyState()

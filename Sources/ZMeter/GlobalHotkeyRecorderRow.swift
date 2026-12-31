@@ -10,9 +10,7 @@ enum GlobalHotkeyCaptureWindowPolicy {
         hostingWindow: NSWindow?,
         notifyingWindow: NSWindow?
     ) -> Bool {
-        guard isCapturing, let hostingWindow, let notifyingWindow else {
-            return false
-        }
+        guard isCapturing, let hostingWindow, let notifyingWindow else { return false }
         return hostingWindow === notifyingWindow
     }
 }
