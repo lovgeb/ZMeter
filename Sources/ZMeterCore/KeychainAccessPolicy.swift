@@ -9,7 +9,7 @@ import Foundation
 public enum KeychainInteractionMode: Equatable, Sendable {
     /// Allows macOS Keychain authorization dialogs during explicit user-initiated actions.
     case interactive
-    /// Passes `kSecUseAuthenticationUIFail` so background refreshes never pop password dialogs.
+    /// Passes a non-interactive `LAContext` via `kSecUseAuthenticationContext` so background refreshes never prompt.
     case backgroundNonInteractive
 }
 

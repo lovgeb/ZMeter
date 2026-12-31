@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 import XCTest
 @testable import ZMeterCore
@@ -8,7 +9,7 @@ private final class SpyInteractionKeychain: InteractionModeAPIKeyStoring {
     private(set) var readCalls: [(account: String, mode: KeychainInteractionMode)] = []
     private(set) var saveCalls: [String] = []
     private(set) var deleteCalls: [String] = []
-    private(set) var clearedCooldownAccounts: [String] = []
+    private(set) var clearedCooldownAccounts: [String?] = []
 
     func readKey(account: String) -> String? {
         readKey(account: account, interactionMode: .interactive)
@@ -31,7 +32,7 @@ private final class SpyInteractionKeychain: InteractionModeAPIKeyStoring {
         return true
     }
 
-    func clearDenialCooldown(account: String) {
+    func clearDenialCooldown(account: String?) {
         clearedCooldownAccounts.append(account)
     }
 }
@@ -61,14 +62,12 @@ final class KeychainOptOutAndFallbackTests: XCTestCase {
 
         _ = store.readKey(account: "acct-bg", interactionMode: .backgroundNonInteractive)
         XCTAssertEqual(capturedQueries.count, 1)
-        XCTAssertEqual(
-            capturedQueries[0][kSecUseAuthenticationUI as String] as? String,
-            kSecUseAuthenticationUIFail as String
-        )
+        let authContext = capturedQueries[0][kSecUseAuthenticationContext as String] as? LAContext
+        XCTAssertEqual(authContext?.interactionNotAllowed, true)
 
         _ = store.readKey(account: "acct-fg", interactionMode: .interactive)
         XCTAssertEqual(capturedQueries.count, 2)
-        XCTAssertNil(capturedQueries[1][kSecUseAuthenticationUI as String])
+        XCTAssertNil(capturedQueries[1][kSecUseAuthenticationContext as String])
     }
 
     func testDenialCooldownSuppressesRepeatedReadsAndClearsOnInteractiveAction() {
@@ -216,7 +215,7 @@ final class KeychainOptOutAndFallbackTests: XCTestCase {
         XCTAssertFalse(KeychainAccessPolicy.isDisabled(environment: ["ZMETER_DISABLE_KEYCHAIN_ACCESS": "false"]))
 
         for truthy in ["1", "true", "TRUE", "yes", "Yes", " 1 "] {
-            let env = [KeychainAccessPolicy.environmentVariableName: truthy]
+            let env = [KeychainAccessPolicy.environmentVariable: truthy]
             XCTAssertTrue(KeychainAccessPolicy.hasEnvironmentOverride(in: env), "Failed for \(truthy)")
             XCTAssertTrue(KeychainAccessPolicy.isDisabled(environment: env), "Failed for \(truthy)")
         }
@@ -298,7 +297,8 @@ final class KeychainOptOutAndFallbackTests: XCTestCase {
         XCTAssertFalse(decoded.disableKeychainAccess)
 
         // Round-trip when enabled.
-        let updated = decoded.setDisableKeychainAccess(true)
+        var updated = decoded
+        updated.setDisableKeychainAccess(true)
         XCTAssertTrue(updated.disableKeychainAccess)
         let encoded = try JSONEncoder().encode(updated)
         let roundTripped = try JSONDecoder().decode(QuotaDisplaySettings.self, from: encoded)
@@ -306,11 +306,11 @@ final class KeychainOptOutAndFallbackTests: XCTestCase {
 
         // PortablePreferencesImportPreview detects disableKeychainAccess change.
         let preview = PortablePreferencesImportPreview(
-            fileName: "prefs.json",
+            fileURL: URL(filePath: "/tmp/prefs.json"),
             bundle: PortablePreferencesBundle(quotaSettings: updated, subscriptions: [:]),
             currentSettings: decoded,
             currentSubscriptions: [:]
         )
-        XCTAssertEqual(preview.displaySettingChangeCount, 1)
+        XCTAssertEqual(preview.displayChangeCount, 1)
     }
 }

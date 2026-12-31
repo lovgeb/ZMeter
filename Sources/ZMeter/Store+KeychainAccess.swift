@@ -11,7 +11,9 @@ extension Store {
     }
 
     func setDisableKeychainAccess(_ disabled: Bool) {
-        applyQuotaSettings(quotaSettings.setDisableKeychainAccess(disabled))
+        var next = quotaSettings
+        next.setDisableKeychainAccess(disabled)
+        applyQuotaSettings(next)
     }
 
     static func applyInitialGlobalPreferences(_ settings: QuotaDisplaySettings) {

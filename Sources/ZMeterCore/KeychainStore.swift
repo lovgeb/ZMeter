@@ -57,33 +57,33 @@ public final class KeychainStore: InteractionModeAPIKeyStoring {
         )
     }
 
-    private struct CacheEntry {
+    struct CacheEntry {
         let value: String?
         let expiresAt: Date
     }
 
-    fileprivate struct CacheGeneration: Equatable {
+    struct CacheGeneration: Equatable {
         let global: UInt64
         let account: UInt64
     }
 
-    fileprivate enum CacheLookup {
+    enum CacheLookup {
         case bypass
         case hit(String?)
         case miss(CacheGeneration)
     }
 
     public let service: String
-    private let operations: Operations
-    private let cacheTTL: TimeInterval
-    private let denialCooldown: TimeInterval
-    private let now: () -> Date
-    private let isAccessDisabled: () -> Bool
-    private let cacheLock = NSLock()
-    private var cache: [String: CacheEntry] = [:]
-    private var denialCooldowns: [String: Date] = [:]
-    private var globalGeneration: UInt64 = 0
-    private var accountGenerations: [String: UInt64] = [:]
+    let operations: Operations
+    let cacheTTL: TimeInterval
+    let denialCooldown: TimeInterval
+    let now: () -> Date
+    let isAccessDisabled: () -> Bool
+    let cacheLock = NSLock()
+    var cache: [String: CacheEntry] = [:]
+    var denialCooldowns: [String: Date] = [:]
+    var globalGeneration: UInt64 = 0
+    var accountGenerations: [String: UInt64] = [:]
 
     public init(
         service: String = KeychainStore.defaultService,
@@ -220,7 +220,7 @@ public final class KeychainStore: InteractionModeAPIKeyStoring {
     }
 }
 
-private extension KeychainStore {
+extension KeychainStore {
     func handleReadResult(
         status: OSStatus,
         item: Any?,
@@ -322,79 +322,5 @@ private extension KeychainStore {
         } else {
             cache.removeValue(forKey: account)
         }
-    }
-}
-
-extension KeychainStore {
-    func matchQuery(account: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-    }
-
-    func readQuery(
-        account: String,
-        interactionMode: KeychainInteractionMode = .interactive
-    ) -> [String: Any] {
-        var query = matchQuery(account: account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        if interactionMode == .backgroundNonInteractive {
-            query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        }
-        return query
-    }
-
-    func updateAttributes(data: Data) -> [String: Any] {
-        [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: Self.itemAccessibility
-        ]
-    }
-
-    func addQuery(account: String, data: Data) -> [String: Any] {
-        var query = matchQuery(account: account)
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = Self.itemAccessibility
-        return query
-    }
-
-    static func decodeKeyString(from item: Any?) -> String? {
-        guard let data = item as? Data, let raw = String(bytes: data, encoding: .utf8) else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    func readKeyData(account: String) -> Data? {
-        let (status, item) = operations.copyMatching(readQuery(account: account))
-        guard status == errSecSuccess, let data = item as? Data else {
-            return nil
-        }
-        return data
-    }
-
-    func replaceItemWithNewAccessibility(
-        account: String,
-        matchQuery: [String: Any],
-        data: Data
-    ) -> Bool {
-        let previousData = readKeyData(account: account)
-        let deleteStatus = operations.delete(matchQuery)
-        guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
-            return false
-        }
-        if operations.add(addQuery(account: account, data: data)) == errSecSuccess {
-            return true
-        }
-        if let previousData {
-            var restoreQuery = matchQuery
-            restoreQuery[kSecValueData as String] = previousData
-            _ = operations.add(restoreQuery)
-        }
-        return false
     }
 }
