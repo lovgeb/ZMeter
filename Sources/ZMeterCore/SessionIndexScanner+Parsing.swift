@@ -1,10 +1,6 @@
 import Foundation
 
 extension SessionIndexScanner {
-    private static let usageNeedle = Data("\"usage\"".utf8)
-    private static let tokenUsageNeedle = Data("token_usage".utf8)
-    private static let modelNeedle = Data("\"model\"".utf8)
-
     struct ParsedTurnPayload {
         let timestamp: Date
         let model: String
@@ -27,32 +23,23 @@ extension SessionIndexScanner {
             fallbackID: "\(file.kind.agentID)-\(String(file.cacheKey.prefix(12)))",
             agentID: file.kind.agentID,
             activeModel: existing?.activeModel,
+            activeProject: existing?.activeProject,
+            activeBranch: existing?.activeBranch,
             maxTurns: maxTurns
         )
-        let startOffset = existing?.offset ?? 0
-
         let newOffset: UInt64
         do {
             newOffset = try JSONLStream.forEachLine(
                 in: file.url,
-                fromOffset: startOffset,
+                fromOffset: existing?.offset ?? 0,
                 followSymlinks: false
             ) { lineData in
-                guard Self.mightContainRelevantField(lineData) else { return true }
-                guard let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else {
-                    return false
-                }
-                if let contextModel = Self.extractContextModel(from: json, kind: file.kind) {
-                    accumulator.activeModel = contextModel
-                }
-                guard let turn = extractTurn(
-                    from: json,
+                consumeSessionLine(
+                    lineData,
                     kind: file.kind,
-                    fallbackModel: accumulator.activeModel
-                ) else { return true }
-
-                accumulator.append(turn: turn, pricingResolver: pricingResolver)
-                return true
+                    pricingResolver: pricingResolver,
+                    accumulator: &accumulator
+                )
             }
         } catch {
             return nil
@@ -65,14 +52,28 @@ extension SessionIndexScanner {
             offset: newOffset,
             lastActivitySec: session?.endedAt.timeIntervalSince1970,
             activeModel: accumulator.activeModel,
+            activeProject: accumulator.activeProject,
+            activeBranch: accumulator.activeBranch,
             session: session
         )
     }
 
-    private static func mightContainRelevantField(_ lineData: Data) -> Bool {
-        lineData.range(of: usageNeedle) != nil
-            || lineData.range(of: tokenUsageNeedle) != nil
-            || lineData.range(of: modelNeedle) != nil
+    private func consumeSessionLine(
+        _ lineData: Data,
+        kind: SourceKind,
+        pricingResolver: LocalPricingResolver,
+        accumulator: inout SessionFileAccumulator
+    ) -> Bool {
+        guard ProjectSessionScanner.mightContainProjectOrUsage(lineData) else { return true }
+        guard let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else { return false }
+        if let project = ProjectSessionScanner
+            .extractProjectIdentity(from: json) { accumulator.activeProject = project }
+        if let branch = ProjectSessionScanner.extractGitBranch(from: json) { accumulator.activeBranch = branch }
+        if let model = Self.extractContextModel(from: json, kind: kind) { accumulator.activeModel = model }
+        if let turn = extractTurn(from: json, kind: kind, fallbackModel: accumulator.activeModel) {
+            accumulator.append(turn: turn, pricingResolver: pricingResolver)
+        }
+        return true
     }
 
     private static func extractContextModel(from json: [String: Any], kind: SourceKind) -> String? {
@@ -207,6 +208,8 @@ private struct SessionFileAccumulator {
     let agentID: String
     let maxTurns: Int
     var activeModel: String?
+    var activeProject: ProjectIdentity?
+    var activeBranch: String?
     var startedAt: Date?
     var endedAt: Date?
     var inputTokens = 0
@@ -229,12 +232,22 @@ private struct SessionFileAccumulator {
         fallbackID: String,
         agentID: String,
         activeModel: String?,
+        activeProject: ProjectIdentity?,
+        activeBranch: String?,
         maxTurns: Int
     ) {
         sessionID = existing?.id ?? fallbackID
         self.agentID = agentID
         self.maxTurns = maxTurns
         self.activeModel = activeModel
+        if let activeProject {
+            self.activeProject = activeProject
+        } else if let key = existing?.projectKey, let name = existing?.projectName {
+            let shortHash = key.split(separator: "#", maxSplits: 1).dropFirst().first.map { String($0.prefix(4)) }
+                ?? ""
+            self.activeProject = ProjectIdentity(projectKey: key, leafName: name, shortHash: shortHash)
+        }
+        self.activeBranch = activeBranch ?? existing?.gitBranch
         guard let existing else { return }
         startedAt = existing.startedAt
         endedAt = existing.endedAt
@@ -376,7 +389,10 @@ private struct SessionFileAccumulator {
             estimatedCostUSD: estimatedCostUSD,
             estimatedCacheSavingsUSD: estimatedCacheSavingsUSD,
             turnCount: turnCount,
-            turns: turns
+            turns: turns,
+            projectKey: activeProject?.projectKey,
+            projectName: activeProject?.leafName,
+            gitBranch: activeBranch
         )
     }
 }

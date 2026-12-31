@@ -91,6 +91,9 @@ public struct IndexedSession: Codable, Equatable, Sendable, Identifiable {
     public let estimatedCacheSavingsUSD: Double
     public let turnCount: Int
     public let turns: [SessionTurnRecord]
+    public let projectKey: String?
+    public let projectName: String?
+    public let gitBranch: String?
     public let searchableText: String
 
     public var totalTokens: Int {
@@ -136,7 +139,10 @@ public struct IndexedSession: Codable, Equatable, Sendable, Identifiable {
         estimatedCostUSD: Double = 0,
         estimatedCacheSavingsUSD: Double = 0,
         turnCount: Int = 0,
-        turns: [SessionTurnRecord] = []
+        turns: [SessionTurnRecord] = [],
+        projectKey: String? = nil,
+        projectName: String? = nil,
+        gitBranch: String? = nil
     ) {
         self.id = id
         self.agentID = agentID
@@ -157,12 +163,17 @@ public struct IndexedSession: Codable, Equatable, Sendable, Identifiable {
             : 0
         self.turnCount = max(turnCount, turns.count)
         self.turns = turns
+        self.projectKey = projectKey
+        self.projectName = projectName
+        self.gitBranch = gitBranch
         searchableText = Self.buildSearchableText(
             id: id,
             agentID: agentID,
             dayKey: dayKey,
             primaryModel: primaryModel,
-            modelsUsed: modelsUsed
+            modelsUsed: modelsUsed,
+            projectName: projectName,
+            gitBranch: gitBranch
         )
     }
 
@@ -171,10 +182,18 @@ public struct IndexedSession: Codable, Equatable, Sendable, Identifiable {
         agentID: String,
         dayKey: String,
         primaryModel: String,
-        modelsUsed: [String]
+        modelsUsed: [String],
+        projectName: String? = nil,
+        gitBranch: String? = nil
     ) -> String {
         let agentName = AgentNaming.displayName(for: agentID)
-        let parts = [id, agentID, agentName, dayKey, primaryModel] + modelsUsed
+        var parts = [id, agentID, agentName, dayKey, primaryModel] + modelsUsed
+        if let projectName, !projectName.isEmpty {
+            parts.append(projectName)
+        }
+        if let gitBranch, !gitBranch.isEmpty {
+            parts.append(gitBranch)
+        }
         return parts.joined(separator: " ").lowercased()
     }
 }
@@ -271,6 +290,7 @@ public struct SessionQuery: Equatable, Sendable {
     public var dateFilter: SessionDateFilter
     public var agentFilter: String?
     public var modelFilter: String?
+    public var projectFilter: String?
     public var searchText: String
     public var sortField: SessionSortField
     public var sortAscending: Bool
@@ -279,6 +299,7 @@ public struct SessionQuery: Equatable, Sendable {
         dateFilter: SessionDateFilter = .all,
         agentFilter: String? = nil,
         modelFilter: String? = nil,
+        projectFilter: String? = nil,
         searchText: String = "",
         sortField: SessionSortField = .startTime,
         sortAscending: Bool = false
@@ -286,6 +307,7 @@ public struct SessionQuery: Equatable, Sendable {
         self.dateFilter = dateFilter
         self.agentFilter = agentFilter
         self.modelFilter = modelFilter
+        self.projectFilter = projectFilter
         self.searchText = searchText
         self.sortField = sortField
         self.sortAscending = sortAscending

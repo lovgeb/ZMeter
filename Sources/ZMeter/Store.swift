@@ -532,7 +532,7 @@ final class Store: ObservableObject {
 
     var onUpdate: (() -> Void)?
     var onOpenSubscriptionLedger: ((Int) -> Void)?
-    var onOpenSessionExplorer: ((String?) -> Void)?
+    var onOpenSessionExplorer: ((String?, String?, String?) -> Void)?
     var onOpenSettings: ((SettingsTab?) -> Void)?
     var onGlobalHotkeyCommit: ((GlobalHotkey?) -> Bool)?
     var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?

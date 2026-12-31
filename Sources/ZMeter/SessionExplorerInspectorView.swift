@@ -82,29 +82,37 @@ struct SessionExplorerInspectorView: View {
         let start = Fmt.timeHHMM(session.startedAt)
         let end = Fmt.timeHHMM(session.endedAt)
         let range = start == end ? start : "\(start) – \(end)"
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(AgentStyle.color(for: session.agentID))
-                .frame(width: 9, height: 9)
-            Text("\(session.agentDisplayName) · \(range)")
-                .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(0)
-            Spacer(minLength: 4)
-            Text(Fmt.shortDay(session.dayKey))
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(
-                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(AgentStyle.color(for: session.agentID))
+                    .frame(width: 9, height: 9)
+                Text("\(session.agentDisplayName) · \(range)")
+                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(0)
+                Spacer(minLength: 4)
+                Text(Fmt.shortDay(session.dayKey))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+            }
+            if session.projectName != nil || session.gitBranch != nil {
+                projectBranchMetadataRow(
+                    projectName: session.projectName,
+                    gitBranch: session.gitBranch
                 )
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
+            }
         }
     }
 
@@ -329,5 +337,38 @@ private extension SessionExplorerInspectorView {
                 .layoutPriority(1)
         }
         .padding(.vertical, 6)
+    }
+}
+
+private extension SessionExplorerInspectorView {
+    func projectBranchMetadataRow(projectName: String?, gitBranch: String?) -> some View {
+        HStack(spacing: 6) {
+            if let projectName, !projectName.isEmpty {
+                metadataChip(systemImage: "folder", text: projectName)
+            }
+            if let gitBranch, !gitBranch.isEmpty {
+                metadataChip(systemImage: "arrow.triangle.branch", text: gitBranch)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    func metadataChip(systemImage: String, text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemImage)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.tertiary)
+            Text(text)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background(
+            colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045),
+            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+        )
     }
 }

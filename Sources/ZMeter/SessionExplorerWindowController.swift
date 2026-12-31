@@ -16,6 +16,8 @@ final class SessionExplorerWindowState: ObservableObject {
     @Published var searchText: String = ""
     @Published var selectedAgentID: String?
     @Published var selectedModelID: String?
+    @Published var selectedProjectKey: String?
+    @Published var selectedProjectName: String?
     @Published var datePreset: SessionExplorerDatePreset = .all
     @Published var sortField: SessionSortField = .startTime
     @Published var sortAscending: Bool = false
@@ -26,13 +28,34 @@ final class SessionExplorerWindowState: ObservableObject {
         searchText = ""
         selectedAgentID = nil
         selectedModelID = nil
+        selectedProjectKey = nil
+        selectedProjectName = nil
         datePreset = .day(dayKey)
         sortField = .cost
         sortAscending = false
         selectedSessionID = nil
     }
 
+    func configureForProject(key: String, name: String) {
+        searchText = ""
+        selectedAgentID = nil
+        selectedModelID = nil
+        selectedProjectKey = key
+        selectedProjectName = name
+        datePreset = .all
+        sortField = .cost
+        sortAscending = false
+        selectedSessionID = nil
+    }
+
+    func clearProjectFilter() {
+        selectedProjectKey = nil
+        selectedProjectName = nil
+    }
+
     func resetToAllSessions() {
+        selectedProjectKey = nil
+        selectedProjectName = nil
         datePreset = .all
         sortField = .startTime
         sortAscending = false
@@ -56,6 +79,7 @@ final class SessionExplorerWindowState: ObservableObject {
             dateFilter: resolvedDateFilter(referenceDate: referenceDate, calendar: calendar),
             agentFilter: selectedAgentID,
             modelFilter: selectedModelID,
+            projectFilter: selectedProjectKey,
             searchText: searchText,
             sortField: sortField,
             sortAscending: sortAscending
@@ -147,8 +171,15 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
         )
     }
 
-    func show(dayKey: String? = nil) {
-        if let dayKey, !dayKey.isEmpty {
+    func show(
+        dayKey: String? = nil,
+        projectKey: String? = nil,
+        projectName: String? = nil
+    ) {
+        if let projectKey, !projectKey.isEmpty {
+            let resolvedName = (projectName?.isEmpty == false ? projectName : nil) ?? projectKey
+            state.configureForProject(key: projectKey, name: resolvedName)
+        } else if let dayKey, !dayKey.isEmpty {
             state.configureForSpikeDay(dayKey)
         }
         store?.refreshSessionIndexIfNeeded()

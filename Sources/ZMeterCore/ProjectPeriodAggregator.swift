@@ -14,7 +14,7 @@ enum ProjectPeriodAggregator {
         }
     }
 
-    private struct UsageAccumulator {
+    struct UsageAccumulator {
         var tokens = 0
         var input = 0
         var output = 0
@@ -84,6 +84,13 @@ enum ProjectPeriodAggregator {
         }
     }
 
+    struct FoldedProjects {
+        let totals: [String: UsageAccumulator]
+        let breakdowns: [String: [String: UsageAccumulator]]
+        let branchBreakdowns: [String: [String: UsageAccumulator]]
+        let attributedByPair: [String: UsageAccumulator]
+    }
+
     static func aggregate(
         projectUsage: ProjectUsageSummary?,
         days: [NormalizedDay],
@@ -92,14 +99,44 @@ enum ProjectPeriodAggregator {
     ) -> [ProjectPeriodUsage] {
         guard let projectUsage, !projectUsage.isEmpty else { return [] }
         let rates = buildCostRates(from: days, includesDate: includesDate)
+        let periodPairs = buildPeriodPairs(from: days, includesDate: includesDate)
         let folded = foldProjects(projectUsage: projectUsage, rates: rates, includesDate: includesDate)
         guard !folded.totals.isEmpty || periodBucket.tokens > 0 else { return [] }
         return finalizeProjects(
-            totals: folded.totals,
-            breakdowns: folded.breakdowns,
+            folded: folded,
+            periodPairs: periodPairs,
             identities: projectUsage.identities,
             periodBucket: periodBucket
         )
+    }
+
+    private static func buildPeriodPairs(
+        from days: [NormalizedDay],
+        includesDate: (String) -> Bool
+    ) -> [String: UsageAccumulator] {
+        var pairs: [String: UsageAccumulator] = [:]
+        for day in days where includesDate(day.date) {
+            for row in day.rows {
+                let tokens = row.tokens
+                guard tokens.total > 0 else { continue }
+                let usage = ProjectDayUsage(
+                    input: tokens.input,
+                    output: tokens.output,
+                    cacheRead: tokens.cacheRead,
+                    cacheWrite: tokens.cacheWrite,
+                    reasoning: tokens.reasoning
+                )
+                let cost = row.asClientRow.validCostUSD ?? 0
+                let pricedTokens = cost > 0 ? tokens.total : 0
+                let pairKey = "\(row.client)|\(row.canonicalModel)"
+                pairs[pairKey, default: UsageAccumulator()].add(
+                    usage,
+                    costUSD: cost,
+                    pricedTokens: pricedTokens
+                )
+            }
+        }
+        return pairs
     }
 
     private static func buildCostRates(
@@ -126,23 +163,17 @@ enum ProjectPeriodAggregator {
         projectUsage: ProjectUsageSummary,
         rates: CostRates,
         includesDate: (String) -> Bool
-    ) -> (totals: [String: UsageAccumulator], breakdowns: [String: [String: UsageAccumulator]]) {
+    ) -> FoldedProjects {
         var totals: [String: UsageAccumulator] = [:]
         var breakdowns: [String: [String: UsageAccumulator]] = [:]
+        var attributedByPair: [String: UsageAccumulator] = [:]
         var canonicalCache: [String: String] = [:]
 
         for (date, byProject) in projectUsage.daily where includesDate(date) {
             for (projectKey, byClient) in byProject {
                 for (client, byModel) in byClient {
                     for (rawModel, usage) in byModel where usage.tokens > 0 {
-                        let canonical: String
-                        if let cached = canonicalCache[rawModel] {
-                            canonical = cached
-                        } else {
-                            let computed = ModelName.canonical(rawModel)
-                            canonicalCache[rawModel] = computed
-                            canonical = computed
-                        }
+                        let canonical = resolveCanonicalModel(rawModel, cache: &canonicalCache)
                         let (costUSD, pricedTokens) = resolveCost(
                             usage: usage,
                             date: date,
@@ -155,11 +186,66 @@ enum ProjectPeriodAggregator {
                         let pairKey = "\(client)|\(canonical)"
                         breakdowns[projectKey, default: [:]][pairKey, default: UsageAccumulator()]
                             .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
+                        attributedByPair[pairKey, default: UsageAccumulator()]
+                            .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
                     }
                 }
             }
         }
-        return (totals, breakdowns)
+        let branchBreakdowns = foldProjectBranches(
+            dailyByBranch: projectUsage.dailyByBranch,
+            rates: rates,
+            includesDate: includesDate,
+            canonicalCache: &canonicalCache
+        )
+        return FoldedProjects(
+            totals: totals,
+            breakdowns: breakdowns,
+            branchBreakdowns: branchBreakdowns,
+            attributedByPair: attributedByPair
+        )
+    }
+
+    private static func foldProjectBranches(
+        dailyByBranch: ProjectDailyBranchUsageTable,
+        rates: CostRates,
+        includesDate: (String) -> Bool,
+        canonicalCache: inout [String: String]
+    ) -> [String: [String: UsageAccumulator]] {
+        var branchBreakdowns: [String: [String: UsageAccumulator]] = [:]
+        for (date, byProject) in dailyByBranch where includesDate(date) {
+            for (projectKey, byBranch) in byProject {
+                for (branch, byClient) in byBranch {
+                    for (client, byModel) in byClient {
+                        for (rawModel, usage) in byModel where usage.tokens > 0 {
+                            let canonical = resolveCanonicalModel(rawModel, cache: &canonicalCache)
+                            let (costUSD, pricedTokens) = resolveCost(
+                                usage: usage,
+                                date: date,
+                                client: client,
+                                canonicalModel: canonical,
+                                rates: rates
+                            )
+                            branchBreakdowns[projectKey, default: [:]][branch, default: UsageAccumulator()]
+                                .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
+                        }
+                    }
+                }
+            }
+        }
+        return branchBreakdowns
+    }
+
+    private static func resolveCanonicalModel(
+        _ rawModel: String,
+        cache: inout [String: String]
+    ) -> String {
+        if let cached = cache[rawModel] {
+            return cached
+        }
+        let computed = ModelName.canonical(rawModel)
+        cache[rawModel] = computed
+        return computed
     }
 
     private static func resolveCost(
@@ -180,143 +266,5 @@ enum ProjectPeriodAggregator {
             }
         }
         return (0, 0)
-    }
-
-    private static func finalizeProjects(
-        totals: [String: UsageAccumulator],
-        breakdowns: [String: [String: UsageAccumulator]],
-        identities: [String: ProjectIdentity],
-        periodBucket: Bucket
-    ) -> [ProjectPeriodUsage] {
-        let displayNames = resolvedDisplayNames(for: Array(totals.keys), identities: identities)
-
-        var attributed = UsageAccumulator()
-        for acc in totals.values {
-            attributed.merge(acc)
-        }
-
-        let unattributedTokens = periodBucket.tokens.subtractingClampedToZero(attributed.tokens)
-        let denominator = max(periodBucket.tokens, SafeNumerics.sumSaturating(attributed.tokens, unattributedTokens))
-        guard denominator > 0 else { return [] }
-
-        var rows = buildAttributedRows(
-            totals: totals,
-            breakdowns: breakdowns,
-            displayNames: displayNames,
-            denominator: denominator
-        )
-        if unattributedTokens > 0 {
-            rows.append(
-                buildUnattributedRow(
-                    periodBucket: periodBucket,
-                    attributed: attributed,
-                    unattributedTokens: unattributedTokens,
-                    denominator: denominator
-                )
-            )
-        }
-        return rows
-    }
-}
-
-private extension ProjectPeriodAggregator {
-    static func resolvedDisplayNames(
-        for keys: [String],
-        identities: [String: ProjectIdentity]
-    ) -> [String: String] {
-        let activeIdentities: [ProjectIdentity] = keys.map { key in
-            if let known = identities[key] {
-                return known
-            }
-            let leaf = key.split(separator: "#", maxSplits: 1).first.map(String.init) ?? key
-            let suffix = key.split(separator: "#", maxSplits: 1).dropFirst().first.map { String($0.prefix(4)) } ?? ""
-            return ProjectIdentity(projectKey: key, leafName: leaf, shortHash: suffix)
-        }
-        return ProjectPathSanitizer.displayNames(for: activeIdentities)
-    }
-
-    private static func buildAttributedRows(
-        totals: [String: UsageAccumulator],
-        breakdowns: [String: [String: UsageAccumulator]],
-        displayNames: [String: String],
-        denominator: Int
-    ) -> [ProjectPeriodUsage] {
-        totals.compactMap { projectKey, acc in
-            guard acc.tokens > 0 else { return nil }
-            let name = displayNames[projectKey] ?? projectKey
-            let pairs = buildBreakdown(from: breakdowns[projectKey] ?? [:])
-            return ProjectPeriodUsage(
-                id: projectKey,
-                name: name,
-                isUnattributed: false,
-                tokens: acc.tokens,
-                input: acc.input,
-                output: acc.output,
-                cacheRead: acc.cacheRead,
-                cacheWrite: acc.cacheWrite,
-                reasoning: acc.reasoning,
-                estimatedCostUSD: acc.costUSD,
-                pricedTokens: acc.pricedTokens,
-                share: Double(acc.tokens) / Double(denominator),
-                breakdown: pairs
-            )
-        }
-        .sorted {
-            if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
-            let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
-            if cmp != .orderedSame { return cmp == .orderedAscending }
-            return $0.id < $1.id
-        }
-    }
-
-    private static func buildUnattributedRow(
-        periodBucket: Bucket,
-        attributed: UsageAccumulator,
-        unattributedTokens: Int,
-        denominator: Int
-    ) -> ProjectPeriodUsage {
-        let unattributedCost = max(0, periodBucket.estimatedCostUSD - attributed.costUSD)
-        return ProjectPeriodUsage(
-            id: ProjectPeriodUsage.unattributedID,
-            name: "Unattributed",
-            isUnattributed: true,
-            tokens: unattributedTokens,
-            input: periodBucket.input.subtractingClampedToZero(attributed.input),
-            output: periodBucket.output.subtractingClampedToZero(attributed.output),
-            cacheRead: periodBucket.cacheRead.subtractingClampedToZero(attributed.cacheRead),
-            cacheWrite: periodBucket.cacheWrite.subtractingClampedToZero(attributed.cacheWrite),
-            reasoning: periodBucket.reasoning.subtractingClampedToZero(attributed.reasoning),
-            estimatedCostUSD: unattributedCost,
-            pricedTokens: periodBucket.pricedTokens.subtractingClampedToZero(attributed.pricedTokens),
-            share: Double(unattributedTokens) / Double(denominator),
-            breakdown: []
-        )
-    }
-
-    private static func buildBreakdown(
-        from pairs: [String: UsageAccumulator]
-    ) -> [ProjectAgentModelUsage] {
-        pairs.compactMap { key, acc -> ProjectAgentModelUsage? in
-            guard acc.tokens > 0 else { return nil }
-            let parts = key.split(separator: "|", maxSplits: 1)
-            guard parts.count == 2 else { return nil }
-            return ProjectAgentModelUsage(
-                client: String(parts[0]),
-                model: String(parts[1]),
-                tokens: acc.tokens,
-                input: acc.input,
-                output: acc.output,
-                cacheRead: acc.cacheRead,
-                cacheWrite: acc.cacheWrite,
-                reasoning: acc.reasoning,
-                estimatedCostUSD: acc.costUSD,
-                pricedTokens: acc.pricedTokens
-            )
-        }
-        .sorted {
-            if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
-            if $0.client != $1.client { return $0.client < $1.client }
-            return $0.model < $1.model
-        }
     }
 }

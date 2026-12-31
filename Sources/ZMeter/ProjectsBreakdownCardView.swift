@@ -105,15 +105,22 @@ struct ProjectCardDisplayModel: Equatable {
 }
 
 /// Compact popover card summarizing token usage, estimated cost, and share by
-/// local project directory with inline expandable Agent × Model breakdowns.
+/// local project directory with inline expandable Agent × Model and Branch breakdowns.
 struct ProjectsBreakdownCardView: View {
+    enum BreakdownMode: Hashable {
+        case agentsAndModels
+        case branches
+    }
+
     let period: PeriodSnapshot
     var currencyContext: CurrencyDisplayContext = .usdFallback
     var chinese: Bool = prefersChinese
+    var onOpenProjectExplorer: ((String, String) -> Void)?
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var expandedProjectIDs: Set<String> = []
+    @State var selectedBreakdownModeByProject: [String: BreakdownMode] = [:]
     @State private var isOtherExpanded = false
 
     private static let palette: [Color] = [
@@ -130,7 +137,9 @@ struct ProjectsBreakdownCardView: View {
 
         VStack(alignment: .leading, spacing: 9) {
             headerRow(attributedCount: model.attributedCount)
-            shareBar(segments: model.segments)
+            if model.attributedCount > 0 {
+                shareBar(segments: model.segments)
+            }
             projectRows(model: model)
         }
         .cardSurface()
@@ -144,6 +153,7 @@ struct ProjectsBreakdownCardView: View {
 
     private func resetExpansion() {
         expandedProjectIDs.removeAll()
+        selectedBreakdownModeByProject.removeAll()
         isOtherExpanded = false
     }
 }
@@ -162,6 +172,11 @@ private extension ProjectsBreakdownCardView {
                 Text(String(format: L(formatKey, chinese: chinese), attributedCount))
                     .font(ZType.captionMedium.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text(L("No project directories matched", chinese: chinese))
+                    .font(ZType.caption)
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
         }
@@ -224,6 +239,7 @@ private extension ProjectsBreakdownCardView {
         let isMuted: Bool
         let isExpandable: Bool
         let isExpanded: Bool
+        let tooltip: String?
     }
 
     @ViewBuilder
@@ -243,7 +259,8 @@ private extension ProjectsBreakdownCardView {
                     metrics: metricsText(for: summary),
                     isMuted: true,
                     isExpandable: true,
-                    isExpanded: isOtherExpanded
+                    isExpanded: isOtherExpanded,
+                    tooltip: nil
                 )
             )
         }
@@ -265,16 +282,21 @@ private extension ProjectsBreakdownCardView {
 
     @ViewBuilder
     private func projectRowBlock(project: ProjectPeriodUsage, dotColor: Color, isMuted: Bool) -> some View {
-        let isExpandable = !project.breakdown.isEmpty
+        let isExpandable = !project.breakdown.isEmpty || (!project.isUnattributed && !project.branchBreakdown.isEmpty)
         let isExpanded = expandedProjectIDs.contains(project.id)
         let title = project.isUnattributed ? L("Unattributed", chinese: chinese) : project.name
+        let metrics = metricsText(for: project)
+        let tooltip = project.isUnattributed
+            ? L("Usage from agents that do not write local project directory logs.", chinese: chinese)
+            : "\(title) · \(metrics)"
         let presentation = RowPresentation(
             title: title,
             dotColor: dotColor,
-            metrics: metricsText(for: project),
+            metrics: metrics,
             isMuted: isMuted,
             isExpandable: isExpandable,
-            isExpanded: isExpanded
+            isExpanded: isExpanded,
+            tooltip: tooltip
         )
 
         VStack(alignment: .leading, spacing: 4) {
@@ -287,26 +309,36 @@ private extension ProjectsBreakdownCardView {
                     rowContent(presentation)
                 }
                 .buttonStyle(.plain)
+                .help(tooltip)
             } else {
                 rowContent(presentation)
+                    .help(tooltip)
             }
 
-            if isExpanded, !project.breakdown.isEmpty {
-                breakdownPanel(items: project.breakdown)
+            if isExpanded, isExpandable {
+                breakdownPanel(for: project)
             }
         }
     }
 
     private func rowContent(_ presentation: RowPresentation) -> some View {
-        HStack(alignment: .center, spacing: 7) {
+        let split = ProjectCardDisplayModel.splitDisambiguator(from: presentation.title)
+        return HStack(alignment: .center, spacing: 7) {
             Circle()
                 .fill(presentation.dotColor)
                 .frame(width: 7, height: 7)
-            Text(presentation.title)
-                .font(presentation.isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
-                .foregroundStyle(presentation.isMuted ? .secondary : .primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            HStack(spacing: 0) {
+                Text(split.base)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let suffix = split.suffix {
+                    Text(suffix)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .font(presentation.isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
+            .foregroundStyle(presentation.isMuted ? .secondary : .primary)
             if presentation.isExpandable {
                 Image(systemName: presentation.isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8.5, weight: .semibold))
@@ -323,40 +355,6 @@ private extension ProjectsBreakdownCardView {
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
         .hoverRowHighlight()
-    }
-
-    private func breakdownPanel(items: [ProjectAgentModelUsage]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(items) { item in
-                HStack(alignment: .center, spacing: 6) {
-                    Text("\(AgentStyle.displayName(for: item.client)) · \(item.model)")
-                        .font(ZType.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    Text(Fmt.tokens(item.tokens))
-                        .font(ZType.captionMedium.monospacedDigit())
-                        .foregroundStyle(.primary.opacity(0.82))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background {
-            shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.048 : 0.036))
-        }
-        .overlay {
-            shape.strokeBorder(
-                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.065),
-                lineWidth: 0.5
-            )
-        }
-        .padding(.leading, 14)
-        .padding(.bottom, 2)
     }
 
     private func toggleProject(_ id: String) {

@@ -76,8 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.onOpenSubscriptionLedger = { [weak self] year in
             self?.openSubscriptionLedgerWindow(year: year)
         }
-        store.onOpenSessionExplorer = { [weak self] dayKey in
-            self?.openSessionExplorerWindow(dayKey: dayKey)
+        store.onOpenSessionExplorer = { [weak self] dayKey, projectKey, projectName in
+            self?.openSessionExplorerWindow(
+                dayKey: dayKey,
+                projectKey: projectKey,
+                projectName: projectName
+            )
         }
         store.onOpenSettings = { [weak self] _ in
             self?.presentInteractivePopover()
@@ -1294,11 +1298,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         ledgerWindowController.show(year: year)
     }
 
-    func openSessionExplorerWindow(dayKey: String? = nil) {
+    func openSessionExplorerWindow(
+        dayKey: String? = nil,
+        projectKey: String? = nil,
+        projectName: String? = nil
+    ) {
         if popover.isShown {
             popover.performClose(nil)
         }
-        sessionExplorerWindowController.show(dayKey: dayKey)
+        sessionExplorerWindowController.show(
+            dayKey: dayKey,
+            projectKey: projectKey,
+            projectName: projectName
+        )
     }
 
     func openSettings(tab: SettingsTab? = nil, section: SettingsSectionAnchor? = nil) {

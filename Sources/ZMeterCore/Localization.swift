@@ -878,7 +878,14 @@ private let zhMap: [String: String] = [
     "Start Browser OAuth sign-in before pasting a callback URL": "请先开始浏览器 OAuth 登录，再粘贴回调 URL",
     "OAuth sign-in session expired — please start sign-in again": "OAuth 登录会话已过期 — 请重新开始登录",
     "Could not open browser automatically — paste the callback URL below after signing in":
-        "无法自动打开浏览器 — 登录后请在下方粘贴回调 URL"
+        "无法自动打开浏览器 — 登录后请在下方粘贴回调 URL",
+    "No project directories matched": "未匹配到项目目录",
+    "Agents without local directory logs appear here.": "未记录本地项目目录的 Agent 用量会显示在这里。",
+    "Usage from agents that do not write local project directory logs.": "来自未写入本地项目目录日志的 Agent 用量。",
+    "Agents & Models": "Agent 与模型",
+    "Branches": "分支",
+    "View sessions": "查看会话",
+    "Clear project filter": "清除项目筛选"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.
