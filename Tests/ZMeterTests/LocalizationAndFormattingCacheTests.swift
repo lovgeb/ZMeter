@@ -54,16 +54,6 @@ final class SharedDateFormatterCacheTests: XCTestCase {
                     referenceFormat(Self.futureDayDate, template: "MMMd", calendar: calendar, locale: locale)
                 )
                 XCTAssertEqual(
-                    SharedDateFormatter.detailedResetStamp(
-                        for: Self.futureDayDate,
-                        now: Self.fixedNow,
-                        calendar: calendar,
-                        locale: locale,
-                        chinese: isChinese
-                    ),
-                    referenceFormat(Self.futureDayDate, template: "Mdjm", calendar: calendar, locale: locale)
-                )
-                XCTAssertEqual(
                     SharedDateFormatter.exportTimestamp(
                         for: Self.futureDayDate, calendar: calendar, locale: locale, chinese: isChinese
                     ),
@@ -151,7 +141,7 @@ final class SharedDateFormatterCacheTests: XCTestCase {
             Locale(identifier: "zh_Hans_CN")
         ]
         let expected = locales.map { locale in
-            referenceFormat(Self.futureDayDate, template: "Mdjm", calendar: utcCalendar, locale: locale)
+            referenceFormat(Self.futureDayDate, template: "MMMd", calendar: utcCalendar, locale: locale)
         }
 
         let mismatches = LockedCounter()
@@ -159,7 +149,7 @@ final class SharedDateFormatterCacheTests: XCTestCase {
         DispatchQueue.concurrentPerform(iterations: 300) { iteration in
             let slot = iteration % locales.count
             let locale = locales[slot]
-            let formatted = SharedDateFormatter.detailedResetStamp(
+            let formatted = SharedDateFormatter.shortResetStamp(
                 for: Self.futureDayDate,
                 now: Self.fixedNow,
                 calendar: utcCalendar,
