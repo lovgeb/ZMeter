@@ -65,7 +65,7 @@ public enum SafeNumerics {
         guard value.isFinite else { return nil }
         let rounded = value.rounded()
         guard rounded.isFinite else { return nil }
-        guard rounded >= doubleIntInclusiveLowerBound, rounded < doubleIntExclusiveUpperBound else { return nil }
+        if rounded < doubleIntInclusiveLowerBound || rounded >= doubleIntExclusiveUpperBound { return nil }
         return Int64(rounded)
     }
 

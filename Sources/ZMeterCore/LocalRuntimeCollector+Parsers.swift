@@ -217,7 +217,7 @@ public extension LocalRuntimeCollector {
         let value = number.doubleValue
         guard value.isFinite, value > 0 else { return nil }
         let scaled = value * 1_048_576.0
-        guard scaled.isFinite, scaled > 0 else { return nil }
+        if !scaled.isFinite || scaled <= 0 { return nil }
         guard let bytes = SafeNumerics.safeRoundedInt64(scaled), bytes > 0 else { return nil }
         return bytes
     }
