@@ -11,14 +11,6 @@ public enum BrowserOAuthTokenExchanger {
         session: BrowserOAuthSession,
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout
     ) throws -> URLRequest {
-        var request = URLRequest(
-            url: config.tokenURL,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: timeout
-        )
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
         var params: [String: String] = [
             "grant_type": "authorization_code",
             "code": code,
@@ -28,13 +20,8 @@ public enum BrowserOAuthTokenExchanger {
         ]
         if config.tokenRequestEncoding == .json {
             params["state"] = session.state
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: params, options: [.sortedKeys])
-        } else {
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = encodeFormBody(params)
         }
-        return request
+        return try makePostRequest(config: config, params: params, timeout: timeout)
     }
 
     public static func exchangeCode(
@@ -46,20 +33,12 @@ public enum BrowserOAuthTokenExchanger {
     ) throws -> OAuthTokenPayload {
         ZMeterLogger.registerSensitiveValue(code, forKey: "oauth.transient.code")
         let request = try makeTokenRequest(config: config, code: code, session: session)
-        let execute: DirectAPIHTTPTransport.ResponseRunner = runner ?? { req in
-            try DirectAPIHTTPTransport.performRequest(req)
-        }
-        let response: DirectAPIHTTPResponse
-        do {
-            response = try execute(request)
-        } catch {
-            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
-            throw BrowserOAuthError.tokenExchangeFailed(mapped.redactedDescription)
-        }
-        guard (200 ... 299).contains(response.statusCode) else {
-            throw BrowserOAuthError.tokenExchangeFailed("Token exchange failed (HTTP \(response.statusCode))")
-        }
-        return try parseTokenResponse(response.body, providerKey: config.providerKey, now: now)
+        let body = try performTokenRequest(
+            request,
+            runner: runner,
+            failurePrefix: "Token exchange failed"
+        )
+        return try parseTokenResponse(body, providerKey: config.providerKey, now: now)
     }
 
     public static func makeRefreshRequest(
@@ -67,27 +46,12 @@ public enum BrowserOAuthTokenExchanger {
         refreshToken: String,
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout
     ) throws -> URLRequest {
-        var request = URLRequest(
-            url: config.tokenURL,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: timeout
-        )
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
         let params: [String: String] = [
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": config.clientID
         ]
-        if config.tokenRequestEncoding == .json {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: params, options: [.sortedKeys])
-        } else {
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = encodeFormBody(params)
-        }
-        return request
+        return try makePostRequest(config: config, params: params, timeout: timeout)
     }
 
     public static func refreshToken(
@@ -99,20 +63,12 @@ public enum BrowserOAuthTokenExchanger {
         let accountPrefix = KeychainStore.providerOAuthAccount(for: config.providerKey)
         ZMeterLogger.registerSensitiveValue(refreshToken, forKey: "\(accountPrefix).refresh")
         let request = try makeRefreshRequest(config: config, refreshToken: refreshToken)
-        let execute: DirectAPIHTTPTransport.ResponseRunner = runner ?? { req in
-            try DirectAPIHTTPTransport.performRequest(req)
-        }
-        let response: DirectAPIHTTPResponse
-        do {
-            response = try execute(request)
-        } catch {
-            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
-            throw BrowserOAuthError.tokenExchangeFailed(mapped.redactedDescription)
-        }
-        guard (200 ... 299).contains(response.statusCode) else {
-            throw BrowserOAuthError.tokenExchangeFailed("Token refresh failed (HTTP \(response.statusCode))")
-        }
-        let parsed = try parseTokenResponse(response.body, providerKey: config.providerKey, now: now)
+        let body = try performTokenRequest(
+            request,
+            runner: runner,
+            failurePrefix: "Token refresh failed"
+        )
+        let parsed = try parseTokenResponse(body, providerKey: config.providerKey, now: now)
         if parsed.refreshToken != nil {
             return parsed
         }
@@ -158,6 +114,49 @@ public enum BrowserOAuthTokenExchanger {
         let accountPrefix = KeychainStore.providerOAuthAccount(for: providerKey)
         payload.registerSensitiveValues(accountPrefix: accountPrefix)
         return payload
+    }
+
+    private static func makePostRequest(
+        config: BrowserOAuthProviderConfig,
+        params: [String: String],
+        timeout: TimeInterval
+    ) throws -> URLRequest {
+        var request = URLRequest(
+            url: config.tokenURL,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: timeout
+        )
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if config.tokenRequestEncoding == .json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: params, options: [.sortedKeys])
+        } else {
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = encodeFormBody(params)
+        }
+        return request
+    }
+
+    private static func performTokenRequest(
+        _ request: URLRequest,
+        runner: DirectAPIHTTPTransport.ResponseRunner?,
+        failurePrefix: String
+    ) throws -> Data {
+        let execute: DirectAPIHTTPTransport.ResponseRunner = runner ?? { req in
+            try DirectAPIHTTPTransport.performRequest(req)
+        }
+        let response: DirectAPIHTTPResponse
+        do {
+            response = try execute(request)
+        } catch {
+            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
+            throw BrowserOAuthError.tokenExchangeFailed(mapped.redactedDescription)
+        }
+        guard (200 ... 299).contains(response.statusCode) else {
+            throw BrowserOAuthError.tokenExchangeFailed("\(failurePrefix) (HTTP \(response.statusCode))")
+        }
+        return response.body
     }
 
     private static func encodeFormBody(_ params: [String: String]) -> Data {

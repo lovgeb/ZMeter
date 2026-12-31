@@ -141,31 +141,116 @@ public protocol ExchangeRateTransport: Sendable {
 }
 
 public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
-    private let timeout: TimeInterval
+    public static let defaultTimeout: TimeInterval = 10
+    public static let defaultMaxResponseBytes = 256 * 1024
+    public static let defaultMaxRedirects = URLSessionProviderStatusTransport.defaultMaxRedirects
 
-    public init(timeout: TimeInterval = 10) {
+    private let timeout: TimeInterval
+    private let session: URLSession?
+    private let maxResponseBytes: Int
+    private let maxRedirects: Int
+
+    public init(
+        timeout: TimeInterval = defaultTimeout,
+        session: URLSession? = nil,
+        maxResponseBytes: Int = defaultMaxResponseBytes,
+        maxRedirects: Int = defaultMaxRedirects
+    ) {
         self.timeout = timeout
+        self.session = session
+        self.maxResponseBytes = max(0, maxResponseBytes)
+        self.maxRedirects = max(0, maxRedirects)
+    }
+
+    public static func makeDefaultSessionConfiguration(
+        timeout: TimeInterval = defaultTimeout
+    ) -> URLSessionConfiguration {
+        BoundedHTTPTransport.makeHardenedSessionConfiguration(timeout: timeout)
     }
 
     public func fetchRatesData(from url: URL) async throws -> Data {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeout
-        config.timeoutIntervalForResource = timeout
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
+        guard DirectAPIHTTPTransport.isAllowedRequestURL(url) else {
+            throw ExchangeRateError.invalidURL
+        }
+
+        let ownedSession: URLSession?
+        let activeSession: URLSession
+        if let session {
+            ownedSession = nil
+            activeSession = session
+        } else {
+            let created = URLSession(configuration: Self.makeDefaultSessionConfiguration(timeout: timeout))
+            ownedSession = created
+            activeSession = created
+        }
+        defer { ownedSession?.finishTasksAndInvalidate() }
+
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200 ... 299).contains(http.statusCode) {
-            throw ExchangeRateError.httpStatus(http.statusCode)
-        }
-        return data
+
+        #if canImport(FoundationNetworking)
+            return try await fetchBuffered(request, session: activeSession)
+        #else
+            return try await fetchStreaming(request, session: activeSession)
+        #endif
     }
+
+    #if canImport(FoundationNetworking)
+        private func fetchBuffered(_ request: URLRequest, session: URLSession) async throws -> Data {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw ExchangeRateError.invalidPayload
+            }
+            if http.expectedContentLength > Int64(maxResponseBytes) || data.count > maxResponseBytes {
+                throw ExchangeRateError.responseTooLarge(maxBytes: maxResponseBytes)
+            }
+            guard (200 ... 299).contains(http.statusCode) else {
+                throw ExchangeRateError.httpStatus(http.statusCode)
+            }
+            return data
+        }
+    #else
+        private func fetchStreaming(_ request: URLRequest, session: URLSession) async throws -> Data {
+            let delegate = BoundedHTTPStreamingDelegate(
+                maxResponseBytes: maxResponseBytes,
+                redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects)
+            )
+            let task = session.dataTask(with: request)
+            task.delegate = delegate
+
+            let response: BoundedHTTPResponse
+            do {
+                response = try await BoundedHTTPTransport.executeAsync(task: task, delegate: delegate)
+            } catch let error as BoundedHTTPStreamingError {
+                throw Self.mapStreamingError(error)
+            }
+            guard (200 ... 299).contains(response.statusCode) else {
+                throw ExchangeRateError.httpStatus(response.statusCode)
+            }
+            return response.body
+        }
+
+        private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> Error {
+            switch error {
+            case .invalidResponse, .noResponse:
+                ExchangeRateError.invalidPayload
+            case .disallowedRedirect:
+                ExchangeRateError.disallowedRedirect
+            case let .responseTooLarge(maxBytes):
+                ExchangeRateError.responseTooLarge(maxBytes: maxBytes)
+            case .timedOut:
+                URLError(.timedOut)
+            }
+        }
+    #endif
 }
 
 public enum ExchangeRateError: Error, Equatable, Sendable {
+    case invalidURL
     case httpStatus(Int)
     case invalidPayload
+    case disallowedRedirect
+    case responseTooLarge(maxBytes: Int)
 }
 
 private struct RawExchangeRatePayload: Decodable {
