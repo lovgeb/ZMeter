@@ -41,16 +41,28 @@ struct SessionExplorerWindowView: View {
                     agentOptions: availableAgents(in: allSessions),
                     modelOptions: availableModels(in: allSessions),
                     paneBorder: paneBorder,
-                    availableWidth: geo.size.width
+                    availableWidth: geo.size.width,
+                    referenceDate: referenceDate,
+                    calendar: activeCalendar
                 )
                 CardHairline()
-                splitBody(
-                    totalIndexedCount: allSessions.count,
-                    visibleSessions: visibleSessions,
-                    selectedSession: selectedSession,
-                    tableWidth: tableWidth,
-                    inspectorWidth: inspectorWidth
-                )
+                if state.mode == .compare {
+                    SessionExplorerCompareView(
+                        state: state,
+                        snapshot: store.snapshot,
+                        currencyContext: store.currencyDisplayContext,
+                        paneBackground: paneBackground,
+                        paneBorder: paneBorder
+                    )
+                } else {
+                    splitBody(
+                        totalIndexedCount: allSessions.count,
+                        visibleSessions: visibleSessions,
+                        selectedSession: selectedSession,
+                        tableWidth: tableWidth,
+                        inspectorWidth: inspectorWidth
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
