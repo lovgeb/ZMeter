@@ -8,14 +8,16 @@ import ZMeterCore
 struct SessionExplorerWindowView: View {
     @ObservedObject var viewModel: SessionExplorerViewModel
     @ObservedObject var state: SessionExplorerWindowState
+    var onBodyEvaluation: (@MainActor () -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
+        onBodyEvaluation?()
         let visibleSessions = viewModel.visibleSessions
         let selectedSession = viewModel.resolvedSelection(for: state.selectedSessionID)
 
-        GeometryReader { geo in
+        return GeometryReader { geo in
             let contentWidth = max(0, geo.size.width - 28 - 12)
             let inspectorWidth = max(300, min(390, contentWidth * 0.34))
             let tableWidth = max(0, contentWidth - inspectorWidth)

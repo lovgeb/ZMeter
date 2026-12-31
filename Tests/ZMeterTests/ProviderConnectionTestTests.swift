@@ -154,7 +154,7 @@ final class ProviderConnectionTestTests: XCTestCase {
         overrideAPIKey: String? = nil
     ) async {
         let done = expectation(description: "connection test finishes for \(provider)")
-        let sub = store.$isTestingAPIKey
+        let sub = store.settingsStore.$isTestingAPIKey
             .dropFirst()
             .filter { !$0 }
             .first()

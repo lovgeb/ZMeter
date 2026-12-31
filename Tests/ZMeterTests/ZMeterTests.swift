@@ -3185,7 +3185,7 @@ final class ZMeterTests: XCTestCase {
             ("edge-light", ColorScheme.light, NSAppearance.Name.aqua)
         ] {
             let root = DashboardView()
-                .environmentObject(store)
+                .environmentObjects(from: store)
                 .environment(\.colorScheme, scheme)
                 .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
             let hosting = NSHostingView(rootView: root)
@@ -3939,7 +3939,7 @@ final class ZMeterTests: XCTestCase {
                 )
                 let hosting = NSHostingView(
                     rootView: QuotaSettingsView()
-                        .environmentObject(store)
+                        .environmentObjects(from: store)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
@@ -4062,7 +4062,7 @@ final class ZMeterTests: XCTestCase {
         ] {
             let hosting = NSHostingView(
                 rootView: DashboardView()
-                    .environmentObject(populatedStore)
+                    .environmentObjects(from: populatedStore)
                     .environment(\.colorScheme, scheme)
             )
             hosting.appearance = NSAppearance(named: appearanceName)
@@ -4424,7 +4424,7 @@ final class ZMeterTests: XCTestCase {
         for (label, view) in variants {
             for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                 let hosting = NSHostingView(
-                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                    rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
                 hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 1000)
@@ -5688,7 +5688,7 @@ final class ZMeterTests: XCTestCase {
         for (label, view) in views {
             for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                 let hosting = NSHostingView(
-                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                    rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
                 hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -5749,7 +5749,7 @@ final class ZMeterTests: XCTestCase {
 
         for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
             let hosting = NSHostingView(
-                rootView: card.environmentObject(store).environment(\.colorScheme, scheme)
+                rootView: card.environmentObjects(from: store).environment(\.colorScheme, scheme)
             )
             hosting.appearance = NSAppearance(named: appearanceName)
             hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -6035,7 +6035,7 @@ final class ZMeterTests: XCTestCase {
 
         for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
             let hosting = NSHostingView(
-                rootView: card.environmentObject(store).environment(\.colorScheme, scheme)
+                rootView: card.environmentObjects(from: store).environment(\.colorScheme, scheme)
             )
             hosting.appearance = NSAppearance(named: appearanceName)
             hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -6480,7 +6480,7 @@ final class ZMeterTests: XCTestCase {
         for (label, view) in scenarios {
             for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                 let hosting = NSHostingView(
-                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                    rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
                 hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -6693,7 +6693,7 @@ final class ZMeterTests: XCTestCase {
                 )
                 for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                     let hosting = NSHostingView(
-                        rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                        rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                     )
                     hosting.appearance = NSAppearance(named: appearanceName)
                     hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -7016,7 +7016,7 @@ final class ZMeterTests: XCTestCase {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     QuotaSettingsView()
-                        .environmentObject(storeA)
+                        .environmentObjects(from: storeA)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -7024,7 +7024,7 @@ final class ZMeterTests: XCTestCase {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     QuotaSettingsView()
-                        .environmentObject(storeB)
+                        .environmentObjects(from: storeB)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -7032,7 +7032,7 @@ final class ZMeterTests: XCTestCase {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     QuotaSettingsView()
-                        .environmentObject(storeMixed)
+                        .environmentObjects(from: storeMixed)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 }
             }
@@ -10389,7 +10389,7 @@ final class ZMeterTests: XCTestCase {
                 (ColorScheme.light, NSAppearance.Name.aqua)
             ] {
                 let root = DashboardView(unclipped: true, isSnapshot: true)
-                    .environmentObject(store)
+                    .environmentObjects(from: store)
                     .environment(\.colorScheme, scheme)
                 let hosting = NSHostingView(rootView: root)
                 hosting.appearance = NSAppearance(named: appearanceName)
@@ -12206,8 +12206,8 @@ final class ZMeterTests: XCTestCase {
         let store = Store(installedAgentDetector: detector)
 
         var publishedCount = 0
-        var cancellables = Set<AnyCancellable>()
-        store.$installedAgentInventory.dropFirst().sink { _ in publishedCount += 1 }.store(in: &cancellables)
+        let sub = store.liveActivityStore.$installedAgentInventory.dropFirst().sink { _ in publishedCount += 1 }
+        defer { sub.cancel() }
 
         var flushCount = 0
         let firstFlush = expectation(description: "first inventory flush")
@@ -13362,7 +13362,7 @@ final class ZMeterTests: XCTestCase {
         func measureHeight(store: Store) -> CGFloat {
             let hosting = NSHostingView(
                 rootView: QuotaSettingsView()
-                    .environmentObject(store)
+                    .environmentObjects(from: store)
                     .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
             )
             hosting.layoutSubtreeIfNeeded()
@@ -14250,12 +14250,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(keychain.mainThreadCalls, 0)
 
         let startupLoaded = expectation(description: "startup API key state loaded")
-        let startupSub = store.$hasKeychainAPIKey
-            .filter { $0 }
-            .first()
-            .sink { _ in startupLoaded.fulfill() }
+        let sub = store.settingsStore.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
         wait(for: [startupLoaded], timeout: 5)
-        startupSub.cancel()
+        sub.cancel()
 
         XCTAssertEqual(store.apiKeySource, .keychain)
         XCTAssertTrue(store.hasKeychainAPIKey)
@@ -14290,7 +14287,7 @@ final class ZMeterTests: XCTestCase {
 
         let store = Store(service: service, defaults: defaults)
         let startupLoaded = expectation(description: "startup load done")
-        let sub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
+        let sub = store.settingsStore.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
         wait(for: [startupLoaded], timeout: 5)
         sub.cancel()
 
@@ -14326,15 +14323,16 @@ final class ZMeterTests: XCTestCase {
             env: ["GLM_API_KEY": "env-fallback"]
         )
         let store = Store(service: service, defaults: defaults)
+        let settings = store.settingsStore
         let initialLoaded = expectation(description: "initial env state loaded")
-        let initSub = store.$apiKeySource.filter { $0 == .environment }.first().sink { _ in initialLoaded.fulfill() }
+        let initSub = settings.$apiKeySource.filter { $0 == .environment }.first().sink { _ in initialLoaded.fulfill() }
         await fulfillment(of: [initialLoaded], timeout: 5)
         initSub.cancel()
 
         keychain.shouldFailSave = true
         keychain.resetCounts()
         let failDone = expectation(description: "failed save resets testing flag")
-        let failSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in failDone.fulfill() }
+        let failSub = settings.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in failDone.fulfill() }
         let failedSave = await store.saveAndTestAPIKey("new-secret")
         XCTAssertFalse(failedSave)
         await fulfillment(of: [failDone], timeout: 5)
@@ -14346,7 +14344,7 @@ final class ZMeterTests: XCTestCase {
         keychain.shouldFailSave = false
         keychain.resetCounts()
         let saveDone = expectation(description: "save and test completes")
-        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        let saveSub = settings.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
         let succeededSave = await store.saveAndTestAPIKey("new-secret")
         XCTAssertTrue(succeededSave)
         await fulfillment(of: [saveDone], timeout: 5)
@@ -14374,14 +14372,15 @@ final class ZMeterTests: XCTestCase {
             env: ["GLM_API_KEY": "env-fallback"]
         )
         let store = Store(service: service, defaults: defaults)
+        let settings = store.settingsStore
         let initialLoaded = expectation(description: "initial keychain state loaded")
-        let initSub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in initialLoaded.fulfill() }
+        let initSub = settings.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in initialLoaded.fulfill() }
         wait(for: [initialLoaded], timeout: 5)
         initSub.cancel()
 
         keychain.resetCounts()
         let clearDone = expectation(description: "clear reverts to env fallback")
-        let clearSub = store.$hasKeychainAPIKey.filter { !$0 }.first().sink { _ in clearDone.fulfill() }
+        let clearSub = settings.$hasKeychainAPIKey.filter { !$0 }.first().sink { _ in clearDone.fulfill() }
         store.clearSavedAPIKey()
         wait(for: [clearDone], timeout: 5)
         clearSub.cancel()
@@ -14426,7 +14425,8 @@ final class ZMeterTests: XCTestCase {
         await fulfillment(of: [enteredPrereqRead], timeout: 5)
 
         let saveDone = expectation(description: "save completes while prereq is paused")
-        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        let settings = store.settingsStore
+        let saveSub = settings.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
         let saved = await store.saveAndTestAPIKey("fresh-key")
         XCTAssertTrue(saved)
         await fulfillment(of: [saveDone], timeout: 5)

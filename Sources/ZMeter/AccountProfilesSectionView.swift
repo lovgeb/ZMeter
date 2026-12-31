@@ -6,6 +6,7 @@ import ZMeterCore
 /// config folders or per-profile Keychain slots.
 struct AccountProfilesSectionView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

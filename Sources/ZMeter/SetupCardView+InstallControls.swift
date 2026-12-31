@@ -5,6 +5,7 @@ import ZMeterCore
 /// displayed inside `SetupCardView` when `tokscale` and `npx` are unavailable.
 struct TokscaleInstallControlsView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let warningColor: Color

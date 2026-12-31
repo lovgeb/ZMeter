@@ -50,7 +50,7 @@ final class BannerComponentsTests: XCTestCase {
             (ColorScheme.light, NSAppearance.Name.aqua)
         ] {
             let root = SubscriptionLedgerWindowView(state: state)
-                .environmentObject(store)
+                .environmentObjects(from: store)
                 .environment(\.colorScheme, scheme)
                 .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
             let hosting = NSHostingView(rootView: root)

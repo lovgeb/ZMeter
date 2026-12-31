@@ -109,7 +109,7 @@ final class SettingsWindowAnchorTests: XCTestCase {
         store.quotaSettings.localAPIEnabled = false
         let collapsedHost = NSHostingView(
             rootView: LocalAPISettingsSection()
-                .environmentObject(store)
+                .environmentObjects(from: store)
                 .frame(width: ZMetrics.popoverWidth)
         )
         collapsedHost.layoutSubtreeIfNeeded()
@@ -118,7 +118,7 @@ final class SettingsWindowAnchorTests: XCTestCase {
         store.quotaSettings.localAPIEnabled = true
         let expandedHost = NSHostingView(
             rootView: LocalAPISettingsSection()
-                .environmentObject(store)
+                .environmentObjects(from: store)
                 .frame(width: ZMetrics.popoverWidth)
         )
         expandedHost.layoutSubtreeIfNeeded()
@@ -140,7 +140,7 @@ final class SettingsWindowAnchorTests: XCTestCase {
         func measureHeight(tab: SettingsTab) -> CGFloat {
             let host = NSHostingView(
                 rootView: QuotaSettingsView(selectedTab: tab)
-                    .environmentObject(store)
+                    .environmentObjects(from: store)
                     .frame(width: ZMetrics.popoverWidth)
             )
             host.layoutSubtreeIfNeeded()

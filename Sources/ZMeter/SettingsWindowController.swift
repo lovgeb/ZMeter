@@ -290,6 +290,7 @@ struct SettingsNavigationHeader: View {
 /// Also used directly by snapshots and layout unit tests.
 struct SettingsWindowView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
     @ObservedObject var state: SettingsWindowState
     var showsTabBar: Bool = true
     var onBack: (() -> Void)?
@@ -301,7 +302,7 @@ struct SettingsWindowView: View {
             if showsTabBar {
                 SettingsNavigationHeader(
                     selectedTab: $state.selectedTab,
-                    isRecordingShortcut: store.isRecordingGlobalHotkey,
+                    isRecordingShortcut: settingsStore.isRecordingGlobalHotkey,
                     hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
                     onBack: onBack
                 )

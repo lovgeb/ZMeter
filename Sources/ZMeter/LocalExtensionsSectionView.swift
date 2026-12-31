@@ -4,6 +4,7 @@ import ZMeterCore
 /// Discovered local extensions list and Keychain-backed secret editor for Settings.
 struct LocalExtensionsSectionView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

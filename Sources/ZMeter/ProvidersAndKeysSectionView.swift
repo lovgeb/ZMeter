@@ -5,6 +5,8 @@ import ZMeterCore
 /// with a searchable dropdown to add other known providers/agents or create custom entries.
 struct ProvidersAndKeysSectionView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

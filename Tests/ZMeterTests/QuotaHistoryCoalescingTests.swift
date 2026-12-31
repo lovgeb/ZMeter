@@ -139,7 +139,7 @@ final class QuotaHistoryCoalescingTests: XCTestCase {
         let quota = makeQuota(sessionRemaining: 80.0, sessionResetsAt: start.addingTimeInterval(14400))
 
         var objectWillChangeCount = 0
-        let cancellable = store.objectWillChange.sink { _ in objectWillChangeCount += 1 }
+        let cancellable = store.quotaStore.objectWillChange.sink { _ in objectWillChangeCount += 1 }
         defer { cancellable.cancel() }
 
         store.recordQuotaHistory(for: [quota], at: start)

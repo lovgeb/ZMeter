@@ -6,6 +6,7 @@ import ZMeterCore
 /// and side-by-side Open and Reload actions.
 struct CustomPricingSectionView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var usageStore: UsageStore
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {

@@ -5,6 +5,8 @@ import ZMeterCore
 /// to toggle Ollama, LM Studio, and oMLX monitoring and override default loopback ports.
 struct LocalRuntimesSettingsSection: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var liveActivityStore: LiveActivityStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var isHighlighted: Bool = false

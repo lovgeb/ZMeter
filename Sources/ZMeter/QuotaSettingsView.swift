@@ -12,6 +12,7 @@ struct QuotaSettingsView: View {
 
     var selectedTab: SettingsTab = .menuBar
     var highlightedSection: SettingsSectionAnchor?
+    var onBodyEvaluation: (@MainActor () -> Void)?
 
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
@@ -34,20 +35,21 @@ struct QuotaSettingsView: View {
     }
 
     var body: some View {
-        let settings = store.quotaSettings
-        VStack(alignment: .leading, spacing: 16) {
+        onBodyEvaluation?()
+        return VStack(alignment: .leading, spacing: 16) {
             switch selectedTab {
             case .general:
-                generalTabContent
+                DualStoreObserverView<SettingsStore, QuotaStore, _> {
+                    generalTabContent
+                }
             case .menuBar:
-                menuBarTabContent
+                StoreObserverView<QuotaStore, _> {
+                    menuBarTabContent
+                }
             case .providers:
-                providersTabContent
-            }
-        }
-        .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
-            if isEmpty {
-                showHiddenProviders = false
+                StoreObserverView<SettingsStore, _> {
+                    providersTabContent
+                }
             }
         }
     }
@@ -79,18 +81,22 @@ struct QuotaSettingsView: View {
     }
 
     private var providersTabContent: some View {
-        let settings = store.quotaSettings
-        let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
-        return VStack(alignment: .leading, spacing: 16) {
-            KeychainAccessSectionView()
+        VStack(alignment: .leading, spacing: 16) {
+            StoreObserverView<QuotaStore, _> {
+                KeychainAccessSectionView()
+            }
             providersAndKeysSection()
             AccountProfilesSectionView()
             LocalRuntimesSettingsSection(isHighlighted: highlightedSection == .localRuntimes)
                 .id(SettingsSectionAnchor.localRuntimes.id)
             LocalExtensionsSectionView()
             CustomPricingSectionView()
-            diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)
-                .padding(.horizontal, 4)
+            StoreObserverView<QuotaStore, _> {
+                let settings = store.quotaSettings
+                let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
+                diagnosticsFooterSection(visibleUnavailable: visibleUnavailable)
+                    .padding(.horizontal, 4)
+            }
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9.5, weight: .medium))
@@ -390,6 +396,11 @@ struct QuotaSettingsView: View {
         .onChange(of: availableSupplementary.isEmpty) { isEmpty in
             if isEmpty {
                 showAvailableTopBarProviders = false
+            }
+        }
+        .onChange(of: settings.hiddenProviderKeys.isEmpty) { isEmpty in
+            if isEmpty {
+                showHiddenProviders = false
             }
         }
     }

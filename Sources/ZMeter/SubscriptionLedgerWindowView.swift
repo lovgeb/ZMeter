@@ -65,7 +65,7 @@ final class SubscriptionLedgerWindowController: NSObject, NSWindowDelegate {
                 makeRootView: {
                     AnyView(
                         SubscriptionLedgerWindowView(state: state)
-                            .environmentObject(store)
+                            .environmentObjects(from: store)
                     )
                 }
             )
@@ -95,7 +95,11 @@ struct SubscriptionLedgerWindowView: View {
     static let composerAnchorID = "ledger-entry-composer"
 
     @EnvironmentObject var store: Store
+    @EnvironmentObject var subscriptionStore: SubscriptionStore
+    @EnvironmentObject var usageStore: UsageStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @ObservedObject var state: SubscriptionLedgerWindowState
+    var onBodyEvaluation: (@MainActor () -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -112,18 +116,22 @@ struct SubscriptionLedgerWindowView: View {
     @State private var composerInitialDateKey: String?
 
     private var activeCalendar: Calendar {
-        store.snapshot?.calendar ?? .current
+        usageStore.snapshot?.calendar ?? .current
     }
 
     private var referenceDate: Date {
-        store.snapshot?.generatedAt ?? Date()
+        usageStore.snapshot?.generatedAt ?? Date()
     }
 
     var body: some View {
+        onBodyEvaluation?()
         let calendar = activeCalendar
-        let currencyContext = store.currencyDisplayContext
+        let currencyContext = CurrencyDisplayContext(
+            currency: quotaStore.quotaSettings.preferredCurrency.resolved(),
+            exchangeRates: usageStore.exchangeRates
+        )
         let model = state.heatmapYear(
-            for: store.subscriptions,
+            for: subscriptionStore.subscriptions,
             calendar: calendar,
             currencyContext: currencyContext
         )
@@ -132,10 +140,10 @@ struct SubscriptionLedgerWindowView: View {
         let expenseColor = SubscriptionHeatmapColor.expenseAccent(for: colorScheme)
         let rentalColor = SubscriptionHeatmapColor.rentalAccent(for: colorScheme)
 
-        ScrollViewReader { scrollProxy in
+        return ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let notice = store.exportNotice {
+                    if let notice = usageStore.exportNotice {
                         ExportNoticeBanner(notice: notice) {
                             store.dismissExportNotice()
                         }

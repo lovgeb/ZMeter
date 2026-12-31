@@ -1,9 +1,11 @@
 import AppKit
+import Combine
 import SwiftUI
 import ZMeterCore
 
 struct DashboardView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var usageStore: UsageStore
     @ObservedObject var state: DashboardViewState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -11,6 +13,8 @@ struct DashboardView: View {
     @State private var scrollToSubscriptionsTrigger: Int = 0
     @State private var highlightedSettingsAnchor: SettingsSectionAnchor?
     @State private var highlightClearTask: Task<Void, Never>?
+    @State private var observedShowingSettings: Bool?
+    @State private var observedPreferredCurrency: PreferredCurrency?
 
     private let unclipped: Bool
     private let isSnapshot: Bool
@@ -66,42 +70,50 @@ struct DashboardView: View {
 
     var body: some View {
         onBodyEvaluation?()
-        let extraQuotas = resolvedExtraQuotas
+        let isShowingSettings = observedShowingSettings ?? store.isShowingSettings
+        _ = observedPreferredCurrency
         let activePeriod = activePeriodSnapshot
-        let periodSummary = store.periodSubscriptionSummary(for: activePeriod)
         let pinnedHeaderHeight: CGFloat = state.headerHeight > 0 ? ceil(state.headerHeight + 0.5) : 0
-        let pinnedFooterHeight: CGFloat = (!store.isShowingSettings && state.footerHeight > 0)
+        let pinnedFooterHeight: CGFloat = (!isShowingSettings && state.footerHeight > 0)
             ? ceil(state.footerHeight + 0.5)
             : 0
         let pinnedHeight = pinnedHeaderHeight + pinnedFooterHeight
 
         return VStack(spacing: 0) {
             Group {
-                if store.isShowingSettings {
-                    SettingsNavigationHeader(
-                        selectedTab: $store.selectedSettingsTab,
-                        isRecordingShortcut: store.isRecordingGlobalHotkey,
-                        hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
-                        onBack: {
-                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                                store.closeSettings()
-                            }
-                        }
-                    )
-                } else {
-                    VStack(spacing: 0) {
-                        if !extraQuotas.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(extraQuotas) { other in
-                                    otherQuotaRow(other)
+                if isShowingSettings {
+                    StoreObserverView<SettingsStore, _> {
+                        SettingsNavigationHeader(
+                            selectedTab: Binding(
+                                get: { store.selectedSettingsTab },
+                                set: { store.selectedSettingsTab = $0 }
+                            ),
+                            isRecordingShortcut: store.isRecordingGlobalHotkey,
+                            hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
+                            onBack: {
+                                withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                                    store.closeSettings()
                                 }
                             }
-                            .padding(.horizontal, ZMetrics.contentPadding)
-                            .padding(.top, 10)
-                            .padding(.bottom, 8)
-                            CardHairline()
+                        )
+                    }
+                } else {
+                    DualStoreObserverView<QuotaStore, UsageStore, _> {
+                        let extraQuotas = resolvedExtraQuotas
+                        VStack(spacing: 0) {
+                            if !extraQuotas.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(extraQuotas) { other in
+                                        otherQuotaRow(other)
+                                    }
+                                }
+                                .padding(.horizontal, ZMetrics.contentPadding)
+                                .padding(.top, 10)
+                                .padding(.bottom, 8)
+                                CardHairline()
+                            }
+                            topPeriodNavigator(period: activePeriod, extraTopEmpty: extraQuotas.isEmpty)
                         }
-                        topPeriodNavigator(period: activePeriod, extraTopEmpty: extraQuotas.isEmpty)
                     }
                 }
             }
@@ -113,8 +125,8 @@ struct DashboardView: View {
             CardHairline()
 
             Group {
-                if isSnapshot, unclipped, !store.isShowingSettings {
-                    scrollableBody(period: activePeriod, periodSummary: periodSummary)
+                if isSnapshot, unclipped, !isShowingSettings {
+                    scrollableBody(period: activePeriod)
                 } else {
                     ScrollViewReader { scrollProxy in
                         ScrollView {
@@ -122,23 +134,38 @@ struct DashboardView: View {
                                 Color.clear
                                     .frame(height: 0)
                                     .id("dashboard-top")
-                                if store.isShowingSettings {
-                                    QuotaSettingsView(
-                                        selectedTab: store.selectedSettingsTab,
-                                        highlightedSection: highlightedSettingsAnchor
-                                    )
-                                    .padding(.horizontal, ZMetrics.contentPadding)
-                                    .padding(.top, 10)
-                                    .padding(.bottom, 14)
-                                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                                    .onAppear {
-                                        store.refreshLaunchAtLoginStatus()
-                                        if let anchor = store.pendingSettingsSectionAnchor {
+                                if isShowingSettings {
+                                    StoreObserverView<SettingsStore, _> {
+                                        QuotaSettingsView(
+                                            selectedTab: store.selectedSettingsTab,
+                                            highlightedSection: highlightedSettingsAnchor
+                                        )
+                                        .padding(.horizontal, ZMetrics.contentPadding)
+                                        .padding(.top, 10)
+                                        .padding(.bottom, 14)
+                                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                                        .onAppear {
+                                            store.refreshLaunchAtLoginStatus()
+                                            if let anchor = store.pendingSettingsSectionAnchor {
+                                                scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                                            }
+                                        }
+                                        .onChange(of: store.selectedSettingsTab) { _ in
+                                            guard store.isShowingSettings else { return }
+                                            if let anchor = store.pendingSettingsSectionAnchor {
+                                                scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
+                                            } else {
+                                                clearHighlightedSettingsAnchor()
+                                                scrollProxy.scrollTo("dashboard-top", anchor: .top)
+                                            }
+                                        }
+                                        .onChange(of: store.pendingSettingsSectionAnchor) { anchor in
+                                            guard store.isShowingSettings, let anchor else { return }
                                             scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
                                         }
                                     }
                                 } else {
-                                    scrollableBody(period: activePeriod, periodSummary: periodSummary)
+                                    scrollableBody(period: activePeriod)
                                 }
                             }
                             .background {
@@ -147,7 +174,7 @@ struct DashboardView: View {
                                 }
                             }
                         }
-                        .onChange(of: store.isShowingSettings) { isShowing in
+                        .onChange(of: isShowingSettings) { isShowing in
                             switch Self.resolveSettingsScrollTarget(
                                 isShowingSettings: isShowing,
                                 pendingAnchor: store.pendingSettingsSectionAnchor
@@ -158,19 +185,6 @@ struct DashboardView: View {
                                 clearHighlightedSettingsAnchor()
                                 scrollProxy.scrollTo("dashboard-top", anchor: .top)
                             }
-                        }
-                        .onChange(of: store.selectedSettingsTab) { _ in
-                            guard store.isShowingSettings else { return }
-                            if let anchor = store.pendingSettingsSectionAnchor {
-                                scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
-                            } else {
-                                clearHighlightedSettingsAnchor()
-                                scrollProxy.scrollTo("dashboard-top", anchor: .top)
-                            }
-                        }
-                        .onChange(of: store.pendingSettingsSectionAnchor) { anchor in
-                            guard store.isShowingSettings, let anchor else { return }
-                            scheduleScrollToSettingsAnchor(anchor, using: scrollProxy)
                         }
                         .onDisappear {
                             clearHighlightedSettingsAnchor()
@@ -190,7 +204,7 @@ struct DashboardView: View {
             }
             .overlay(alignment: .bottom) {
                 ZStack {
-                    if !store.isShowingSettings, let notice = store.exportNotice {
+                    if !isShowingSettings, let notice = usageStore.exportNotice {
                         ExportNoticeBanner(notice: notice) {
                             withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                                 store.dismissExportNotice()
@@ -214,14 +228,14 @@ struct DashboardView: View {
                         )
                     }
                 }
-                .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.exportNotice?.id)
+                .animation(ZMotion.state(reduceMotion: reduceMotion), value: usageStore.exportNotice?.id)
             }
 
-            if !store.isShowingSettings {
+            if !isShowingSettings {
                 CardHairline()
                 BottomDockBarView(
                     activePeriod: activePeriod,
-                    periodSummary: periodSummary,
+                    periodSummary: nil,
                     selectedPeriod: state.selectedPeriod,
                     periodOffset: state.periodOffset,
                     selectedModelAgent: state.selectedModelAgent,
@@ -243,7 +257,7 @@ struct DashboardView: View {
         }
         .frame(width: ZMetrics.popoverWidth)
         .frame(
-            height: (isSnapshot && unclipped && !store.isShowingSettings)
+            height: (isSnapshot && unclipped && !isShowingSettings)
                 ? nil
                 :
                 (min(max(state.scrollContentHeight, ZMetrics.minScrollHeight), ZMetrics.maxScrollHeight) +
@@ -270,7 +284,22 @@ struct DashboardView: View {
         .onChange(of: state.periodOffset) { newOffset in
             resetSelectionsAfterPeriodChange(period: state.selectedPeriod, offset: newOffset)
         }
-        .onChange(of: store.installedAgentInventory) { inventory in
+        .onReceive(store.settingsStore.$isShowingSettings.dropFirst().removeDuplicates()) { isShowing in
+            if observedShowingSettings != isShowing {
+                observedShowingSettings = isShowing
+            }
+        }
+        .onReceive(
+            store.quotaStore.$quotaSettings
+                .map(\.preferredCurrency)
+                .dropFirst()
+                .removeDuplicates()
+        ) { currency in
+            if observedPreferredCurrency != currency {
+                observedPreferredCurrency = currency
+            }
+        }
+        .onReceive(store.liveActivityStore.$installedAgentInventory.dropFirst().removeDuplicates()) { inventory in
             if let agent = state.selectedModelAgent,
                let inventory,
                !inventory.isInstalled(agent)
@@ -500,11 +529,10 @@ struct DashboardView: View {
     }
 
     private func scrollableBody(
-        period: PeriodSnapshot,
-        periodSummary: PeriodSubscriptionSummary
+        period: PeriodSnapshot
     ) -> some View {
         VStack(spacing: 0) {
-            cardStack(period: period, periodSummary: periodSummary)
+            cardStack(period: period)
                 .padding(.horizontal, ZMetrics.contentPadding)
                 .padding(.top, 9)
                 .padding(.bottom, 10)
@@ -542,28 +570,29 @@ struct DashboardView: View {
     }
 
     private func cardStack(
-        period: PeriodSnapshot,
-        periodSummary: PeriodSubscriptionSummary
+        period: PeriodSnapshot
     ) -> some View {
         VStack(spacing: ZMetrics.sectionSpacing) {
-            if store.snapshot != nil, store.isBinaryMissing, !store.isOnboardingDismissed {
+            if usageStore.snapshot != nil, store.isBinaryMissing, !store.isOnboardingDismissed {
                 SetupCardView()
-            } else if store.snapshot != nil, let error = store.lastError {
+            } else if usageStore.snapshot != nil, let error = usageStore.lastError {
                 CachedErrorBanner(
                     error: error,
-                    loading: store.loading,
+                    loading: usageStore.loading,
                     onRetry: { store.refresh(force: true) },
                     onDismiss: { store.dismissError() },
                     onRunInTerminal: terminalAction(for: error.remediationCommand)
                 )
             }
-            if !store.visibleProviderIncidents.isEmpty {
-                ProviderOutageBannerListView()
+            StoreObserverView<QuotaStore, _> {
+                if !store.visibleProviderIncidents.isEmpty {
+                    ProviderOutageBannerListView()
+                }
+                if store.quotaHealth.isDegraded, !store.quotaHealth.isDismissed {
+                    quotaHealthBanner()
+                }
             }
-            if store.quotaHealth.isDegraded, !store.quotaHealth.isDismissed {
-                quotaHealthBanner()
-            }
-            if let snapshot = store.snapshot {
+            if let snapshot = usageStore.snapshot {
                 UsageFlowCardView(
                     snapshot: snapshot,
                     period: period,
@@ -604,12 +633,14 @@ struct DashboardView: View {
                     snapshot: snapshot,
                     period: period,
                     initialEditing: initialEditingSubs,
-                    periodSummary: periodSummary
+                    periodSummary: nil
                 )
                 .id("card-subscriptions")
             } else {
                 localRuntimesCardSection()
-                emptySnapshotCard
+                DualStoreObserverView<UsageStore, SettingsStore, _> {
+                    emptySnapshotCard
+                }
             }
         }
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.isOnboardingDismissed)
@@ -656,11 +687,12 @@ struct DashboardView: View {
         }
     }
 
-    @ViewBuilder
     private func localRuntimesCardSection() -> some View {
-        if store.shouldShowLocalRuntimesCard {
-            LocalRuntimesCardView()
-                .id("card-local-runtimes")
+        DualStoreObserverView<LiveActivityStore, QuotaStore, _> {
+            if store.shouldShowLocalRuntimesCard {
+                LocalRuntimesCardView()
+                    .id("card-local-runtimes")
+            }
         }
     }
 
@@ -2320,6 +2352,10 @@ struct TreemapUnpinButton: View {
 
 struct BottomDockBarView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var liveActivityStore: LiveActivityStore
+    @EnvironmentObject var usageStore: UsageStore
+    @EnvironmentObject var subscriptionStore: SubscriptionStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

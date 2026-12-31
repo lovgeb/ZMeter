@@ -129,14 +129,14 @@ final class SessionExplorerViewModel: ObservableObject {
     }
 
     private func installStoreSubscriptions(for store: Store) {
-        store.$indexedSessions
+        store.sessionExplorerStore.$indexedSessions
             .dropFirst()
             .sink { [weak self] sessions in
                 self?.applyIndexedSessions(sessions, forceFacetUpdate: false)
             }
             .store(in: &storeCancellables)
 
-        store.$isRefreshingSessionIndex
+        store.sessionExplorerStore.$isRefreshingSessionIndex
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] isRefreshing in
@@ -144,7 +144,7 @@ final class SessionExplorerViewModel: ObservableObject {
             }
             .store(in: &storeCancellables)
 
-        store.$snapshot
+        store.usageStore.$snapshot
             .dropFirst()
             .sink { [weak self, weak store] snapshot in
                 guard let self else { return }
@@ -153,10 +153,10 @@ final class SessionExplorerViewModel: ObservableObject {
             }
             .store(in: &storeCancellables)
 
-        store.$quotaSettings
+        store.quotaStore.$quotaSettings
             .map { $0.preferredCurrency.resolved() }
             .removeDuplicates()
-            .combineLatest(store.$exchangeRates.removeDuplicates())
+            .combineLatest(store.usageStore.$exchangeRates.removeDuplicates())
             .map { CurrencyDisplayContext(currency: $0, exchangeRates: $1) }
             .removeDuplicates()
             .dropFirst()

@@ -725,7 +725,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 state: dashboardState,
                 onBodyEvaluation: onDashboardBodyEvaluation
             )
-            .environmentObject(store)
+            .environmentObjects(from: store)
         )
         isPopoverRootViewAttached = true
         syncPopoverContentAppearance()
@@ -958,7 +958,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity)
             .background(Color.secondary.opacity(0.12))
-        let dashboard = DashboardView().environmentObject(store)
+        let dashboard = DashboardView().environmentObjects(from: store)
         let hosting = NSHostingController(rootView: AnyView(VStack(spacing: 0) { preview
             dashboard
         }))

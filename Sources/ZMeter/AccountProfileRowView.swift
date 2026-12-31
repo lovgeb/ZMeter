@@ -5,6 +5,7 @@ import ZMeterCore
 /// credential editing, live connection test, pause/resume, and delete controls.
 struct AccountProfileRowView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
