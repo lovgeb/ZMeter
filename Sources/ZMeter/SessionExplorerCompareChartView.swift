@@ -236,7 +236,7 @@ struct SessionExplorerCompareChartView: View {
 private extension SessionExplorerCompareChartView {
     func value(for slot: ComparisonDaySlot?) -> Double {
         guard let slot else { return 0 }
-        switch metric {
+        return switch metric {
         case .cost:
             slot.costUSD
         case .tokens:
