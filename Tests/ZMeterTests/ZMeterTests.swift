@@ -14284,12 +14284,9 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(keychain.mainThreadCalls, 0)
 
         let startupLoaded = expectation(description: "startup API key state loaded")
-        let startupSub = store.settingsStore.$hasKeychainAPIKey
-            .filter { $0 }
-            .first()
-            .sink { _ in startupLoaded.fulfill() }
+        let sub = store.settingsStore.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
         wait(for: [startupLoaded], timeout: 5)
-        startupSub.cancel()
+        sub.cancel()
 
         XCTAssertEqual(store.apiKeySource, .keychain)
         XCTAssertTrue(store.hasKeychainAPIKey)
@@ -14409,20 +14406,15 @@ final class ZMeterTests: XCTestCase {
             env: ["GLM_API_KEY": "env-fallback"]
         )
         let store = Store(service: service, defaults: defaults)
+        let settings = store.settingsStore
         let initialLoaded = expectation(description: "initial keychain state loaded")
-        let initSub = store.settingsStore.$hasKeychainAPIKey
-            .filter { $0 }
-            .first()
-            .sink { _ in initialLoaded.fulfill() }
+        let initSub = settings.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in initialLoaded.fulfill() }
         wait(for: [initialLoaded], timeout: 5)
         initSub.cancel()
 
         keychain.resetCounts()
         let clearDone = expectation(description: "clear reverts to env fallback")
-        let clearSub = store.settingsStore.$hasKeychainAPIKey
-            .filter { !$0 }
-            .first()
-            .sink { _ in clearDone.fulfill() }
+        let clearSub = settings.$hasKeychainAPIKey.filter { !$0 }.first().sink { _ in clearDone.fulfill() }
         store.clearSavedAPIKey()
         wait(for: [clearDone], timeout: 5)
         clearSub.cancel()
@@ -14467,11 +14459,8 @@ final class ZMeterTests: XCTestCase {
         await fulfillment(of: [enteredPrereqRead], timeout: 5)
 
         let saveDone = expectation(description: "save completes while prereq is paused")
-        let saveSub = store.settingsStore.$isTestingAPIKey
-            .dropFirst()
-            .filter { !$0 }
-            .first()
-            .sink { _ in saveDone.fulfill() }
+        let settings = store.settingsStore
+        let saveSub = settings.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
         let saved = await store.saveAndTestAPIKey("fresh-key")
         XCTAssertTrue(saved)
         await fulfillment(of: [saveDone], timeout: 5)
