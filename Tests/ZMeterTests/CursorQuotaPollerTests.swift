@@ -23,6 +23,15 @@ final class CursorQuotaPollerTests: XCTestCase {
         let quotedDB = dir.appending(component: "quoted-state.vscdb")
         try writeCursorStateDB(at: quotedDB, accessTokenValue: "\"\(jwt)\"")
         XCTAssertEqual(CursorLocalTokenReader.readAccessTokenResult(at: quotedDB), .token(jwt))
+
+        for maliciousSub in [
+            "auth0|user_1; Domain=evil.com",
+            "auth0|user_1\r\nX-Injected: 1",
+            "auth0|user_1\nSet-Cookie: a=b"
+        ] {
+            let malformedJWT = makeTestJWT(subject: maliciousSub)
+            XCTAssertNil(CursorLocalTokenReader.extractUserID(fromJWT: malformedJWT))
+        }
     }
 
     func testCursorLocalTokenReaderHandlesEncryptedAndMissingGracefully() throws {
@@ -181,12 +190,12 @@ final class CursorQuotaPollerTests: XCTestCase {
         let requestedURLs = LockedList<String>()
         let webResults = WebSessionQuotaPoller.pollAll(
             keychain: DirectAPIMockKeychain(),
-            cursorStateDBURL: cursorDB,
             pausedProviderKeys: ["cursor"],
             runner: { request in
                 requestedURLs.append(request.url?.absoluteString ?? "")
                 return DirectAPIHTTPResponse(statusCode: 200, body: Data())
-            }
+            },
+            cursorStateDBURL: cursorDB
         )
         XCTAssertFalse(webResults.contains { $0.provider == "cursor" })
         XCTAssertTrue(requestedURLs.snapshot().isEmpty)

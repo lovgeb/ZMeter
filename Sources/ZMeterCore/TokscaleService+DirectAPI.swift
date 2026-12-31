@@ -14,10 +14,10 @@ extension TokscaleService {
             keychain: keychain,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
-            ghAuthTokenProvider: ghAuthTokenProvider,
             pausedProviderKeys: pausedDirectProviders,
             queue: queue,
-            runner: directAPIResponseRunner
+            runner: directAPIResponseRunner,
+            ghAuthTokenProvider: ghAuthTokenProvider
         )
     }
 

@@ -652,7 +652,7 @@ public final class TokscaleService {
         tokscaleCandidatePaths: [String]? = nil,
         ompCandidatePaths: [String]? = nil,
         agyCandidatePaths: [String]? = nil,
-        environmentProvider: @escaping () -> [String: String] = { ProcessInfo.processInfo.environment },
+        environmentProvider: (() -> [String: String])? = nil,
         shellWhichProvider: ((String) -> String?)? = nil,
         isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
         commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil,
@@ -667,7 +667,10 @@ public final class TokscaleService {
         self.keychain = keychain
         self.localConfigURL = localConfigURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appending(path: ".zcode/cli/config.json")
-        let useProductionLocalFallbacks = localConfigURL == nil && shellWhichProvider == nil
+        let hasInjectedRuntime = localConfigURL != nil || shellWhichProvider != nil || commandRunner != nil
+            || tokscaleCandidatePaths != nil || ompCandidatePaths != nil || agyCandidatePaths != nil
+            || directAPIResponseRunner != nil || connectionProbeRunner != nil || userDefaults !== UserDefaults.standard
+        let useProductionLocalFallbacks = !hasInjectedRuntime
         self.cursorStateDBURL = cursorStateDBURL
             ?? (useProductionLocalFallbacks ? CursorLocalTokenReader.defaultStateDBURL : nil)
         self.ghAuthTokenProvider = ghAuthTokenProvider
@@ -695,6 +698,7 @@ public final class TokscaleService {
             home + "/bin/agy"
         ]
         self.environmentProvider = environmentProvider
+            ?? (useProductionLocalFallbacks ? { ProcessInfo.processInfo.environment } : { [:] })
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
         self.isExecutableFile = isExecutableFile
         self.commandRunner = commandRunner

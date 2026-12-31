@@ -74,7 +74,11 @@ public enum CursorLocalTokenReader {
             sub
         }
         let trimmed = userID.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        guard !trimmed.isEmpty,
+              !trimmed.contains(";"),
+              !trimmed.contains("\r"),
+              !trimmed.contains("\n") else { return nil }
+        return trimmed
     }
 
     static func classifyStoredValue(_ rawValue: String?) -> ReadResult {

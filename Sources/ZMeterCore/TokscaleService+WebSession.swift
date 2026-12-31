@@ -231,10 +231,10 @@ extension TokscaleService {
         )
         return WebSessionQuotaPoller.pollAll(
             keychain: keychain,
-            cursorStateDBURL: cursorStateDBURL,
             pausedProviderKeys: pausedProviders,
             queue: queue,
-            runner: directAPIResponseRunner
+            runner: directAPIResponseRunner,
+            cursorStateDBURL: cursorStateDBURL
         )
     }
 

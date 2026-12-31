@@ -203,4 +203,27 @@ final class CopilotQuotaPollerTests: XCTestCase {
         XCTAssertEqual(resolved.key, token)
         XCTAssertFalse(ZMeterLogger.redact("Authorization: Bearer \(token)").contains(token))
     }
+
+    func testMakeAuthorizedRequestPreservesDefaultCookieHandlingAndIsolatedServiceSkipsHostFallbacks() throws {
+        let url = try XCTUnwrap(URL(string: "https://api.example.com/v1/quota"))
+        let defaultCookies = URLRequest(url: url).httpShouldHandleCookies
+        let defaultRequest = DirectAPIBalancePoller.makeAuthorizedRequest(url: url, apiKey: "sk-default")
+        XCTAssertEqual(defaultRequest.httpShouldHandleCookies, defaultCookies)
+
+        let noCookieRequest = DirectAPIBalancePoller.makeAuthorizedRequest(
+            url: url,
+            apiKey: "sk-copilot",
+            httpShouldHandleCookies: false
+        )
+        XCTAssertFalse(noCookieRequest.httpShouldHandleCookies)
+
+        let isolated = TokscaleService(
+            keychain: DirectAPIMockKeychain(),
+            shellWhichProvider: { _ in nil },
+            isExecutableFile: { _ in false }
+        )
+        XCTAssertNil(isolated.cursorStateDBURL)
+        XCTAssertNil(isolated.ghAuthTokenProvider)
+        XCTAssertTrue(isolated.environmentProvider().isEmpty)
+    }
 }

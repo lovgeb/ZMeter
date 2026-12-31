@@ -23,6 +23,7 @@ public extension DirectAPIBalancePoller {
             apiKey: apiKey,
             timeout: timeout,
             additionalHeaders: headers,
+            httpShouldHandleCookies: false,
             runner: runner
         )
         try validateSuccessStatus(response.statusCode)

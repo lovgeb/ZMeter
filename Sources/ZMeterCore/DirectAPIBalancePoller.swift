@@ -48,7 +48,8 @@ public enum DirectAPIBalancePoller {
         url: URL,
         apiKey: String,
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
-        additionalHeaders: [String: String] = [:]
+        additionalHeaders: [String: String] = [:],
+        httpShouldHandleCookies: Bool? = nil
     ) -> URLRequest {
         var request = URLRequest(
             url: url,
@@ -56,7 +57,9 @@ public enum DirectAPIBalancePoller {
             timeoutInterval: timeout
         )
         request.httpMethod = "GET"
-        request.httpShouldHandleCookies = false
+        if let httpShouldHandleCookies {
+            request.httpShouldHandleCookies = httpShouldHandleCookies
+        }
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (name, value) in additionalHeaders {
@@ -220,13 +223,15 @@ extension DirectAPIBalancePoller {
         apiKey: String,
         timeout: TimeInterval,
         additionalHeaders: [String: String] = [:],
+        httpShouldHandleCookies: Bool? = nil,
         runner: DirectAPIHTTPTransport.ResponseRunner
     ) throws -> DirectAPIHTTPResponse {
         let request = makeAuthorizedRequest(
             url: url,
             apiKey: apiKey,
             timeout: timeout,
-            additionalHeaders: additionalHeaders
+            additionalHeaders: additionalHeaders,
+            httpShouldHandleCookies: httpShouldHandleCookies
         )
         do {
             return try runner(request)
