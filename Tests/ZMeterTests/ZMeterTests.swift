@@ -12240,11 +12240,8 @@ final class ZMeterTests: XCTestCase {
         let store = Store(installedAgentDetector: detector)
 
         var publishedCount = 0
-        var cancellables = Set<AnyCancellable>()
-        store.liveActivityStore.$installedAgentInventory
-            .dropFirst()
-            .sink { _ in publishedCount += 1 }
-            .store(in: &cancellables)
+        let sub = store.liveActivityStore.$installedAgentInventory.dropFirst().sink { _ in publishedCount += 1 }
+        defer { sub.cancel() }
 
         var flushCount = 0
         let firstFlush = expectation(description: "first inventory flush")
@@ -14363,22 +14360,16 @@ final class ZMeterTests: XCTestCase {
             env: ["GLM_API_KEY": "env-fallback"]
         )
         let store = Store(service: service, defaults: defaults)
+        let settings = store.settingsStore
         let initialLoaded = expectation(description: "initial env state loaded")
-        let initSub = store.settingsStore.$apiKeySource
-            .filter { $0 == .environment }
-            .first()
-            .sink { _ in initialLoaded.fulfill() }
+        let initSub = settings.$apiKeySource.filter { $0 == .environment }.first().sink { _ in initialLoaded.fulfill() }
         await fulfillment(of: [initialLoaded], timeout: 5)
         initSub.cancel()
 
         keychain.shouldFailSave = true
         keychain.resetCounts()
         let failDone = expectation(description: "failed save resets testing flag")
-        let failSub = store.settingsStore.$isTestingAPIKey
-            .dropFirst()
-            .filter { !$0 }
-            .first()
-            .sink { _ in failDone.fulfill() }
+        let failSub = settings.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in failDone.fulfill() }
         let failedSave = await store.saveAndTestAPIKey("new-secret")
         XCTAssertFalse(failedSave)
         await fulfillment(of: [failDone], timeout: 5)
@@ -14390,11 +14381,7 @@ final class ZMeterTests: XCTestCase {
         keychain.shouldFailSave = false
         keychain.resetCounts()
         let saveDone = expectation(description: "save and test completes")
-        let saveSub = store.settingsStore.$isTestingAPIKey
-            .dropFirst()
-            .filter { !$0 }
-            .first()
-            .sink { _ in saveDone.fulfill() }
+        let saveSub = settings.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
         let succeededSave = await store.saveAndTestAPIKey("new-secret")
         XCTAssertTrue(succeededSave)
         await fulfillment(of: [saveDone], timeout: 5)
