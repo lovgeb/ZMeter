@@ -38,7 +38,7 @@ enum LaunchAtLoginState: Equatable, Sendable {
 }
 
 /// Thin abstraction over `SMAppService.mainApp` for deterministic unit tests.
-protocol LaunchAtLoginManaging {
+protocol LaunchAtLoginManaging: Sendable {
     var status: SMAppService.Status { get }
     func register() throws
     func unregister() throws
@@ -296,6 +296,12 @@ final class Store: ObservableObject {
     var activeOAuthSession: BrowserOAuthSession?
     var oauthLoopbackListener: OAuthLoopbackListener?
     var browserURLOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var customPricingFileOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var customPricingFilePreparer: @Sendable (URL, URL) -> Bool = { fileURL, directoryURL in
+        Store.defaultPrepareCustomPricingFile(fileURL: fileURL, directoryURL: directoryURL)
+    }
+
+    let customPricingLoader: @Sendable (URL, URL, Bool) -> LocalPricingResolver
     @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []
@@ -585,6 +591,12 @@ final class Store: ObservableObject {
     /// In-memory latest capture timestamps per series key for duplicate polls that do
     /// not trigger `@Published quotaHistory` invalidation or disk writes.
     private var latestQuotaCaptureTimestamps: [String: Date] = [:]
+    private var isQuotaHistoryHydrated = false
+    private var wroteQuotaHistoryBeforeHydration = false
+    private var pendingPreHydrationQuotaRecords: [(quotas: [ProviderQuota], at: Date)] = []
+    let utilityQueue = DispatchQueue(label: "zmeter.store.utility", qos: .utility, attributes: .concurrent)
+    var localPricingRevision: UInt64 = 0
+    private var launchAtLoginRevision: UInt64 = 0
     private let snapshotQueue = DispatchQueue(label: "zmeter.store.snapshot", qos: .utility)
     private let customSnapshotBuilder: SnapshotBuildHandler?
     private let widgetSnapshotStore: WidgetSnapshotStore
@@ -690,6 +702,7 @@ final class Store: ObservableObject {
         exchangeRateStore: ExchangeRateStore? = nil,
         customPricingFileURL: URL? = nil,
         customPricingDirectoryURL: URL? = nil,
+        customPricingLoader: (@Sendable (URL, URL, Bool) -> LocalPricingResolver)? = nil,
         sessionIndexScanner: SessionIndexScanner = .shared
     ) {
         self.service = service
@@ -700,10 +713,10 @@ final class Store: ObservableObject {
             ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
         self.customPricingDirectoryURL = resolvedPricingDir
         self.customPricingFileURL = resolvedPricingFile
-        localPricingResolver = LocalPricingResolver.load(
-            from: resolvedPricingFile,
-            allowedDirectory: resolvedPricingDir,
-            autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
+        self.customPricingLoader = customPricingLoader ?? Store.defaultLoadCustomPricing
+        localPricingResolver = LocalPricingResolver(
+            autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults),
+            overlayStatus: .missing
         )
         self.exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
         exchangeRates = self.exchangeRateStore.loadCached()
@@ -723,7 +736,7 @@ final class Store: ObservableObject {
         _statusBarNow = initialNow
         self.snapshotCache = snapshotCache
         self.quotaHistoryStore = quotaHistoryStore
-        quotaHistory = quotaHistoryStore.load()
+        quotaHistory = QuotaHistorySnapshot()
         customSnapshotBuilder = snapshotBuilder
         lastActiveSeen = initialNow
         self.widgetSnapshotStore = widgetSnapshotStore
@@ -733,7 +746,14 @@ final class Store: ObservableObject {
             manager: powerAssertionManager ?? SystemPowerAssertionManager(),
             now: now
         )
-        launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+        launchAtLoginState = .disabled
+        startInitialHydration()
+    }
+
+    private func startInitialHydration() {
+        reloadCustomPricing(notifyIfChangedOnly: true)
+        hydrateQuotaHistoryOnStartup()
+        refreshLaunchAtLoginStatus()
         refreshDiscoveredExtensions(notifyIfChangedOnly: true)
         refreshAPIKeyState()
         refreshAccountProfileKeyStates()
@@ -1054,27 +1074,26 @@ final class Store: ObservableObject {
     }
 
     func refreshInstalledAgentsIfNeeded(force: Bool = false) {
+        guard !installedScanInflight else { return }
         let additionalIDs = Set((snapshot?.agents.map(\.id) ?? []) + liveAgents.map(\.id))
-        let shouldScan: Bool = {
-            if force { return true }
-            guard let inventory = installedAgentInventory,
-                  let lastInstalledScan,
-                  now().timeIntervalSince(lastInstalledScan) < installedAgentsTTL else
-            {
-                return true
-            }
-            if installedAgentDetector.applicationsDirectoryChanged(since: inventory) {
-                return true
-            }
-            return inventory.needsCheck(for: additionalIDs)
-        }()
-        guard shouldScan, !installedScanInflight else { return }
+        let inventory = installedAgentInventory
+        let ttlExpired = lastInstalledScan.map { now().timeIntervalSince($0) >= installedAgentsTTL } ?? true
+        let needsImmediateScan = force
+            || inventory == nil
+            || ttlExpired
+            || (inventory?.needsCheck(for: additionalIDs) ?? true)
         installedScanInflight = true
-        installedAgentDetector.scan(additionalClientIDs: additionalIDs) { [weak self] inventory in
+        installedAgentDetector.scanIfNeeded(
+            since: inventory,
+            additionalClientIDs: additionalIDs,
+            force: needsImmediateScan
+        ) { [weak self] scannedInventory in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.installedScanInflight = false
-                self.applyInstalledAgentInventory(inventory)
+                if let scannedInventory {
+                    self.applyInstalledAgentInventory(scannedInventory)
+                }
             }
         }
     }
@@ -2796,20 +2815,17 @@ final class Store: ObservableObject {
 
     func refreshOmpIfNeeded() {
         let isOmpActive = currentHourByClient[OmpReader.clientID] != nil
-        let rootMtime = ompReader.sessionRootModificationDate()
-        let rootChanged = rootMtime != lastOmpSessionRootMtime
-        let shouldRetry = ompReader.hadReadErrorOnLastScan
-        guard isOmpActive || rootChanged || shouldRetry else {
-            if omp == nil {
-                omp = OmpSummary()
-                checkDebugExport()
-            }
-            return
-        }
-        lastOmpSessionRootMtime = rootMtime
-        ompReader.summary { [weak self] summary in
+        ompReader.refreshSummaryIfNeeded(isActive: isOmpActive) { [weak self] outcome in
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.lastOmpSessionRootMtime = outcome.sessionRootModificationDate
+                guard let summary = outcome.summary else {
+                    if self.omp == nil {
+                        self.omp = OmpSummary()
+                        self.checkDebugExport()
+                    }
+                    return
+                }
                 if ProcessInfo.processInfo.environment["ZMETER_DEBUG"] == "1" {
                     print("[ZMeter] omp live models: \(summary.liveModels)")
                 }
@@ -3316,7 +3332,45 @@ final class Store: ObservableObject {
         return series
     }
 
+    private func hydrateQuotaHistoryOnStartup() {
+        quotaHistoryStore.loadAsync { [weak self] loaded in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isQuotaHistoryHydrated = true
+                let hadEarlyWrite = self.wroteQuotaHistoryBeforeHydration
+                self.wroteQuotaHistoryBeforeHydration = false
+                let bufferedRecords = self.pendingPreHydrationQuotaRecords
+                self.pendingPreHydrationQuotaRecords.removeAll()
+                guard !loaded.series.isEmpty else { return }
+
+                var merged = loaded
+                var hadMergedStructuralChange = false
+                for record in bufferedRecords {
+                    let outcome = merged.recordDetailed(quotas: record.quotas, at: record.at)
+                    for (seriesKey, capturedAt) in outcome.capturedAtBySeriesKey {
+                        if let existing = self.latestQuotaCaptureTimestamps[seriesKey], existing >= capturedAt {
+                            continue
+                        }
+                        self.latestQuotaCaptureTimestamps[seriesKey] = capturedAt
+                    }
+                    if outcome.hasStructuralChange {
+                        hadMergedStructuralChange = true
+                    }
+                }
+                if self.quotaHistory != merged {
+                    self.quotaHistory = merged
+                }
+                if hadEarlyWrite || (!bufferedRecords.isEmpty && hadMergedStructuralChange) {
+                    self.quotaHistoryStore.writeAsync(merged)
+                }
+            }
+        }
+    }
+
     func recordQuotaHistory(for fetchedQuotas: [ProviderQuota], at now: Date) {
+        if !isQuotaHistoryHydrated {
+            pendingPreHydrationQuotaRecords.append((quotas: fetchedQuotas, at: now))
+        }
         var nextHistory = quotaHistory
         let outcome = nextHistory.recordDetailed(quotas: fetchedQuotas, at: now)
         for (seriesKey, capturedAt) in outcome.capturedAtBySeriesKey {
@@ -3326,11 +3380,15 @@ final class Store: ObservableObject {
             latestQuotaCaptureTimestamps[seriesKey] = capturedAt
         }
         guard outcome.hasStructuralChange else { return }
+        if !isQuotaHistoryHydrated {
+            wroteQuotaHistoryBeforeHydration = true
+        }
         quotaHistory = nextHistory
         quotaHistoryStore.writeAsync(nextHistory)
     }
 
     func toggleLaunchAtLogin() {
+        launchAtLoginRevision &+= 1
         do {
             if launchAtLoginManager.status == .enabled {
                 try launchAtLoginManager.unregister()
@@ -3351,7 +3409,19 @@ final class Store: ObservableObject {
     }
 
     func refreshLaunchAtLoginStatus() {
-        let liveState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+        launchAtLoginRevision &+= 1
+        let revision = launchAtLoginRevision
+        let manager = launchAtLoginManager
+        utilityQueue.async { [weak self] in
+            let liveState = LaunchAtLoginState(serviceStatus: manager.status)
+            DispatchQueue.main.async {
+                guard let self, revision == self.launchAtLoginRevision else { return }
+                self.applyRefreshedLaunchAtLoginState(liveState)
+            }
+        }
+    }
+
+    private func applyRefreshedLaunchAtLoginState(_ liveState: LaunchAtLoginState) {
         if case .failed = launchAtLoginState {
             if let prior = launchAtLoginStatusAtFailure {
                 if liveState != prior {
@@ -3374,6 +3444,7 @@ final class Store: ObservableObject {
     }
 
     func dismissLaunchAtLoginError() {
+        launchAtLoginRevision &+= 1
         launchAtLoginStatusAtFailure = nil
         launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
     }

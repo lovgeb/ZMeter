@@ -37,7 +37,7 @@ public struct OmpScanStats: Equatable, Sendable {
     }
 }
 
-public final class OmpReader {
+public final class OmpReader: @unchecked Sendable {
     public static let shared = OmpReader()
     public static let clientID = "omp"
     /// A main session and its advisor/subagents reply in interleaved
@@ -69,17 +69,30 @@ public final class OmpReader {
     private let stateLock = NSLock()
     private let customSessionRoot: URL?
     private let now: () -> Date
+    private let onSessionRootStat: (@Sendable (URL) -> Void)?
     private var cache: [String: CacheEntry] = [:]
     private var retryKeys = Set<String>()
     private var storedLastScanStats = OmpScanStats()
     private var storedHadReadError = false
     private var storedScanCount = 0
+    private var storedLastCheckedRootMtime: Date?
 
     private let dates = ReaderDateParsers()
 
     public init(sessionRoot: URL? = nil, now: @escaping () -> Date = Date.init) {
         customSessionRoot = sessionRoot
         self.now = now
+        onSessionRootStat = nil
+    }
+
+    init(
+        sessionRoot: URL? = nil,
+        now: @escaping () -> Date = Date.init,
+        onSessionRootStat: @escaping @Sendable (URL) -> Void
+    ) {
+        customSessionRoot = sessionRoot
+        self.now = now
+        self.onSessionRootStat = onSessionRootStat
     }
 
     public static var defaultSessionRoot: URL {
@@ -110,7 +123,9 @@ public final class OmpReader {
     }
 
     public func sessionRootModificationDate() -> Date? {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: sessionRoot.path(percentEncoded: false))
+        let root = sessionRoot
+        onSessionRootStat?(root)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: root.path(percentEncoded: false))
         return attrs?[.modificationDate] as? Date
     }
 
@@ -286,5 +301,41 @@ public final class OmpReader {
             return false
         }
         return result
+    }
+}
+
+public extension OmpReader {
+    struct RefreshOutcome: Equatable, Sendable {
+        public let summary: OmpSummary?
+        public let sessionRootModificationDate: Date?
+
+        public init(summary: OmpSummary?, sessionRootModificationDate: Date?) {
+            self.summary = summary
+            self.sessionRootModificationDate = sessionRootModificationDate
+        }
+    }
+
+    /// Evaluates `sessionRootModificationDate()` and `hadReadErrorOnLastScan` on the
+    /// reader's `.utility` queue, scanning sessions only when active, changed, or retrying.
+    func refreshSummaryIfNeeded(
+        isActive: Bool,
+        completion: @escaping @Sendable (RefreshOutcome) -> Void
+    ) {
+        queue.async { [self] in
+            let rootMtime = sessionRootModificationDate()
+            let shouldScan = stateLock.withLock { () -> Bool in
+                let rootChanged = rootMtime != storedLastCheckedRootMtime
+                let shouldRetry = storedHadReadError
+                guard isActive || rootChanged || shouldRetry else { return false }
+                storedLastCheckedRootMtime = rootMtime
+                return true
+            }
+            guard shouldScan else {
+                completion(RefreshOutcome(summary: nil, sessionRootModificationDate: rootMtime))
+                return
+            }
+            let summary = summarySync()
+            completion(RefreshOutcome(summary: summary, sessionRootModificationDate: rootMtime))
+        }
     }
 }

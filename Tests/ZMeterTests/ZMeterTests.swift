@@ -12467,8 +12467,14 @@ final class ZMeterTests: XCTestCase {
         )
     }
 
-    private final class MockLaunchAtLoginManager: LaunchAtLoginManaging {
-        var status: SMAppService.Status
+    private final class MockLaunchAtLoginManager: LaunchAtLoginManaging, @unchecked Sendable {
+        private let lock = NSLock()
+        private var storedStatus: SMAppService.Status
+        var status: SMAppService.Status {
+            get { lock.withLock { storedStatus } }
+            set { lock.withLock { storedStatus = newValue } }
+        }
+
         var registerHandler: (() throws -> Void)?
         var unregisterHandler: (() throws -> Void)?
         var registerCallCount = 0
@@ -12476,7 +12482,7 @@ final class ZMeterTests: XCTestCase {
         var openSettingsCallCount = 0
 
         init(status: SMAppService.Status = .notRegistered) {
-            self.status = status
+            storedStatus = status
         }
 
         func register() throws {
@@ -12626,7 +12632,7 @@ final class ZMeterTests: XCTestCase {
     }
 
     @MainActor
-    func testLaunchAtLoginRefreshDismissAndOpenLoginItems() {
+    func testLaunchAtLoginRefreshDismissAndOpenLoginItems() async throws {
         let manager = MockLaunchAtLoginManager(status: .notRegistered)
         let store = Store(launchAtLoginManager: manager)
 
@@ -12638,6 +12644,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(store.launchAtLoginState, .failed("Registration blocked"))
 
         store.refreshLaunchAtLoginStatus()
+        try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(store.launchAtLoginState, .failed("Registration blocked"))
 
         // Dismiss resets .failed back to live status.
@@ -12649,12 +12656,14 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(store.launchAtLoginState, .failed("Registration blocked"))
         manager.status = .enabled
         store.refreshLaunchAtLoginStatus()
+        try await waitUntilCondition { store.launchAtLoginState == .enabled }
         XCTAssertEqual(store.launchAtLoginState, .enabled)
         XCTAssertTrue(store.launchAtLogin)
 
         // Approval state transitions to .enabled when approved in System Settings.
         manager.status = .requiresApproval
         store.refreshLaunchAtLoginStatus()
+        try await waitUntilCondition { store.launchAtLoginState == .requiresApproval }
         XCTAssertEqual(store.launchAtLoginState, .requiresApproval)
         XCTAssertFalse(store.launchAtLogin)
 
@@ -12663,8 +12672,21 @@ final class ZMeterTests: XCTestCase {
 
         manager.status = .enabled
         store.refreshLaunchAtLoginStatus()
+        try await waitUntilCondition { store.launchAtLoginState == .enabled }
         XCTAssertEqual(store.launchAtLoginState, .enabled)
         XCTAssertTrue(store.launchAtLogin)
+    }
+
+    @MainActor
+    private func waitUntilCondition(
+        timeoutSeconds: TimeInterval = 5,
+        condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while !condition(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(condition())
     }
 
     func testSwitchStyleAccessibilityValueLocalization() {
