@@ -5,18 +5,21 @@ import ZMeterCore
 extension Store {
     func makeLocalAPIStateSnapshot(
         at timestamp: Date? = nil,
-        context: QuotaDefaultContext? = nil
+        context: QuotaDefaultContext? = nil,
+        statusBarProviderKeys: [String]? = nil
     ) -> LocalAPIStateSnapshot {
         localAPISnapshotBuildCount += 1
+        cachedSnapshotBuildCount += 1
         let capturedAt = timestamp ?? now()
         let resolvedContext = context ?? quotaDefaultContext
+        let resolvedProviderKeys = statusBarProviderKeys ?? statusBarQuotas(using: resolvedContext).map(\.accountKey)
         let cached = CachedSnapshot.from(
             snapshot: snapshot,
             quotas: quotas,
             quotaUpdatedAt: lastSuccessfulQuotaFetch,
             isQuotaStale: quotaHealth.isDegraded,
             liveAgents: liveAgents,
-            statusBarProviderKeys: statusBarQuotas(using: resolvedContext).map(\.accountKey),
+            statusBarProviderKeys: resolvedProviderKeys,
             localRuntimes: localRuntimes,
             generatedAt: snapshot?.generatedAt ?? capturedAt
         )
@@ -32,9 +35,17 @@ extension Store {
         )
     }
 
-    func syncLocalAPIState(context: QuotaDefaultContext? = nil) {
+    func syncLocalAPIState(
+        context: QuotaDefaultContext? = nil,
+        statusBarProviderKeys: [String]? = nil
+    ) {
         localAPISyncCount += 1
-        localAPIStateBox.update(makeLocalAPIStateSnapshot(context: context))
+        localAPIStateBox.update(
+            makeLocalAPIStateSnapshot(
+                context: context,
+                statusBarProviderKeys: statusBarProviderKeys
+            )
+        )
     }
 
     func startLocalAPIServerIfEnabled() {

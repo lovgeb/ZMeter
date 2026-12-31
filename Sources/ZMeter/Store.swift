@@ -124,7 +124,10 @@ final class Store: ObservableObject {
     static let tokscaleInstallCommand = "npm install -g tokscale"
 
     @Published var snapshot: UsageSnapshot? {
-        didSet { syncStatusBarState() }
+        didSet {
+            scopedQuotaDefaultContext = nil
+            syncStatusBarState()
+        }
     }
 
     @Published var quotas: [ProviderQuota] = [] {
@@ -205,7 +208,7 @@ final class Store: ObservableObject {
         get { _statusBarNow }
         set {
             _statusBarNow = newValue
-            _ = syncStatusBarState()
+            _ = syncStatusBarState(syncLocalAPI: false)
         }
     }
 
@@ -214,6 +217,7 @@ final class Store: ObservableObject {
     @Published var installedAgentInventory: InstalledAgentInventory?
     @Published var subscriptions: [String: [AgentSubscription]] {
         didSet {
+            scopedQuotaDefaultContext = nil
             periodSubscriptionSummaryCache.invalidate()
             _ = syncStatusBarState()
             if quotaSettings.showsLiveResetCountdownInStatusBar {
@@ -397,10 +401,13 @@ final class Store: ObservableObject {
     private var extensionDiscoveryGeneration: UInt64 = 0
 
     private(set) var statusBarSyncCount = 0
+    private(set) var statusBarModeResolveCount = 0
     var localAPISyncCount = 0
     var localAPISnapshotBuildCount = 0
+    var cachedSnapshotBuildCount = 0
     private(set) var quotaDefaultContextBuildCount = 0
     private(set) var readoutCountdownScheduleCount = 0
+    private var scopedQuotaDefaultContext: QuotaDefaultContext?
 
     private func performBatchedQuotaUpdates(_ body: () -> Void) {
         quotaBatchDepth += 1
@@ -437,26 +444,31 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func syncStatusBarState() -> Bool {
+    func syncStatusBarState(
+        context: QuotaDefaultContext? = nil,
+        syncLocalAPI: Bool = true
+    ) -> Bool {
         statusBarSyncCount += 1
-        let context = quotaDefaultContext
+        let resolvedContext = context ?? quotaDefaultContext
         let previousLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? limitingQuotaSelection : nil
+        statusBarModeResolveCount += 1
         let resolvedMode = StatusBarQuotaMode.resolve(
             from: quotas,
             settings: quotaSettings,
-            context: context,
+            context: resolvedContext,
             previousLimitingSelection: previousLimiting,
             now: _statusBarNow
         )
         let nextLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? resolvedMode.limitingSelection : nil
-        if limitingQuotaSelection != nextLimiting {
+        let limitingSelectionChanged = limitingQuotaSelection != nextLimiting
+        if limitingSelectionChanged {
             limitingQuotaSelection = nextLimiting
         }
         let updated = statusBarState.update(
             snapshot: snapshot,
             quotas: quotas,
             quotaSettings: quotaSettings,
-            context: context,
+            context: resolvedContext,
             quotaHealth: quotaHealth,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: quotaSettings.providerStatusChecksEnabled ? providerStatuses : [:],
@@ -464,15 +476,31 @@ final class Store: ObservableObject {
             resolvedMode: resolvedMode,
             currencyContext: currencyDisplayContext
         )
-        if localAPIServer != nil {
-            syncLocalAPIState(context: context)
+        if localAPIServer != nil, syncLocalAPI || limitingSelectionChanged {
+            syncLocalAPIState(
+                context: resolvedContext,
+                statusBarProviderKeys: resolvedMode.displayedQuotas.map(\.accountKey)
+            )
         }
         return updated
+    }
+
+    private func withPrecomputedQuotaDefaultContext<T>(_ body: (QuotaDefaultContext) -> T) -> T {
+        if let existing = scopedQuotaDefaultContext {
+            return body(existing)
+        }
+        let context = quotaDefaultContext
+        scopedQuotaDefaultContext = context
+        defer { scopedQuotaDefaultContext = nil }
+        return body(context)
     }
 
     /// Dynamic default ranking context derived from configured subscriptions
     /// and recent period attributed token usage.
     var quotaDefaultContext: QuotaDefaultContext {
+        if let scopedQuotaDefaultContext {
+            return scopedQuotaDefaultContext
+        }
         quotaDefaultContextBuildCount += 1
         let subscribedKeys = Set(subscriptions.keys.map { SubscriptionAttribution.canonicalKey(for: $0) })
         let recentPeriod = snapshot?.period(.month) ?? snapshot?.period(.day)
@@ -493,6 +521,10 @@ final class Store: ObservableObject {
             return statusBarState.content.mode.displayedQuotas
         }
         return quotaSettings.resolvedStatusBarQuotas(from: quotas, context: context)
+    }
+
+    func activeQuotas(using context: QuotaDefaultContext) -> [ProviderQuota] {
+        quotaSettings.activeTrackedQuotas(from: quotas, context: context)
     }
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
@@ -801,7 +833,7 @@ final class Store: ObservableObject {
         let currentNow = now()
         if quotaSettings.readoutMode.showsResetCountdown {
             _statusBarNow = currentNow
-            _ = syncStatusBarState()
+            _ = syncStatusBarState(syncLocalAPI: false)
         }
         scheduleReadoutCountdownTimer(at: currentNow)
     }
@@ -813,7 +845,7 @@ final class Store: ObservableObject {
         guard quotaSettings.showsLiveResetCountdownInStatusBar else { return }
         let currentNow = now()
         _statusBarNow = currentNow
-        let changed = syncStatusBarState()
+        let changed = syncStatusBarState(syncLocalAPI: false)
         scheduleReadoutCountdownTimer(at: currentNow)
         if changed {
             onUpdate?()
@@ -861,7 +893,7 @@ final class Store: ObservableObject {
         }
         let currentNow = now()
         _statusBarNow = currentNow
-        let changed = syncStatusBarState()
+        let changed = syncStatusBarState(syncLocalAPI: false)
         scheduleReadoutCountdownTimer(at: currentNow)
         if changed {
             onUpdate?()
@@ -2149,46 +2181,40 @@ final class Store: ObservableObject {
         let sanitized = next.sanitized
         guard sanitized != quotaSettings else { return }
         let previous = quotaSettings
+        let previousMode = statusBarState.content.mode
         let languageChanged = previous.appLanguage != sanitized.appLanguage
         if languageChanged {
             AppLanguage.setUserPreference(sanitized.appLanguage)
             SharedDateFormatter.invalidateFormatterCache()
         }
-        quotaSettings = sanitized
-        QuotaDisplayPersistence.save(sanitized, to: defaults)
-        syncKeepAwake()
-        persistSnapshotCache()
-        let context = quotaDefaultContext
-        let previousMode = StatusBarQuotaMode.resolve(
-            from: quotas,
-            settings: previous,
-            context: context,
-            now: _statusBarNow
-        )
-        let nextMode = StatusBarQuotaMode.resolve(
-            from: quotas,
-            settings: sanitized,
-            context: context,
-            previousLimitingSelection: sanitized.statusBarSourceMode == .autoLimiting ? limitingQuotaSelection : nil,
-            now: _statusBarNow
-        )
-        let widgetDisplayChanged = previousMode != nextMode
-            || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
-            || previous.providerStyles != sanitized.providerStyles
-            || previous.defaultProviderStyle != sanitized.defaultProviderStyle
-            || previous.resetTimeDisplayStyle != sanitized.resetTimeDisplayStyle
-            || previous.paceSchedule != sanitized.paceSchedule
-            || previous.dailySpendCapUSD != sanitized.dailySpendCapUSD
-            || previous.monthlySpendCapUSD != sanitized.monthlySpendCapUSD
-            || previous.preferredCurrency != sanitized.preferredCurrency
-            || languageChanged
-        if widgetDisplayChanged {
-            syncWidgetSnapshot(immediateReload: true)
+        withPrecomputedQuotaDefaultContext { context in
+            quotaSettings = sanitized
+            QuotaDisplayPersistence.save(sanitized, to: defaults)
+            syncKeepAwake()
+            let nextMode = statusBarState.content.mode
+            persistSnapshotCache(
+                context: context,
+                statusBarProviderKeys: nextMode.displayedQuotas.map(\.accountKey),
+                reusedCachedSnapshot: localAPIServer != nil ? localAPIStateBox.snapshot.cachedSnapshot : nil
+            )
+            let widgetDisplayChanged = previousMode != nextMode
+                || previous.hiddenProviderKeys != sanitized.hiddenProviderKeys
+                || previous.providerStyles != sanitized.providerStyles
+                || previous.defaultProviderStyle != sanitized.defaultProviderStyle
+                || previous.resetTimeDisplayStyle != sanitized.resetTimeDisplayStyle
+                || previous.paceSchedule != sanitized.paceSchedule
+                || previous.dailySpendCapUSD != sanitized.dailySpendCapUSD
+                || previous.monthlySpendCapUSD != sanitized.monthlySpendCapUSD
+                || previous.preferredCurrency != sanitized.preferredCurrency
+                || languageChanged
+            if widgetDisplayChanged {
+                syncWidgetSnapshot(immediateReload: true, context: context)
+            }
+            onUpdate?()
         }
-        onUpdate?()
     }
 
-    func makeWidgetSnapshot(now: Date? = nil) -> WidgetSnapshot {
+    func makeWidgetSnapshot(now: Date? = nil, context: QuotaDefaultContext? = nil) -> WidgetSnapshot {
         let timestamp = now ?? self.now()
         let totals = snapshot.map { snap in
             WidgetTokenTotals(
@@ -2199,7 +2225,7 @@ final class Store: ObservableObject {
                 todayCacheTokens: snap.today.cacheRead
             )
         }
-        let context = quotaDefaultContext
+        let resolvedContext = context ?? quotaDefaultContext
         return WidgetSnapshot(
             generatedAt: timestamp,
             tokenTotals: totals,
@@ -2207,8 +2233,8 @@ final class Store: ObservableObject {
             displaySettings: quotaSettings,
             isQuotaStale: quotaHealth.isDegraded,
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
-            subscribedProviderKeys: Array(context.subscribedProviderKeys),
-            providerTokenUsage: context.providerTokenUsage,
+            subscribedProviderKeys: Array(resolvedContext.subscribedProviderKeys),
+            providerTokenUsage: resolvedContext.providerTokenUsage,
             dailyUsageHistory: makeWidgetDailyUsageHistory(),
             spendBudget: makeWidgetSpendBudget(at: timestamp),
             currencyContext: WidgetCurrencyContext(displayContext: currencyDisplayContext),
@@ -2216,8 +2242,12 @@ final class Store: ObservableObject {
         )
     }
 
-    func syncWidgetSnapshot(now: Date? = nil, immediateReload: Bool = false) {
-        let widgetSnapshot = makeWidgetSnapshot(now: now)
+    func syncWidgetSnapshot(
+        now: Date? = nil,
+        immediateReload: Bool = false,
+        context: QuotaDefaultContext? = nil
+    ) {
+        let widgetSnapshot = makeWidgetSnapshot(now: now, context: context)
         let fingerprint = widgetSnapshot.renderFingerprint
         if fingerprint == lastSyncedWidgetFingerprint {
             if immediateReload, isWidgetWriteInFlight {
@@ -2985,18 +3015,47 @@ final class Store: ObservableObject {
         }
     }
 
-    func persistSnapshotCache(at now: Date? = nil) {
+    func persistSnapshotCache(
+        at now: Date? = nil,
+        context: QuotaDefaultContext? = nil,
+        statusBarProviderKeys: [String]? = nil,
+        reusedCachedSnapshot: CachedSnapshot? = nil
+    ) {
         guard snapshot != nil || !quotas.isEmpty else { return }
         let timestamp = now ?? self.now()
-        let cached = CachedSnapshot.from(
-            snapshot: snapshot,
-            quotas: quotas,
-            quotaUpdatedAt: lastSuccessfulQuotaFetch,
-            isQuotaStale: quotaHealth.isDegraded,
-            liveAgents: liveAgents,
-            statusBarProviderKeys: statusBarQuotas.map(\.accountKey),
-            generatedAt: timestamp
-        )
+        let cached: CachedSnapshot
+        if let reused = reusedCachedSnapshot {
+            cached = CachedSnapshot(
+                schemaVersion: reused.schemaVersion,
+                generatedAt: timestamp,
+                quotaUpdatedAt: reused.quotaUpdatedAt,
+                isQuotaStale: reused.isQuotaStale,
+                activeDays: reused.activeDays,
+                today: reused.today,
+                week: reused.week,
+                month: reused.month,
+                all: reused.all,
+                agents: reused.agents,
+                liveAgents: reused.liveAgents,
+                quotas: reused.quotas,
+                statusBarProviderKeys: reused.statusBarProviderKeys,
+                periodProjects: reused.periodProjects,
+                localRuntimes: []
+            )
+        } else {
+            cachedSnapshotBuildCount += 1
+            let resolvedKeys = statusBarProviderKeys
+                ?? statusBarQuotas(using: context ?? quotaDefaultContext).map(\.accountKey)
+            cached = CachedSnapshot.from(
+                snapshot: snapshot,
+                quotas: quotas,
+                quotaUpdatedAt: lastSuccessfulQuotaFetch,
+                isQuotaStale: quotaHealth.isDegraded,
+                liveAgents: liveAgents,
+                statusBarProviderKeys: resolvedKeys,
+                generatedAt: timestamp
+            )
+        }
         if let last = lastPersistedCachedSnapshot, last.hasSameSemanticContent(as: cached) {
             let elapsed = timestamp.timeIntervalSince(last.generatedAt)
             if elapsed >= 0, elapsed < Self.snapshotCacheHeartbeatInterval {
