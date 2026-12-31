@@ -160,4 +160,76 @@ final class BoundedFileReaderTests: XCTestCase {
         try createFIFO(at: dir.appending(component: fifoName, directoryHint: .notDirectory))
         XCTAssertNil(ReaderDiskCache.load(SampleCachePayload.self, name: fifoName, in: dir))
     }
+
+    func testReadDataFromOffsetAndMetadata() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appending(component: "tail.log", directoryHint: .notDirectory)
+        let payload = Data("0123456789abcdef".utf8)
+        try payload.write(to: fileURL)
+
+        let metadata = try XCTUnwrap(BoundedFileReader.readMetadata(at: fileURL, followSymlinks: false))
+        XCTAssertEqual(metadata.size, Int64(payload.count))
+
+        let full = try XCTUnwrap(
+            BoundedFileReader.readData(at: fileURL, fromOffset: 0, maxBytes: 64, followSymlinks: false, chunkSize: 5)
+        )
+        XCTAssertEqual(full.data, payload)
+        XCTAssertEqual(full.metadata, metadata)
+        XCTAssertEqual(full.offset, 0)
+
+        let tail = try XCTUnwrap(
+            BoundedFileReader.readData(at: fileURL, fromOffset: 10, maxBytes: 64, followSymlinks: false, chunkSize: 4)
+        )
+        XCTAssertEqual(tail.data, Data("abcdef".utf8))
+        XCTAssertEqual(tail.offset, 10)
+
+        let atEOF = try XCTUnwrap(
+            BoundedFileReader.readData(
+                at: fileURL,
+                fromOffset: Int64(payload.count),
+                maxBytes: 64,
+                followSymlinks: false
+            )
+        )
+        XCTAssertEqual(atEOF.data, Data())
+
+        XCTAssertNil(BoundedFileReader.readData(at: fileURL, fromOffset: -1, maxBytes: 64, followSymlinks: false))
+        XCTAssertNil(
+            BoundedFileReader.readData(
+                at: fileURL,
+                fromOffset: Int64(payload.count + 1),
+                maxBytes: 64,
+                followSymlinks: false
+            )
+        )
+        XCTAssertNil(BoundedFileReader.readData(at: fileURL, fromOffset: 0, maxBytes: 15, followSymlinks: false))
+    }
+
+    func testReadDataFromOffsetRejectsSymlinksNonRegularAndOversized() throws {
+        let dir = try makeTempDir()
+        let targetURL = dir.appending(component: "target.log", directoryHint: .notDirectory)
+        try Data("hello".utf8).write(to: targetURL)
+
+        let linkURL = dir.appending(component: "link.log", directoryHint: .notDirectory)
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: targetURL)
+        XCTAssertNil(BoundedFileReader.readMetadata(at: linkURL, followSymlinks: false))
+        XCTAssertNil(BoundedFileReader.readData(at: linkURL, fromOffset: 0, maxBytes: 64, followSymlinks: false))
+
+        let fifoURL = dir.appending(component: "pipe.fifo", directoryHint: .notDirectory)
+        try createFIFO(at: fifoURL)
+        XCTAssertNil(BoundedFileReader.readMetadata(at: fifoURL, followSymlinks: false))
+        XCTAssertNil(BoundedFileReader.readData(at: fifoURL, fromOffset: 0, maxBytes: 64, followSymlinks: false))
+        XCTAssertNil(BoundedFileReader.readMetadata(at: dir, followSymlinks: false))
+
+        let sparseURL = dir.appending(component: "oversized.log", directoryHint: .notDirectory)
+        try createSparseFile(at: sparseURL, size: Int64(LocalRuntimeLogParser.maxLogFileBytes + 1))
+        XCTAssertNil(
+            BoundedFileReader.readData(
+                at: sparseURL,
+                fromOffset: 0,
+                maxBytes: LocalRuntimeLogParser.maxLogFileBytes,
+                followSymlinks: false
+            )
+        )
+    }
 }

@@ -228,3 +228,72 @@ enum POSIXFileSecurity {
         }
     }
 }
+
+extension POSIXFileSecurity {
+    /// Extracts `(seconds, nanoseconds)` modification time from a POSIX `stat` struct.
+    static func fileModificationTimestamp(from fileStat: stat) -> (seconds: Int64, nanoseconds: Int64) {
+        #if canImport(Darwin)
+            return (Int64(fileStat.st_mtimespec.tv_sec), Int64(fileStat.st_mtimespec.tv_nsec))
+        #elseif canImport(Glibc)
+            return (Int64(fileStat.st_mtim.tv_sec), Int64(fileStat.st_mtim.tv_nsec))
+        #else
+            return (0, 0)
+        #endif
+    }
+
+    /// Stats `path` (using `lstat` when `followSymlinks` is `false`) and returns the `stat`
+    /// struct only if the target is a regular file.
+    static func statVerifiedRegularFile(path: String, followSymlinks: Bool) -> stat? {
+        let cleanPath = trimmedTrailingSlash(path)
+        var fileStat = stat()
+        let status: Int32 = followSymlinks
+            ? stat(cleanPath, &fileStat)
+            : lstat(cleanPath, &fileStat)
+        guard status == 0, (fileStat.st_mode & S_IFMT) == S_IFREG else {
+            return nil
+        }
+        return fileStat
+    }
+
+    /// Reads bytes starting at `fromOffset` up to a total file size of `maxBytes` using `pread`,
+    /// retrying on `EINTR` and probing one extra byte past `maxBytes` to detect concurrent growth.
+    static func readBoundedBytes(
+        from fileDescriptor: Int32,
+        fromOffset: Int64,
+        expectedSize: Int,
+        maxBytes: Int,
+        chunkSize: Int
+    ) -> BoundedReadResult {
+        guard fromOffset >= 0, maxBytes >= 0, UInt64(fromOffset) <= UInt64(maxBytes) else {
+            return .exceededMaxBytes
+        }
+        let maxRemainingBytes = maxBytes - Int(fromOffset)
+        let step = max(1, chunkSize)
+        let probeCap = maxRemainingBytes < Int.max ? maxRemainingBytes + 1 : Int.max
+        let bufferSize = min(step, probeCap)
+        var chunk = [UInt8](repeating: 0, count: bufferSize)
+        var result = Data()
+        if expectedSize > 0 {
+            result.reserveCapacity(min(expectedSize, maxRemainingBytes))
+        }
+
+        while true {
+            let remaining = maxRemainingBytes - result.count
+            let toRead = remaining > 0 ? min(chunk.count, remaining) : 1
+            let currentOffset = fromOffset + Int64(result.count)
+            let bytesRead = pread(fileDescriptor, &chunk, toRead, off_t(currentOffset))
+            if bytesRead > 0 {
+                if remaining == 0 {
+                    return .exceededMaxBytes
+                }
+                result.append(chunk, count: bytesRead)
+            } else if bytesRead == 0 {
+                return .data(result)
+            } else if errno == EINTR {
+                continue
+            } else {
+                return .readFailed(errno)
+            }
+        }
+    }
+}

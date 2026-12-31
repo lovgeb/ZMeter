@@ -44,7 +44,7 @@ public extension LocalRuntimeCollector {
             return nil
         }
 
-        let dailyTokens = readDailyTokens(for: .lmstudio, now: now)
+        let dailyTokens = await readDailyTokens(for: .lmstudio, now: now)
         return LocalRuntimeSnapshot(
             kind: .lmstudio,
             port: port,
@@ -76,7 +76,7 @@ public extension LocalRuntimeCollector {
             return nil
         }
 
-        let dailyTokens = readDailyTokens(for: .omlx, now: now)
+        let dailyTokens = await readDailyTokens(for: .omlx, now: now)
         return LocalRuntimeSnapshot(
             kind: .omlx,
             port: port,
