@@ -87,6 +87,7 @@ final class StartupHydrationAndIPCOffloadTests: XCTestCase {
             loginManager.statusReadCounts().total >= 1
                 && trackers.pricingRead.counts().total >= 1
                 && trackers.quotaRead.counts().total >= 1
+                && store.launchAtLoginState == .enabled
         }
         XCTAssertEqual(store.launchAtLoginState, .enabled)
 
@@ -320,14 +321,13 @@ private extension StartupHydrationAndIPCOffloadTests {
 
     func makeQuota(sessionRemaining: Double, sessionResetsAt: Date) -> ProviderQuota {
         ProviderQuota(
-            provider: "Claude",
-            canonicalKey: "claude",
-            metrics: [
-                QuotaMetricItem(
-                    label: "5h", remainingPercent: sessionRemaining, remainingLabel: nil,
-                    resetsAt: sessionResetsAt, windowDuration: QuotaWindowDuration.session
-                )
-            ]
+            provider: "Claude", canonicalKey: "claude", plan: "Pro",
+            sessionRemainingPercent: sessionRemaining, sessionResetsAt: sessionResetsAt,
+            weeklyRemainingPercent: nil, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(
+                label: "5h", remainingPercent: sessionRemaining, remainingLabel: nil,
+                resetsAt: sessionResetsAt, windowDuration: QuotaWindowDuration.session
+            )]
         )
     }
 
