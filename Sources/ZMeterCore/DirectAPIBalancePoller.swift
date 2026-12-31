@@ -96,9 +96,9 @@ public enum DirectAPIBalancePoller {
         }
     }
 
-    /// Resolves credentials for all supported direct API providers (Keychain first, then mapped
-    /// environment variables and local fallbacks), skips paused or unconfigured providers, and polls
-    /// them concurrently with a bounded concurrency cap.
+    /// Resolves credentials for all supported direct API providers (mapped environment variables
+    /// first, then local fallbacks and non-interactive Keychain fallback), skips paused or
+    /// unconfigured providers, and polls them concurrently with a bounded concurrency cap.
     public static func pollAll(
         keychain: APIKeyStoring,
         environment: [String: String],
@@ -195,6 +195,7 @@ extension DirectAPIBalancePoller {
         pausedProviderKeys: Set<String>,
         ghAuthTokenProvider: (() -> String?)? = nil
     ) -> [(provider: String, apiKey: String)] {
+        let backgroundKeychain = keychain.nonInteractive
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
         var targets: [(provider: String, apiKey: String)] = []
 
@@ -202,7 +203,7 @@ extension DirectAPIBalancePoller {
             guard !normalizedPaused.contains(providerKey) else { continue }
             let resolved = ProviderCredentialRegistry.resolveCredential(
                 for: providerKey,
-                keychain: keychain,
+                keychain: backgroundKeychain,
                 environment: environment,
                 localConfigURL: localConfigURL,
                 ghAuthTokenProvider: ghAuthTokenProvider

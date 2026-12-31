@@ -17,7 +17,7 @@ extension TokscaleService {
                 .map(\.providerKey)
         )
         return await DirectAPIBalancePoller.pollAllAsync(
-            keychain: keychain,
+            keychain: keychain.nonInteractive,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedDirectProviders,
@@ -38,7 +38,7 @@ extension TokscaleService {
                 .map(\.providerKey)
         )
         DirectAPIBalancePoller.enqueuePollAll(
-            keychain: keychain,
+            keychain: keychain.nonInteractive,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedDirectProviders,

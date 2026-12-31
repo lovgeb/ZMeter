@@ -9212,7 +9212,7 @@ final class ZMeterTests: XCTestCase {
             shellWhichProvider: { _ in nil }
         )
 
-        // 1. Falls back to ~/.zcode/cli/config.json when Keychain and env are empty
+        // 1. Falls back to ~/.zcode/cli/config.json when env is empty
         let fromConfig = service.resolveAPIKeyWithSource()
         XCTAssertEqual(fromConfig.key, "local-config-key")
         XCTAssertEqual(fromConfig.source, .localConfig)
@@ -9229,23 +9229,23 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(fromGlmEnv.key, "env-glm-key")
         XCTAssertEqual(fromGlmEnv.source, .environment)
 
-        // 4. Keychain takes highest precedence over env and local config
+        // 4. Environment takes precedence over Keychain to avoid unnecessary Keychain reads
         XCTAssertTrue(service.saveAPIKeyToKeychain("  keychain-secret-key \n"))
         XCTAssertTrue(service.hasKeychainAPIKey())
+        let envOverKeychain = service.resolveAPIKeyWithSource()
+        XCTAssertEqual(envOverKeychain.key, "env-glm-key")
+        XCTAssertEqual(envOverKeychain.source, .environment)
+
+        // 5. Clearing env and local config falls back to Keychain
+        env.removeAll()
+        try FileManager.default.removeItem(at: configURL)
         let fromKeychain = service.resolveAPIKeyWithSource()
         XCTAssertEqual(fromKeychain.key, "keychain-secret-key")
         XCTAssertEqual(fromKeychain.source, .keychain)
 
-        // 5. Deleting Keychain key falls back cleanly to environment
+        // 6. Deleting Keychain key when env and local config are absent returns .none
         XCTAssertTrue(service.deleteAPIKeyFromKeychain())
         XCTAssertFalse(service.hasKeychainAPIKey())
-        let afterDelete = service.resolveAPIKeyWithSource()
-        XCTAssertEqual(afterDelete.key, "env-glm-key")
-        XCTAssertEqual(afterDelete.source, .environment)
-
-        // 6. Missing everywhere returns .none
-        env.removeAll()
-        try FileManager.default.removeItem(at: configURL)
         let missing = service.resolveAPIKeyWithSource()
         XCTAssertNil(missing.key)
         XCTAssertEqual(missing.source, .none)
@@ -14351,11 +14351,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(succeededSave)
         await fulfillment(of: [saveDone], timeout: 5)
         saveSub.cancel()
-        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertEqual(store.apiKeySource, .environment)
         XCTAssertTrue(store.hasKeychainAPIKey)
         XCTAssertEqual(keychain.mainThreadCalls, 0)
         XCTAssertEqual(keychain.saveCount, 1)
-        XCTAssertEqual(keychain.readCount, 1)
+        XCTAssertEqual(keychain.readCount, 0)
     }
 
     @MainActor

@@ -82,6 +82,7 @@ struct QuotaSettingsView: View {
         let settings = store.quotaSettings
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
         return VStack(alignment: .leading, spacing: 16) {
+            KeychainAccessSectionView()
             providersAndKeysSection()
             AccountProfilesSectionView()
             LocalRuntimesSettingsSection(isHighlighted: highlightedSection == .localRuntimes)
@@ -94,10 +95,17 @@ struct QuotaSettingsView: View {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(Color.secondary.opacity(0.75))
-                Text(L("Keys are stored securely in macOS Keychain."))
-                    .font(ZType.micro)
-                    .foregroundStyle(Color.secondary.opacity(0.85))
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    store.isKeychainAccessDisabled
+                        ? L(
+                            "Keychain access is disabled. " +
+                                "Credentials resolve from environment variables and local config."
+                        )
+                        : L("Keys are stored securely in macOS Keychain.")
+                )
+                .font(ZType.micro)
+                .foregroundStyle(Color.secondary.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 4)
         }

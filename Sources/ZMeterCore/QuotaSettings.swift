@@ -234,6 +234,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var preferredCurrency: PreferredCurrency = .auto
     public var localRuntimeSettings: LocalRuntimeSettings = .default
     public var hidePersonalInfo: Bool = false
+    public var disableKeychainAccess: Bool = false
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -267,7 +268,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         agentMonthlySpendCapsUSD: [String: Double] = [:],
         preferredCurrency: PreferredCurrency = .auto,
         localRuntimeSettings: LocalRuntimeSettings = .default,
-        hidePersonalInfo: Bool = false
+        hidePersonalInfo: Bool = false,
+        disableKeychainAccess: Bool = false
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -307,6 +309,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.preferredCurrency = preferredCurrency
         self.localRuntimeSettings = localRuntimeSettings.sanitized
         self.hidePersonalInfo = hidePersonalInfo
+        self.disableKeychainAccess = disableKeychainAccess
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -340,6 +343,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case preferredCurrency
         case localRuntimeSettings
         case hidePersonalInfo
+        case disableKeychainAccess
     }
 
     public init(from decoder: Decoder) throws {
@@ -441,6 +445,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .localRuntimeSettings
         ))?.sanitized ?? .default
         hidePersonalInfo = try container.decodeIfPresent(Bool.self, forKey: .hidePersonalInfo) ?? false
+        disableKeychainAccess = try container.decodeIfPresent(Bool.self, forKey: .disableKeychainAccess) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -493,6 +498,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
         }
         try container.encode(hidePersonalInfo, forKey: .hidePersonalInfo)
+        try container.encode(disableKeychainAccess, forKey: .disableKeychainAccess)
     }
 
     private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -856,6 +862,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         localAPIPort = Self.sanitizeLocalAPIPort(port)
     }
 
+    public mutating func setDisableKeychainAccess(_ disabled: Bool) {
+        disableKeychainAccess = disabled
+    }
+
     public mutating func addProviderKey(_ rawKey: String) {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty, !addedProviderKeys.contains(key) else { return }
@@ -922,7 +932,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD,
             preferredCurrency: preferredCurrency,
             localRuntimeSettings: localRuntimeSettings.sanitized,
-            hidePersonalInfo: hidePersonalInfo
+            hidePersonalInfo: hidePersonalInfo,
+            disableKeychainAccess: disableKeychainAccess
         )
     }
 
@@ -944,21 +955,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             result[key] = raw[rawKey]
         }
         return result
-    }
-
-    public static func sanitizeKeepAwakeCooldown(_ value: Int) -> Int {
-        keepAwakeCooldownPresets.contains(value) ? value : defaultKeepAwakeCooldownMinutes
-    }
-
-    public static func sanitizeLocalAPIPort(_ value: Int) -> Int {
-        (minLocalAPIPort ... maxLocalAPIPort).contains(value) ? value : defaultLocalAPIPort
-    }
-
-    public static func parseLocalAPIPort(_ raw: String) -> Int? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isASCIIDigits = !trimmed.isEmpty && trimmed.allSatisfy { $0.isASCII && $0.isNumber }
-        guard isASCIIDigits, let parsed = Int(trimmed) else { return nil }
-        return (minLocalAPIPort ... maxLocalAPIPort).contains(parsed) ? parsed : nil
     }
 
     private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {

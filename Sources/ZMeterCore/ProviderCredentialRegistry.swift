@@ -151,12 +151,12 @@ public enum ProviderCredentialRegistry {
     }
 
     /// Resolves a provider's credential in strict priority order:
-    /// 1. macOS Keychain API key (`descriptor.keychainAccount`)
-    /// 2. macOS Keychain Browser OAuth token (`descriptor.oauthKeychainAccount`)
-    /// 3. macOS Keychain Manual Session Key (`descriptor.sessionKeychainAccount`)
-    /// 4. Mapped process environment variables (`descriptor.environmentVariables`)
-    /// 5. Provider-specific local configuration (`~/.zcode/cli/config.json` for Z.ai,
-    ///    bounded `gh auth token` CLI fallback for Copilot, or `state.vscdb` for Cursor).
+    /// 1. Mapped process environment variables (`descriptor.environmentVariables`)
+    /// 2. Provider-specific local configuration (`~/.zcode/cli/config.json` for Z.ai,
+    ///    bounded `gh auth token` CLI fallback for Copilot, or `state.vscdb` for Cursor)
+    /// 3. macOS Keychain API key (`descriptor.keychainAccount`)
+    /// 4. macOS Keychain Browser OAuth token (`descriptor.oauthKeychainAccount`)
+    /// 5. macOS Keychain Manual Session Key (`descriptor.sessionKeychainAccount`).
     public static func resolveCredential(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
@@ -166,21 +166,6 @@ public enum ProviderCredentialRegistry {
         ghAuthTokenProvider: (() -> String?)? = nil
     ) -> (key: String?, source: APIKeySource) {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
-        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
-            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
-            return (keychainKey, .keychain)
-        }
-        if ProviderAuthMode.supportsBrowserOAuth(for: descriptor.canonicalKey),
-           let oauthPayload = keychain.readOAuthToken(forProvider: descriptor.canonicalKey)
-        {
-            return (oauthPayload.accessToken, .oauthToken)
-        }
-        if ProviderAuthMode.supportsSessionKey(for: descriptor.canonicalKey),
-           let sessionKey = keychain.readSessionKey(forProvider: descriptor.canonicalKey)
-        {
-            ZMeterLogger.registerSensitiveValue(sessionKey, forKey: descriptor.sessionKeychainAccount)
-            return (sessionKey, .sessionKey)
-        }
         for envVar in descriptor.environmentVariables {
             if let raw = environment[envVar] {
                 let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -198,6 +183,21 @@ public enum ProviderCredentialRegistry {
         ) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
             return (localKey, .localConfig)
+        }
+        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
+            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
+            return (keychainKey, .keychain)
+        }
+        if ProviderAuthMode.supportsBrowserOAuth(for: descriptor.canonicalKey),
+           let oauthPayload = keychain.readOAuthToken(forProvider: descriptor.canonicalKey)
+        {
+            return (oauthPayload.accessToken, .oauthToken)
+        }
+        if ProviderAuthMode.supportsSessionKey(for: descriptor.canonicalKey),
+           let sessionKey = keychain.readSessionKey(forProvider: descriptor.canonicalKey)
+        {
+            ZMeterLogger.registerSensitiveValue(sessionKey, forKey: descriptor.sessionKeychainAccount)
+            return (sessionKey, .sessionKey)
         }
         ZMeterLogger.registerSensitiveValue(nil, forKey: descriptor.keychainAccount)
         return (nil, .none)
@@ -275,7 +275,7 @@ extension ProviderCredentialRegistry {
         return ResolvedProviderEnvironment(environment: injected, key: key, source: resolved.source)
     }
 
-    /// Resolves only API-key credentials (Keychain API key > Environment > Local Config), skipping web-session slots.
+    /// Resolves only API-key credentials (Environment > Local Config > Keychain API key), skipping web-session slots.
     public static func resolvedAPIKeyEnvironment(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
@@ -285,10 +285,6 @@ extension ProviderCredentialRegistry {
         ghAuthTokenProvider: (() -> String?)? = nil
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
-        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
-            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
-            return makeInjectedEnvironment(key: keychainKey, source: .keychain, descriptor: descriptor)
-        }
         for envVar in descriptor.environmentVariables {
             if let raw = environment[envVar] {
                 let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -309,6 +305,10 @@ extension ProviderCredentialRegistry {
                 return ResolvedProviderEnvironment(environment: [:], key: localKey, source: .localConfig)
             }
             return makeInjectedEnvironment(key: localKey, source: .localConfig, descriptor: descriptor)
+        }
+        if let keychainKey = keychain.readKey(account: descriptor.keychainAccount), !keychainKey.isEmpty {
+            ZMeterLogger.registerSensitiveValue(keychainKey, forKey: descriptor.keychainAccount)
+            return makeInjectedEnvironment(key: keychainKey, source: .keychain, descriptor: descriptor)
         }
         return ResolvedProviderEnvironment(environment: [:], key: nil, source: .none)
     }

@@ -263,7 +263,10 @@ extension TokscaleService {
         var groupIndexByKey: [ProfileWorkGroupKey: Int] = [:]
 
         for (slotIndex, profile) in activeProfiles.enumerated() {
-            guard let profileEnv = extraEnvironment(for: profile) else { continue }
+            guard let profileEnv = extraEnvironment(
+                for: profile,
+                interactionMode: .backgroundNonInteractive
+            ) else { continue }
             let key = ProfileWorkGroupKey(providerKey: profile.providerKey, extraEnv: profileEnv)
             if let existingIndex = groupIndexByKey[key] {
                 groups[existingIndex].members.append((slotIndex: slotIndex, profile: profile))

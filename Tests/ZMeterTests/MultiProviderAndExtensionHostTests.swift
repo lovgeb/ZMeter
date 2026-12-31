@@ -73,7 +73,7 @@ final class MultiProviderKeychainTests: XCTestCase {
             userDefaults: defaults,
             environmentProvider: {
                 [
-                    "MOONSHOT_API_KEY": "kimi-env-should-lose",
+                    "MOONSHOT_API_KEY": "kimi-env-should-win",
                     "MINIMAX_API_KEY": "minimax-env-secret"
                 ]
             },
@@ -82,8 +82,8 @@ final class MultiProviderKeychainTests: XCTestCase {
 
         XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "z.ai").key, "legacy-zai-key")
         XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "z.ai").source, .keychain)
-        XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "kimi").key, "kimi-keychain-secret")
-        XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "kimi").source, .keychain)
+        XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "kimi").key, "kimi-env-should-win")
+        XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "kimi").source, .environment)
         XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "minimax").key, "minimax-env-secret")
         XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "minimax").source, .environment)
         XCTAssertEqual(service.resolveAPIKeyWithSource(forProvider: "claude").source, .none)
@@ -91,8 +91,8 @@ final class MultiProviderKeychainTests: XCTestCase {
         let injected = service.resolvedTokscaleEnvironment()
         XCTAssertEqual(injected["GLM_API_KEY"], "legacy-zai-key")
         XCTAssertEqual(injected["ZAI_API_KEY"], "legacy-zai-key")
-        XCTAssertEqual(injected["MOONSHOT_API_KEY"], "kimi-keychain-secret")
-        XCTAssertEqual(injected["KIMI_API_KEY"], "kimi-keychain-secret")
+        XCTAssertEqual(injected["MOONSHOT_API_KEY"], "kimi-env-should-win")
+        XCTAssertEqual(injected["KIMI_API_KEY"], "kimi-env-should-win")
         XCTAssertEqual(injected["MINIMAX_API_KEY"], "minimax-env-secret")
         XCTAssertNil(injected["ANTHROPIC_API_KEY"])
     }
@@ -358,10 +358,10 @@ final class LocalExtensionHostTests: XCTestCase {
         )
         let injected = ProviderCredentialRegistry.resolvedTokscaleEnvironment(
             keychain: keychain,
-            environment: ["DEEPSEEK_API_KEY": "ds-env-secret", "OPENROUTER_API_KEY": "or-env-loses"],
+            environment: ["DEEPSEEK_API_KEY": "ds-env-secret", "OPENROUTER_API_KEY": "or-env-wins"],
             localConfigURL: rootDir.appending(component: "missing.json")
         )
-        XCTAssertEqual(injected["OPENROUTER_API_KEY"], "or-keychain-secret")
+        XCTAssertEqual(injected["OPENROUTER_API_KEY"], "or-env-wins")
         XCTAssertEqual(injected["DEEPSEEK_API_KEY"], "ds-env-secret")
         XCTAssertNil(injected["MISTRAL_API_KEY"])
     }

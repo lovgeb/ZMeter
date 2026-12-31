@@ -120,6 +120,14 @@ public final class LocalExtensionHost {
         environment: [String: String]
     ) -> (value: String?, source: APIKeySource) {
         let account = KeychainStore.extensionSecretAccount(extensionID: extensionID, secretID: secret.id)
+        let envVar = secret.resolvedEnvVar
+        if let rawEnv = environment[envVar] {
+            let trimmed = rawEnv.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                ZMeterLogger.registerSensitiveValue(trimmed, forKey: account)
+                return (trimmed, .environment)
+            }
+        }
         if let stored = keychain.readKey(account: account), !stored.isEmpty {
             ZMeterLogger.registerSensitiveValue(stored, forKey: account)
             return (stored, .keychain)
@@ -130,14 +138,6 @@ public final class LocalExtensionHost {
         ), let legacyStored = keychain.readKey(account: legacyAccount), !legacyStored.isEmpty {
             ZMeterLogger.registerSensitiveValue(legacyStored, forKey: legacyAccount)
             return (legacyStored, .keychain)
-        }
-        let envVar = secret.resolvedEnvVar
-        if let rawEnv = environment[envVar] {
-            let trimmed = rawEnv.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                ZMeterLogger.registerSensitiveValue(trimmed, forKey: account)
-                return (trimmed, .environment)
-            }
         }
         ZMeterLogger.registerSensitiveValue(nil, forKey: account)
         return (nil, .none)
@@ -151,13 +151,14 @@ public final class LocalExtensionHost {
         guard let manifest = discovered.manifest else {
             return ([:], [])
         }
+        let backgroundKeychain = keychain.nonInteractive
         var injected: [String: String] = ["ZMETER_EXTENSION_ID": manifest.id]
         var missingRequired: [String] = []
         for secret in manifest.secrets {
             let resolved = resolveSecret(
                 secret,
                 extensionID: manifest.id,
-                keychain: keychain,
+                keychain: backgroundKeychain,
                 environment: environment
             )
             if let value = resolved.value, !value.isEmpty {

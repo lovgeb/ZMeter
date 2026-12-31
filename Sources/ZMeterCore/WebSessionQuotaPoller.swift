@@ -199,6 +199,7 @@ public enum WebSessionQuotaPoller {
         pausedProviderKeys: Set<String>,
         cursorStateDBURL: URL? = nil
     ) -> [(provider: String, credential: WebSessionCredential)] {
+        let backgroundKeychain = keychain.nonInteractive
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
         var targets: [(provider: String, credential: WebSessionCredential)] = []
 
@@ -206,7 +207,7 @@ public enum WebSessionQuotaPoller {
             guard !normalizedPaused.contains(providerKey) else { continue }
             if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
                 for: providerKey,
-                keychain: keychain,
+                keychain: backgroundKeychain,
                 cursorStateDBURL: cursorStateDBURL
             ) {
                 targets.append((provider: providerKey, credential: credential))

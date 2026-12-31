@@ -6,7 +6,7 @@ public extension KeychainStore {
     /// and records a service-wide snapshot expiry so both hits and missing accounts resolve
     /// from memory within `cacheTTL`.
     func preloadCache() {
-        guard cacheTTL > 0 else { return }
+        guard !isAccessDisabled(), cacheTTL > 0 else { return }
         let currentNow = now()
         let expectedGlobalGeneration: UInt64
         let expectedAccountGenerations: [String: UInt64]
@@ -156,6 +156,7 @@ extension KeychainStore {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         accountGenerations[account, default: 0] &+= 1
+        denialCooldowns.removeValue(forKey: account)
         return currentGenerationLocked(for: account)
     }
 

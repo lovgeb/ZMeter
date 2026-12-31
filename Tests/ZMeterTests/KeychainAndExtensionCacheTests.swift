@@ -109,6 +109,7 @@ final class KeychainStoreCacheTests: XCTestCase {
             service: testService,
             operations: mock.makeOperations(),
             cacheTTL: 900,
+            denialCooldown: 0,
             now: { Date(timeIntervalSince1970: 1_750_000_000) }
         )
 

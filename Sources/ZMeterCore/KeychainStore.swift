@@ -16,12 +16,19 @@ public extension APIKeyStoring {
 
 /// Native macOS Keychain helper backed by the Security framework.
 /// Never writes secrets to UserDefaults, plaintext files, or debug logs.
-public final class KeychainStore: APIKeyStoring {
+public final class KeychainStore: InteractionModeAPIKeyStoring {
     public static let shared = KeychainStore()
     public static let defaultService = "com.zmeter.menubar.provider-keys"
     public static let glmAccount = "z.ai-glm-api-key"
     public static let itemAccessibility: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     public static let defaultCacheTTL: TimeInterval = 900
+    public static let defaultDenialCooldown: TimeInterval = 6 * 60 * 60
+
+    static let denialCooldownStatuses: Set<OSStatus> = [
+        errSecInteractionNotAllowed,
+        errSecUserCanceled,
+        errSecAuthFailed
+    ]
 
     static let attributeUpdateFallbackStatuses: Set<OSStatus> = [
         errSecParam,
@@ -74,9 +81,12 @@ public final class KeychainStore: APIKeyStoring {
     public let service: String
     let operations: Operations
     let cacheTTL: TimeInterval
+    let denialCooldown: TimeInterval
     let now: () -> Date
+    let isAccessDisabled: () -> Bool
     let cacheLock = NSLock()
     var cache: [String: CacheEntry] = [:]
+    var denialCooldowns: [String: Date] = [:]
     var globalGeneration: UInt64 = 0
     var accountGenerations: [String: UInt64] = [:]
     var snapshotExpiresAt: Date?
@@ -85,24 +95,32 @@ public final class KeychainStore: APIKeyStoring {
     public init(
         service: String = KeychainStore.defaultService,
         cacheTTL: TimeInterval = KeychainStore.defaultCacheTTL,
-        now: @escaping () -> Date = Date.init
+        denialCooldown: TimeInterval = KeychainStore.defaultDenialCooldown,
+        now: @escaping () -> Date = Date.init,
+        isAccessDisabled: @escaping () -> Bool = { KeychainAccessPolicy.isDisabled() }
     ) {
         self.service = service
         operations = .live
         self.cacheTTL = cacheTTL
+        self.denialCooldown = denialCooldown
         self.now = now
+        self.isAccessDisabled = isAccessDisabled
     }
 
     init(
         service: String = KeychainStore.defaultService,
         operations: Operations,
         cacheTTL: TimeInterval = KeychainStore.defaultCacheTTL,
-        now: @escaping () -> Date = Date.init
+        denialCooldown: TimeInterval = KeychainStore.defaultDenialCooldown,
+        now: @escaping () -> Date = Date.init,
+        isAccessDisabled: @escaping () -> Bool = { KeychainAccessPolicy.isDisabled() }
     ) {
         self.service = service
         self.operations = operations
         self.cacheTTL = cacheTTL
+        self.denialCooldown = denialCooldown
         self.now = now
+        self.isAccessDisabled = isAccessDisabled
     }
 
     public func invalidateCache(account: String? = nil) {
@@ -114,44 +132,63 @@ public final class KeychainStore: APIKeyStoring {
             if snapshotExpiresAt != nil {
                 snapshotExcludedAccounts.insert(account)
             }
+            denialCooldowns.removeValue(forKey: account)
         } else {
             globalGeneration &+= 1
             cache.removeAll()
             snapshotExpiresAt = nil
             snapshotExcludedAccounts.removeAll()
+            denialCooldowns.removeAll()
         }
     }
 
+    public func clearDenialCooldown(account: String? = nil) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let account {
+            denialCooldowns.removeValue(forKey: account)
+        } else {
+            denialCooldowns.removeAll()
+        }
+    }
+
+    public func isInDenialCooldown(account: String) -> Bool {
+        let currentNow = now()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard let expiresAt = denialCooldowns[account] else { return false }
+        if currentNow < expiresAt {
+            return true
+        }
+        denialCooldowns.removeValue(forKey: account)
+        return false
+    }
+
     public func readKey(account: String) -> String? {
-        let expectedGeneration: CacheGeneration?
+        readKey(account: account, interactionMode: .interactive)
+    }
+
+    public func readKey(account: String, interactionMode: KeychainInteractionMode) -> String? {
+        guard !isAccessDisabled(), !isInDenialCooldown(account: account) else { return nil }
+
+        let expectedGeneration: CacheGeneration
         switch lookupCache(for: account) {
         case .bypass:
-            expectedGeneration = nil
+            expectedGeneration = snapshotGeneration(for: account)
         case let .hit(cached):
             return cached
         case let .miss(generation):
             expectedGeneration = generation
         }
 
-        let (status, item) = operations.copyMatching(readQuery(account: account))
-        if status == errSecSuccess {
-            let resolved = Self.decodeKeyString(from: item)
-            if let expectedGeneration {
-                storeCachedValueIfUnchanged(resolved, for: account, expectedGeneration: expectedGeneration)
-            }
-            return resolved
-        }
-        if status == errSecItemNotFound {
-            if let expectedGeneration {
-                storeCachedValueIfUnchanged(nil, for: account, expectedGeneration: expectedGeneration)
-            }
-            return nil
-        }
-        return nil
+        let query = readQuery(account: account, interactionMode: interactionMode)
+        let (status, item) = operations.copyMatching(query)
+        return handleReadResult(status: status, item: item, account: account, expectedGeneration: expectedGeneration)
     }
 
     @discardableResult
     public func saveKey(_ value: String, account: String) -> Bool {
+        guard !isAccessDisabled() else { return false }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
             return false
@@ -182,6 +219,7 @@ public final class KeychainStore: APIKeyStoring {
 
     @discardableResult
     public func deleteKey(account: String) -> Bool {
+        guard !isAccessDisabled() else { return false }
         let mutationGeneration = beginMutation(for: account)
         let status = operations.delete(matchQuery(account: account))
         let deleted = status == errSecSuccess || status == errSecItemNotFound
@@ -195,142 +233,45 @@ public final class KeychainStore: APIKeyStoring {
 }
 
 extension KeychainStore {
-    func matchQuery(account: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-    }
-
-    func readQuery(account: String) -> [String: Any] {
-        var query = matchQuery(account: account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        return query
-    }
-
-    func updateAttributes(data: Data) -> [String: Any] {
-        [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: Self.itemAccessibility
-        ]
-    }
-
-    func addQuery(account: String, data: Data) -> [String: Any] {
-        var query = matchQuery(account: account)
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = Self.itemAccessibility
-        return query
-    }
-
-    static func decodeKeyString(from item: Any?) -> String? {
-        guard let data = item as? Data, let raw = String(bytes: data, encoding: .utf8) else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    func readKeyData(account: String) -> Data? {
-        let (status, item) = operations.copyMatching(readQuery(account: account))
-        guard status == errSecSuccess, let data = item as? Data else {
-            return nil
-        }
-        return data
-    }
-
-    func replaceItemWithNewAccessibility(
+    func handleReadResult(
+        status: OSStatus,
+        item: Any?,
         account: String,
-        matchQuery: [String: Any],
-        data: Data
-    ) -> Bool {
-        let previousData = readKeyData(account: account)
-        let deleteStatus = operations.delete(matchQuery)
-        guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
-            return false
+        expectedGeneration: CacheGeneration
+    ) -> String? {
+        if status == errSecSuccess {
+            clearDenialCooldown(account: account)
+            let resolved = Self.decodeKeyString(from: item)
+            storeCachedValueIfUnchanged(resolved, for: account, expectedGeneration: expectedGeneration)
+            return resolved
         }
-        if operations.add(addQuery(account: account, data: data)) == errSecSuccess {
-            return true
-        }
-        if let previousData {
-            var restoreQuery = matchQuery
-            restoreQuery[kSecValueData as String] = previousData
-            _ = operations.add(restoreQuery)
-        }
-        return false
-    }
-}
-
-public extension KeychainStore {
-    /// Returns the Keychain account identifier for a Z.ai profile.
-    /// Preserves `glmAccount` for the default profile and uses
-    /// `z.ai-glm-api-key.<profileId>` for added profiles.
-    static func glmAccount(forProfileID profileID: String?) -> String {
-        guard let profileID else { return glmAccount }
-        let trimmed = profileID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return glmAccount }
-        return "\(glmAccount).\(trimmed)"
-    }
-
-    /// Deterministically maps a canonical or raw provider key to its Keychain account
-    /// under `com.zmeter.menubar.provider-keys`, preserving `glmAccount` for Z.ai.
-    static func providerAccount(for rawProviderKey: String) -> String {
-        let canonical = SubscriptionAttribution.canonicalKey(for: rawProviderKey)
-        if canonical == "z.ai" {
-            return glmAccount
-        }
-        let sanitized = sanitizeAccountComponent(canonical.isEmpty ? rawProviderKey : canonical)
-        return "provider.\(sanitized).api-key"
-    }
-
-    /// Deterministically maps a canonical or raw provider key to its scoped Keychain account
-    /// for manual web session keys / Cookie headers under `com.zmeter.menubar.provider-keys`.
-    static func providerSessionAccount(for rawProviderKey: String) -> String {
-        let canonical = SubscriptionAttribution.canonicalKey(for: rawProviderKey)
-        let sanitized = sanitizeAccountComponent(canonical.isEmpty ? rawProviderKey : canonical)
-        return "provider.\(sanitized).session-key"
-    }
-
-    /// Deterministically maps a canonical or raw provider key to its scoped Keychain account
-    /// for system-browser OAuth token payloads under `com.zmeter.menubar.provider-keys`.
-    static func providerOAuthAccount(for rawProviderKey: String) -> String {
-        let canonical = SubscriptionAttribution.canonicalKey(for: rawProviderKey)
-        let sanitized = sanitizeAccountComponent(canonical.isEmpty ? rawProviderKey : canonical)
-        return "provider.\(sanitized).oauth-token"
-    }
-
-    /// Deterministically maps a local extension secret descriptor to its scoped Keychain
-    /// account under `com.zmeter.menubar.provider-keys`.
-    /// Uses `:` as a delimiter forbidden in sanitized components to prevent collisions.
-    static func extensionSecretAccount(extensionID: String, secretID: String) -> String {
-        let extComponent = sanitizeAccountComponent(extensionID)
-        let secretComponent = sanitizeAccountComponent(secretID)
-        return "ext:\(extComponent):\(secretComponent)"
-    }
-
-    /// Returns the legacy dot-delimited Keychain account (`ext.<ext>.<secret>`) for read-only
-    /// migration when neither sanitized component contains `.`, avoiding ambiguous collisions.
-    static func legacyExtensionSecretAccount(extensionID: String, secretID: String) -> String? {
-        let extComponent = sanitizeAccountComponent(extensionID)
-        let secretComponent = sanitizeAccountComponent(secretID)
-        guard !extComponent.contains("."), !secretComponent.contains(".") else {
+        if status == errSecItemNotFound {
+            clearDenialCooldown(account: account)
+            storeCachedValueIfUnchanged(nil, for: account, expectedGeneration: expectedGeneration)
             return nil
         }
-        return "ext.\(extComponent).\(secretComponent)"
+        if Self.denialCooldownStatuses.contains(status) {
+            storeDenialCooldownIfUnchanged(for: account, expectedGeneration: expectedGeneration)
+        }
+        return nil
     }
 
-    private static func sanitizeAccountComponent(_ raw: String) -> String {
-        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var scalars: [UnicodeScalar] = []
-        scalars.reserveCapacity(lowered.unicodeScalars.count)
-        for scalar in lowered.unicodeScalars {
-            let value = scalar.value
-            let isAlphaNum = (0x30 ... 0x39).contains(value) || (0x61 ... 0x7A).contains(value)
-            let isAllowedPunct = value == 0x2D || value == 0x2E || value == 0x5F
-            scalars.append(isAlphaNum || isAllowedPunct ? scalar : UnicodeScalar(0x5F))
+    func snapshotGeneration(for account: String) -> CacheGeneration {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return currentGenerationLocked(for: account)
+    }
+
+    func storeDenialCooldownIfUnchanged(
+        for account: String,
+        expectedGeneration: CacheGeneration
+    ) {
+        guard denialCooldown > 0 else { return }
+        let expiresAt = now().addingTimeInterval(denialCooldown)
+        cacheLock.lock()
+        if currentGenerationLocked(for: account) == expectedGeneration {
+            denialCooldowns[account] = expiresAt
         }
-        let result = String(String.UnicodeScalarView(scalars))
-        return result.isEmpty ? "unknown" : result
+        cacheLock.unlock()
     }
 }

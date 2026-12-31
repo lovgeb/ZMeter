@@ -11,7 +11,7 @@ extension DirectAPIBalancePollerTests {
         let results = DirectAPIBalancePoller.pollAll(
             keychain: keychain,
             environment: [
-                "DEEPSEEK_API_KEY": "ds-env-should-not-win",
+                "DEEPSEEK_API_KEY": "ds-env-wins",
                 "OPENROUTER_API_KEY": "or-env-paused"
             ],
             localConfigURL: URL(filePath: "/tmp/nonexistent-zcode.json"),
@@ -27,7 +27,7 @@ extension DirectAPIBalancePollerTests {
 
         XCTAssertEqual(results.count, 1)
         XCTAssertEqual(results[0].provider, "deepseek")
-        XCTAssertEqual(seenAuth.snapshot(), ["Bearer ds-keychain-key"])
+        XCTAssertEqual(seenAuth.snapshot(), ["Bearer ds-env-wins"])
         let quotas = try results[0].result.get()
         XCTAssertEqual(quotas.first?.metrics.first?.remainingLabel, "$5.00")
     }

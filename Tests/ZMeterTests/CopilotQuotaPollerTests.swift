@@ -118,14 +118,40 @@ final class CopilotQuotaPollerTests: XCTestCase {
         )
         XCTAssertEqual(fromGitHubEnv.key, "gho_from_github_env")
         XCTAssertEqual(fromGitHubEnv.source, .environment)
+    }
 
+    func testCopilotEnvironmentAndLocalConfigTakePrecedenceOverKeychain() {
+        let keychain = DirectAPIMockKeychain()
+        let missingConfig = FileManager.default.temporaryDirectory
+            .appending(component: "missing-config-\(UUID().uuidString).json")
         XCTAssertTrue(keychain.saveKey("gho_from_keychain", account: KeychainStore.providerAccount(for: "copilot")))
-        let fromKeychain = ProviderCredentialRegistry.resolveCredential(
+
+        let envWinsOverKeychain = ProviderCredentialRegistry.resolveCredential(
             for: "copilot",
             keychain: keychain,
             environment: ["GITHUB_TOKEN": "gho_from_github_env"],
             localConfigURL: missingConfig,
             ghAuthTokenProvider: { "gho_from_cli_fallback" }
+        )
+        XCTAssertEqual(envWinsOverKeychain.key, "gho_from_github_env")
+        XCTAssertEqual(envWinsOverKeychain.source, .environment)
+
+        let localWinsOverKeychain = ProviderCredentialRegistry.resolveCredential(
+            for: "copilot",
+            keychain: keychain,
+            environment: [:],
+            localConfigURL: missingConfig,
+            ghAuthTokenProvider: { "gho_from_cli_fallback" }
+        )
+        XCTAssertEqual(localWinsOverKeychain.key, "gho_from_cli_fallback")
+        XCTAssertEqual(localWinsOverKeychain.source, .localConfig)
+
+        let fromKeychain = ProviderCredentialRegistry.resolveCredential(
+            for: "copilot",
+            keychain: keychain,
+            environment: [:],
+            localConfigURL: missingConfig,
+            ghAuthTokenProvider: { nil }
         )
         XCTAssertEqual(fromKeychain.key, "gho_from_keychain")
         XCTAssertEqual(fromKeychain.source, .keychain)

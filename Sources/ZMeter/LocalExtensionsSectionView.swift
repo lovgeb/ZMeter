@@ -171,7 +171,8 @@ struct LocalExtensionsSectionView: View {
         let trimmed = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasDraft = !inputValue.isEmpty
         let hasKeychain = store.hasKeychainExtensionSecret(extensionID: extensionID, secretID: secret.id)
-        let canSave = !trimmed.isEmpty && !store.isTestingAPIKey
+        let keychainDisabled = store.isKeychainAccessDisabled
+        let canSave = !trimmed.isEmpty && !store.isTestingAPIKey && !keychainDisabled
         let placeholder = hasKeychain
             ? L("Saved in Keychain — enter to replace")
             : String(format: L("Enter %@"), secret.label)
@@ -184,6 +185,7 @@ struct LocalExtensionsSectionView: View {
                     get: { store.extensionSecretDraft(forSlotKey: slotKey) },
                     set: { store.setExtensionSecretDraft($0, forSlotKey: slotKey) }
                 ),
+                isDisabled: keychainDisabled,
                 onSubmit: {
                     guard canSave else { return }
                     submitExtensionSecret(extensionID: extensionID, secretID: secret.id, slotKey: slotKey)
@@ -195,13 +197,19 @@ struct LocalExtensionsSectionView: View {
                 hasDraft: hasDraft,
                 canDiscard: hasDraft && !store.isTestingAPIKey,
                 hasSavedKey: hasKeychain,
-                canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey,
+                canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey && !keychainDisabled,
                 onSave: { submitExtensionSecret(extensionID: extensionID, secretID: secret.id, slotKey: slotKey) },
                 onDiscard: { store.clearExtensionSecretDraft(forSlotKey: slotKey) },
                 onRemoveSavedKey: {
                     store.clearSavedExtensionSecret(extensionID: extensionID, secretID: secret.id)
                 }
             )
+            if keychainDisabled {
+                Text(L("Enable Keychain access above to save keys in macOS Keychain"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

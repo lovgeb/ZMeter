@@ -21,6 +21,9 @@ targets:
     platform: macOS
     sources:
       - path: Sources/ZMeterCore
+    dependencies:
+      - sdk: LocalAuthentication.framework
+      - sdk: Security.framework
     settings:
       base:
         PRODUCT_NAME: ZMeterCore

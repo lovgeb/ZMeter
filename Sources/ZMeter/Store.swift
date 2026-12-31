@@ -754,7 +754,7 @@ final class Store: ObservableObject {
         self.exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
         exchangeRates = self.exchangeRateStore.loadCached()
         let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
-        AppLanguage.setUserPreference(loadedSettings.appLanguage)
+        Self.applyInitialGlobalPreferences(loadedSettings)
         quotaSettings = loadedSettings
         subscriptions = SubscriptionPersistence.load(from: defaults)
         accountProfiles = AccountProfilePersistence.load(from: defaults)
@@ -2203,13 +2203,20 @@ final class Store: ObservableObject {
         let previous = quotaSettings
         let previousMode = statusBarState.content.mode
         let languageChanged = previous.appLanguage != sanitized.appLanguage
+        let keychainAccessChanged = previous.disableKeychainAccess != sanitized.disableKeychainAccess
         if languageChanged {
             AppLanguage.setUserPreference(sanitized.appLanguage)
             SharedDateFormatter.invalidateFormatterCache()
         }
+        if keychainAccessChanged {
+            KeychainAccessPolicy.setUserPreferenceDisabled(sanitized.disableKeychainAccess)
+        }
         withPrecomputedQuotaDefaultContext { context in
             quotaSettings = sanitized
             QuotaDisplayPersistence.save(sanitized, to: defaults)
+            if keychainAccessChanged {
+                refreshAllKeychainBackedStates()
+            }
             syncKeepAwake()
             let nextMode = statusBarState.content.mode
             persistSnapshotCache(
@@ -3169,12 +3176,17 @@ final class Store: ObservableObject {
             _ = try PortablePreferencesStore.applyBundle(previous, into: defaults)
             let reloadedSettings = QuotaDisplayPersistence.load(from: defaults)
             let languageChanged = reloadedSettings.appLanguage != quotaSettings.appLanguage
+            let keychainAccessChanged = reloadedSettings.disableKeychainAccess != quotaSettings.disableKeychainAccess
             AppLanguage.setUserPreference(reloadedSettings.appLanguage)
+            KeychainAccessPolicy.setUserPreferenceDisabled(reloadedSettings.disableKeychainAccess)
             if languageChanged {
                 SharedDateFormatter.invalidateFormatterCache()
             }
             quotaSettings = reloadedSettings
             subscriptions = SubscriptionPersistence.load(from: defaults)
+            if keychainAccessChanged {
+                refreshAllKeychainBackedStates()
+            }
             syncKeepAwake()
             scheduleNextRefresh()
             updateReadoutCountdownTimer()
@@ -3219,12 +3231,17 @@ final class Store: ObservableObject {
             stagedPortablePreferencesImport = nil
             let reloadedSettings = QuotaDisplayPersistence.load(from: defaults)
             let languageChanged = reloadedSettings.appLanguage != quotaSettings.appLanguage
+            let keychainAccessChanged = reloadedSettings.disableKeychainAccess != quotaSettings.disableKeychainAccess
             AppLanguage.setUserPreference(reloadedSettings.appLanguage)
+            KeychainAccessPolicy.setUserPreferenceDisabled(reloadedSettings.disableKeychainAccess)
             if languageChanged {
                 SharedDateFormatter.invalidateFormatterCache()
             }
             quotaSettings = reloadedSettings
             subscriptions = SubscriptionPersistence.load(from: defaults)
+            if keychainAccessChanged {
+                refreshAllKeychainBackedStates()
+            }
             syncKeepAwake()
             scheduleNextRefresh()
             updateReadoutCountdownTimer()

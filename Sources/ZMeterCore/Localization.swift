@@ -924,7 +924,16 @@ private let zhMap: [String: String] = [
     "Start": "开始",
     "Swap Range A and Range B": "交换范围 A 与范围 B",
     "This month vs last month": "本月对比上月",
-    "vs": "对比"
+    "vs": "对比",
+    "KEYCHAIN ACCESS": "钥匙串访问",
+    "Disable Keychain access": "禁用钥匙串访问",
+    "Skip macOS Keychain and use environment variables or local config": "跳过 macOS 钥匙串，改用环境变量或本地配置",
+    "Overridden by ZMETER_DISABLE_KEYCHAIN_ACCESS environment variable": "当前由 ZMETER_DISABLE_KEYCHAIN_ACCESS 环境变量覆盖",
+    "Background refreshes never prompt for Keychain passwords. Also supports ZMETER_DISABLE_KEYCHAIN_ACCESS=1.":
+        "后台刷新不会弹出钥匙串密码提示。同时支持 ZMETER_DISABLE_KEYCHAIN_ACCESS=1。",
+    "Enable Keychain access above to save keys in macOS Keychain": "在上方启用钥匙串访问以将密钥保存到 macOS 钥匙串",
+    "Keychain access is disabled. Credentials resolve from environment variables and local config.":
+        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.
