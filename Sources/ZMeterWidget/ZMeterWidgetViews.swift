@@ -70,13 +70,14 @@ struct ZMeterMediumWidgetView: View {
             emptyFontSize: 12
         ) {
             if items.count == 1, let singleItem = items.first {
-                ZMeterMediumSingleProviderView(
+                ZMeterSingleProviderView(
                     item: singleItem,
                     isStale: isStale,
                     orientation: orientation,
                     resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                     paceSchedule: snapshot.displaySettings.paceSchedule,
-                    now: now
+                    now: now,
+                    layout: .medium
                 )
             } else {
                 let isCompactList = items.count >= 3

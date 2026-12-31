@@ -105,13 +105,14 @@ import ZMeterShared
 
                 if let selection {
                     if isMedium {
-                        ZMeterMediumSingleProviderView(
+                        ZMeterSingleProviderView(
                             item: selection.item,
                             isStale: snapshot.isStale(now: now),
                             orientation: snapshot.displaySettings.quotaOrientation,
                             resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                             paceSchedule: snapshot.displaySettings.paceSchedule,
-                            now: now
+                            now: now,
+                            layout: .medium
                         )
                     } else {
                         smallProviderContent(selection: selection)

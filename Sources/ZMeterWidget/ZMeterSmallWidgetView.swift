@@ -59,52 +59,19 @@ struct ZMeterSmallWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    @ViewBuilder
     private func smallPinnedWindows(
         quota: ProviderQuota,
         orientation: StatusBarQuotaOrientation,
         paceSchedule: QuotaPaceSchedule
     ) -> some View {
-        let sessionPace = QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
-        let weeklyPace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
-        if quota.sessionRemainingPercent != nil || quota.weeklyRemainingPercent != nil {
-            VStack(alignment: .leading, spacing: 10) {
-                if let session = quota.sessionRemainingPercent {
-                    ZMeterWidgetWindowMeter(
-                        title: L("5h"),
-                        remainingPercent: session,
-                        resetsAt: quota.sessionResetsAt,
-                        pace: sessionPace,
-                        isWeekly: false,
-                        orientation: orientation,
-                        resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
-                        now: now,
-                        showsOrientationLabel: true,
-                        valueFontSize: 16,
-                        barHeight: 5.5
-                    )
-                }
-                if let weekly = quota.weeklyRemainingPercent {
-                    ZMeterWidgetWindowMeter(
-                        title: "7d",
-                        remainingPercent: weekly,
-                        resetsAt: quota.weeklyResetsAt,
-                        pace: weeklyPace,
-                        isWeekly: true,
-                        orientation: orientation,
-                        resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
-                        now: now,
-                        showsOrientationLabel: true,
-                        valueFontSize: 16,
-                        barHeight: 5.5
-                    )
-                }
-            }
-        } else {
-            Text(L("No quota"))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-        }
+        ZMeterWidgetQuotaWindowPair(
+            quota: quota,
+            orientation: orientation,
+            resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
+            paceSchedule: paceSchedule,
+            now: now,
+            style: .smallPinned
+        )
     }
 
     private func smallFollowMenuBarContent(primaryItem: StatusBarQuotaItem?) -> some View {

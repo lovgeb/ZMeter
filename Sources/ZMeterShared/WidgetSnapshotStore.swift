@@ -49,7 +49,7 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
         self.appGroupIdentifier = appGroupIdentifier
         self.fileName = fileName
         explicitFileURL = nil
-        self.containerURLProvider = containerURLProvider ?? WidgetSnapshotStore.defaultContainerURL(for:)
+        self.containerURLProvider = containerURLProvider ?? WidgetAppGroupFileIO.defaultContainerURL(for:)
         self.onSaveFailure = onSaveFailure
     }
 
@@ -62,16 +62,6 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
         explicitFileURL = fileURL
         containerURLProvider = { _ in nil }
         self.onSaveFailure = onSaveFailure
-    }
-
-    private static func defaultContainerURL(for appGroupIdentifier: String) -> URL? {
-        #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
-            FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: appGroupIdentifier
-            )
-        #else
-            nil
-        #endif
     }
 
     public static func resolveAppGroupIdentifier(entitledGroups: [String]? = nil) -> String {
@@ -164,7 +154,7 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
             return false
         }
         do {
-            try writeAtomically(data, to: targetURL)
+            try WidgetAppGroupFileIO.writeAtomically(data, to: targetURL)
             return true
         } catch {
             logWriteFailure(stage: "write", error: error)
@@ -244,12 +234,13 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
     /// or has an unsupported schema version.
     public func load(maxBytes: Int = WidgetSnapshotStore.maxSnapshotBytes) -> WidgetSnapshot? {
         guard let targetURL = snapshotFileURL,
-              let data = BoundedFileReader.readData(at: targetURL, maxBytes: maxBytes),
-              !data.isEmpty,
-              let decoded = try? Self.makeDecoder().decode(
+              let decoded = WidgetAppGroupFileIO.readJSON(
                   WidgetSnapshot.self,
-                  from: data
-              ), decoded.schemaVersion == WidgetSnapshot.currentSchemaVersion else { return nil }
+                  from: targetURL,
+                  maxBytes: maxBytes,
+                  decoder: Self.makeDecoder()
+              ),
+              decoded.schemaVersion == WidgetSnapshot.currentSchemaVersion else { return nil }
         return decoded
     }
 
@@ -257,33 +248,5 @@ public final class WidgetSnapshotStore: @unchecked Sendable {
     public func clear() {
         guard let targetURL = snapshotFileURL else { return }
         try? FileManager.default.removeItem(at: targetURL)
-    }
-
-    private func writeAtomically(_ data: Data, to targetURL: URL) throws {
-        let fileManager = FileManager.default
-        let directory = targetURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let tempURL = directory.appending(
-            component: ".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp",
-            directoryHint: .notDirectory
-        )
-        var shouldCleanupTemp = true
-        defer {
-            if shouldCleanupTemp {
-                try? fileManager.removeItem(at: tempURL)
-            }
-        }
-
-        try data.write(to: tempURL, options: [])
-        let result = tempURL.path(percentEncoded: false).withCString { src in
-            targetURL.path(percentEncoded: false).withCString { dst in
-                rename(src, dst)
-            }
-        }
-        if result != 0 {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
-        shouldCleanupTemp = false
     }
 }
