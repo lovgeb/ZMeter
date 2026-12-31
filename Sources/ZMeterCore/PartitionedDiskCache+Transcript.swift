@@ -1,5 +1,21 @@
 import Foundation
 
+extension PartitionedDictionaryCache {
+    mutating func removeValue(forKey key: String) -> Bool {
+        var removed = false
+        if hot.removeValue(forKey: key) != nil {
+            hotDirty = true
+            removed = true
+        }
+        if cold.removeValue(forKey: key) != nil {
+            coldDirty = true
+            forceColdWrite = true
+            removed = true
+        }
+        return removed
+    }
+}
+
 extension PartitionedDictionaryCache where Entry: CachedTranscriptEntry {
     static func transcriptActivityDate(for entry: Entry) -> Date {
         Date(timeIntervalSince1970: max(entry.mtime, entry.last ?? entry.mtime))
@@ -37,20 +53,6 @@ extension PartitionedDictionaryCache where Entry: CachedTranscriptEntry {
             updatedKeys.insert(key)
         }
         return resolved.entry
-    }
-
-    mutating func removeValue(forKey key: String) -> Bool {
-        var removed = false
-        if hot.removeValue(forKey: key) != nil {
-            hotDirty = true
-            removed = true
-        }
-        if cold.removeValue(forKey: key) != nil {
-            coldDirty = true
-            forceColdWrite = true
-            removed = true
-        }
-        return removed
     }
 
     mutating func finishTranscriptSync(
