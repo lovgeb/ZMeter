@@ -207,9 +207,15 @@ private extension IncrementalJSONLSessionStore {
             subdirectories: snapshot.subdirectories
         )
 
-        for child in snapshot.childDirectories where trackedDirectories[child.dirPath] == nil {
+        var discovered: [String: TrackedSessionDirectoryState] = [:]
+        for child in snapshot.childDirectories
+            where trackedDirectories[child.dirPath] == nil && discovered[child.dirPath] == nil
+        {
             let childTarget = target.child(child)
-            walkDirectory(childTarget, into: &trackedDirectories, handlers: handlers, context: &context)
+            walkDirectory(childTarget, into: &discovered, handlers: handlers, context: &context)
+        }
+        if !discovered.isEmpty {
+            trackedDirectories.merge(discovered) { _, new in new }
         }
     }
 
