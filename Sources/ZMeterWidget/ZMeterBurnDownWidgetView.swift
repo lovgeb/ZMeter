@@ -57,8 +57,8 @@ struct ZMeterBurnDownWidgetView: View {
     private func burnDownBody(for item: StatusBarQuotaItem) -> some View {
         let quota = item.quota
         let orientation = snapshot.displaySettings.quotaOrientation
-        let sessionSeries = snapshot.burndownSeries(forProviderKey: quota.canonicalKey, window: .session)
-        let weeklySeries = snapshot.burndownSeries(forProviderKey: quota.canonicalKey, window: .weekly)
+        let sessionSeries = snapshot.burndownSeries(forProviderKey: quota.accountKey, window: .session)
+        let weeklySeries = snapshot.burndownSeries(forProviderKey: quota.accountKey, window: .weekly)
         let primaryWindow: QuotaHistoryWindow = (sessionSeries != nil || quota.sessionRemainingPercent != nil)
             ? .session
             : .weekly
@@ -80,7 +80,7 @@ struct ZMeterBurnDownWidgetView: View {
 
             if isLarge, let weeklySeries, primaryWindow == .session {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(quota.displayTitle) · \(L("Wk"))")
+                    Text("\(quota.displayTitle) · 7d")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(.secondary)
                     ZMeterBurnDownChartPlot(
@@ -109,12 +109,12 @@ struct ZMeterBurnDownWidgetView: View {
         let isFullColor = renderingMode.isFullColor
         let positiveColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
         let remaining = window == .session ? quota.sessionRemainingPercent : quota.weeklyRemainingPercent
-        let windowTag = window == .session ? L("5h") : L("Wk")
+        let windowTag = window == .session ? L("5h") : "7d"
         let statusLabel: String = remaining.flatMap {
             QuotaOrientationFormatter.labeledPercent(fromRemaining: $0, orientation: orientation)
         } ?? "—"
 
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+        return HStack(alignment: .center, spacing: 6) {
             Text(widgetL("Burn Down", zh: "配额燃尽"))
                 .font(.system(size: isLarge ? 15 : 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(.primary)
@@ -126,6 +126,15 @@ struct ZMeterBurnDownWidgetView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
 
+            if snapshot.isStale(now: now) {
+                ZMeterWidgetStaleBadge(
+                    snapshot: snapshot,
+                    now: now,
+                    isFullColor: isFullColor,
+                    colorScheme: colorScheme
+                )
+            }
+
             Spacer(minLength: 4)
 
             Text(statusLabel)
@@ -133,6 +142,8 @@ struct ZMeterBurnDownWidgetView: View {
                 .foregroundStyle(positiveColor)
                 .zmeterWidgetAccentable()
                 .lineLimit(1)
+
+            ZMeterWidgetRefreshButton()
         }
     }
 }

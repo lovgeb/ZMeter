@@ -8,17 +8,20 @@ struct ZMeterWidgetEntry: TimelineEntry {
     let snapshot: WidgetSnapshot?
     let isPlaceholder: Bool
     let selectedProviderKey: String?
+    let switcherSlot: WidgetProviderSwitcherSlot
 
     init(
         date: Date,
         snapshot: WidgetSnapshot?,
         isPlaceholder: Bool,
-        selectedProviderKey: String? = nil
+        selectedProviderKey: String? = nil,
+        switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot
     ) {
         self.date = date
         self.snapshot = snapshot
         self.isPlaceholder = isPlaceholder
         self.selectedProviderKey = selectedProviderKey
+        self.switcherSlot = switcherSlot
     }
 }
 
@@ -29,18 +32,24 @@ struct ZMeterWidgetTimelineLoader {
         self.store = store
     }
 
-    func placeholder(selectedProviderKey: String? = nil, now: Date = Date()) -> ZMeterWidgetEntry {
+    func placeholder(
+        selectedProviderKey: String? = nil,
+        switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
+        now: Date = Date()
+    ) -> ZMeterWidgetEntry {
         ZMeterWidgetEntry(
             date: now,
             snapshot: WidgetSnapshot.placeholder(now: now),
             isPlaceholder: true,
-            selectedProviderKey: selectedProviderKey
+            selectedProviderKey: selectedProviderKey,
+            switcherSlot: switcherSlot
         )
     }
 
     func snapshotEntry(
         isPreview: Bool,
         selectedProviderKey: String? = nil,
+        switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
         now: Date = Date()
     ) -> ZMeterWidgetEntry {
         if let stored = store.load() {
@@ -49,23 +58,30 @@ struct ZMeterWidgetTimelineLoader {
                 date: now,
                 snapshot: stored,
                 isPlaceholder: false,
-                selectedProviderKey: selectedProviderKey
+                selectedProviderKey: selectedProviderKey,
+                switcherSlot: switcherSlot
             )
         }
         if isPreview {
-            return placeholder(selectedProviderKey: selectedProviderKey, now: now)
+            return placeholder(
+                selectedProviderKey: selectedProviderKey,
+                switcherSlot: switcherSlot,
+                now: now
+            )
         }
         return ZMeterWidgetEntry(
             date: now,
             snapshot: nil,
             isPlaceholder: false,
-            selectedProviderKey: selectedProviderKey
+            selectedProviderKey: selectedProviderKey,
+            switcherSlot: switcherSlot
         )
     }
 
     func timeline(
         family: WidgetFamily,
         selectedProviderKey: String? = nil,
+        switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
         now: Date = Date()
     ) -> Timeline<ZMeterWidgetEntry> {
         let stored = store.load()
@@ -75,6 +91,7 @@ struct ZMeterWidgetTimelineLoader {
         let entries = ZMeterWidgetTimelineProvider.makeEntries(
             for: stored,
             selectedProviderKey: selectedProviderKey,
+            switcherSlot: switcherSlot,
             now: now
         )
         let nextRefresh = ZMeterWidgetTimelineProvider.nextRefreshDate(
@@ -109,6 +126,7 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
     static func makeEntries(
         for snapshot: WidgetSnapshot?,
         selectedProviderKey: String? = nil,
+        switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
         now: Date = Date(),
         maxAge: TimeInterval = WidgetSnapshot.defaultMaxAge,
         calendar: Calendar = .current
@@ -123,7 +141,8 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
                 date: entryDate,
                 snapshot: snapshot,
                 isPlaceholder: false,
-                selectedProviderKey: selectedProviderKey
+                selectedProviderKey: selectedProviderKey,
+                switcherSlot: switcherSlot
             )
         }
     }
@@ -208,7 +227,7 @@ struct ZMeterSpendBudgetWidget: Widget {
     static var displayName: String { widgetL("Spend Budget", zh: "费用预算") }
     static var widgetDescription: String {
         widgetL(
-            "Monitor daily and monthly USD spend against configured budget caps.",
+            "Monitor daily and monthly spend against configured budget caps.",
             zh: "追踪每日与每月估算费用及预算上限进度。"
         )
     }
@@ -310,29 +329,6 @@ struct ZMeterBurnDownWidget: Widget {
             .configurationDisplayName(ZMeterBurnDownWidget.displayName)
             .description(ZMeterBurnDownWidget.widgetDescription)
             .supportedFamilies(ZMeterBurnDownWidget.supportedWidgetFamilies)
-        }
-    }
-
-    @available(macOS 14.0, *)
-    struct ZMeterProviderSwitcherWidget: Widget {
-        static let kind = ZMeterWidgetKind.providerSwitcher
-        static var displayName: String { widgetL("Provider Switcher", zh: "提供商切换") }
-        static var widgetDescription: String {
-            widgetL(
-                "Cycle through active AI providers directly on your desktop.",
-                zh: "在桌面直接点击切换查看各活跃 AI 提供商配额。"
-            )
-        }
-
-        static let supportedWidgetFamilies: [WidgetFamily] = [.systemSmall, .systemMedium]
-
-        var body: some WidgetConfiguration {
-            StaticConfiguration(kind: Self.kind, provider: ZMeterWidgetTimelineProvider()) { entry in
-                ZMeterProviderSwitcherWidgetEntryView(entry: entry)
-            }
-            .configurationDisplayName(Self.displayName)
-            .description(Self.widgetDescription)
-            .supportedFamilies(Self.supportedWidgetFamilies)
         }
     }
 

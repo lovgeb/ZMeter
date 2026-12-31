@@ -1387,7 +1387,7 @@
         "file": "Sources/ZMeter/Store.swift",
         "line": 73
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 3050 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 3052 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1445,7 +1445,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2337
+        "line": 2339
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1460,7 +1460,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2700
+        "line": 2702
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 14",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -1475,7 +1475,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2700
+        "line": 2702
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 90 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1490,9 +1490,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 3419
+        "line": 3421
       },
-      "reason": "File should contain 1000 lines or less: currently contains 3419",
+      "reason": "File should contain 1000 lines or less: currently contains 3421",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

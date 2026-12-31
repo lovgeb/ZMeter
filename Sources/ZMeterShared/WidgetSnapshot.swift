@@ -40,6 +40,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public let providerTokenUsage: [String: Int]
     public let dailyUsageHistory: [WidgetDailyUsageBar]?
     public let spendBudget: WidgetSpendBudgetSummary?
+    public let currencyContext: WidgetCurrencyContext?
     public let quotaBurndown: [WidgetQuotaBurndownSeries]?
 
     public init(
@@ -54,6 +55,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         providerTokenUsage: [String: Int] = [:],
         dailyUsageHistory: [WidgetDailyUsageBar]? = nil,
         spendBudget: WidgetSpendBudgetSummary? = nil,
+        currencyContext: WidgetCurrencyContext? = nil,
         quotaBurndown: [WidgetQuotaBurndownSeries]? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -79,7 +81,13 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.providerTokenUsage = normalizedUsage
         self.dailyUsageHistory = Self.sanitizedDailyUsageHistory(dailyUsageHistory)
         self.spendBudget = spendBudget
+        self.currencyContext = currencyContext
         self.quotaBurndown = Self.sanitizedQuotaBurndown(quotaBurndown)
+    }
+
+    /// Resolved currency display context falling back to USD for legacy snapshots.
+    public var resolvedCurrencyDisplayContext: CurrencyDisplayContext {
+        currencyContext?.displayContext ?? .usdFallback
     }
 
     public var quotaDefaultContext: QuotaDefaultContext {
@@ -125,6 +133,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             tokenTotals: tokenTotals,
             dailyUsageHistory: dailyUsageHistory,
             spendBudget: spendBudget,
+            currencyContext: currencyContext ?? .usdFallback,
             quotaBurndown: quotaBurndown
         )
     }
@@ -209,6 +218,7 @@ public extension WidgetSnapshot {
         public let tokenTotals: WidgetTokenTotals?
         public let dailyUsageHistory: [WidgetDailyUsageBar]?
         public let spendBudget: WidgetSpendBudgetSummary?
+        public let currencyContext: WidgetCurrencyContext
         public let quotaBurndown: [WidgetQuotaBurndownSeries]?
 
         public init(
@@ -225,6 +235,7 @@ public extension WidgetSnapshot {
             tokenTotals: WidgetTokenTotals?,
             dailyUsageHistory: [WidgetDailyUsageBar]? = nil,
             spendBudget: WidgetSpendBudgetSummary? = nil,
+            currencyContext: WidgetCurrencyContext = .usdFallback,
             quotaBurndown: [WidgetQuotaBurndownSeries]? = nil
         ) {
             self.statusBarSourceMode = statusBarSourceMode
@@ -240,6 +251,7 @@ public extension WidgetSnapshot {
             self.tokenTotals = tokenTotals
             self.dailyUsageHistory = dailyUsageHistory
             self.spendBudget = spendBudget
+            self.currencyContext = currencyContext
             self.quotaBurndown = quotaBurndown
         }
     }

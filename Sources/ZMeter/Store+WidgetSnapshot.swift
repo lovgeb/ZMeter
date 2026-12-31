@@ -43,12 +43,19 @@ extension Store {
 
     func makeWidgetQuotaBurndown() -> [WidgetQuotaBurndownSeries]? {
         var seenKeys: Set<String> = []
+        let allAccountKeys = Set(quotas.map(\.accountKey))
         var result: [WidgetQuotaBurndownSeries] = []
         for quota in quotas {
-            let key = quota.canonicalKey
+            let key = quota.accountKey.isEmpty ? quota.canonicalKey : quota.accountKey
             guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
             for window in QuotaHistoryWindow.allCases {
-                guard let series = quotaHistorySeries(providerKey: key, window: window),
+                let series = resolvedQuotaHistorySeries(
+                    for: quota,
+                    accountKey: key,
+                    window: window,
+                    allAccountKeys: allAccountKeys
+                )
+                guard let series,
                       let activeCycle = series.activeCycle,
                       !activeCycle.samples.isEmpty else { continue }
                 let resetsAt = window == .session
@@ -70,5 +77,20 @@ extension Store {
             }
         }
         return result.isEmpty ? nil : result
+    }
+
+    private func resolvedQuotaHistorySeries(
+        for quota: ProviderQuota,
+        accountKey: String,
+        window: QuotaHistoryWindow,
+        allAccountKeys: Set<String>
+    ) -> QuotaWindowSeries? {
+        if let exact = quotaHistorySeries(providerKey: accountKey, window: window) {
+            return exact
+        }
+        if accountKey != quota.canonicalKey, !allAccountKeys.contains(quota.canonicalKey) {
+            return quotaHistorySeries(providerKey: quota.canonicalKey, window: window)
+        }
+        return nil
     }
 }

@@ -7,7 +7,7 @@ import ZMeterCore
 struct SessionExplorerInspectorView: View {
     let session: IndexedSession?
     let currencyContext: CurrencyDisplayContext
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
 
     var body: some View {
         Group {

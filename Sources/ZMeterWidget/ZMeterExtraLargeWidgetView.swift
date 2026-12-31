@@ -97,7 +97,7 @@ struct ZMeterExtraLargeWidgetView: View {
                     Text(SharedTokenFormatter.tokens(totals.weekTokens))
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.primary)
-                    Text(L("Wk").lowercased())
+                    Text("7d")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -191,7 +191,7 @@ struct ZMeterExtraLargeWidgetView: View {
                     fromRemaining: weekly,
                     orientation: orientation
                 ) ?? "—"
-                Text(L("Wk"))
+                Text("7d")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 Text(text)

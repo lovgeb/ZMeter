@@ -42,33 +42,61 @@ struct ZMeterSpendBudgetWidgetView: View {
     }
 
     private var smallContent: some View {
-        let summary = snapshot.spendBudget
-        let dailyEval = summary?.dailyEvaluation
-        let monthlyEval = summary?.monthlyEvaluation
-        let dailySpent = summary?.dailySpentUSD ?? 0
-        let monthlySpent = summary?.monthlySpentUSD ?? 0
-
+        let currencyContext = snapshot.resolvedCurrencyDisplayContext
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(widgetL("Spend Budget", zh: "费用预算"))
                     .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if snapshot.isStale(now: now) {
+                    ZMeterWidgetStaleBadge(
+                        snapshot: snapshot,
+                        now: now,
+                        isFullColor: renderingMode.isFullColor,
+                        colorScheme: colorScheme
+                    )
+                }
             }
 
+            if let summary = snapshot.spendBudget {
+                smallBudgetBody(summary: summary, currencyContext: currencyContext)
+            } else {
+                emptySpendView(isCompact: true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func smallBudgetBody(
+        summary: WidgetSpendBudgetSummary,
+        currencyContext: CurrencyDisplayContext
+    ) -> some View {
+        let dailyEval = summary.dailyEvaluation
+        let monthlyEval = summary.monthlyEvaluation
+
+        return Group {
             VStack(alignment: .leading, spacing: 4) {
-                Text(formatUSD(dailySpent))
+                Text(formatSpend(summary.dailySpentUSD, currencyContext: currencyContext))
                     .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.65)
 
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(capSubtitle(evaluation: dailyEval, periodLabel: L("today")))
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(
+                        capSubtitle(
+                            evaluation: dailyEval,
+                            periodLabel: L("today"),
+                            currencyContext: currencyContext
+                        )
+                    )
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     Spacer(minLength: 4)
                     if let dailyEval {
                         Text("\(dailyEval.percentUsed)%")
@@ -89,16 +117,16 @@ struct ZMeterSpendBudgetWidgetView: View {
 
             Spacer(minLength: 2)
 
-            monthlySubCard(monthlySpent: monthlySpent, monthlyEval: monthlyEval)
+            monthlySubCard(
+                monthlySpent: summary.monthlySpentUSD,
+                monthlyEval: monthlyEval,
+                currencyContext: currencyContext
+            )
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var mediumContent: some View {
-        let summary = snapshot.spendBudget
-        let dailySpent = summary?.dailySpentUSD ?? 0
-        let monthlySpent = summary?.monthlySpentUSD ?? 0
-
+        let currencyContext = snapshot.resolvedCurrencyDisplayContext
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(widgetL("Spend Budget", zh: "费用预算"))
@@ -119,35 +147,66 @@ struct ZMeterSpendBudgetWidgetView: View {
                 ZMeterWidgetRefreshButton()
             }
 
-            HStack(spacing: 10) {
-                periodBudgetCard(
-                    title: L("Today"),
-                    spentUSD: dailySpent,
-                    evaluation: summary?.dailyEvaluation,
-                    periodSuffix: L("today")
-                )
-                periodBudgetCard(
-                    title: widgetL("Month", zh: "本月"),
-                    spentUSD: monthlySpent,
-                    evaluation: summary?.monthlyEvaluation,
-                    periodSuffix: widgetL("mo", zh: "月")
-                )
+            if let summary = snapshot.spendBudget {
+                HStack(spacing: 10) {
+                    periodBudgetCard(
+                        title: L("Today"),
+                        spentUSD: summary.dailySpentUSD,
+                        evaluation: summary.dailyEvaluation,
+                        periodSuffix: L("today"),
+                        currencyContext: currencyContext
+                    )
+                    periodBudgetCard(
+                        title: widgetL("Month", zh: "本月"),
+                        spentUSD: summary.monthlySpentUSD,
+                        evaluation: summary.monthlyEvaluation,
+                        periodSuffix: widgetL("mo", zh: "月"),
+                        currencyContext: currencyContext
+                    )
+                }
+                .frame(maxHeight: .infinity)
+            } else {
+                emptySpendView(isCompact: false)
             }
-            .frame(maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+extension ZMeterSpendBudgetWidgetView {
+    private func emptySpendView(isCompact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Spacer(minLength: 0)
+            Text(widgetL("No spend data yet", zh: "暂无费用数据"))
+                .font(.system(size: isCompact ? 11.5 : 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Text(
+                widgetL(
+                    "Open ZMeter to track coding spend or set budget caps.",
+                    zh: "打开 ZMeter 以统计编码费用或设置预算上限。"
+                )
+            )
+            .font(.system(size: isCompact ? 10 : 10.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(3)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private func monthlySubCard(
         monthlySpent: Double,
-        monthlyEval: WidgetSpendBudgetEvaluation?
+        monthlyEval: WidgetSpendBudgetEvaluation?,
+        currencyContext: CurrencyDisplayContext
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(formatUSD(monthlySpent))
+                Text(formatSpend(monthlySpent, currencyContext: currencyContext))
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Spacer(minLength: 4)
                 if let pace = monthlyEval?.pace {
                     Text(paceLabel(pace))
@@ -157,10 +216,17 @@ struct ZMeterSpendBudgetWidgetView: View {
                         .lineLimit(1)
                 }
             }
-            Text(capSubtitle(evaluation: monthlyEval, periodLabel: widgetL("mo", zh: "月")))
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            Text(
+                capSubtitle(
+                    evaluation: monthlyEval,
+                    periodLabel: widgetL("mo", zh: "月"),
+                    currencyContext: currencyContext
+                )
+            )
+            .font(.system(size: 10, weight: .medium).monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -172,9 +238,11 @@ struct ZMeterSpendBudgetWidgetView: View {
         title: String,
         spentUSD: Double,
         evaluation: WidgetSpendBudgetEvaluation?,
-        periodSuffix: String
+        periodSuffix: String,
+        currencyContext: CurrencyDisplayContext
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let subtitle = capSubtitle(evaluation: evaluation, periodLabel: periodSuffix, currencyContext: currencyContext)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
@@ -189,17 +257,18 @@ struct ZMeterSpendBudgetWidgetView: View {
                 }
             }
 
-            Text(formatUSD(spentUSD))
+            Text(formatSpend(spentUSD, currencyContext: currencyContext))
                 .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.65)
 
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(capSubtitle(evaluation: evaluation, periodLabel: periodSuffix))
+                Text(subtitle)
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
                 if let evaluation {
                     Text("\(evaluation.percentUsed)%")
@@ -224,16 +293,25 @@ struct ZMeterSpendBudgetWidgetView: View {
         .zmeterWidgetCardChrome(cornerRadius: 12)
     }
 
-    private func capSubtitle(evaluation: WidgetSpendBudgetEvaluation?, periodLabel: String) -> String {
+    private func capSubtitle(
+        evaluation: WidgetSpendBudgetEvaluation?,
+        periodLabel: String,
+        currencyContext: CurrencyDisplayContext
+    ) -> String {
         guard let evaluation else {
             return widgetL("No cap set", zh: "未设上限")
         }
-        return "/ \(formatUSD(evaluation.capUSD)) \(periodLabel)"
+        let capText = SpendBudgetFormatter.cap(evaluation.capUSD, currencyContext: currencyContext)
+        return "/ \(capText) \(periodLabel)"
     }
 
-    private func formatUSD(_ value: Double) -> String {
-        let safe = value.isFinite ? max(0, value) : 0
-        return String(format: "$%.2f", safe)
+    private func formatSpend(_ usdValue: Double, currencyContext: CurrencyDisplayContext) -> String {
+        let safe = usdValue.isFinite ? max(0, usdValue) : 0
+        return Fmt.currency(
+            safe,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
     }
 
     private func severityColor(_ severity: SpendBudgetSeverity) -> Color {

@@ -5,6 +5,66 @@ import ZMeterShared
 
 #if canImport(AppIntents)
     @available(macOS 14.0, *)
+    struct ZMeterProviderSwitcherTimelineProvider: AppIntentTimelineProvider {
+        private let loader: ZMeterWidgetTimelineLoader
+
+        init(store: WidgetSnapshotStore = .shared) {
+            loader = ZMeterWidgetTimelineLoader(store: store)
+        }
+
+        func placeholder(in _: Context) -> ZMeterWidgetEntry {
+            loader.placeholder(switcherSlot: .defaultSlot)
+        }
+
+        func snapshot(
+            for configuration: ProviderSwitcherConfigurationIntent,
+            in context: Context
+        ) async -> ZMeterWidgetEntry {
+            loader.snapshotEntry(
+                isPreview: context.isPreview,
+                switcherSlot: configuration.slot.slot
+            )
+        }
+
+        func timeline(
+            for configuration: ProviderSwitcherConfigurationIntent,
+            in context: Context
+        ) async -> Timeline<ZMeterWidgetEntry> {
+            loader.timeline(
+                family: context.family,
+                switcherSlot: configuration.slot.slot
+            )
+        }
+    }
+
+    @available(macOS 14.0, *)
+    struct ZMeterProviderSwitcherWidget: Widget {
+        static let kind = ZMeterWidgetKind.providerSwitcher
+        static var displayName: String { widgetL("Provider Switcher", zh: "提供商切换") }
+        static var widgetDescription: String {
+            widgetL(
+                "Cycle through active AI providers directly on your desktop.",
+                zh: "在桌面直接点击切换查看各活跃 AI 提供商配额。"
+            )
+        }
+
+        static let supportedWidgetFamilies: [WidgetFamily] = [.systemSmall, .systemMedium]
+
+        var body: some WidgetConfiguration {
+            AppIntentConfiguration(
+                kind: Self.kind,
+                intent: ProviderSwitcherConfigurationIntent.self,
+                provider: ZMeterProviderSwitcherTimelineProvider()
+            ) { entry in
+                ZMeterProviderSwitcherWidgetEntryView(entry: entry)
+            }
+            .configurationDisplayName(Self.displayName)
+            .description(Self.widgetDescription)
+            .supportedFamilies(Self.supportedWidgetFamilies)
+        }
+    }
+
+    @available(macOS 14.0, *)
     struct ZMeterProviderSwitcherWidgetEntryView: View {
         let entry: ZMeterWidgetEntry
 
@@ -16,7 +76,8 @@ import ZMeterShared
                     ZMeterProviderSwitcherWidgetView(
                         snapshot: snapshot,
                         now: entry.date,
-                        isMedium: family == .systemMedium
+                        isMedium: family == .systemMedium,
+                        slot: entry.switcherSlot
                     )
                 } else {
                     ZMeterEmptyWidgetView(isCompact: family == .systemSmall)
@@ -32,12 +93,13 @@ import ZMeterShared
         let snapshot: WidgetSnapshot
         let now: Date
         let isMedium: Bool
+        var slot: WidgetProviderSwitcherSlot = .defaultSlot
 
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.widgetRenderingMode) private var renderingMode
 
         var body: some View {
-            let selection = WidgetProviderSwitcherStore.shared.resolveSelection(from: snapshot)
+            let selection = WidgetProviderSwitcherStore.shared.resolveSelection(from: snapshot, slot: slot)
             VStack(alignment: .leading, spacing: isMedium ? 10 : 8) {
                 headerRow(selection: selection)
 
@@ -70,7 +132,8 @@ import ZMeterShared
         }
 
         private func headerRow(selection: WidgetProviderSwitcherSelection?) -> some View {
-            HStack(alignment: .center, spacing: 6) {
+            let showChevrons = (selection?.total ?? 0) > 1
+            return HStack(alignment: .center, spacing: isMedium ? 6 : 4) {
                 Text(widgetL("Provider Switcher", zh: "提供商切换"))
                     .font(.system(size: isMedium ? 14 : 12.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(.primary)
@@ -83,15 +146,31 @@ import ZMeterShared
                         .foregroundStyle(.secondary)
                 }
 
+                if snapshot.isStale(now: now) {
+                    ZMeterWidgetStaleBadge(
+                        snapshot: snapshot,
+                        now: now,
+                        isFullColor: renderingMode.isFullColor,
+                        colorScheme: colorScheme
+                    )
+                }
+
                 Spacer(minLength: 4)
 
                 HStack(spacing: 4) {
-                    switcherButton(
-                        systemImage: "chevron.left",
-                        step: -1,
-                        label: widgetL("Previous provider", zh: "上一个提供商")
-                    )
-                    switcherButton(systemImage: "chevron.right", step: 1, label: widgetL("Next provider", zh: "下一个提供商"))
+                    if showChevrons {
+                        switcherButton(
+                            systemImage: "chevron.left",
+                            step: -1,
+                            label: widgetL("Previous provider", zh: "上一个提供商")
+                        )
+                        switcherButton(
+                            systemImage: "chevron.right",
+                            step: 1,
+                            label: widgetL("Next provider", zh: "下一个提供商")
+                        )
+                    }
+                    ZMeterWidgetRefreshButton()
                 }
             }
         }
@@ -100,7 +179,7 @@ import ZMeterShared
             let isFullColor = renderingMode.isFullColor
             let fillOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.10 : 0.06) : 0.14
             let strokeOpacity: Double = isFullColor ? 0.12 : 0.30
-            return Button(intent: SwitchWidgetProviderIntent(step: step)) {
+            return Button(intent: SwitchWidgetProviderIntent(step: step, slot: slot)) {
                 Image(systemName: systemImage)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(isFullColor ? .secondary : .primary)
@@ -183,7 +262,7 @@ import ZMeterShared
                         fromRemaining: weekly,
                         orientation: orientation
                     ) ?? "—"
-                    Text("\(L("Wk")) \(formatted)")
+                    Text("7d \(formatted)")
                         .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(weeklyColor)
                         .lineLimit(1)
@@ -207,12 +286,15 @@ import ZMeterShared
                     .font(.system(size: 10.5, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                } else {
+                    .truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+                if selection.total > 1 {
                     Text("\(selection.index + 1)/\(selection.total)")
                         .font(.system(size: 10.5, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 0)
             }
         }
     }

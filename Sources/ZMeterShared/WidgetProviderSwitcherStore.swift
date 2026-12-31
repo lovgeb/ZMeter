@@ -1,13 +1,75 @@
 import Foundation
 
+/// Independent configuration slot for the interactive Provider Switcher widget.
+public enum WidgetProviderSwitcherSlot: String, CaseIterable, Codable, Equatable, Hashable, Sendable {
+    case slot1 = "slot-1"
+    case slot2 = "slot-2"
+    case slot3 = "slot-3"
+    case slot4 = "slot-4"
+
+    public static let defaultSlot: WidgetProviderSwitcherSlot = .slot1
+
+    public var displayName: String {
+        switch self {
+        case .slot1: "Slot 1"
+        case .slot2: "Slot 2"
+        case .slot3: "Slot 3"
+        case .slot4: "Slot 4"
+        }
+    }
+
+    public static func from(rawID: String?) -> WidgetProviderSwitcherSlot {
+        guard let rawID else { return .defaultSlot }
+        let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return WidgetProviderSwitcherSlot(rawValue: trimmed) ?? .defaultSlot
+    }
+}
+
 /// Persisted selection state for the interactive Provider Switcher widget.
 public struct WidgetProviderSwitcherState: Codable, Equatable, Sendable {
     public let selectedIndex: Int
+    public let selectedAccountKeysBySlot: [String: String]
     public let updatedAt: Date
 
-    public init(selectedIndex: Int, updatedAt: Date = Date()) {
+    private enum CodingKeys: String, CodingKey {
+        case selectedIndex
+        case selectedAccountKeysBySlot
+        case updatedAt
+    }
+
+    public init(
+        selectedIndex: Int = 0,
+        selectedAccountKeysBySlot: [String: String] = [:],
+        updatedAt: Date = Date()
+    ) {
         self.selectedIndex = max(0, selectedIndex)
+        self.selectedAccountKeysBySlot = Self.sanitizedSlotMap(selectedAccountKeysBySlot)
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedIndex = try container.decodeIfPresent(Int.self, forKey: .selectedIndex) ?? 0
+        let decodedSlots = try container.decodeIfPresent([String: String].self, forKey: .selectedAccountKeysBySlot)
+            ?? [:]
+        let decodedUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        self.init(
+            selectedIndex: decodedIndex,
+            selectedAccountKeysBySlot: decodedSlots,
+            updatedAt: decodedUpdatedAt
+        )
+    }
+
+    private static func sanitizedSlotMap(_ raw: [String: String]) -> [String: String] {
+        var cleaned: [String: String] = [:]
+        for (rawSlot, rawKey) in raw {
+            let trimmedSlot = rawSlot.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard let slot = WidgetProviderSwitcherSlot(rawValue: trimmedSlot) else { continue }
+            let accountKey = QuotaParser.accountKey(for: rawKey)
+            guard !accountKey.isEmpty else { continue }
+            cleaned[slot.rawValue] = accountKey
+        }
+        return cleaned
     }
 }
 
@@ -87,10 +149,54 @@ public final class WidgetProviderSwitcherStore: @unchecked Sendable {
         loadState()?.selectedIndex ?? 0
     }
 
+    public func selectedAccountKey(
+        forSlot slot: WidgetProviderSwitcherSlot = .defaultSlot
+    ) -> String? {
+        loadState()?.selectedAccountKeysBySlot[slot.rawValue]
+    }
+
     @discardableResult
     public func saveSelectedIndex(_ index: Int, now: Date = Date()) -> Bool {
         lock.withLock {
-            saveStateUnlocked(WidgetProviderSwitcherState(selectedIndex: max(0, index), updatedAt: now))
+            let existing = loadStateUnlocked()
+            var slotMap = existing?.selectedAccountKeysBySlot ?? [:]
+            slotMap.removeValue(forKey: WidgetProviderSwitcherSlot.defaultSlot.rawValue)
+            return saveStateUnlocked(
+                WidgetProviderSwitcherState(
+                    selectedIndex: max(0, index),
+                    selectedAccountKeysBySlot: slotMap,
+                    updatedAt: now
+                )
+            )
+        }
+    }
+
+    @discardableResult
+    public func saveSelectedAccountKey(
+        _ accountKey: String?,
+        forSlot slot: WidgetProviderSwitcherSlot = .defaultSlot,
+        now: Date = Date()
+    ) -> Bool {
+        lock.withLock {
+            let existing = loadStateUnlocked()
+            var slotMap = existing?.selectedAccountKeysBySlot ?? [:]
+            if let accountKey {
+                let normalized = QuotaParser.accountKey(for: accountKey)
+                if normalized.isEmpty {
+                    slotMap.removeValue(forKey: slot.rawValue)
+                } else {
+                    slotMap[slot.rawValue] = normalized
+                }
+            } else {
+                slotMap.removeValue(forKey: slot.rawValue)
+            }
+            return saveStateUnlocked(
+                WidgetProviderSwitcherState(
+                    selectedIndex: existing?.selectedIndex ?? 0,
+                    selectedAccountKeysBySlot: slotMap,
+                    updatedAt: now
+                )
+            )
         }
     }
 
@@ -99,23 +205,104 @@ public final class WidgetProviderSwitcherStore: @unchecked Sendable {
     @discardableResult
     public func step(delta: Int, providerCount: Int, now: Date = Date()) -> Int {
         lock.withLock {
+            let existing = loadStateUnlocked()
+            var slotMap = existing?.selectedAccountKeysBySlot ?? [:]
+            slotMap.removeValue(forKey: WidgetProviderSwitcherSlot.defaultSlot.rawValue)
             guard providerCount > 0 else {
-                _ = saveStateUnlocked(WidgetProviderSwitcherState(selectedIndex: 0, updatedAt: now))
+                _ = saveStateUnlocked(
+                    WidgetProviderSwitcherState(
+                        selectedIndex: 0,
+                        selectedAccountKeysBySlot: slotMap,
+                        updatedAt: now
+                    )
+                )
                 return 0
             }
-            let current = loadStateUnlocked()?.selectedIndex ?? 0
+            let current = existing?.selectedIndex ?? 0
             let normalizedCurrent = Self.normalizedIndex(current, count: providerCount)
             let nextIndex = Self.normalizedIndex(normalizedCurrent + delta, count: providerCount)
-            _ = saveStateUnlocked(WidgetProviderSwitcherState(selectedIndex: nextIndex, updatedAt: now))
+            _ = saveStateUnlocked(
+                WidgetProviderSwitcherState(
+                    selectedIndex: nextIndex,
+                    selectedAccountKeysBySlot: slotMap,
+                    updatedAt: now
+                )
+            )
             return nextIndex
         }
     }
 
-    public func resolveSelection(from snapshot: WidgetSnapshot) -> WidgetProviderSwitcherSelection? {
+    /// Advances the persisted account selection for `slot` by `delta`, keeping other slots intact
+    /// and persisting the newly selected account key.
+    @discardableResult
+    public func step(
+        delta: Int,
+        snapshot: WidgetSnapshot?,
+        slot: WidgetProviderSwitcherSlot = .defaultSlot,
+        now: Date = Date()
+    ) -> WidgetProviderSwitcherSelection? {
+        let items = snapshot?.allQuotaItems ?? []
+        return lock.withLock {
+            let existing = loadStateUnlocked()
+            var slotMap = existing?.selectedAccountKeysBySlot ?? [:]
+            guard !items.isEmpty else {
+                slotMap.removeValue(forKey: slot.rawValue)
+                let nextLegacyIndex = slot == .defaultSlot ? 0 : (existing?.selectedIndex ?? 0)
+                _ = saveStateUnlocked(
+                    WidgetProviderSwitcherState(
+                        selectedIndex: nextLegacyIndex,
+                        selectedAccountKeysBySlot: slotMap,
+                        updatedAt: now
+                    )
+                )
+                return nil
+            }
+            let currentIndex = Self.resolveIndex(in: items, state: existing, slot: slot)
+            let nextIndex = Self.normalizedIndex(currentIndex + delta, count: items.count)
+            let nextItem = items[nextIndex]
+            slotMap[slot.rawValue] = nextItem.quota.accountKey
+            let nextLegacyIndex = slot == .defaultSlot ? nextIndex : (existing?.selectedIndex ?? 0)
+            _ = saveStateUnlocked(
+                WidgetProviderSwitcherState(
+                    selectedIndex: nextLegacyIndex,
+                    selectedAccountKeysBySlot: slotMap,
+                    updatedAt: now
+                )
+            )
+            return WidgetProviderSwitcherSelection(item: nextItem, index: nextIndex, total: items.count)
+        }
+    }
+
+    public func resolveSelection(
+        from snapshot: WidgetSnapshot,
+        slot: WidgetProviderSwitcherSlot = .defaultSlot
+    ) -> WidgetProviderSwitcherSelection? {
         let items = snapshot.allQuotaItems
         guard !items.isEmpty else { return nil }
-        let index = Self.normalizedIndex(loadSelectedIndex(), count: items.count)
+        let state = loadState()
+        let index = Self.resolveIndex(in: items, state: state, slot: slot)
         return WidgetProviderSwitcherSelection(item: items[index], index: index, total: items.count)
+    }
+
+    private static func resolveIndex(
+        in items: [StatusBarQuotaItem],
+        state: WidgetProviderSwitcherState?,
+        slot: WidgetProviderSwitcherSlot
+    ) -> Int {
+        guard !items.isEmpty else { return 0 }
+        if let savedKey = state?.selectedAccountKeysBySlot[slot.rawValue] {
+            if let exactIndex = items.firstIndex(where: { $0.quota.accountKey == savedKey }) {
+                return exactIndex
+            }
+            if let canonicalIndex = items.firstIndex(where: { $0.quota.canonicalKey == savedKey }) {
+                return canonicalIndex
+            }
+            return 0
+        }
+        if slot == .defaultSlot, let legacyIndex = state?.selectedIndex {
+            return normalizedIndex(legacyIndex, count: items.count)
+        }
+        return 0
     }
 
     public static func normalizedIndex(_ rawIndex: Int, count: Int) -> Int {

@@ -79,6 +79,42 @@ import ZMeterShared
     }
 
     @available(macOS 14.0, *)
+    enum WidgetProviderSwitcherSlotOption: String, AppEnum {
+        case slot1 = "slot-1"
+        case slot2 = "slot-2"
+        case slot3 = "slot-3"
+        case slot4 = "slot-4"
+
+        static var typeDisplayRepresentation: TypeDisplayRepresentation {
+            TypeDisplayRepresentation(name: "Slot")
+        }
+
+        static var caseDisplayRepresentations: [WidgetProviderSwitcherSlotOption: DisplayRepresentation] {
+            [
+                .slot1: DisplayRepresentation(title: "Slot 1"),
+                .slot2: DisplayRepresentation(title: "Slot 2"),
+                .slot3: DisplayRepresentation(title: "Slot 3"),
+                .slot4: DisplayRepresentation(title: "Slot 4")
+            ]
+        }
+
+        var slot: WidgetProviderSwitcherSlot {
+            WidgetProviderSwitcherSlot.from(rawID: rawValue)
+        }
+    }
+
+    @available(macOS 14.0, *)
+    struct ProviderSwitcherConfigurationIntent: WidgetConfigurationIntent {
+        static let title: LocalizedStringResource = "Configure Provider Switcher"
+        static let description = IntentDescription(
+            "Choose an independent switcher slot so multiple widgets keep separate provider selections."
+        )
+
+        @Parameter(title: "Slot", default: .slot1)
+        var slot: WidgetProviderSwitcherSlotOption
+    }
+
+    @available(macOS 14.0, *)
     struct SwitchWidgetProviderIntent: AppIntent {
         static let title: LocalizedStringResource = "Switch ZMeter Provider"
         static let description = IntentDescription(
@@ -89,18 +125,23 @@ import ZMeterShared
         @Parameter(title: "Step")
         var step: Int
 
+        @Parameter(title: "Slot")
+        var slotID: String
+
         init() {
             step = 1
+            slotID = WidgetProviderSwitcherSlot.defaultSlot.rawValue
         }
 
-        init(step: Int) {
+        init(step: Int, slot: WidgetProviderSwitcherSlot = .defaultSlot) {
             self.step = step
+            slotID = slot.rawValue
         }
 
         func perform() async throws -> some IntentResult {
             let snapshot = WidgetSnapshotStore.shared.load()
-            let count = snapshot?.allQuotaItems.count ?? 0
-            WidgetProviderSwitcherStore.shared.step(delta: step, providerCount: count)
+            let slot = WidgetProviderSwitcherSlot.from(rawID: slotID)
+            WidgetProviderSwitcherStore.shared.step(delta: step, snapshot: snapshot, slot: slot)
             WidgetCenter.shared.reloadTimelines(ofKind: ZMeterWidgetKind.providerSwitcher)
             return .result()
         }

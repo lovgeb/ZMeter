@@ -15,15 +15,25 @@ public extension WidgetSnapshot {
         largeWidgetDisplaySlice(forProviderKey: rawKey, maxVisible: maxVisible)
     }
 
-    /// Returns the downsampled burndown series for `providerKey` and `window`, if present.
+    /// Returns the downsampled burndown series for `providerKey` (accountKey or canonicalKey)
+    /// and `window`, falling back to canonicalKey only for legacy single-account series.
     func burndownSeries(
         forProviderKey rawKey: String,
         window: QuotaHistoryWindow
     ) -> WidgetQuotaBurndownSeries? {
-        let normalized = QuotaParser.canonicalKey(for: rawKey)
-        let lookupKey = normalized.isEmpty ? rawKey.lowercased() : normalized
-        return quotaBurndown?.first {
+        let normalizedAccount = QuotaParser.accountKey(for: rawKey)
+        let lookupKey = normalizedAccount.isEmpty ? rawKey.lowercased() : normalizedAccount
+        if let exact = quotaBurndown?.first(where: {
             $0.providerKey == lookupKey && $0.window == window
+        }) {
+            return exact
+        }
+        let canonicalFallback = QuotaParser.providerKey(fromAccountKey: lookupKey)
+        guard !canonicalFallback.isEmpty,
+              canonicalFallback != lookupKey,
+              !quotas.contains(where: { $0.accountKey == canonicalFallback }) else { return nil }
+        return quotaBurndown?.first {
+            $0.providerKey == canonicalFallback && $0.window == window
         }
     }
 
@@ -173,6 +183,7 @@ public extension WidgetSnapshot {
             lastSuccessfulQuotaFetch: now,
             dailyUsageHistory: makePlaceholderDailyUsageHistory(now: now),
             spendBudget: makePlaceholderSpendBudget(),
+            currencyContext: .usdFallback,
             quotaBurndown: makePlaceholderQuotaBurndown(now: now)
         )
     }
