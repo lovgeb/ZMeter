@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     weak var lastPopoverAnchorButton: NSStatusBarButton?
     let popover = NSPopover()
     var logger: ZMeterLogger = .shared
-    private let now: () -> Date
+    let now: () -> Date
     private let deepLinkRefreshCooldown: TimeInterval
     private let activateApp: @MainActor () -> Void
     private var lastDeepLinkRefreshAt: Date?
@@ -40,7 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     private(set) var activeModalPanelCount = 0
     private var shouldRestorePopoverFocusAfterModal = false
     var fitStatusItemCount = 0
+    var statusTooltipBuildCount = 0
+    var tooltipUsageHeaderBuildCount = 0
     var lastFittedStatusBarContent: StatusBarContent?
+    var lastPrimaryTooltipFingerprint: StatusTooltipFingerprint?
     var isFitStatusItemScheduled = false
     private var lastSyncedPopoverAnimates: Bool?
     var shouldReduceMotion: @MainActor () -> Bool = { ZMotion.shouldReduce(false) }
@@ -335,6 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             statusHosting = hosting
         }
         statusItem = item
+        lastPrimaryTooltipFingerprint = nil
         syncStatusItemsForCurrentContent()
         fitStatusItem()
     }
@@ -986,30 +990,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     /// Store); this only maintains the tooltip.
     func updateTitle() {
         syncStatusItemsForCurrentContent()
+        let currentNow = now()
+        var sharedUsageHeader: [String]?
         if let button = statusItem?.button, statusItem?.isVisible != false {
-            let tooltip = Self.statusTooltip(
-                snapshot: store.snapshot,
-                installedInventory: store.installedAgentInventory,
-                statusBarQuotas: store.statusBarQuotas,
-                activeQuotas: store.activeQuotas,
-                statusBarStyle: store.quotaSettings.statusBarStyle,
-                ringStyle: store.quotaSettings.ringStyle,
-                providerStyles: store.quotaSettings.providerStyles,
-                quotaOrientation: store.quotaSettings.quotaOrientation,
-                resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
-                paceSchedule: store.quotaSettings.paceSchedule,
-                lastError: store.lastError,
-                errorMessage: store.errorMessage,
-                quotaHealth: store.quotaHealth,
-                lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
-                providerStatuses: store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:],
-                limitingSelection: store.limitingQuotaSelection
+            let context = store.quotaDefaultContext
+            let statusBarQuotas = store.statusBarQuotas(using: context)
+            let activeQuotas = store.activeQuotas(using: context)
+            let statuses = store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:]
+            let fingerprint = makeStatusTooltipFingerprint(
+                statusBarQuotas: statusBarQuotas,
+                activeQuotas: activeQuotas,
+                providerStatuses: statuses,
+                limitingSelection: store.limitingQuotaSelection,
+                now: currentNow
             )
-            if button.toolTip != tooltip {
-                button.toolTip = tooltip
+            if fingerprint != lastPrimaryTooltipFingerprint {
+                let usageHeader = resolveSharedTooltipUsageHeader(cache: &sharedUsageHeader)
+                statusTooltipBuildCount += 1
+                let tooltip = Self.statusTooltip(
+                    snapshot: store.snapshot,
+                    installedInventory: store.installedAgentInventory,
+                    statusBarQuotas: statusBarQuotas,
+                    activeQuotas: activeQuotas,
+                    statusBarStyle: store.quotaSettings.statusBarStyle,
+                    ringStyle: store.quotaSettings.ringStyle,
+                    providerStyles: store.quotaSettings.providerStyles,
+                    quotaOrientation: store.quotaSettings.quotaOrientation,
+                    resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
+                    paceSchedule: store.quotaSettings.paceSchedule,
+                    lastError: store.lastError,
+                    errorMessage: store.errorMessage,
+                    quotaHealth: store.quotaHealth,
+                    lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+                    providerStatuses: statuses,
+                    limitingSelection: store.limitingQuotaSelection,
+                    usageHeaderLines: usageHeader,
+                    now: currentNow
+                )
+                lastPrimaryTooltipFingerprint = fingerprint
+                if button.toolTip != tooltip {
+                    button.toolTip = tooltip
+                }
             }
         }
-        updateProviderStatusItemTooltips()
+        updateProviderStatusItemTooltips(at: currentNow, sharedUsageHeader: &sharedUsageHeader)
         if needsStatusItemFit() {
             scheduleFitStatusItem()
         }
@@ -1032,6 +1056,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
         limitingSelection: LimitingQuotaSelection? = nil,
+        usageHeaderLines: [String]? = nil,
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
@@ -1065,18 +1090,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             }
             return L("Waiting for first refresh…", chinese: chinese)
         }
-        let activeAgents = snapshot.agents.filter { agent in
-            agent.isActiveToday && (installedInventory?.isInstalled(agent.id) ?? true)
-        }
-        var lines: [String] = activeAgents.isEmpty
-            ? [L("No usage today", chinese: chinese)]
-            : activeAgents.map { agent in
-                "\(AgentStyle.displayName(for: agent.id)): \(Fmt.tokens(agent.today.tokens))"
-            }
-        lines.append(
-            "\(L("Week", chinese: chinese)) \(Fmt.tokens(snapshot.week.tokens)) · "
-                + "\(L("Month", chinese: chinese)) \(Fmt.tokens(snapshot.month.tokens)) · "
-                + "\(L("all", chinese: chinese)) \(Fmt.tokens(snapshot.all.tokens))"
+        var lines = usageHeaderLines ?? tooltipUsageHeaderLines(
+            snapshot: snapshot,
+            installedInventory: installedInventory,
+            chinese: chinese
         )
         let sectionContext = TooltipSectionContext(
             quotaOrientation: quotaOrientation,
