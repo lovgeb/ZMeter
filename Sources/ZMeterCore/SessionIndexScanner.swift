@@ -31,7 +31,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
         }
     }
 
-    struct CachedSessionFile: Codable, Equatable {
+    struct CachedSessionFile: IncrementalSessionCacheEntry, Codable, Equatable {
         var mtime: Double
         var size: Int
         var offset: UInt64
@@ -41,15 +41,11 @@ public final class SessionIndexScanner: @unchecked Sendable {
         var activeBranch: String?
         var pricingFingerprint: String?
         var session: IndexedSession?
+
+        var activityTimestamp: Double? { lastActivitySec }
     }
 
-    struct DiscoveredFile {
-        let url: URL
-        let cacheKey: String
-        let kind: SourceKind
-        let mtime: Date
-        let size: Int
-    }
+    typealias DiscoveredFile = DiscoveredSessionFile<SourceKind>
 
     private struct CachedT3Sessions {
         let signature: SQLiteFileSignature
@@ -64,11 +60,8 @@ public final class SessionIndexScanner: @unchecked Sendable {
     private let customOmpRoots: [URL]?
     private let customCodexRoots: [URL]?
     private let customT3Reader: T3Reader?
-    private let cacheName: String?
-    private let cacheDir: URL
     private let maxTurnsPerSession: Int
-    private var cache: PartitionedDictionaryCache<CachedSessionFile>
-    private var cachedTimeZoneID: String?
+    private var store: IncrementalJSONLSessionStore<CachedSessionFile>
     private var cachedT3: CachedT3Sessions?
     private var storedLastScanStats = SessionIndexScanStats()
     let dates = ReaderDateParsers()
@@ -90,10 +83,12 @@ public final class SessionIndexScanner: @unchecked Sendable {
         customOmpRoots = ompRoots
         customCodexRoots = codexRoots
         customT3Reader = t3Reader
-        self.cacheName = cacheName
-        self.cacheDir = cacheDir
         self.maxTurnsPerSession = max(1, maxTurnsPerSession)
-        cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
+        store = IncrementalJSONLSessionStore(
+            cacheName: cacheName,
+            cacheDir: cacheDir,
+            coldThrottleInterval: coldThrottleInterval
+        )
     }
 
     public var lastScanStats: SessionIndexScanStats {
@@ -125,30 +120,41 @@ public final class SessionIndexScanner: @unchecked Sendable {
         let now = nowProvider()
         let timeZone = timeZoneProvider()
         dates.syncTimeZone(timeZone)
-        let currentTZ = timeZone.identifier
 
-        loadCacheIfNeeded(now: now)
-        let tzChanged = cachedTimeZoneID != nil && cachedTimeZoneID != currentTZ
-        if tzChanged {
-            cache.removeAll()
+        let files = SessionFileDiscovery.collectJSONLFiles(sources: [
+            (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
+            (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
+            (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
+        ])
+        let request = IncrementalSessionSyncRequest(
+            now: now,
+            timeZoneID: timeZone.identifier,
+            forceFullScan: forceFullScan
+        )
+        let pricingFingerprint = pricingResolver.pricingFingerprint
+        let syncResult = store.sync(
+            files: files,
+            request: request,
+            canReuse: { $0.pricingFingerprint == pricingFingerprint },
+            parse: { file, existing in
+                parseSessionFile(
+                    file,
+                    existing: existing,
+                    pricingResolver: pricingResolver,
+                    maxTurns: maxTurnsPerSession
+                )
+            }
+        )
+        if syncResult.timeZoneChanged {
             cachedT3 = nil
         }
-        cachedTimeZoneID = currentTZ
 
-        var stats = SessionIndexScanStats()
-        let files = discoverFiles(stats: &stats)
-        let dirty = syncDiscoveredFiles(
-            files,
-            pricingResolver: pricingResolver,
-            forceFullScan: forceFullScan,
-            now: now,
-            stats: &stats
-        ) || tzChanged
-
-        if dirty || cache.hasPendingLegacyMigration, let cacheName {
-            cache.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
-        }
-
+        var stats = SessionIndexScanStats(
+            filesStatted: syncResult.filesStatted,
+            filesParsed: syncResult.filesParsed,
+            cacheHits: syncResult.cacheHits,
+            tailAppends: syncResult.tailAppends
+        )
         let t3Sessions = loadT3Sessions(
             pricingResolver: pricingResolver,
             timeZone: timeZone,
@@ -160,107 +166,9 @@ public final class SessionIndexScanner: @unchecked Sendable {
         storedLastScanStats = stats
         return allSessions
     }
-
-    private func syncDiscoveredFiles(
-        _ files: [DiscoveredFile],
-        pricingResolver: LocalPricingResolver,
-        forceFullScan: Bool,
-        now: Date,
-        stats: inout SessionIndexScanStats
-    ) -> Bool {
-        var activeKeys = Set<String>()
-        var updatedKeys = Set<String>()
-        var dirty = false
-
-        let resolveOptions = FileResolveOptions(
-            pricingResolver: pricingResolver,
-            pricingFingerprint: pricingResolver.pricingFingerprint,
-            forceReparse: forceFullScan,
-            now: now
-        )
-        for file in files {
-            activeKeys.insert(file.cacheKey)
-            let updated = resolveFile(
-                file,
-                options: resolveOptions,
-                stats: &stats,
-                updatedKeys: &updatedKeys
-            )
-            if updated { dirty = true }
-        }
-
-        let previousCount = cache.hot.count + cache.cold.count
-        cache.prune(keeping: activeKeys)
-        if cache.hot.count + cache.cold.count != previousCount {
-            dirty = true
-        }
-        if dirty || cache.hasPendingLegacyMigration {
-            cache.compactStaleHot(now: now, recentlyUpdated: updatedKeys, activityDate: Self.activityDate(for:))
-        }
-        return dirty
-    }
-}
-
-private struct FileResolveOptions {
-    let pricingResolver: LocalPricingResolver
-    let pricingFingerprint: String
-    let forceReparse: Bool
-    let now: Date
 }
 
 extension SessionIndexScanner {
-    private func resolveFile(
-        _ file: DiscoveredFile,
-        options: FileResolveOptions,
-        stats: inout SessionIndexScanStats,
-        updatedKeys: inout Set<String>
-    ) -> Bool {
-        let mtimeSec = file.mtime.timeIntervalSince1970
-        let existing = options.forceReparse ? nil : cache[file.cacheKey]
-        let pricingMatches = existing?.pricingFingerprint == options.pricingFingerprint
-
-        if let existing,
-           pricingMatches,
-           existing.mtime == mtimeSec,
-           existing.size == file.size,
-           existing.offset == UInt64(file.size)
-        {
-            stats.cacheHits += 1
-            return false
-        }
-
-        let isTailAppend = pricingMatches
-            && existing != nil
-            && UInt64(file.size) > (existing?.offset ?? 0)
-            && (existing?.offset ?? 0) > 0
-        let seed = isTailAppend ? existing : nil
-
-        guard let parsed = parseSessionFile(
-            file,
-            existing: seed,
-            pricingResolver: options.pricingResolver,
-            maxTurns: maxTurnsPerSession
-        ) else {
-            return false
-        }
-
-        if isTailAppend {
-            stats.tailAppends += 1
-        } else {
-            stats.filesParsed += 1
-        }
-
-        cache.set(
-            parsed,
-            forKey: file.cacheKey,
-            wasCached: existing != nil,
-            now: options.now,
-            activityDate: Self.activityDate(for:)
-        )
-        updatedKeys.insert(file.cacheKey)
-        return true
-    }
-
     func loadT3Sessions(
         pricingResolver: LocalPricingResolver,
         timeZone: TimeZone,
@@ -306,8 +214,8 @@ extension SessionIndexScanner {
 
     func collectAllSessions(t3Sessions: [IndexedSession]) -> [IndexedSession] {
         var sessions: [IndexedSession] = []
-        sessions.reserveCapacity(cache.hot.count + cache.cold.count + t3Sessions.count)
-        cache.forEachEntry { _, entry in
+        sessions.reserveCapacity(store.count + t3Sessions.count)
+        store.forEachEntry { _, entry in
             if let session = entry.session {
                 sessions.append(session)
             }
@@ -318,81 +226,5 @@ extension SessionIndexScanner {
             return lhs.id < rhs.id
         }
         return sessions
-    }
-
-    func loadCacheIfNeeded(now: Date) {
-        guard !cache.loaded else { return }
-        cache.loaded = true
-        if let cacheName {
-            cache.load(name: cacheName, in: cacheDir, now: now, activityDate: Self.activityDate(for:))
-        }
-    }
-
-    static func activityDate(for entry: CachedSessionFile) -> Date {
-        Date(timeIntervalSince1970: max(entry.mtime, entry.lastActivitySec ?? entry.mtime))
-    }
-
-    func discoverFiles(stats: inout SessionIndexScanStats) -> [DiscoveredFile] {
-        var discovered: [DiscoveredFile] = []
-        for root in claudeRoots {
-            collectJSONLFiles(under: root, kind: .claude, into: &discovered, stats: &stats)
-        }
-        for root in ompRoots {
-            collectJSONLFiles(under: root, kind: .omp, into: &discovered, stats: &stats)
-        }
-        for root in codexRoots {
-            collectJSONLFiles(under: root, kind: .codex, into: &discovered, stats: &stats)
-        }
-        return discovered
-    }
-
-    private func collectJSONLFiles(
-        under root: URL,
-        kind: SourceKind,
-        into discovered: inout [DiscoveredFile],
-        stats: inout SessionIndexScanStats
-    ) {
-        let rootPath = root.path(percentEncoded: false)
-        guard FileManager.default.fileExists(atPath: rootPath),
-              let enumerator = FileManager.default.enumerator(
-                  at: root,
-                  includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
-                  options: [.skipsHiddenFiles]
-              ) else { return }
-
-        for case let item as URL in enumerator {
-            guard item.pathExtension == "jsonl",
-                  let values = try? item.resourceValues(
-                      forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
-                  ),
-                  values.isRegularFile == true else { continue }
-            stats.filesStatted += 1
-            let mtime = values.contentModificationDate ?? .distantPast
-            let size = max(0, values.fileSize ?? 0)
-            let key = ProjectPathSanitizer.fileCacheKey(for: item)
-            discovered.append(DiscoveredFile(url: item, cacheKey: key, kind: kind, mtime: mtime, size: size))
-        }
-    }
-
-    private var claudeRoots: [URL] {
-        if let customClaudeRoots { return customClaudeRoots }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return [
-            home.appending(path: ".claude/projects", directoryHint: .isDirectory),
-            home.appending(path: ".config/claude/projects", directoryHint: .isDirectory)
-        ]
-    }
-
-    private var ompRoots: [URL] {
-        if let customOmpRoots { return customOmpRoots }
-        return [OmpReader.defaultSessionRoot]
-    }
-
-    private var codexRoots: [URL] {
-        if let customCodexRoots { return customCodexRoots }
-        return [
-            FileManager.default.homeDirectoryForCurrentUser
-                .appending(path: ".codex/sessions", directoryHint: .isDirectory)
-        ]
     }
 }

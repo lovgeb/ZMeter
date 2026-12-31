@@ -1,0 +1,229 @@
+import Foundation
+
+protocol IncrementalSessionCacheEntry {
+    var mtime: Double { get }
+    var size: Int { get }
+    var offset: UInt64 { get }
+    var activityTimestamp: Double? { get }
+}
+
+struct DiscoveredSessionFile<SourceKind> {
+    let url: URL
+    let cacheKey: String
+    let kind: SourceKind
+    let mtime: Date
+    let size: Int
+}
+
+enum SessionFileDiscovery {
+    static func claudeRoots(custom: [URL]?) -> [URL] {
+        if let custom { return custom }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [
+            home.appending(path: ".claude/projects", directoryHint: .isDirectory),
+            home.appending(path: ".config/claude/projects", directoryHint: .isDirectory)
+        ]
+    }
+
+    static func ompRoots(custom: [URL]?) -> [URL] {
+        if let custom { return custom }
+        return [OmpReader.defaultSessionRoot]
+    }
+
+    static func codexRoots(custom: [URL]?) -> [URL] {
+        if let custom { return custom }
+        return [
+            FileManager.default.homeDirectoryForCurrentUser
+                .appending(path: ".codex/sessions", directoryHint: .isDirectory)
+        ]
+    }
+
+    static func collectJSONLFiles<SourceKind>(
+        sources: [(roots: [URL], kind: SourceKind)]
+    ) -> [DiscoveredSessionFile<SourceKind>] {
+        var discovered: [DiscoveredSessionFile<SourceKind>] = []
+        for source in sources {
+            for root in source.roots {
+                collectJSONLFiles(under: root, kind: source.kind, into: &discovered)
+            }
+        }
+        return discovered
+    }
+
+    static func collectJSONLFiles<SourceKind>(
+        under root: URL,
+        kind: SourceKind,
+        into discovered: inout [DiscoveredSessionFile<SourceKind>]
+    ) {
+        let rootPath = root.path(percentEncoded: false)
+        guard FileManager.default.fileExists(atPath: rootPath),
+              let enumerator = FileManager.default.enumerator(
+                  at: root,
+                  includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+                  options: [.skipsHiddenFiles]
+              ) else { return }
+
+        for case let item as URL in enumerator {
+            guard item.pathExtension == "jsonl",
+                  let values = try? item.resourceValues(
+                      forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
+                  ),
+                  values.isRegularFile == true else { continue }
+            let mtime = values.contentModificationDate ?? .distantPast
+            let size = max(0, values.fileSize ?? 0)
+            let key = ProjectPathSanitizer.fileCacheKey(for: item)
+            discovered.append(
+                DiscoveredSessionFile(url: item, cacheKey: key, kind: kind, mtime: mtime, size: size)
+            )
+        }
+    }
+}
+
+struct IncrementalSessionSyncRequest {
+    let now: Date
+    let timeZoneID: String
+    let forceFullScan: Bool
+}
+
+struct IncrementalSessionSyncResult: Equatable {
+    var filesStatted = 0
+    var filesParsed = 0
+    var cacheHits = 0
+    var tailAppends = 0
+    var didChange = false
+    var timeZoneChanged = false
+}
+
+struct IncrementalJSONLSessionStore<Entry: IncrementalSessionCacheEntry & Codable> {
+    private let cacheName: String?
+    private let cacheDir: URL
+    private var cache: PartitionedDictionaryCache<Entry>
+    private var cachedTimeZoneID: String?
+
+    init(
+        cacheName: String?,
+        cacheDir: URL,
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
+    ) {
+        self.cacheName = cacheName
+        self.cacheDir = cacheDir
+        cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
+    }
+
+    var count: Int {
+        cache.hot.count + cache.cold.count
+    }
+
+    func forEachEntry(_ body: (String, Entry) -> Void) {
+        cache.forEachEntry(body)
+    }
+
+    mutating func sync<SourceKind>(
+        files: [DiscoveredSessionFile<SourceKind>],
+        request: IncrementalSessionSyncRequest,
+        canReuse: (Entry) -> Bool = { _ in true },
+        parse: (DiscoveredSessionFile<SourceKind>, Entry?) -> Entry?
+    ) -> IncrementalSessionSyncResult {
+        loadCacheIfNeeded(now: request.now)
+
+        let timeZoneChanged = cachedTimeZoneID != nil && cachedTimeZoneID != request.timeZoneID
+        if timeZoneChanged {
+            cache.removeAll()
+        }
+        cachedTimeZoneID = request.timeZoneID
+
+        var result = IncrementalSessionSyncResult(
+            filesStatted: files.count,
+            timeZoneChanged: timeZoneChanged
+        )
+        var activeKeys = Set<String>()
+        var updatedKeys = Set<String>()
+        var dirty = timeZoneChanged
+
+        for file in files {
+            activeKeys.insert(file.cacheKey)
+            if resolveFile(file, request: request, canReuse: canReuse, parse: parse, result: &result) {
+                updatedKeys.insert(file.cacheKey)
+                dirty = true
+            }
+        }
+
+        let previousCount = count
+        cache.prune(keeping: activeKeys)
+        if count != previousCount {
+            dirty = true
+        }
+
+        let didChange = dirty || cache.hasPendingLegacyMigration
+        if didChange {
+            cache.compactStaleHot(
+                now: request.now,
+                recentlyUpdated: updatedKeys,
+                activityDate: Self.activityDate(for:)
+            )
+            if let cacheName {
+                cache.persistIfNeeded(name: cacheName, in: cacheDir, now: request.now)
+            }
+        }
+        result.didChange = didChange
+        return result
+    }
+
+    private mutating func loadCacheIfNeeded(now: Date) {
+        guard !cache.loaded else { return }
+        cache.loaded = true
+        if let cacheName {
+            cache.load(name: cacheName, in: cacheDir, now: now, activityDate: Self.activityDate(for:))
+        }
+    }
+
+    private mutating func resolveFile<SourceKind>(
+        _ file: DiscoveredSessionFile<SourceKind>,
+        request: IncrementalSessionSyncRequest,
+        canReuse: (Entry) -> Bool,
+        parse: (DiscoveredSessionFile<SourceKind>, Entry?) -> Entry?,
+        result: inout IncrementalSessionSyncResult
+    ) -> Bool {
+        let mtimeSec = file.mtime.timeIntervalSince1970
+        let existing = request.forceFullScan ? nil : cache[file.cacheKey]
+        let reusableEntry: Entry? = existing.flatMap { canReuse($0) ? $0 : nil }
+
+        if let reusableEntry, Self.isExactCacheHit(reusableEntry, size: file.size, mtimeSec: mtimeSec) {
+            result.cacheHits += 1
+            return false
+        }
+
+        let isTailAppend = reusableEntry.map { Self.isTailAppendCandidate($0, size: file.size) } ?? false
+        let seed = isTailAppend ? reusableEntry : nil
+        guard let parsed = parse(file, seed) else { return false }
+
+        if isTailAppend {
+            result.tailAppends += 1
+        } else {
+            result.filesParsed += 1
+        }
+
+        cache.set(
+            parsed,
+            forKey: file.cacheKey,
+            wasCached: existing != nil,
+            now: request.now,
+            activityDate: Self.activityDate(for:)
+        )
+        return true
+    }
+
+    private static func isExactCacheHit(_ existing: Entry, size: Int, mtimeSec: Double) -> Bool {
+        existing.mtime == mtimeSec
+            && existing.size == size
+            && existing.offset == UInt64(size)
+    }
+
+    private static func isTailAppendCandidate(_ existing: Entry, size: Int) -> Bool {
+        existing.offset > 0 && UInt64(size) > existing.offset
+    }
+
+    static func activityDate(for entry: Entry) -> Date {
+        Date(timeIntervalSince1970: max(entry.mtime, entry.activityTimestamp ?? entry.mtime))
+    }
+}
