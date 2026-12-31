@@ -1,11 +1,9 @@
 import Foundation
-import Network
 import ZMeterCore
 
 /// Ephemeral IPv4 loopback (`127.0.0.1`) HTTP listener for system-browser OAuth callbacks.
-/// Modeled on `LoopbackHTTPServer`: binds strictly to `127.0.0.1` on an OS-assigned port,
-/// runs all socket I/O on a background queue, enforces bounded connections and timeouts,
-/// and stops automatically after delivering the first callback.
+/// Delegates loopback socket lifecycle, bounded connections, and incremental HTTP/1.1 framing
+/// to `LoopbackHTTPTransport`, and stops automatically after delivering the first callback.
 final class OAuthLoopbackListener: @unchecked Sendable {
     enum CallbackDecision: Equatable {
         case acceptSuccess(target: String)
@@ -17,15 +15,13 @@ final class OAuthLoopbackListener: @unchecked Sendable {
     private static let requestTimeoutSeconds: TimeInterval = 5
     static let defaultListenerTimeoutSeconds: TimeInterval = BrowserOAuthPKCE.defaultSessionTTL
 
-    private let queue = DispatchQueue(label: "com.zmeter.oauth-loopback", qos: .utility)
+    private let transport: LoopbackHTTPTransport
     private let expectedPath: String
     private let expectedState: String
     private let onReady: @Sendable (Int) -> Void
     private let onCallback: @Sendable (String) -> Void
     private let onError: @Sendable (String) -> Void
 
-    private var listener: NWListener?
-    private var activeSessions: [ObjectIdentifier: CallbackConnection] = [:]
     private var timeoutWorkItem: DispatchWorkItem?
     private var didDeliverResult = false
 
@@ -41,6 +37,17 @@ final class OAuthLoopbackListener: @unchecked Sendable {
         self.onReady = onReady
         self.onCallback = onCallback
         self.onError = onError
+        transport = LoopbackHTTPTransport(
+            configuration: .init(
+                queueLabel: "com.zmeter.oauth-loopback",
+                maxConcurrentConnections: Self.maxConcurrentConnections,
+                requestTimeoutSeconds: Self.requestTimeoutSeconds
+            )
+        )
+    }
+
+    deinit {
+        timeoutWorkItem?.cancel()
     }
 
     static func evaluateCallbackTarget(
@@ -95,120 +102,93 @@ final class OAuthLoopbackListener: @unchecked Sendable {
         )
     }
 
-    deinit {
-        listener?.cancel()
-        for session in activeSessions.values {
-            session.cancel()
-        }
-    }
-
     func start(timeout: TimeInterval = defaultListenerTimeoutSeconds) {
-        queue.async { [weak self] in
+        transport.queue.async { [weak self] in
             self?.startOnQueue(timeout: timeout)
         }
     }
 
     func stop() {
-        queue.async { [weak self] in
-            self?.stopOnQueue()
+        transport.stop { [weak self] in
+            self?.cancelTimeoutOnQueue()
         }
     }
 
     func stopSynchronously() {
-        queue.sync {
-            stopOnQueue()
+        transport.stopSynchronously {
+            cancelTimeoutOnQueue()
         }
     }
 
     private func startOnQueue(timeout: TimeInterval) {
         stopOnQueue()
         didDeliverResult = false
+        transport.startOnQueue(handlers: makeTransportHandlers())
 
-        let parameters = NWParameters.tcp
-        parameters.allowLocalEndpointReuse = true
-        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(
-            host: .ipv4(.loopback),
-            port: .any
-        )
-
-        let newListener: NWListener
-        do {
-            newListener = try NWListener(using: parameters)
-        } catch {
-            deliverError(ZMeterLogger.redact(error.localizedDescription))
-            return
-        }
-
-        listener = newListener
-        newListener.stateUpdateHandler = { [weak self] state in
-            self?.handleListenerState(state, listener: newListener)
-        }
-        newListener.newConnectionHandler = { [weak self] connection in
-            self?.acceptConnection(connection)
-        }
-        newListener.start(queue: queue)
-
+        guard !didDeliverResult else { return }
         let timeoutItem = DispatchWorkItem { [weak self] in
             self?.deliverError("Timed out waiting for browser OAuth callback.")
         }
         timeoutWorkItem = timeoutItem
-        queue.asyncAfter(deadline: .now() + max(5, timeout), execute: timeoutItem)
+        transport.queue.asyncAfter(deadline: .now() + max(5, timeout), execute: timeoutItem)
+    }
+
+    private func makeTransportHandlers() -> LoopbackHTTPTransport.Handlers {
+        let expectedPath = expectedPath
+        let expectedState = expectedState
+        let onAcceptTarget: (String) -> Void = { [weak self] target in
+            self?.deliverCallback(target)
+        }
+        return LoopbackHTTPTransport.Handlers(
+            onReady: { [weak self] boundPort in
+                guard let self else { return }
+                guard let port = boundPort, port > 0 else {
+                    deliverError("Failed to allocate loopback port for OAuth callback.")
+                    return
+                }
+                onReady(port)
+            },
+            onFailure: { [weak self] error in
+                self?.deliverError(ZMeterLogger.redact(error.localizedDescription))
+            },
+            shouldAcceptConnection: { [weak self] in
+                guard let self else { return false }
+                return !didDeliverResult
+            },
+            onRequest: { request in
+                Self.handleCallbackRequest(
+                    request,
+                    expectedPath: expectedPath,
+                    expectedState: expectedState,
+                    onAcceptTarget: onAcceptTarget
+                )
+            },
+            onParseFailure: { _ in
+                Self.htmlPayload(
+                    statusLine: "400 Bad Request",
+                    title: "Invalid Request",
+                    body: "Malformed OAuth callback."
+                )
+            },
+            onTimeout: {
+                Self.htmlPayload(
+                    statusLine: "408 Request Timeout",
+                    title: "Timed Out",
+                    body: "Sign-in request timed out."
+                )
+            },
+            onIncompleteEOF: { nil }
+        )
     }
 
     private func stopOnQueue() {
+        cancelTimeoutOnQueue()
+        transport.stopOnQueue()
+    }
+
+    private func cancelTimeoutOnQueue() {
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
-        listener?.stateUpdateHandler = nil
-        listener?.newConnectionHandler = nil
-        listener?.cancel()
-        listener = nil
-        for session in activeSessions.values {
-            session.cancel()
-        }
-        activeSessions.removeAll()
-    }
-
-    private func handleListenerState(_ state: NWListener.State, listener activeListener: NWListener) {
-        guard listener === activeListener else { return }
-        switch state {
-        case .ready:
-            guard let port = activeListener.port.map({ Int($0.rawValue) }), port > 0 else {
-                deliverError("Failed to allocate loopback port for OAuth callback.")
-                return
-            }
-            onReady(port)
-        case let .failed(error):
-            deliverError(ZMeterLogger.redact(error.localizedDescription))
-        case .cancelled, .setup, .waiting:
-            break
-        @unknown default:
-            break
-        }
-    }
-
-    private func acceptConnection(_ connection: NWConnection) {
-        guard !didDeliverResult, activeSessions.count < Self.maxConcurrentConnections else {
-            connection.cancel()
-            return
-        }
-        let expectedPath = expectedPath
-        let expectedState = expectedState
-        let session = CallbackConnection(
-            connection: connection,
-            queue: queue,
-            timeoutSeconds: Self.requestTimeoutSeconds,
-            expectedPath: expectedPath,
-            expectedState: expectedState,
-            onRequestTarget: { [weak self] target in
-                self?.deliverCallback(target)
-            }
-        )
-        let key = ObjectIdentifier(session)
-        activeSessions[key] = session
-        session.onComplete = { [weak self] in
-            self?.activeSessions.removeValue(forKey: key)
-        }
-        session.start()
     }
 
     private func deliverCallback(_ target: String) {
@@ -224,128 +204,49 @@ final class OAuthLoopbackListener: @unchecked Sendable {
         stopOnQueue()
         onError(message)
     }
-}
 
-private final class CallbackConnection {
-    private let connection: NWConnection
-    private let queue: DispatchQueue
-    private let timeoutSeconds: TimeInterval
-    private let expectedPath: String
-    private let expectedState: String
-    private let onRequestTarget: (String) -> Void
-
-    private var buffer = Data()
-    private var timeoutWorkItem: DispatchWorkItem?
-    private var finished = false
-    var onComplete: (() -> Void)?
-
-    init(
-        connection: NWConnection,
-        queue: DispatchQueue,
-        timeoutSeconds: TimeInterval,
+    private static func handleCallbackRequest(
+        _ request: LocalHTTPRequest,
         expectedPath: String,
         expectedState: String,
-        onRequestTarget: @escaping (String) -> Void
-    ) {
-        self.connection = connection
-        self.queue = queue
-        self.timeoutSeconds = timeoutSeconds
-        self.expectedPath = expectedPath
-        self.expectedState = expectedState
-        self.onRequestTarget = onRequestTarget
-    }
-
-    func start() {
-        let timeoutItem = DispatchWorkItem { [weak self] in
-            self?.sendHTML(statusLine: "408 Request Timeout", title: "Timed Out", body: "Sign-in request timed out.")
-        }
-        timeoutWorkItem = timeoutItem
-        queue.asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutItem)
-
-        connection.stateUpdateHandler = { [weak self] state in
-            switch state {
-            case .failed, .cancelled:
-                self?.finish()
-            case .setup, .waiting, .preparing, .ready:
-                break
-            @unknown default:
-                break
-            }
-        }
-        connection.start(queue: queue)
-        receiveNextChunk()
-    }
-
-    func cancel() {
-        finish()
-    }
-
-    private func receiveNextChunk() {
-        guard !finished else { return }
-        let remaining = max(1, (LocalAPIHTTPConstants.maxRequestBytes + 1) - buffer.count)
-        let chunkLimit = min(8192, remaining)
-        connection
-            .receive(minimumIncompleteLength: 1, maximumLength: chunkLimit) { [weak self] data, _, isComplete, error in
-                guard let self, !finished else { return }
-                if let data, !data.isEmpty {
-                    buffer.append(data)
-                }
-                if error != nil {
-                    finish()
-                    return
-                }
-                switch LocalHTTPParser.parseIncremental(buffer) {
-                case let .complete(request):
-                    handleParsedRequest(request)
-                case .failed:
-                    sendHTML(statusLine: "400 Bad Request", title: "Invalid Request", body: "Malformed OAuth callback.")
-                case .incomplete:
-                    if isComplete {
-                        finish()
-                    } else {
-                        receiveNextChunk()
-                    }
-                }
-            }
-    }
-
-    private func handleParsedRequest(_ request: LocalHTTPRequest) {
+        onAcceptTarget: @escaping (String) -> Void
+    ) -> LoopbackHTTPResponsePayload {
         guard request.method.uppercased() == "GET" else {
-            sendHTML(statusLine: "405 Method Not Allowed", title: "Method Not Allowed", body: "Expected GET callback.")
-            return
+            return htmlPayload(
+                statusLine: "405 Method Not Allowed",
+                title: "Method Not Allowed",
+                body: "Expected GET callback."
+            )
         }
-        let decision = OAuthLoopbackListener.evaluateCallbackTarget(
+        let decision = evaluateCallbackTarget(
             request.target,
             expectedPath: expectedPath,
             expectedState: expectedState
         )
         switch decision {
         case let .reject(statusLine, title, body):
-            sendHTML(statusLine: statusLine, title: title, body: body)
+            return htmlPayload(statusLine: statusLine, title: title, body: body)
         case let .acceptError(target, statusLine, title, body):
-            sendHTML(statusLine: statusLine, title: title, body: body) { [onRequestTarget] in
-                onRequestTarget(target)
+            return htmlPayload(statusLine: statusLine, title: title, body: body) {
+                onAcceptTarget(target)
             }
         case let .acceptSuccess(target):
-            sendHTML(
+            return htmlPayload(
                 statusLine: "200 OK",
                 title: "ZMeter Sign-In Received",
                 body: "Authentication response received. You can close this browser tab and return to ZMeter."
-            ) { [onRequestTarget] in
-                onRequestTarget(target)
+            ) {
+                onAcceptTarget(target)
             }
         }
     }
 
-    private func sendHTML(
+    private static func htmlPayload(
         statusLine: String,
         title: String,
         body: String,
         afterSend: (() -> Void)? = nil
-    ) {
-        guard !finished else { return }
-        timeoutWorkItem?.cancel()
-        timeoutWorkItem = nil
+    ) -> LoopbackHTTPResponsePayload {
         let html = """
         <!doctype html><html><head><meta charset="utf-8"><title>\(title)</title></head>
         <body style="font-family:-apple-system,sans-serif;padding:32px;max-width:480px;margin:auto;">
@@ -359,26 +260,6 @@ private final class CallbackConnection {
             + "Connection: close\r\n\r\n"
         var payload = Data(header.utf8)
         payload.append(bodyData)
-        connection.send(
-            content: payload,
-            contentContext: .finalMessage,
-            isComplete: true,
-            completion: .contentProcessed { [weak self] _ in
-                self?.finish()
-                afterSend?()
-            }
-        )
-    }
-
-    private func finish() {
-        guard !finished else { return }
-        finished = true
-        timeoutWorkItem?.cancel()
-        timeoutWorkItem = nil
-        connection.stateUpdateHandler = nil
-        connection.cancel()
-        let completion = onComplete
-        onComplete = nil
-        completion?()
+        return LoopbackHTTPResponsePayload(data: payload, afterSend: afterSend)
     }
 }
