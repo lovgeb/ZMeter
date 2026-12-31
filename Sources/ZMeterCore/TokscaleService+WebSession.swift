@@ -165,67 +165,101 @@ extension TokscaleService {
         var profileOmp: [ProviderQuota] = []
     }
 
+    private final class QuotaResultsCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var results = ConcurrentQuotaFetchResults()
+
+        func update(_ mutation: (inout ConcurrentQuotaFetchResults) -> Void) {
+            lock.lock()
+            mutation(&results)
+            lock.unlock()
+        }
+
+        func snapshot() -> ConcurrentQuotaFetchResults {
+            lock.lock()
+            defer { lock.unlock() }
+            return results
+        }
+    }
+
     func runConcurrentQuotaSources(
         profiles: [AccountProfile],
         extraEnv: [String: String],
         queue: DispatchQueue
     ) -> ConcurrentQuotaFetchResults {
         let group = DispatchGroup()
-        let lock = NSLock()
-        var results = ConcurrentQuotaFetchResults()
+        let collector = QuotaResultsCollector()
 
-        func dispatch(_ work: @escaping () -> Void) {
-            group.enter()
-            queue.async {
-                defer { group.leave() }
-                work()
-            }
-        }
+        enqueueBaseCLIQuotaSources(extraEnv: extraEnv, into: group, on: queue, collector: collector)
+        enqueueSecondaryQuotaSources(profiles: profiles, into: group, on: queue, collector: collector)
 
-        func write(_ mutation: () -> Void) {
-            lock.lock()
-            mutation()
-            lock.unlock()
-        }
+        group.wait()
+        return collector.snapshot()
+    }
 
-        dispatch { [self] in
+    private func enqueueBaseCLIQuotaSources(
+        extraEnv: [String: String],
+        into group: DispatchGroup,
+        on queue: DispatchQueue,
+        collector: QuotaResultsCollector
+    ) {
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
             let value = runTokscaleQuota(extraEnvironment: extraEnv)
-            write { results.tokscale = value }
+            collector.update { $0.tokscale = value }
         }
-        dispatch { [self] in
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
             let value = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
-            write { results.omp = value }
+            collector.update { $0.omp = value }
         }
-        dispatch { [self] in
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
             let value = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
-            write { results.agy = value }
+            collector.update { $0.agy = value }
         }
-        dispatch { [self] in
+    }
+
+    private func enqueueSecondaryQuotaSources(
+        profiles: [AccountProfile],
+        into group: DispatchGroup,
+        on queue: DispatchQueue,
+        collector: QuotaResultsCollector
+    ) {
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
             enqueueEnabledExtensions(into: group, on: queue) { value in
-                write { results.extensions = value }
+                collector.update { $0.extensions = value }
             }
         }
-        dispatch { [self] in
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
             enqueueDirectAPIBalances(profiles: profiles, into: group, on: queue) { value in
-                write { results.directAPI = value }
+                collector.update { $0.directAPI = value }
             }
         }
-        dispatch { [self] in
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
             enqueueWebSessionQuotas(profiles: profiles, into: group, on: queue) { value in
-                write { results.webSession = value }
+                collector.update { $0.webSession = value }
             }
         }
-        dispatch { [self] in
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
             enqueueActiveProfiles(profiles, into: group, on: queue) { profileTok, profileOmp in
-                write {
-                    results.profileTok = profileTok
-                    results.profileOmp = profileOmp
+                collector.update {
+                    $0.profileTok = profileTok
+                    $0.profileOmp = profileOmp
                 }
             }
         }
-
-        group.wait()
-        return results
     }
 
     func enqueueWebSessionQuotas(

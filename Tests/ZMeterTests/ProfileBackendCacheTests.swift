@@ -137,16 +137,29 @@ final class ProfileBackendCacheTests: XCTestCase {
         let recovered = service.pollSingleProfile(profile, extraEnv: extraEnv)
         XCTAssertEqual(recovered.tokscale.first?.sessionRemainingPercent, 84)
         XCTAssertEqual(recorder.snapshot(), ["tokscale", "omp", "omp", "omp", "tokscale"])
+    }
+
+    func testProfileBackendCacheExpiresAfterThirtyMinutes() throws {
+        let clock = MockClock(fixedDate())
+        let recorder = ToolRecorder()
+        let service = try makeService(clock: clock, recorder: recorder) { label in
+            label == "omp" ? self.makeOmpClaudePayload(remainingFraction: 0.72) : Data("[]".utf8)
+        }
+        let profile = AccountProfile(
+            id: "ttl-profile",
+            providerKey: "claude",
+            label: "TTL",
+            credentialSource: .configDirectoryPath("/tmp/claude-ttl")
+        )
+        let extraEnv = ["CLAUDE_CONFIG_DIR": "/tmp/claude-ttl"]
+
+        _ = service.pollSingleProfile(profile, extraEnv: extraEnv)
+        XCTAssertEqual(recorder.snapshot(), ["tokscale", "omp"])
 
         clock.advance(by: 31 * 60)
-        lock.lock()
-        ompShouldFail = false
-        tokReturnsWindow = false
-        lock.unlock()
-
         let afterExpiry = service.pollSingleProfile(profile, extraEnv: extraEnv)
         XCTAssertEqual(afterExpiry.omp.first?.sessionRemainingPercent, 72)
-        XCTAssertEqual(Array(recorder.snapshot().suffix(2)), ["tokscale", "omp"])
+        XCTAssertEqual(recorder.snapshot(), ["tokscale", "omp", "tokscale", "omp"])
     }
 
     func testProfileBackendCacheInvalidatesOnTestProfileAndCredentialChange() throws {
