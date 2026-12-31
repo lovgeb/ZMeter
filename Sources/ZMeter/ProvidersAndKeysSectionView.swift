@@ -20,7 +20,16 @@ struct ProvidersAndKeysSectionView: View {
         let partition = buildItems(detectedKeys: detectedKeys)
 
         return SettingsGroupCard(L("PROVIDERS & KEYS")) {
-            addProviderButton
+            HStack(spacing: 6) {
+                if store.quotaSettings.providerStatusChecksEnabled {
+                    ProviderStatusCheckNowButton(
+                        isDisabled: store.polledProviderStatusKeys.isEmpty
+                    ) {
+                        store.maybeFetchProviderStatuses(force: true)
+                    }
+                }
+                addProviderButton
+            }
         } content: {
             if isAddDropdownOpen {
                 ProviderAddDropdownView(
@@ -163,7 +172,8 @@ struct ProvidersAndKeysSectionView: View {
                 ProviderHealthDotView(
                     providerName: item.displayName,
                     status: store.providerStatus(forProvider: item.key),
-                    checksEnabled: store.quotaSettings.providerStatusChecksEnabled
+                    checksEnabled: store.quotaSettings.providerStatusChecksEnabled,
+                    checkFailed: store.hasFailedProviderStatusCheck(forProvider: item.key)
                 )
             }
             if item.isCustom {

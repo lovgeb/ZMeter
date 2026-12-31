@@ -167,6 +167,7 @@ final class Store: ObservableObject {
         didSet { _ = syncStatusBarState() }
     }
 
+    @Published var providerStatusFailureCounts: [String: Int] = [:]
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
     @Published private(set) var quotaHistory: QuotaHistorySnapshot {
         didSet {
@@ -600,6 +601,8 @@ final class Store: ObservableObject {
     var quotaNoticeGeneration: UInt64 = 0
     var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
+    var pendingProviderStatusKeys: Set<String> = []
+    var pendingProviderStatusForceAll = false
     let exchangeRateStore: ExchangeRateStore
     var exchangeRateTask: Task<Void, Never>?
     var localAPIServerStatusGeneration: UInt64 = 0
@@ -1238,6 +1241,7 @@ final class Store: ObservableObject {
         next.addProviderKey(key)
         applyQuotaSettings(next)
         refreshAllProviderKeyStates()
+        maybePollProviderStatusOnAddition(for: key)
     }
 
     func removeAddedProviderKey(_ rawKey: String) {
@@ -1250,6 +1254,7 @@ final class Store: ObservableObject {
         next.removeAddedProviderKey(key)
         applyQuotaSettings(next)
         clearAllCredentialsAndDrafts(forProvider: key)
+        pruneUnpolledProviderStatuses()
     }
 
     @discardableResult
@@ -2665,6 +2670,7 @@ final class Store: ObservableObject {
             }
             scheduleFlush(installedInventoryChanged: changed)
             refreshLocalRuntimes(force: false)
+            syncProviderStatusesForDetectedInventory()
         } else {
             checkDebugExport()
         }

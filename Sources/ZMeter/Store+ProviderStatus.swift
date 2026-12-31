@@ -9,11 +9,15 @@ struct ProviderStatusSummaryItem: Identifiable, Equatable, Sendable {
     let status: ProviderServiceStatus?
     let statusPageURL: URL
     let supportsLivePolling: Bool
+    var checkFailed: Bool = false
 }
 
 @MainActor
 extension Store {
-    /// Canonical provider keys eligible for upstream status polling, derived from
+    /// Consecutive failed polls required before expiring a previously cached provider status.
+    static let providerStatusMaxConsecutiveFailures = 3
+
+    /// Canonical provider keys eligible for dashboard outage banners, derived from
     /// active tracked quotas and configured subscriptions.
     var trackedProviderStatusKeys: [String] {
         var keys = Set<String>()
@@ -28,6 +32,19 @@ extension Store {
         return keys
             .filter { ProviderStatusEndpoint.endpoint(for: $0) != nil }
             .sorted()
+    }
+
+    /// Canonical provider keys eligible for upstream status polling, unioning active quotas,
+    /// non-empty subscriptions, locally detected providers, and manually added providers.
+    var polledProviderStatusKeys: [String] {
+        var keys = Set(trackedProviderStatusKeys)
+        for rawKey in Array(detectedCatalogProviderKeys()) + quotaSettings.addedProviderKeys {
+            let normalized = ProviderCatalog.normalizeProviderKey(rawKey)
+            if let endpoint = ProviderStatusEndpoint.endpoint(for: normalized) {
+                keys.insert(endpoint.providerKey)
+            }
+        }
+        return keys.sorted()
     }
 
     /// Active non-operational upstream incidents for currently tracked providers.
@@ -59,6 +76,8 @@ extension Store {
             providerStatusTask?.cancel()
             providerStatusTask = nil
             providerStatusInflight = false
+            pendingProviderStatusKeys.removeAll()
+            pendingProviderStatusForceAll = false
             lastProviderStatusFetch = nil
             _ = clearProviderStatusState()
             onUpdate?()
@@ -89,6 +108,13 @@ extension Store {
         return providerStatuses[key]
     }
 
+    func hasFailedProviderStatusCheck(forProvider rawKey: String) -> Bool {
+        guard quotaSettings.providerStatusChecksEnabled else { return false }
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        guard !key.isEmpty else { return false }
+        return (providerStatusFailureCounts[key] ?? 0) > 0
+    }
+
     func statusPageURL(forProvider rawKey: String) -> URL? {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return nil }
@@ -112,10 +138,11 @@ extension Store {
     }
 
     /// Active, subscribed, detected, or manually added providers with an official status page URL,
-    /// falling back to built-in catalog providers when none are active or detected.
+    /// falling back to built-in catalog links when none are active or detected.
     func providerStatusItems(chinese: Bool = prefersChinese) -> [ProviderStatusSummaryItem] {
         var resolvedKeys = collectedStatusProviderKeys().filter { statusPageURL(forProvider: $0) != nil }
-        if resolvedKeys.isEmpty {
+        let isFallback = resolvedKeys.isEmpty
+        if isFallback {
             resolvedKeys = Set(
                 ProviderCatalog.builtInEntries
                     .map(\.key)
@@ -130,12 +157,14 @@ extension Store {
                 customProviders: quotaSettings.customProviders,
                 chinese: chinese
             )
+            let supportsLivePolling = !isFallback && ProviderStatusEndpoint.supportsStatusPolling(for: key)
             return ProviderStatusSummaryItem(
                 providerKey: key,
                 displayName: displayName,
-                status: providerStatus(forProvider: key),
+                status: supportsLivePolling ? providerStatus(forProvider: key) : nil,
                 statusPageURL: url,
-                supportsLivePolling: ProviderStatusEndpoint.supportsStatusPolling(for: key)
+                supportsLivePolling: supportsLivePolling,
+                checkFailed: supportsLivePolling && hasFailedProviderStatusCheck(forProvider: key)
             )
         }
         .sorted { lhs, rhs in
@@ -160,101 +189,20 @@ extension Store {
         return keys
     }
 
-    /// Polls upstream provider status feeds on an independent TTL without blocking
-    /// or modifying local quota health.
-    func maybeFetchProviderStatuses(force: Bool = false) {
-        guard quotaSettings.providerStatusChecksEnabled else {
-            _ = clearProviderStatusState()
-            return
-        }
-        guard !providerStatusInflight else { return }
-        if !force, let last = lastProviderStatusFetch, now().timeIntervalSince(last) < providerStatusTTL {
-            return
-        }
-        let keys = trackedProviderStatusKeys
-        guard !keys.isEmpty else {
-            if !providerStatuses.isEmpty {
-                providerStatuses = [:]
-            }
-            return
-        }
-
-        providerStatusInflight = true
-        let statusService = providerStatusService
-        providerStatusTask?.cancel()
-        providerStatusTask = Task { [weak self] in
-            let fetched = await statusService.pollStatuses(for: keys)
-            guard !Task.isCancelled else { return }
-            self?.finishProviderStatusPoll(fetched)
-        }
-    }
-
-    private func clearProviderStatusState() -> Bool {
-        let didChange = !providerStatuses.isEmpty || !dismissedProviderIncidents.isEmpty
+    func clearProviderStatusState() -> Bool {
+        let didChange = !providerStatuses.isEmpty
+            || !providerStatusFailureCounts.isEmpty
+            || !dismissedProviderIncidents.isEmpty
         if !providerStatuses.isEmpty {
             providerStatuses = [:]
+        }
+        if !providerStatusFailureCounts.isEmpty {
+            providerStatusFailureCounts = [:]
         }
         if !dismissedProviderIncidents.isEmpty {
             dismissedProviderIncidents = [:]
         }
         DismissedProviderIncidentPersistence.clear(from: defaults)
         return didChange
-    }
-
-    private func finishProviderStatusPoll(_ fetched: [String: ProviderServiceStatus]) {
-        providerStatusInflight = false
-        providerStatusTask = nil
-        guard quotaSettings.providerStatusChecksEnabled else {
-            _ = clearProviderStatusState()
-            return
-        }
-        if !fetched.isEmpty {
-            lastProviderStatusFetch = now()
-        }
-        if applyProviderStatuses(fetched) {
-            onUpdate?()
-        }
-    }
-
-    /// Applies upstream status results independently of `applyQuotaFetchResult`.
-    /// Never modifies `quotas`, `quotaHealth`, or `lastSuccessfulQuotaFetch`.
-    /// Returns `true` when `providerStatuses` or `dismissedProviderIncidents` changed.
-    @discardableResult
-    func applyProviderStatuses(_ statuses: [String: ProviderServiceStatus]) -> Bool {
-        guard quotaSettings.providerStatusChecksEnabled else {
-            return clearProviderStatusState()
-        }
-        let tracked = Set(trackedProviderStatusKeys)
-        var merged = providerStatuses.filter { tracked.contains($0.key) }
-        for (rawKey, status) in statuses {
-            let key = QuotaParser.canonicalKey(for: rawKey)
-            guard tracked.contains(key) else { continue }
-            if let existing = merged[key], existing.isSemanticallyEqual(to: status) {
-                merged[key] = existing
-            } else {
-                merged[key] = status
-            }
-        }
-
-        var updatedDismissed = dismissedProviderIncidents
-        for (key, dismissed) in dismissedProviderIncidents {
-            guard tracked.contains(key) else {
-                updatedDismissed.removeValue(forKey: key)
-                continue
-            }
-            if let current = merged[key], dismissed.shouldAutoClear(for: current) {
-                updatedDismissed.removeValue(forKey: key)
-            }
-        }
-        let dismissedChanged = updatedDismissed != dismissedProviderIncidents
-        if dismissedChanged {
-            dismissedProviderIncidents = updatedDismissed
-            DismissedProviderIncidentPersistence.save(updatedDismissed, to: defaults)
-        }
-        let statusesChanged = merged != providerStatuses
-        if statusesChanged {
-            providerStatuses = merged
-        }
-        return statusesChanged || dismissedChanged
     }
 }

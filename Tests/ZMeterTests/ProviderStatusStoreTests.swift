@@ -24,9 +24,9 @@ final class ProviderStatusStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    func makeStore() throws -> Store {
+    func makeStore(providerStatusService: ProviderStatusService = ProviderStatusService()) throws -> Store {
         let defaults = try XCTUnwrap(testDefaults)
-        return Store(defaults: defaults, now: { self.anchorDate })
+        return Store(providerStatusService: providerStatusService, defaults: defaults, now: { self.anchorDate })
     }
 
     func makeQuota(provider: String, session: Double = 80, weekly: Double = 60) -> ProviderQuota {
