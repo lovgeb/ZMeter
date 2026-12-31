@@ -27,13 +27,11 @@ public extension ProviderCredentialRegistry {
     ) -> String? {
         guard let executablePath = candidatePaths.first(where: {
             FileManager.default.isExecutableFile(atPath: $0)
-        }) else { return nil }
-        guard let outputData = runBoundedGHAuthToken(
+        }), let outputData = runBoundedGHAuthToken(
             executablePath: executablePath,
             timeout: timeout,
             maxOutputBytes: maxOutputBytes
-        ) else { return nil }
-        guard let raw = String(bytes: outputData, encoding: .utf8) else { return nil }
+        ), let raw = String(bytes: outputData, encoding: .utf8) else { return nil }
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, !token.contains("\n"), !token.contains("\r") else { return nil }
         ZMeterLogger.registerSensitiveValue(token, forKey: KeychainStore.providerAccount(for: "copilot"))

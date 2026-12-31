@@ -31,9 +31,9 @@ public enum CursorLocalTokenReader {
                 at: dbPath,
                 tempPrefix: "cursor-state",
                 logger: logger
-            ) { db in
+            ) { database in
                 var found: String?
-                try db.query(
+                try database.query(
                     "SELECT value FROM ItemTable WHERE key = '\(accessTokenItemKey)' LIMIT 1"
                 ) { stmt in
                     if found == nil {
@@ -63,8 +63,8 @@ public enum CursorLocalTokenReader {
     /// Extracts the Cursor user ID (e.g. `user_01...`) from a plain JWT's `sub` claim when available.
     public static func extractUserID(fromJWT token: String) -> String? {
         let segments = token.split(separator: ".", omittingEmptySubsequences: false)
-        guard segments.count == 3 else { return nil }
-        guard let payloadData = decodeBase64URL(String(segments[1])),
+        guard segments.count == 3,
+              let payloadData = decodeBase64URL(String(segments[1])),
               let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
               let sub = (json["sub"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !sub.isEmpty else { return nil }

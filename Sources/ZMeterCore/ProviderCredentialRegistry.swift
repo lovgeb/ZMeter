@@ -240,7 +240,9 @@ public enum ProviderCredentialRegistry {
             self.source = source
         }
     }
+}
 
+extension ProviderCredentialRegistry {
     /// Resolves a single provider's credential and builds its isolated environment variable mapping.
     public static func resolvedEnvironment(
         for rawProviderKey: String,
@@ -262,8 +264,8 @@ public enum ProviderCredentialRegistry {
         guard let key = resolved.key, !key.isEmpty else {
             return ResolvedProviderEnvironment(environment: [:], key: nil, source: resolved.source)
         }
-        guard !resolved.source.isWebSessionBacked,
-              !(descriptor.supportsLocalCursorState && resolved.source == .localConfig) else {
+        let isLocalCursorSession = descriptor.supportsLocalCursorState && resolved.source == .localConfig
+        guard !resolved.source.isWebSessionBacked, !isLocalCursorSession else {
             return ResolvedProviderEnvironment(environment: [:], key: key, source: resolved.source)
         }
         var injected: [String: String] = [:]

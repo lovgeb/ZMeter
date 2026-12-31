@@ -175,8 +175,10 @@ public enum DirectAPIBalancePoller {
             return values
         }
     }
+}
 
-    public static func categorizeError(_ error: Error) -> DirectAPICategorizedError? {
+public extension DirectAPIBalancePoller {
+    static func categorizeError(_ error: Error) -> DirectAPICategorizedError? {
         if let directError = error as? DirectAPIBalanceError {
             return categorizeDirectError(directError)
         }
@@ -189,7 +191,7 @@ public enum DirectAPIBalancePoller {
         return nil
     }
 
-    public static func formatCurrency(_ amount: Double, currency rawCurrency: String) -> String {
+    static func formatCurrency(_ amount: Double, currency rawCurrency: String) -> String {
         let safeAmount = amount.isFinite ? amount : 0
         let sign = safeAmount < 0 ? "-" : ""
         let magnitude = abs(safeAmount)
@@ -208,7 +210,9 @@ public enum DirectAPIBalancePoller {
             return code.isEmpty ? "\(sign)$\(formatted)" : "\(sign)\(code) \(formatted)"
         }
     }
+}
 
+extension DirectAPIBalancePoller {
     // MARK: - Helpers
 
     static func executeHTTP(
