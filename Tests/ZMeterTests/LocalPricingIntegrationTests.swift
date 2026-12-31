@@ -157,6 +157,10 @@ final class LocalPricingIntegrationTests: XCTestCase {
 
         try Data(#"{"ollama/qwen3": {"input": 0, "output": 0}}"#.utf8).write(to: fileURL)
         store.reloadCustomPricing()
+        let deadline = Date().addingTimeInterval(5.0)
+        while store.localPricingResolver.overlayStatus != .loaded(count: 1, skippedCount: 0), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
         XCTAssertEqual(store.localPricingResolver.overlayStatus, .loaded(count: 1, skippedCount: 0))
 
         store.setAutoPriceLocalModels(false)

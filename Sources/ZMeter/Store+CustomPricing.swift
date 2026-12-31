@@ -9,41 +9,93 @@ extension Store {
         localPricingResolver.autoPriceLocalModels
     }
 
-    /// Updates the auto-`$0` local-model pricing preference, reloads the pricing resolver,
-    /// and recalculates the active snapshot.
+    /// Updates the auto-`$0` local-model pricing preference, reloads the pricing resolver
+    /// asynchronously on a background utility queue, and recalculates the active snapshot.
     func setAutoPriceLocalModels(_ enabled: Bool) {
         LocalPricingPersistence.saveAutoPriceLocalModels(enabled, to: defaults)
+        if localPricingResolver.autoPriceLocalModels != enabled {
+            localPricingResolver = LocalPricingResolver(
+                customRates: localPricingResolver.customRates,
+                autoPriceLocalModels: enabled,
+                overlayStatus: localPricingResolver.overlayStatus,
+                useBundledFallback: localPricingResolver.useBundledFallback
+            )
+        }
         reloadCustomPricing()
     }
 
-    /// Reloads `custom-pricing.json` from Application Support and recalculates the active snapshot.
-    func reloadCustomPricing() {
+    /// Reloads `custom-pricing.json` from Application Support on a background utility queue
+    /// and recalculates the active snapshot on `@MainActor`.
+    func reloadCustomPricing(notifyIfChangedOnly: Bool = false) {
+        localPricingRevision &+= 1
+        let revision = localPricingRevision
+        let fileURL = customPricingFileURL
+        let directoryURL = customPricingDirectoryURL
         let autoZero = LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
-        localPricingResolver = LocalPricingResolver.load(
-            from: customPricingFileURL,
-            allowedDirectory: customPricingDirectoryURL,
-            autoPriceLocalModels: autoZero
-        )
-        periodSubscriptionSummaryCache.invalidate()
-        rebuildSnapshotForPricingChange()
-        refreshSessionIndex(forceFullScan: false)
-        onUpdate?()
+        let loader = customPricingLoader
+        utilityQueue.async { [weak self] in
+            let loaded = loader(fileURL, directoryURL, autoZero)
+            DispatchQueue.main.async {
+                guard let self, revision == self.localPricingRevision else { return }
+                let changed = self.localPricingResolver != loaded
+                if changed {
+                    self.localPricingResolver = loaded
+                }
+                guard changed || !notifyIfChangedOnly else { return }
+                self.periodSubscriptionSummaryCache.invalidate()
+                self.rebuildSnapshotForPricingChange()
+                if !notifyIfChangedOnly || self.sessionIndexLastRefreshedAt != nil {
+                    self.refreshSessionIndex(forceFullScan: false)
+                }
+                self.onUpdate?()
+            }
+        }
     }
 
-    /// Ensures `custom-pricing.json` exists under Application Support (seeding a starter
-    /// template when missing) and opens it with the user's default editor.
+    /// Ensures `custom-pricing.json` exists under Application Support on a background utility
+    /// queue (seeding a starter template when missing) and opens it with the default editor
+    /// on `@MainActor`.
     func openCustomPricingFile() {
+        let fileURL = customPricingFileURL
+        let directoryURL = customPricingDirectoryURL
+        let preparer = customPricingFilePreparer
+        utilityQueue.async { [weak self] in
+            let createdStarterFile = preparer(fileURL, directoryURL)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if createdStarterFile {
+                    self.reloadCustomPricing()
+                }
+                _ = self.customPricingFileOpener(fileURL)
+            }
+        }
+    }
+
+    nonisolated static func defaultLoadCustomPricing(
+        fileURL: URL,
+        directoryURL: URL,
+        autoPriceLocalModels: Bool
+    ) -> LocalPricingResolver {
+        LocalPricingResolver.load(
+            from: fileURL,
+            allowedDirectory: directoryURL,
+            autoPriceLocalModels: autoPriceLocalModels
+        )
+    }
+
+    nonisolated static func defaultPrepareCustomPricingFile(
+        fileURL: URL,
+        directoryURL: URL
+    ) -> Bool {
         let fileManager = FileManager.default
-        let filePath = customPricingFileURL.path(percentEncoded: false)
+        let filePath = fileURL.path(percentEncoded: false)
         try? fileManager.createDirectory(
-            at: customPricingDirectoryURL,
+            at: directoryURL,
             withIntermediateDirectories: true
         )
-        if !fileManager.fileExists(atPath: filePath) {
-            let templateData = Data((LocalPricingResolver.starterTemplateJSON + "\n").utf8)
-            try? templateData.write(to: customPricingFileURL, options: .atomic)
-            reloadCustomPricing()
-        }
-        NSWorkspace.shared.open(customPricingFileURL)
+        guard !fileManager.fileExists(atPath: filePath) else { return false }
+        let templateData = Data((LocalPricingResolver.starterTemplateJSON + "\n").utf8)
+        try? templateData.write(to: fileURL, options: .atomic)
+        return true
     }
 }
