@@ -155,12 +155,7 @@ final class LocalRuntimeIncrementalLogReader: @unchecked Sendable {
         fileMatchesDay: Bool,
         cache: inout [String: CachedLogFileState]
     ) -> Int {
-        let maxBytes = LocalRuntimeLogParser.maxLogFileBytes
-        guard let metadata = BoundedFileReader.readMetadata(at: fileURL, followSymlinks: false) else {
-            cache.removeValue(forKey: canonicalPath)
-            return 0
-        }
-        guard metadata.size >= 0, UInt64(metadata.size) <= UInt64(maxBytes) else {
+        guard let metadata = Self.validMetadata(at: fileURL) else {
             cache.removeValue(forKey: canonicalPath)
             return 0
         }
@@ -280,6 +275,14 @@ final class LocalRuntimeIncrementalLogReader: @unchecked Sendable {
             committedActiveDate: parsed.committedActiveDate,
             dayKey: dayPrefix
         )
+    }
+
+    private static func validMetadata(at fileURL: URL) -> BoundedFileReader.FileMetadata? {
+        guard let metadata = BoundedFileReader.readMetadata(at: fileURL, followSymlinks: false) else { return nil }
+        if metadata.size < 0 || UInt64(metadata.size) > UInt64(LocalRuntimeLogParser.maxLogFileBytes) {
+            return nil
+        }
+        return metadata
     }
 
     private static func canonicalPath(for url: URL) -> String {
