@@ -265,16 +265,22 @@ struct SessionExplorerInspectorView: View {
 
 private extension SessionExplorerInspectorView {
     func turnBreakdownSection(_ session: IndexedSession) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let presentation = SessionTurnBreakdownPresentation(session: session)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(L("TURN BREAKDOWN"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .tracking(0.4)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Text("\(session.turnCount) \(session.turnCount == 1 ? L("turn") : L("turns"))")
+                Text(presentation.headerLabel)
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            if let notice = presentation.truncationNotice {
+                turnTruncationNotice(notice)
             }
 
             if session.turns.isEmpty {

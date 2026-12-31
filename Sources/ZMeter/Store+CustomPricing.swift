@@ -26,6 +26,7 @@ extension Store {
         )
         periodSubscriptionSummaryCache.invalidate()
         rebuildSnapshotForPricingChange()
+        refreshSessionIndex(forceFullScan: false)
         onUpdate?()
     }
 

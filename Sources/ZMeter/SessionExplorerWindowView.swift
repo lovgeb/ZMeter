@@ -45,6 +45,7 @@ struct SessionExplorerWindowView: View {
                 )
                 CardHairline()
                 splitBody(
+                    totalIndexedCount: allSessions.count,
                     visibleSessions: visibleSessions,
                     selectedSession: selectedSession,
                     tableWidth: tableWidth,
@@ -58,17 +59,11 @@ struct SessionExplorerWindowView: View {
             minHeight: SessionExplorerWindowController.defaultMinSize.height
         )
         .background(windowBackground)
-        .background {
-            Button("") {
-                state.requestSearchFocus()
-            }
-            .keyboardShortcut("/", modifiers: [])
-            .opacity(0.001)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-        }
         .onChange(of: state.focusSearchTrigger) { _ in
             isSearchFocused = true
+        }
+        .onChange(of: state.defocusSearchTrigger) { _ in
+            isSearchFocused = false
         }
         .onAppear {
             store.refreshSessionIndexIfNeeded()
@@ -94,6 +89,7 @@ struct SessionExplorerWindowView: View {
     }
 
     private func splitBody(
+        totalIndexedCount: Int,
         visibleSessions: [IndexedSession],
         selectedSession: IndexedSession?,
         tableWidth: CGFloat,
@@ -102,13 +98,15 @@ struct SessionExplorerWindowView: View {
         HStack(spacing: 12) {
             SessionExplorerTableView(
                 state: state,
+                totalIndexedCount: totalIndexedCount,
                 visibleSessions: visibleSessions,
                 selectedSessionID: selectedSession?.id,
                 isRefreshing: store.isRefreshingSessionIndex,
                 currencyContext: store.currencyDisplayContext,
                 paneBackground: paneBackground,
                 paneBorder: paneBorder,
-                availableWidth: tableWidth
+                availableWidth: tableWidth,
+                onRefreshIndex: { store.refreshSessionIndex(forceFullScan: true) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 

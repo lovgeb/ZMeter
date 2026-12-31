@@ -140,6 +140,7 @@ private struct T3TurnFoldState {
     var totalReasoning = 0
     var totalCost = 0.0
     var totalSavings = 0.0
+    var firstRecordedTurnIndex = 1
     var turnRecords: [SessionTurnRecord] = []
 
     mutating func fold(
@@ -154,7 +155,7 @@ private struct T3TurnFoldState {
         accumulateTotals(raw, cost: cost, savings: savings)
         recordModelUsage(raw, canonical: canonical, turnIndex: turnIndex)
 
-        guard turnRecords.count < maxTurnsPerSession else { return }
+        guard turnIndex >= firstRecordedTurnIndex, turnRecords.count < maxTurnsPerSession else { return }
         turnRecords.append(SessionTurnRecord(
             turnIndex: turnIndex,
             timestamp: raw.timestamp,
@@ -247,15 +248,17 @@ private struct T3SessionAccumulator {
         let sortedTurns = rawTurns.sorted { $0.timestamp < $1.timestamp }
         guard let first = sortedTurns.first, let last = sortedTurns.last else { return nil }
 
+        let boundedLimit = max(1, maxTurnsPerSession)
         var state = T3TurnFoldState()
-        state.turnRecords.reserveCapacity(min(sortedTurns.count, maxTurnsPerSession))
+        state.firstRecordedTurnIndex = max(1, sortedTurns.count - boundedLimit + 1)
+        state.turnRecords.reserveCapacity(min(sortedTurns.count, boundedLimit))
         for (index, raw) in sortedTurns.enumerated() {
             state.fold(
                 raw,
                 turnIndex: index + 1,
                 agentID: agentID,
                 pricingResolver: pricingResolver,
-                maxTurnsPerSession: maxTurnsPerSession
+                maxTurnsPerSession: boundedLimit
             )
         }
 

@@ -303,6 +303,8 @@ final class Store: ObservableObject {
     @Published var indexedSessions: [IndexedSession] = []
     @Published var isRefreshingSessionIndex = false
     var sessionIndexLastRefreshedAt: Date?
+    var pendingSessionIndexRefresh = false
+    var pendingSessionIndexForceFullScan = false
     @Published var extensionSecretSources: [String: APIKeySource] = [:]
     @Published var extensionSecretKeychainPresence: [String: Bool] = [:]
     @Published var extensionStatusNotices: [String: QuotaStatusNotice] = [:]
