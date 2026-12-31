@@ -3,7 +3,7 @@ import XCTest
 @testable import ZMeterCore
 
 final class IncrementalJSONLSessionStoreTests: XCTestCase {
-    private struct MockEntry: IncrementalSessionCacheEntry, Codable, Equatable {
+    fileprivate struct MockEntry: IncrementalSessionCacheEntry, Codable, Equatable {
         var mtime: Double
         var size: Int
         var offset: UInt64
