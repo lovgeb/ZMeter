@@ -228,7 +228,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
 }
 
 extension SessionIndexScanner {
-    func loadT3Sessions(
+    private func loadT3Sessions(
         request: T3SessionSyncRequest,
         stats: inout SessionIndexScanStats
     ) -> T3LoadResult {
@@ -239,16 +239,15 @@ extension SessionIndexScanner {
             dates: dates,
             stats: &stats
         )
-        let didChange: Bool
-        if synced.metrics.cacheHitWithoutSQLite {
-            didChange = false
+        let didChange: Bool = if synced.metrics.cacheHitWithoutSQLite {
+            false
         } else if synced.metrics.watermarkChecked,
                   synced.metrics.turnRowsScanned == 0,
                   !synced.metrics.didFullRebuild
         {
-            didChange = false
+            false
         } else {
-            didChange = synced.sessions != lastT3Sessions
+            synced.sessions != lastT3Sessions
         }
         lastT3Sessions = synced.sessions
         return T3LoadResult(sessions: synced.sessions, metrics: synced.metrics, didChange: didChange)
