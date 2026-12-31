@@ -188,6 +188,7 @@ public struct LocalAPIStateSnapshot: Equatable, Sendable {
 public final class LocalAPIStateBox: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: LocalAPIStateSnapshot
+    private var currentRevision: Int = 0
 
     public init(initial: LocalAPIStateSnapshot = .empty()) {
         storage = initial
@@ -200,9 +201,24 @@ public final class LocalAPIStateBox: @unchecked Sendable {
         return current
     }
 
+    public var revision: Int {
+        lock.lock()
+        let current = currentRevision
+        lock.unlock()
+        return current
+    }
+
+    public func readWithRevision() -> (snapshot: LocalAPIStateSnapshot, revision: Int) {
+        lock.lock()
+        let current = (storage, currentRevision)
+        lock.unlock()
+        return current
+    }
+
     public func update(_ next: LocalAPIStateSnapshot) {
         lock.lock()
         storage = next
+        currentRevision &+= 1
         lock.unlock()
     }
 }

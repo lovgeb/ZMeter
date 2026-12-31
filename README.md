@@ -169,6 +169,19 @@ open "zmeter://subscriptions?year=2026"
 - 添加 **Open URLs**（打开 URL）动作，填入 `zmeter://open`、`zmeter://settings` 或 `zmeter://subscriptions`。
 - 如需无打扰后台刷新，可使用 **Run Shell Script**（运行 Shell 脚本）动作执行 `/usr/bin/open -g "zmeter://refresh?silent=1"`。
 
+## 本地 HTTP API 与 MCP
+
+在「设置 → 通用 → LOCAL API & MCP」中可按需启用仅绑定 `127.0.0.1` 的只读本地 HTTP API 与 Streamable HTTP MCP 服务（默认端口 `19849`，端口发现文件位于 `~/.config/zmeter/api-port`）：
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /v1/health` | 返回服务状态、版本号、配额数据源健康度与上游服务状态 |
+| `GET /v1/quota[?provider=<key>]` | 返回当前配额窗口、余量百分比与重置时间 |
+| `GET /v1/usage` | 返回今日 / 本周 / 本月 / 全量用量汇总与实时活跃 Agent |
+| `GET /v1/history[?provider=<key>]` | 返回本地配额燃尽历史采样 |
+| `GET /v1/sessions[?date=...&limit=...&include_turns=true]` | 返回零 PII 会话摘要列表（默认 `limit=200`，上限 `1000`）。**注意**：为避免大响应阻塞轮询，默认省略逐轮 `turns` 明细（返回空数组 `[]`，同时保留 `turnCount` 及全部汇总字段）；如需逐轮 token 明细，请显式传入 `include_turns=true` |
+| `POST /mcp` | 无状态 Streamable HTTP MCP（JSON-RPC 2.0），提供 `quota_status`、`usage_summary`、`quota_history`、`provider_health` 四个只读工具 |
+
 ## 已知事项
 
 - 菜单栏空间不足时状态项会被折叠进 `«` 溢出区或隐藏在刘海后方（macOS 行为）；可 ⌘-拖拽调整图标位置让它常驻——ZMeter 为状态项设置了固定的 `autosaveName`，重启后会保留 ⌘-拖拽后的位置，并兼容 Ice 等菜单栏管理工具。若图标被隐藏无法点击，从 Finder、Spotlight 或启动台再次打开 ZMeter 即可直接唤出设置窗口。

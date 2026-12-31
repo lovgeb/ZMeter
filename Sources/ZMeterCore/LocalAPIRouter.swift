@@ -4,7 +4,27 @@ import Foundation
 public enum LocalAPIRouter {
     public static func handle(
         _ request: LocalHTTPRequest,
+        stateBox: LocalAPIStateBox,
+        cache: LocalAPIResponseCache? = nil,
+        expectedPort: Int? = nil,
+        now: Date = Date()
+    ) -> LocalHTTPResponse {
+        let (snapshot, revision) = stateBox.readWithRevision()
+        return handle(
+            request,
+            state: snapshot,
+            revision: revision,
+            cache: cache,
+            expectedPort: expectedPort,
+            now: now
+        )
+    }
+
+    public static func handle(
+        _ request: LocalHTTPRequest,
         state: LocalAPIStateSnapshot,
+        revision: Int? = nil,
+        cache: LocalAPIResponseCache? = nil,
         expectedPort: Int? = nil,
         now: Date = Date()
     ) -> LocalHTTPResponse {
@@ -29,24 +49,34 @@ public enum LocalAPIRouter {
                 message: "Cross-origin request rejected."
             )
         }
-        return route(request, state: state, now: now)
+        return route(request, state: state, revision: revision, cache: cache, now: now)
     }
 
     private static func route(
         _ request: LocalHTTPRequest,
         state: LocalAPIStateSnapshot,
+        revision: Int?,
+        cache: LocalAPIResponseCache?,
         now: Date
     ) -> LocalHTTPResponse {
         if request.routePath == "/mcp" {
             guard request.method == "POST" else { return .methodNotAllowed(allow: "POST") }
-            return LocalAPIMCPHandler.handle(body: request.body, state: state, now: now)
+            return LocalAPIMCPHandler.handle(
+                body: request.body,
+                state: state,
+                revision: revision,
+                cache: cache,
+                now: now
+            )
         }
-        return routeReadOnlyV1(request, state: state, now: now)
+        return routeReadOnlyV1(request, state: state, revision: revision, cache: cache, now: now)
     }
 
     private static func routeReadOnlyV1(
         _ request: LocalHTTPRequest,
         state: LocalAPIStateSnapshot,
+        revision: Int?,
+        cache: LocalAPIResponseCache?,
         now: Date
     ) -> LocalHTTPResponse {
         let supportedGetPaths: Set = ["/v1/health", "/v1/quota", "/v1/usage", "/v1/history", "/v1/sessions"]
@@ -58,27 +88,97 @@ public enum LocalAPIRouter {
             )
         }
         guard request.method == "GET" else { return .methodNotAllowed(allow: "GET") }
+        let cacheKey = makeCacheKey(
+            routePath: request.routePath,
+            queryItems: request.queryItems,
+            state: state,
+            revision: revision,
+            now: now
+        )
+        if let cache, let cacheKey, let cachedData = cache.data(for: cacheKey) {
+            return LocalHTTPResponse.json(body: cachedData)
+        }
         switch request.routePath {
         case "/v1/health":
-            return encodeJSONResponse(buildHealthPayload(state: state, now: now))
+            return encodeJSONResponse(buildHealthPayload(state: state, now: now), cache: cache, cacheKey: cacheKey)
         case "/v1/quota":
             return encodeJSONResponse(
-                buildQuotaPayload(state: state, provider: request.queryItems["provider"], now: now)
+                buildQuotaPayload(state: state, provider: request.queryItems["provider"], now: now),
+                cache: cache,
+                cacheKey: cacheKey
             )
         case "/v1/usage":
-            return encodeJSONResponse(buildUsagePayload(state: state, now: now))
+            return encodeJSONResponse(buildUsagePayload(state: state, now: now), cache: cache, cacheKey: cacheKey)
         case "/v1/sessions":
             return encodeJSONResponse(
-                buildSessionsPayload(state: state, queryItems: request.queryItems, now: now)
+                buildSessionsPayload(state: state, queryItems: request.queryItems, now: now),
+                cache: cache,
+                cacheKey: cacheKey
             )
         default:
             return encodeJSONResponse(
-                buildHistoryPayload(state: state, provider: request.queryItems["provider"])
+                buildHistoryPayload(state: state, provider: request.queryItems["provider"]),
+                cache: cache,
+                cacheKey: cacheKey
             )
         }
     }
 
-    public static func buildHealthPayload(
+    static func makeCacheKey(
+        routePath: String,
+        queryItems: [String: String] = [:],
+        state: LocalAPIStateSnapshot,
+        revision: Int?,
+        now: Date
+    ) -> LocalAPIResponseCacheKey? {
+        guard let revision else { return nil }
+        switch routePath {
+        case "/v1/quota":
+            let snapshot = state.cachedSnapshot
+            return LocalAPIResponseCacheKey(
+                revision: revision,
+                routePath: routePath,
+                normalizedQuery: normalizedProviderQuery(queryItems["provider"]),
+                ageSeconds: max(0, Int(snapshot.ageSeconds(relativeTo: now))),
+                isStale: snapshot.isStale(maxAge: ZMeterAppInfo.defaultQueryMaxAge, now: now)
+            )
+        case "/v1/usage":
+            let snapshot = state.cachedSnapshot
+            return LocalAPIResponseCacheKey(
+                revision: revision,
+                routePath: routePath,
+                ageSeconds: max(0, Int(snapshot.ageSeconds(relativeTo: now))),
+                isStale: snapshot.isStale(maxAge: ZMeterAppInfo.defaultQueryMaxAge, now: now)
+            )
+        case "/v1/history":
+            return LocalAPIResponseCacheKey(
+                revision: revision,
+                routePath: routePath,
+                normalizedQuery: normalizedProviderQuery(queryItems["provider"])
+            )
+        case "/v1/health":
+            return LocalAPIResponseCacheKey(revision: revision, routePath: routePath)
+        case "/v1/sessions":
+            return LocalAPIResponseCacheKey(
+                revision: revision,
+                routePath: routePath,
+                normalizedQuery: LocalAPIResponseCacheKey.normalizeQueryItems(queryItems)
+            )
+        default:
+            return nil
+        }
+    }
+
+    private static func normalizedProviderQuery(_ provider: String?) -> String {
+        guard let provider else { return "" }
+        let trimmed = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return "provider=\(QuotaParser.canonicalKey(for: trimmed))"
+    }
+}
+
+public extension LocalAPIRouter {
+    static func buildHealthPayload(
         state: LocalAPIStateSnapshot,
         now _: Date = Date()
     ) -> LocalAPIHealthPayload {
@@ -99,20 +199,31 @@ public enum LocalAPIRouter {
         )
     }
 
-    public static func buildQuotaPayload(
+    static func buildQuotaPayload(
         state: LocalAPIStateSnapshot,
         provider: String? = nil,
         now: Date = Date()
     ) -> LocalAPIQuotaPayload {
+        buildQuotaPayload(
+            state: state,
+            provider: provider,
+            now: now,
+            activeQuotasProvider: orderedActiveQuotas(from:settings:context:)
+        )
+    }
+
+    internal static func buildQuotaPayload(
+        state: LocalAPIStateSnapshot,
+        provider: String? = nil,
+        now: Date = Date(),
+        activeQuotasProvider: (CachedSnapshot, QuotaDisplaySettings, QuotaDefaultContext) -> [ProviderQuota]
+    ) -> LocalAPIQuotaPayload {
         let snapshot = state.cachedSnapshot
         let settings = state.quotaSettings
         let context = state.quotaDefaultContext
-        let ordered = prioritizedQuotas(from: snapshot, settings: settings, context: context)
-        let activeKeys = orderedActiveQuotas(
-            from: snapshot,
-            settings: settings,
-            context: context
-        ).map(\.accountKey)
+        let active = activeQuotasProvider(snapshot, settings, context)
+        let ordered = prioritizedQuotas(from: snapshot, settings: settings, active: active)
+        let activeKeys = active.map(\.accountKey)
 
         let filteredQuotas: [ProviderQuota]
         if let provider, !provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -138,19 +249,28 @@ public enum LocalAPIRouter {
         )
     }
 
-    public static func buildUsagePayload(
+    static func buildUsagePayload(
         state: LocalAPIStateSnapshot,
         now: Date = Date()
+    ) -> LocalAPIUsagePayload {
+        buildUsagePayload(
+            state: state,
+            now: now,
+            activeQuotasProvider: orderedActiveQuotas(from:settings:context:)
+        )
+    }
+
+    internal static func buildUsagePayload(
+        state: LocalAPIStateSnapshot,
+        now: Date = Date(),
+        activeQuotasProvider: (CachedSnapshot, QuotaDisplaySettings, QuotaDefaultContext) -> [ProviderQuota]
     ) -> LocalAPIUsagePayload {
         let snapshot = state.cachedSnapshot
         let settings = state.quotaSettings
         let context = state.quotaDefaultContext
-        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings, context: context)
-        let activeKeys = orderedActiveQuotas(
-            from: snapshot,
-            settings: settings,
-            context: context
-        ).map(\.canonicalKey)
+        let active = activeQuotasProvider(snapshot, settings, context)
+        let visibleQuotas = prioritizedQuotas(from: snapshot, settings: settings, active: active)
+        let activeKeys = active.map(\.canonicalKey)
         let age = max(0, Int(snapshot.ageSeconds(relativeTo: now)))
         let isStale = snapshot.isStale(maxAge: ZMeterAppInfo.defaultQueryMaxAge, now: now)
         return LocalAPIUsagePayload(
@@ -173,7 +293,7 @@ public enum LocalAPIRouter {
         )
     }
 
-    public static func buildHistoryPayload(
+    static func buildHistoryPayload(
         state: LocalAPIStateSnapshot,
         provider: String? = nil
     ) -> QuotaHistorySnapshot {
@@ -192,14 +312,21 @@ public enum LocalAPIRouter {
         )
     }
 
-    public static func encodeISO8601JSON(_ value: some Encodable) throws -> Data {
+    static func encodeISO8601JSON(_ value: some Encodable) throws -> Data {
         let encoder = SnapshotCache.makeEncoder()
         return try encoder.encode(value)
     }
 
-    private static func encodeJSONResponse(_ value: some Encodable) -> LocalHTTPResponse {
+    private static func encodeJSONResponse(
+        _ value: some Encodable,
+        cache: LocalAPIResponseCache?,
+        cacheKey: LocalAPIResponseCacheKey?
+    ) -> LocalHTTPResponse {
         do {
             let data = try encodeISO8601JSON(value)
+            if let cache, let cacheKey {
+                cache.store(data, for: cacheKey)
+            }
             return LocalHTTPResponse.json(body: data)
         } catch {
             return LocalHTTPResponse.error(
@@ -213,13 +340,8 @@ public enum LocalAPIRouter {
     private static func prioritizedQuotas(
         from snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings,
-        context: QuotaDefaultContext
+        active: [ProviderQuota]
     ) -> [ProviderQuota] {
-        let active = orderedActiveQuotas(
-            from: snapshot,
-            settings: settings,
-            context: context
-        )
         let activeKeys = Set(active.map(\.accountKey))
         let remaining = snapshot.quotas.filter {
             !activeKeys.contains($0.accountKey) && !settings.isProviderHidden($0.accountKey)
@@ -227,7 +349,7 @@ public enum LocalAPIRouter {
         return active + remaining
     }
 
-    static func orderedActiveQuotas(
+    internal static func orderedActiveQuotas(
         from snapshot: CachedSnapshot,
         settings: QuotaDisplaySettings,
         context: QuotaDefaultContext

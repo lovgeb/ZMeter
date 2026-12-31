@@ -21,12 +21,13 @@ enum LocalAPIServerStatus: Equatable, Sendable {
 }
 
 /// Opt-in, read-only HTTP/1.1 & Streamable HTTP MCP listener bound strictly to IPv4 `127.0.0.1`.
-/// All socket accept, read, parse, and response serialization run on a dedicated background queue
-/// and never block `@MainActor`.
+/// Socket accept, read, parse, timeout, and send lifecycle stay on the serial control queue, while
+/// request routing and response serialization run on a concurrent worker queue without blocking `@MainActor`.
 final class LoopbackHTTPServer: @unchecked Sendable {
     private static let maxConcurrentConnections = 32
 
     private let stateBox: LocalAPIStateBox
+    private let responseCache: LocalAPIResponseCache
     private let portFileURL: URL
     private let onStatusChange: @Sendable (LocalAPIServerStatus) -> Void
     private let transport: LoopbackHTTPTransport
@@ -36,17 +37,20 @@ final class LoopbackHTTPServer: @unchecked Sendable {
 
     init(
         stateBox: LocalAPIStateBox,
+        responseCache: LocalAPIResponseCache = LocalAPIResponseCache(),
         portFileURL: URL = LocalAPIPortFile.defaultURL,
         onStatusChange: @escaping @Sendable (LocalAPIServerStatus) -> Void
     ) {
         self.stateBox = stateBox
+        self.responseCache = responseCache
         self.portFileURL = portFileURL
         self.onStatusChange = onStatusChange
         transport = LoopbackHTTPTransport(
             configuration: .init(
                 queueLabel: "com.zmeter.local-api",
                 maxConcurrentConnections: Self.maxConcurrentConnections,
-                requestTimeoutSeconds: LocalAPIHTTPConstants.requestTimeoutSeconds
+                requestTimeoutSeconds: LocalAPIHTTPConstants.requestTimeoutSeconds,
+                workerQueueLabel: "com.zmeter.local-api.worker"
             )
         )
     }
@@ -84,6 +88,7 @@ final class LoopbackHTTPServer: @unchecked Sendable {
         }
 
         let stateBox = stateBox
+        let responseCache = responseCache
         let handlers = LoopbackHTTPTransport.Handlers(
             onReady: { [weak self] boundPort in
                 self?.handleReady(boundPort: boundPort ?? port)
@@ -92,8 +97,12 @@ final class LoopbackHTTPServer: @unchecked Sendable {
                 self?.handleListenerError(error, port: port)
             },
             onRequest: { request in
-                let snapshot = stateBox.snapshot
-                let response = LocalAPIRouter.handle(request, state: snapshot, expectedPort: port)
+                let response = LocalAPIRouter.handle(
+                    request,
+                    stateBox: stateBox,
+                    cache: responseCache,
+                    expectedPort: port
+                )
                 return LoopbackHTTPResponsePayload(response)
             }
         )
