@@ -241,11 +241,16 @@ private extension AccountProfilesSectionView {
     var folderPickerRow: some View {
         let folderLabel = AccountProfile.configFolderLabel(for: newProviderKey)
         let trimmedPath = newDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayPath = PersonalInfoRedaction.configFolderDisplayPath(
+            trimmedPath,
+            abbreviate: Self.abbreviateHomePath,
+            hidePersonalInfo: store.quotaSettings.hidePersonalInfo
+        )
         return HStack(spacing: 6) {
             Text(
                 trimmedPath.isEmpty
-                    ? "\(folderLabel) — \(L("No folder selected"))"
-                    : "\(folderLabel): \(Self.abbreviateHomePath(trimmedPath))"
+                    ? "\(folderLabel) — \(displayPath)"
+                    : "\(folderLabel): \(displayPath)"
             )
             .font(ZType.micro)
             .foregroundStyle(trimmedPath.isEmpty ? .secondary : .primary)

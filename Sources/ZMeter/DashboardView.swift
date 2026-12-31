@@ -582,6 +582,7 @@ struct DashboardView: View {
                     ProjectsBreakdownCardView(
                         period: period,
                         currencyContext: store.currencyDisplayContext,
+                        hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
                         onOpenProjectExplorer: { projectKey, projectName in
                             store.openSessionExplorer(projectKey: projectKey, projectName: projectName)
                         }
@@ -1521,7 +1522,13 @@ struct DashboardView: View {
         if !items.isEmpty {
             let resetStyle = store.quotaSettings.resetTimeDisplayStyle
             let tooltip = Self.otherQuotaTooltip(
-                quota, orientation: orientation, paceSchedule: paceSchedule, resetTimeDisplayStyle: resetStyle, now: now
+                quota,
+                allQuotas: store.quotas,
+                hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
+                orientation: orientation,
+                paceSchedule: paceSchedule,
+                resetTimeDisplayStyle: resetStyle,
+                now: now
             )
             let hasWindowBar = items.contains { $0.percent != nil && ($0.pace != nil || $0.resetsAt != nil) }
             if hasWindowBar {
@@ -1605,11 +1612,13 @@ struct DashboardView: View {
         )
         let isExpanded = state.expandedQuotaProviders.contains(quota.canonicalKey)
         let hasBurndownWindow = items.contains { $0.window != nil && $0.percent != nil }
+        let hideInfo = store.quotaSettings.hidePersonalInfo
+        let providerTitle = quota.displayTitle(in: store.quotas, hidePersonalInfo: hideInfo)
         return VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 6) {
                     quotaProviderHeaderButton(
-                        provider: quota.displayTitle,
+                        provider: providerTitle,
                         providerKey: quota.canonicalKey,
                         isExpanded: isExpanded,
                         hasBurndownWindow: hasBurndownWindow
@@ -1623,7 +1632,7 @@ struct DashboardView: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     quotaProviderHeaderButton(
-                        provider: quota.displayTitle,
+                        provider: providerTitle,
                         providerKey: quota.canonicalKey,
                         isExpanded: isExpanded,
                         hasBurndownWindow: hasBurndownWindow
@@ -1859,7 +1868,11 @@ struct DashboardView: View {
     ) -> some View {
         let hasPct = items.contains { $0.percent != nil && $0.value.hasSuffix("%") }
         let suffix = QuotaOrientationFormatter.suffixLabel(orientation: orientation)
-        let providerTitle = hasPct ? "\(quota.displayTitle) · \(suffix)" : quota.displayTitle
+        let baseTitle = quota.displayTitle(
+            in: store.quotas,
+            hidePersonalInfo: store.quotaSettings.hidePersonalInfo
+        )
+        let providerTitle = hasPct ? "\(baseTitle) · \(suffix)" : baseTitle
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 8) {
                 Text(providerTitle)
@@ -1980,6 +1993,8 @@ struct DashboardView: View {
 
     static func otherQuotaTooltip(
         _ quota: ProviderQuota,
+        allQuotas: [ProviderQuota] = [],
+        hidePersonalInfo: Bool = false,
         orientation: StatusBarQuotaOrientation = .remaining,
         paceSchedule: QuotaPaceSchedule = .default,
         resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
@@ -1988,7 +2003,8 @@ struct DashboardView: View {
         calendar: Calendar = .current,
         locale: Locale? = nil
     ) -> String {
-        var lines = [quota.plan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(quota.plan)"]
+        let resolvedAllQuotas = allQuotas.isEmpty ? [quota] : allQuotas
+        var lines = [quota.headerTitle(in: resolvedAllQuotas, hidePersonalInfo: hidePersonalInfo)]
         var usedSchedule = false
         for metric in quota.metrics {
             var pieces: [String] = [metric.label]

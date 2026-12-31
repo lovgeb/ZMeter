@@ -888,7 +888,12 @@ private let zhMap: [String: String] = [
     "No indexed sessions match your current search or filters.": "没有已索引会话匹配当前搜索或筛选条件。",
     "Refresh Index": "刷新索引",
     "Show All Sessions": "显示全部会话",
-    "Reset Filters": "重置筛选"
+    "Reset Filters": "重置筛选",
+    "Hide personal info": "隐藏个人信息",
+    "Mask account names, plan tiers, project names, and folder paths":
+        "隐藏账号名称、套餐等级、项目名称和文件夹路径",
+    "Hidden folder": "已隐藏文件夹",
+    "Project %d": "项目 %d"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

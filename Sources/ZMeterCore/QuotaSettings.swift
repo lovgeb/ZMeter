@@ -233,6 +233,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var agentMonthlySpendCapsUSD: [String: Double] = [:]
     public var preferredCurrency: PreferredCurrency = .auto
     public var localRuntimeSettings: LocalRuntimeSettings = .default
+    public var hidePersonalInfo: Bool = false
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -265,7 +266,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         monthlySpendCapUSD: Double? = nil,
         agentMonthlySpendCapsUSD: [String: Double] = [:],
         preferredCurrency: PreferredCurrency = .auto,
-        localRuntimeSettings: LocalRuntimeSettings = .default
+        localRuntimeSettings: LocalRuntimeSettings = .default,
+        hidePersonalInfo: Bool = false
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -304,6 +306,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.agentMonthlySpendCapsUSD = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
         self.preferredCurrency = preferredCurrency
         self.localRuntimeSettings = localRuntimeSettings.sanitized
+        self.hidePersonalInfo = hidePersonalInfo
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -336,6 +339,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case agentMonthlySpendCapsUSD
         case preferredCurrency
         case localRuntimeSettings
+        case hidePersonalInfo
     }
 
     public init(from decoder: Decoder) throws {
@@ -436,6 +440,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             LocalRuntimeSettings.self,
             forKey: .localRuntimeSettings
         ))?.sanitized ?? .default
+        hidePersonalInfo = try container.decodeIfPresent(Bool.self, forKey: .hidePersonalInfo) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -487,6 +492,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         if sanitizedLocalRuntimes != .default {
             try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
         }
+        try container.encode(hidePersonalInfo, forKey: .hidePersonalInfo)
     }
 
     private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -915,7 +921,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             monthlySpendCapUSD: monthlySpendCapUSD,
             agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD,
             preferredCurrency: preferredCurrency,
-            localRuntimeSettings: localRuntimeSettings.sanitized
+            localRuntimeSettings: localRuntimeSettings.sanitized,
+            hidePersonalInfo: hidePersonalInfo
         )
     }
 

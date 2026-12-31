@@ -66,6 +66,8 @@ struct QuotaSettingsView: View {
                 PreferredCurrencySettingsRow()
                 CardHairline()
                 providerStatusChecksSection()
+                CardHairline()
+                hidePersonalInfoSection()
             }
             PaceScheduleSettingsSection()
             SpendBudgetSettingsSection()
@@ -134,15 +136,21 @@ struct QuotaSettingsView: View {
             uniquingKeysWith: { first, _ in first }
         )
 
+        let hidePersonalInfo = settings.hidePersonalInfo
         let candidates: [MenuBarCandidate] = {
             var seen = Set<String>()
             var rows: [MenuBarCandidate] = []
             for key in effectiveSelectedKeys where seen.insert(key).inserted {
                 let quota = windowByKey[key]
+                let displayName = quota?.displayTitle(in: detected, hidePersonalInfo: hidePersonalInfo)
+                    ?? PersonalInfoRedaction.displayName(
+                        forAccountKey: key,
+                        profiles: store.accountProfiles,
+                        hidePersonalInfo: hidePersonalInfo
+                    )
                 rows.append(MenuBarCandidate(
                     key: key,
-                    displayName: quota?.displayTitle
-                        ?? QuotaParser.displayName(forAccountKey: key, profiles: store.accountProfiles),
+                    displayName: displayName,
                     quota: quota,
                     isSelected: true
                 ))
@@ -150,7 +158,7 @@ struct QuotaSettingsView: View {
             for quota in windowDetected where seen.insert(quota.accountKey).inserted {
                 rows.append(MenuBarCandidate(
                     key: quota.accountKey,
-                    displayName: quota.displayTitle,
+                    displayName: quota.displayTitle(in: detected, hidePersonalInfo: hidePersonalInfo),
                     quota: quota,
                     isSelected: false
                 ))
@@ -184,8 +192,12 @@ struct QuotaSettingsView: View {
         let hiddenProviderItems = settings.hiddenProviderKeys.map { key in
             HiddenProviderItem(
                 key: key,
-                name: detectedByKey[key]?.displayTitle
-                    ?? QuotaParser.displayName(forAccountKey: key, profiles: store.accountProfiles)
+                name: detectedByKey[key]?.displayTitle(in: detected, hidePersonalInfo: hidePersonalInfo)
+                    ?? PersonalInfoRedaction.displayName(
+                        forAccountKey: key,
+                        profiles: store.accountProfiles,
+                        hidePersonalInfo: hidePersonalInfo
+                    )
             )
         }
         let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
@@ -485,6 +497,30 @@ struct QuotaSettingsView: View {
             Toggle("", isOn: Binding(
                 get: { store.quotaSettings.providerStatusChecksEnabled },
                 set: { store.setProviderStatusChecksEnabled($0) }
+            ))
+            .labelsHidden()
+            .toggleStyle(ZSwitchStyle())
+            .fixedSize()
+        }
+        .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func hidePersonalInfoSection() -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Hide personal info"))
+                    .font(ZType.rowTitle)
+                    .foregroundStyle(.primary)
+                Text(L("Mask account names, plan tiers, project names, and folder paths"))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Toggle("", isOn: Binding(
+                get: { store.quotaSettings.hidePersonalInfo },
+                set: { store.setHidePersonalInfo($0) }
             ))
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
@@ -1037,27 +1073,33 @@ struct QuotaSettingsView: View {
         if isSample || mode.items.isEmpty {
             return mode.placeholderStyle.legend(orientation: orientation)
         }
+        let allQuotas = store.quotas
+        let hidePersonalInfo = store.quotaSettings.hidePersonalInfo
         if let uniform = mode.uniformStyle {
             let legend = uniform.legend(orientation: orientation)
             guard mode.items.count > 1 else { return legend }
-            let names = mode.items.map(\.quota.displayTitle).joined(separator: " → ")
+            let names = mode.items
+                .map { $0.quota.displayTitle(in: allQuotas, hidePersonalInfo: hidePersonalInfo) }
+                .joined(separator: " → ")
             let orderLabel = prefersChinese ? "从左到右：\(names)" : "Left to right: \(names)"
             return "\(legend)\n\(orderLabel)"
         }
         let labeledNames = mode.items.map { item in
             let styleName = item.style.shortTitle
+            let title = item.quota.displayTitle(in: allQuotas, hidePersonalInfo: hidePersonalInfo)
             return prefersChinese
-                ? "\(item.quota.displayTitle)（\(styleName)）"
-                : "\(item.quota.displayTitle) (\(styleName))"
+                ? "\(title)（\(styleName)）"
+                : "\(title) (\(styleName))"
         }.joined(separator: " → ")
         let orderLine = prefersChinese ? "从左到右：\(labeledNames)" : "Left to right: \(labeledNames)"
 
         var groups: [(style: StatusBarProviderStyle, providers: [String])] = []
         for item in mode.items {
+            let title = item.quota.displayTitle(in: allQuotas, hidePersonalInfo: hidePersonalInfo)
             if let idx = groups.firstIndex(where: { $0.style == item.style }) {
-                groups[idx].providers.append(item.quota.displayTitle)
+                groups[idx].providers.append(title)
             } else {
-                groups.append((style: item.style, providers: [item.quota.displayTitle]))
+                groups.append((style: item.style, providers: [title]))
             }
         }
         let sep = prefersChinese ? "：" : ": "
@@ -1758,9 +1800,13 @@ struct QuotaSettingsView: View {
         quota: ProviderQuota,
         isOptedIn: Bool
     ) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        let displayTitle = quota.displayTitle(
+            in: store.quotas,
+            hidePersonalInfo: store.quotaSettings.hidePersonalInfo
+        )
+        return HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(quota.displayTitle)
+                Text(displayTitle)
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -1771,15 +1817,15 @@ struct QuotaSettingsView: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
-            hideProviderButton(key: quota.accountKey, displayName: quota.displayTitle)
-            Toggle(quota.displayTitle, isOn: Binding(
+            hideProviderButton(key: quota.accountKey, displayName: displayTitle)
+            Toggle(displayTitle, isOn: Binding(
                 get: { isOptedIn },
                 set: { _ in store.toggleTodayCardProvider(quota.accountKey) }
             ))
             .labelsHidden()
             .toggleStyle(ZSwitchStyle())
             .fixedSize()
-            .accessibilityLabel(quota.displayTitle)
+            .accessibilityLabel(displayTitle)
         }
         .hoverRowHighlight()
         .contextMenu {

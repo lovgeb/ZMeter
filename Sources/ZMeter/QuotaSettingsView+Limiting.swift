@@ -122,9 +122,16 @@ extension QuotaSettingsView {
         colorScheme: ColorScheme
     ) -> some View {
         let accent = bannerTint(for: selection, colorScheme: colorScheme)
+        let providerName = PersonalInfoRedaction.limitingProviderName(
+            providerKey: selection.providerKey,
+            fallbackName: selection.providerName,
+            in: store.quotas,
+            hidePersonalInfo: store.quotaSettings.hidePersonalInfo
+        )
         let bannerText = LimitingQuotaFormatter.settingsBannerText(
             for: selection,
-            orientation: orientation
+            orientation: orientation,
+            providerNameOverride: providerName
         )
         return HStack(alignment: .center, spacing: 6) {
             Circle()

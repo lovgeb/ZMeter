@@ -35,6 +35,8 @@ struct StatusTooltipFingerprint: Equatable {
     let lastSuccessfulQuotaFetch: Date?
     let providerStatuses: [String: ProviderServiceStatus]
     let limitingSelection: LimitingQuotaSelection?
+    let hidePersonalInfo: Bool
+    let redactedAccountOrder: [String]
     let chinese: Bool
     let timeZoneIdentifier: String
     let staleAgeMinuteBucket: Int?
@@ -108,6 +110,10 @@ extension AppDelegate {
             lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
             providerStatuses: providerStatuses,
             limitingSelection: limitingSelection,
+            hidePersonalInfo: settings.hidePersonalInfo,
+            redactedAccountOrder: settings.hidePersonalInfo
+                ? store.quotas.map { "\($0.canonicalKey)|\($0.accountKey)" }
+                : [],
             chinese: prefersChinese,
             timeZoneIdentifier: Calendar.current.timeZone.identifier,
             staleAgeMinuteBucket: StatusTooltipFingerprint.staleAgeMinuteBucket(

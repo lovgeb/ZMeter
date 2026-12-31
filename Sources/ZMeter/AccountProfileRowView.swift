@@ -76,10 +76,16 @@ struct AccountProfileRowView: View {
     private var profileIdentity: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
-                Text(profile.displayTitle)
-                    .font(ZType.rowTitleBold)
-                    .foregroundStyle(profile.isPaused ? .secondary : .primary)
-                    .lineLimit(1)
+                Text(
+                    PersonalInfoRedaction.displayTitle(
+                        for: profile,
+                        in: store.accountProfiles,
+                        hidePersonalInfo: store.quotaSettings.hidePersonalInfo
+                    )
+                )
+                .font(ZType.rowTitleBold)
+                .foregroundStyle(profile.isPaused ? .secondary : .primary)
+                .lineLimit(1)
                 if profile.isPaused {
                     Text(L("Paused"))
                         .font(ZType.microMedium)
@@ -342,9 +348,11 @@ private extension AccountProfileRowView {
             return L("Default environment")
         case let .configDirectoryPath(path):
             let folderLabel = AccountProfile.configFolderLabel(for: profile.providerKey)
-            let displayPath = path.isEmpty
-                ? L("No folder selected")
-                : AccountProfilesSectionView.abbreviateHomePath(path)
+            let displayPath = PersonalInfoRedaction.configFolderDisplayPath(
+                path,
+                abbreviate: AccountProfilesSectionView.abbreviateHomePath,
+                hidePersonalInfo: store.quotaSettings.hidePersonalInfo
+            )
             return "\(folderLabel): \(displayPath)"
         case .keychainSlot:
             return store.hasKeychainAPIKey(forProfile: profile)

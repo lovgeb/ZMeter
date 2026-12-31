@@ -240,6 +240,8 @@ extension AppDelegate {
                 providerStatuses: scopedStatuses,
                 limitingSelection: limitingSelection,
                 usageHeaderLines: usageHeader,
+                allQuotas: store.quotas,
+                hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
                 now: currentNow
             )
             controller.lastTooltipFingerprint = fingerprint
