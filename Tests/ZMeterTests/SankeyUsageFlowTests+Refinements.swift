@@ -277,11 +277,11 @@ extension SankeySelectionAndCacheTests {
         var state = SankeySelectionState()
 
         // Pure hover -> no pinnedNodeTarget (zero hover jitter)
-        state.hover(.agent("claude"))
+        state.hovered = .agent("claude")
         XCTAssertNil(state.pinnedNodeTarget(in: graph, selectedAgentID: nil))
 
         // Selected agent + hovering a flow row -> pinnedNodeTarget stays .agent("claude")
-        state.hover(.flow(agentID: "claude", modelID: "sonnet"))
+        state.hovered = .flow(agentID: "claude", modelID: "sonnet")
         XCTAssertEqual(state.pinnedNodeTarget(in: graph, selectedAgentID: "claude"), .agent("claude"))
 
         // Pinned flow -> nil (collapses counterpart breakdown)

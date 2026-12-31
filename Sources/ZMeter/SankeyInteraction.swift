@@ -80,16 +80,6 @@ struct SankeySelectionState: Equatable {
         }
     }
 
-    mutating func hover(_ target: SankeyInteractionTarget?) {
-        hovered = target
-    }
-
-    mutating func endHover(_ target: SankeyInteractionTarget) {
-        if hovered == target {
-            hovered = nil
-        }
-    }
-
     mutating func togglePin(_ target: SankeyInteractionTarget) {
         anchorNode = nil
         if pinned == target {
@@ -124,11 +114,6 @@ struct SankeySelectionState: Equatable {
         }
         pinned = target
         return nil
-    }
-
-    mutating func unpin() {
-        pinned = nil
-        anchorNode = nil
     }
 
     mutating func clear() {

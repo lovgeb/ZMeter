@@ -367,16 +367,6 @@ public struct SubscriptionROI: Equatable {
         estimatedAPIUSD > 0.0001
     }
 
-    /// True only when all allocated fees are USD, net cost is positive, and API spend > 0.
-    public var isPureUSDComparison: Bool {
-        guard !hasNonUSDCurrency, !isNetIncome, hasEstimatedCost,
-              let paidUSD, paidUSD >= 0.005 else
-        {
-            return false
-        }
-        return true
-    }
-
     /// True when ROI comparison is valid either natively in USD or via FX conversion.
     public var isComparable: Bool {
         guard !isNetIncome, hasEstimatedCost, let paidUSD, paidUSD >= 0.005 else { return false }

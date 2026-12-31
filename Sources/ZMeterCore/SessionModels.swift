@@ -118,10 +118,6 @@ public struct IndexedSession: Codable, Equatable, Sendable, Identifiable {
         AgentNaming.displayName(for: agentID)
     }
 
-    public var durationSeconds: TimeInterval {
-        max(0, endedAt.timeIntervalSince(startedAt))
-    }
-
     /// Number of earlier turns omitted when `turns` retains only the latest bounded window.
     public var omittedTurnCount: Int {
         guard !turns.isEmpty else { return 0 }
