@@ -89,6 +89,46 @@ public struct WidgetSpendBudgetEvaluation: Codable, Equatable, Sendable {
     }
 }
 
+/// Compact resolved currency display metadata persisted inside `WidgetSnapshot`
+/// so WidgetKit formats spend and budget caps without serializing the full FX rate table.
+public struct WidgetCurrencyContext: Codable, Equatable, Hashable, Sendable {
+    public let currency: SubscriptionCurrency
+    public let usdToCurrencyRate: Double
+
+    public static let usdFallback = WidgetCurrencyContext(currency: .usd, usdToCurrencyRate: 1.0)
+
+    public init(currency: SubscriptionCurrency = .usd, usdToCurrencyRate: Double) {
+        self.currency = currency
+        if currency == .usd {
+            self.usdToCurrencyRate = 1.0
+        } else if ExchangeRateTable.isValidRate(usdToCurrencyRate) {
+            self.usdToCurrencyRate = usdToCurrencyRate
+        } else {
+            self.usdToCurrencyRate = ExchangeRateTable.bundledRates[currency] ?? 1.0
+        }
+    }
+
+    public init(displayContext: CurrencyDisplayContext) {
+        self.init(
+            currency: displayContext.currency,
+            usdToCurrencyRate: displayContext.exchangeRates.rate(for: displayContext.currency)
+        )
+    }
+
+    public var displayContext: CurrencyDisplayContext {
+        if currency == .usd {
+            return .usdFallback
+        }
+        let table = ExchangeRateTable(
+            base: .usd,
+            rates: [currency: usdToCurrencyRate],
+            updatedAt: nil,
+            source: .cached
+        )
+        return CurrencyDisplayContext(currency: currency, exchangeRates: table)
+    }
+}
+
 /// Daily and monthly USD spend totals and budget evaluations persisted for the Spend Budget widget.
 public struct WidgetSpendBudgetSummary: Codable, Equatable, Sendable {
     public let dailySpentUSD: Double
@@ -176,7 +216,7 @@ public struct WidgetQuotaBurndownSeries: Codable, Equatable, Identifiable, Senda
         lastCapturedAt: Date? = nil,
         maxPoints: Int = WidgetQuotaBurndownDownsampler.maxPointsPerWindow
     ) {
-        self.providerKey = QuotaParser.canonicalKey(for: providerKey)
+        self.providerKey = QuotaParser.accountKey(for: providerKey)
         self.window = window
         self.resetsAt = resetsAt
         self.windowDuration = QuotaWindowDuration.sanitized(windowDuration)

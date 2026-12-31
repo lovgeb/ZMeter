@@ -39,12 +39,13 @@ extension Store {
         }
     }
 
-    private func applyRefreshedExchangeRates(_ updated: ExchangeRateTable) {
+    func applyRefreshedExchangeRates(_ updated: ExchangeRateTable) {
         isRefreshingExchangeRates = false
         if updated != exchangeRates {
             exchangeRates = updated
             periodSubscriptionSummaryCache.invalidate()
             _ = syncStatusBarState()
+            syncWidgetSnapshot()
             onUpdate?()
         }
     }

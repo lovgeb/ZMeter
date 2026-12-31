@@ -2173,6 +2173,7 @@ final class Store: ObservableObject {
             || previous.paceSchedule != sanitized.paceSchedule
             || previous.dailySpendCapUSD != sanitized.dailySpendCapUSD
             || previous.monthlySpendCapUSD != sanitized.monthlySpendCapUSD
+            || previous.preferredCurrency != sanitized.preferredCurrency
             || languageChanged
         if widgetDisplayChanged {
             syncWidgetSnapshot(immediateReload: true)
@@ -2203,6 +2204,7 @@ final class Store: ObservableObject {
             providerTokenUsage: context.providerTokenUsage,
             dailyUsageHistory: makeWidgetDailyUsageHistory(),
             spendBudget: makeWidgetSpendBudget(at: timestamp),
+            currencyContext: WidgetCurrencyContext(displayContext: currencyDisplayContext),
             quotaBurndown: makeWidgetQuotaBurndown()
         )
     }

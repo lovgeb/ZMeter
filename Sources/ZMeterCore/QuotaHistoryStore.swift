@@ -92,7 +92,10 @@ public struct QuotaHistorySnapshot: Codable, Equatable, Sendable {
         var hasStructuralChange = false
         var capturedAtBySeriesKey: [String: Date] = [:]
         for quota in quotas {
-            let key = quota.canonicalKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawAccountKey = quota.accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = rawAccountKey.isEmpty
+                ? quota.canonicalKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                : rawAccountKey
             guard !key.isEmpty else { continue }
             for observation in Self.observations(for: quota, key: key, at: now) {
                 let storageKey = Self.seriesKey(providerKey: observation.providerKey, window: observation.window)
