@@ -9,6 +9,7 @@ public enum SessionQueryEngine {
     ) -> [IndexedSession] {
         let normalizedAgent = normalizeOptional(query.agentFilter)
         let normalizedModel = normalizeOptional(query.modelFilter)
+        let canonicalModel = normalizedModel.map { ModelName.canonical($0).lowercased() }
         let normalizedProject = normalizeOptional(query.projectFilter)
         let searchTokens = query.searchText
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -22,14 +23,19 @@ public enum SessionQueryEngine {
         for session in sessions {
             guard query.dateFilter.matches(dayKey: session.dayKey) else { continue }
             if let normalizedAgent, !matchesAgent(session, target: normalizedAgent) { continue }
-            if let normalizedModel, !matchesModel(session, target: normalizedModel) { continue }
+            if let normalizedModel,
+               let canonicalModel,
+               !matchesModel(session, target: normalizedModel, canonicalTarget: canonicalModel)
+            {
+                continue
+            }
             if let normalizedProject, !matchesProject(session, target: normalizedProject) { continue }
             if !searchTokens.isEmpty, !matchesSearch(session, tokens: searchTokens) { continue }
             filtered.append(session)
         }
 
-        sort(&filtered, field: query.sortField, ascending: query.sortAscending)
-        return filtered
+        guard filtered.count > 1 else { return filtered }
+        return sortedSessions(filtered, field: query.sortField, ascending: query.sortAscending)
     }
 
     private static func normalizeOptional(_ value: String?) -> String? {
@@ -47,9 +53,13 @@ public enum SessionQueryEngine {
             || session.agentDisplayName.lowercased() == target
     }
 
-    private static func matchesModel(_ session: IndexedSession, target: String) -> Bool {
-        let canonicalTarget = ModelName.canonical(target).lowercased()
-        if session.primaryModel.lowercased() == target || session.primaryModel.lowercased() == canonicalTarget {
+    private static func matchesModel(
+        _ session: IndexedSession,
+        target: String,
+        canonicalTarget: String
+    ) -> Bool {
+        let loweredPrimary = session.primaryModel.lowercased()
+        if loweredPrimary == target || loweredPrimary == canonicalTarget {
             return true
         }
         return session.modelsUsed.contains { model in
@@ -65,59 +75,144 @@ public enum SessionQueryEngine {
         return true
     }
 
-    private static func sort(
-        _ sessions: inout [IndexedSession],
+    private struct DoubleSortEntry {
+        let key: Double
+        let startedAt: Date
+        let id: String
+        let index: Int
+    }
+
+    private struct IntSortEntry {
+        let key: Int
+        let startedAt: Date
+        let id: String
+        let index: Int
+    }
+
+    private static func sortedSessions(
+        _ sessions: [IndexedSession],
         field: SessionSortField,
         ascending: Bool
-    ) {
-        sessions.sort { lhs, rhs in
-            let primaryOrder = compare(lhs, rhs, by: field)
-            if primaryOrder != 0 {
-                return ascending ? primaryOrder < 0 : primaryOrder > 0
+    ) -> [IndexedSession] {
+        switch field {
+        case .cost:
+            sortByDoubleKey(sessions, ascending: ascending) { $0.estimatedCostUSD }
+        case .startTime:
+            sortByDoubleKey(sessions, ascending: ascending) { $0.startedAt.timeIntervalSince1970 }
+        case .cacheShare:
+            sortByDoubleKey(sessions, ascending: ascending) { $0.cacheShare ?? -1 }
+        case .tokens:
+            sortByIntKey(sessions, ascending: ascending) { $0.totalTokens }
+        case .turns:
+            sortByIntKey(sessions, ascending: ascending) { $0.turnCount }
+        case .agent:
+            sortByLocalizedStringKey(sessions, ascending: ascending) { $0.agentDisplayName }
+        case .model:
+            sortByLocalizedStringKey(sessions, ascending: ascending) { $0.primaryModel }
+        }
+    }
+
+    private static func sortByDoubleKey(
+        _ sessions: [IndexedSession],
+        ascending: Bool,
+        key: (IndexedSession) -> Double
+    ) -> [IndexedSession] {
+        var entries: [DoubleSortEntry] = []
+        entries.reserveCapacity(sessions.count)
+        for (index, session) in sessions.enumerated() {
+            entries.append(DoubleSortEntry(
+                key: key(session),
+                startedAt: session.startedAt,
+                id: session.id,
+                index: index
+            ))
+        }
+        entries.sort { lhs, rhs in
+            if lhs.key < rhs.key { return ascending }
+            if lhs.key > rhs.key { return !ascending }
+            if lhs.startedAt != rhs.startedAt {
+                return lhs.startedAt > rhs.startedAt
+            }
+            return lhs.id < rhs.id
+        }
+        return entries.map { sessions[$0.index] }
+    }
+
+    private static func sortByIntKey(
+        _ sessions: [IndexedSession],
+        ascending: Bool,
+        key: (IndexedSession) -> Int
+    ) -> [IndexedSession] {
+        var entries: [IntSortEntry] = []
+        entries.reserveCapacity(sessions.count)
+        for (index, session) in sessions.enumerated() {
+            entries.append(IntSortEntry(
+                key: key(session),
+                startedAt: session.startedAt,
+                id: session.id,
+                index: index
+            ))
+        }
+        entries.sort { lhs, rhs in
+            if lhs.key != rhs.key {
+                return ascending ? lhs.key < rhs.key : lhs.key > rhs.key
             }
             if lhs.startedAt != rhs.startedAt {
                 return lhs.startedAt > rhs.startedAt
             }
             return lhs.id < rhs.id
         }
+        return entries.map { sessions[$0.index] }
     }
 
-    private static func compare(_ lhs: IndexedSession, _ rhs: IndexedSession, by field: SessionSortField) -> Int {
-        switch field {
-        case .cost:
-            compareDouble(lhs.estimatedCostUSD, rhs.estimatedCostUSD)
-        case .startTime:
-            compareDouble(lhs.startedAt.timeIntervalSince1970, rhs.startedAt.timeIntervalSince1970)
-        case .tokens:
-            compareInt(lhs.totalTokens, rhs.totalTokens)
-        case .cacheShare:
-            compareDouble(lhs.cacheShare ?? -1, rhs.cacheShare ?? -1)
-        case .turns:
-            compareInt(lhs.turnCount, rhs.turnCount)
-        case .agent:
-            compareString(lhs.agentDisplayName, rhs.agentDisplayName)
-        case .model:
-            compareString(lhs.primaryModel, rhs.primaryModel)
+    private static func sortByLocalizedStringKey(
+        _ sessions: [IndexedSession],
+        ascending: Bool,
+        key: (IndexedSession) -> String
+    ) -> [IndexedSession] {
+        var rawKeys: [String] = []
+        rawKeys.reserveCapacity(sessions.count)
+        var uniqueKeys = Set<String>()
+        for session in sessions {
+            let value = key(session)
+            rawKeys.append(value)
+            uniqueKeys.insert(value)
         }
-    }
 
-    private static func compareDouble(_ lhs: Double, _ rhs: Double) -> Int {
-        if lhs < rhs { return -1 }
-        if lhs > rhs { return 1 }
-        return 0
-    }
-
-    private static func compareInt(_ lhs: Int, _ rhs: Int) -> Int {
-        if lhs < rhs { return -1 }
-        if lhs > rhs { return 1 }
-        return 0
-    }
-
-    private static func compareString(_ lhs: String, _ rhs: String) -> Int {
-        switch lhs.localizedCaseInsensitiveCompare(rhs) {
-        case .orderedAscending: -1
-        case .orderedDescending: 1
-        case .orderedSame: 0
+        let sortedUnique = uniqueKeys.sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
         }
+        var rankByKey: [String: Int] = [:]
+        rankByKey.reserveCapacity(sortedUnique.count)
+        var currentRank = 0
+        for (index, value) in sortedUnique.enumerated() {
+            if index > 0,
+               sortedUnique[index - 1].localizedCaseInsensitiveCompare(value) != .orderedSame
+            {
+                currentRank += 1
+            }
+            rankByKey[value] = currentRank
+        }
+
+        var entries: [IntSortEntry] = []
+        entries.reserveCapacity(sessions.count)
+        for (index, session) in sessions.enumerated() {
+            entries.append(IntSortEntry(
+                key: rankByKey[rawKeys[index]] ?? 0,
+                startedAt: session.startedAt,
+                id: session.id,
+                index: index
+            ))
+        }
+        entries.sort { lhs, rhs in
+            if lhs.key != rhs.key {
+                return ascending ? lhs.key < rhs.key : lhs.key > rhs.key
+            }
+            if lhs.startedAt != rhs.startedAt {
+                return lhs.startedAt > rhs.startedAt
+            }
+            return lhs.id < rhs.id
+        }
+        return entries.map { sessions[$0.index] }
     }
 }

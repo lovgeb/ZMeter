@@ -103,13 +103,6 @@ extension SessionExplorerWindowController {
     }
 
     private func visibleSessionsForNavigation() -> [IndexedSession] {
-        guard let store else { return [] }
-        let calendar = store.snapshot?.calendar ?? .current
-        let referenceDate = store.snapshot?.generatedAt ?? store.now()
-        return state.filteredSessions(
-            from: store.indexedSessions,
-            referenceDate: referenceDate,
-            calendar: calendar
-        )
+        viewModel.visibleSessions
     }
 }

@@ -26,9 +26,15 @@ final class StoreDecompositionTests: XCTestCase {
                 .environmentObjects(from: store)
         )
         let explorerState = SessionExplorerWindowState()
+        let explorerViewModel = SessionExplorerViewModel(state: explorerState)
+        explorerViewModel.bind(to: store)
+        defer { explorerViewModel.unbind() }
         let explorerHost = makeHostedView(
-            SessionExplorerWindowView(state: explorerState, onBodyEvaluation: { sessionExplorerBodies += 1 })
-                .environmentObjects(from: store)
+            SessionExplorerWindowView(
+                viewModel: explorerViewModel,
+                state: explorerState,
+                onBodyEvaluation: { sessionExplorerBodies += 1 }
+            )
         )
         drainMainLoop(hosts: [settingsHost, quotaSettingsHost, explorerHost])
 
@@ -118,6 +124,10 @@ final class StoreDecompositionTests: XCTestCase {
         let store = try makeIsolatedStore()
         var counts = EvaluationCounts()
 
+        let explorerState = SessionExplorerWindowState()
+        let explorerViewModel = SessionExplorerViewModel(state: explorerState)
+        explorerViewModel.bind(to: store)
+        defer { explorerViewModel.unbind() }
         let hosts: [NSView] = [
             makeHostedView(
                 DashboardView(onBodyEvaluation: { counts.dashboard += 1 })
@@ -135,9 +145,10 @@ final class StoreDecompositionTests: XCTestCase {
             ),
             makeHostedView(
                 SessionExplorerWindowView(
-                    state: SessionExplorerWindowState(),
+                    viewModel: explorerViewModel,
+                    state: explorerState,
                     onBodyEvaluation: { counts.explorer += 1 }
-                ).environmentObjects(from: store)
+                )
             ),
             makeHostedView(
                 SubscriptionLedgerWindowView(

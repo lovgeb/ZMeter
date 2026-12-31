@@ -4,15 +4,16 @@ import ZMeterCore
 
 /// Top search, filter, sort, and CSV export toolbar for the detached Session Explorer window.
 struct SessionExplorerToolbarView: View {
-    @EnvironmentObject var store: Store
-    @EnvironmentObject var sessionExplorerStore: SessionExplorerStore
     @ObservedObject var state: SessionExplorerWindowState
     var isSearchFocused: FocusState<Bool>.Binding
     let visibleSessions: [IndexedSession]
     let agentOptions: [String]
     let modelOptions: [String]
+    let isRefreshing: Bool
+    let currencyContext: CurrencyDisplayContext
     let paneBorder: Color
     var availableWidth: CGFloat = 1200
+    var onRefreshIndex: () -> Void = {}
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -353,7 +354,7 @@ private extension SessionExplorerToolbarView {
             SessionExplorerCSVExporter.exportWithSavePanel(
                 sessions: visibleSessions,
                 dateTag: dateTag,
-                currencyContext: store.currencyDisplayContext
+                currencyContext: currencyContext
             )
         } label: {
             HStack(spacing: 4) {
@@ -379,10 +380,10 @@ private extension SessionExplorerToolbarView {
 
     var refreshButton: some View {
         Button {
-            store.refreshSessionIndex(forceFullScan: true)
+            onRefreshIndex()
         } label: {
             Group {
-                if store.isRefreshingSessionIndex {
+                if isRefreshing {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: "arrow.clockwise")

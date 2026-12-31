@@ -13,6 +13,8 @@ enum SessionExplorerDatePreset: Equatable, Hashable {
 /// Shared observable filter, sort, and selection state for the detached Session Explorer window.
 @MainActor
 final class SessionExplorerWindowState: ObservableObject {
+    static let dayKeyFormatter = SessionExplorerDayKeyFormatter()
+
     @Published var searchText: String = ""
     @Published var selectedAgentID: String?
     @Published var selectedModelID: String?
@@ -24,6 +26,9 @@ final class SessionExplorerWindowState: ObservableObject {
     @Published var selectedSessionID: String?
     @Published var focusSearchTrigger: Int = 0
     @Published var defocusSearchTrigger: Int = 0
+
+    private(set) var isBatchUpdating = false
+    var onBatchUpdateComplete: (@MainActor () -> Void)?
 
     var hasNonDateFilters: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -37,27 +42,31 @@ final class SessionExplorerWindowState: ObservableObject {
     }
 
     func configureForSpikeDay(_ dayKey: String) {
-        searchText = ""
-        selectedAgentID = nil
-        selectedModelID = nil
-        selectedProjectKey = nil
-        selectedProjectName = nil
-        datePreset = .day(dayKey)
-        sortField = .cost
-        sortAscending = false
-        selectedSessionID = nil
+        performBatchUpdate {
+            searchText = ""
+            selectedAgentID = nil
+            selectedModelID = nil
+            selectedProjectKey = nil
+            selectedProjectName = nil
+            datePreset = .day(dayKey)
+            sortField = .cost
+            sortAscending = false
+            selectedSessionID = nil
+        }
     }
 
     func configureForProject(key: String, name: String) {
-        searchText = ""
-        selectedAgentID = nil
-        selectedModelID = nil
-        selectedProjectKey = key
-        selectedProjectName = name
-        datePreset = .all
-        sortField = .cost
-        sortAscending = false
-        selectedSessionID = nil
+        performBatchUpdate {
+            searchText = ""
+            selectedAgentID = nil
+            selectedModelID = nil
+            selectedProjectKey = key
+            selectedProjectName = name
+            datePreset = .all
+            sortField = .cost
+            sortAscending = false
+            selectedSessionID = nil
+        }
     }
 
     func clearProjectFilter() {
@@ -66,24 +75,38 @@ final class SessionExplorerWindowState: ObservableObject {
     }
 
     func resetToAllSessions() {
-        searchText = ""
-        selectedAgentID = nil
-        selectedModelID = nil
-        selectedProjectKey = nil
-        selectedProjectName = nil
-        datePreset = .all
-        sortField = .startTime
-        sortAscending = false
-        selectedSessionID = nil
+        performBatchUpdate {
+            searchText = ""
+            selectedAgentID = nil
+            selectedModelID = nil
+            selectedProjectKey = nil
+            selectedProjectName = nil
+            datePreset = .all
+            sortField = .startTime
+            sortAscending = false
+            selectedSessionID = nil
+        }
     }
 
     func clearFilters() {
-        searchText = ""
-        selectedAgentID = nil
-        selectedModelID = nil
-        selectedProjectKey = nil
-        selectedProjectName = nil
-        datePreset = .all
+        performBatchUpdate {
+            searchText = ""
+            selectedAgentID = nil
+            selectedModelID = nil
+            selectedProjectKey = nil
+            selectedProjectName = nil
+            datePreset = .all
+        }
+    }
+
+    private func performBatchUpdate(_ updates: () -> Void) {
+        let wasBatchUpdating = isBatchUpdating
+        isBatchUpdating = true
+        updates()
+        isBatchUpdating = wasBatchUpdating
+        if !wasBatchUpdating {
+            onBatchUpdateComplete?()
+        }
     }
 
     func requestSearchFocus() {
@@ -140,7 +163,11 @@ final class SessionExplorerWindowState: ObservableObject {
         return SessionQueryEngine.filterAndSort(sessions: sessions, query: query)
     }
 
-    private func resolvedDateFilter(referenceDate: Date, calendar: Calendar) -> SessionDateFilter {
+    static func resolvedDateFilter(
+        for datePreset: SessionExplorerDatePreset,
+        referenceDate: Date,
+        calendar: Calendar
+    ) -> SessionDateFilter {
         switch datePreset {
         case .all:
             .all
@@ -153,12 +180,18 @@ final class SessionExplorerWindowState: ObservableObject {
         }
     }
 
-    private func trailingRange(days: Int, referenceDate: Date, calendar: Calendar) -> SessionDateFilter {
-        let dates = ReaderDateParsers()
-        dates.syncTimeZone(calendar.timeZone)
-        let endKey = dates.dayKey(for: referenceDate)
+    private func resolvedDateFilter(referenceDate: Date, calendar: Calendar) -> SessionDateFilter {
+        Self.resolvedDateFilter(for: datePreset, referenceDate: referenceDate, calendar: calendar)
+    }
+
+    private static func trailingRange(
+        days: Int,
+        referenceDate: Date,
+        calendar: Calendar
+    ) -> SessionDateFilter {
+        let endKey = dayKeyFormatter.dayKey(for: referenceDate, timeZone: calendar.timeZone)
         let startDate = calendar.date(byAdding: .day, value: -(days - 1), to: referenceDate) ?? referenceDate
-        let startKey = dates.dayKey(for: startDate)
+        let startKey = dayKeyFormatter.dayKey(for: startDate, timeZone: calendar.timeZone)
         return .range(startDayKey: startKey, endDayKey: endKey)
     }
 }
@@ -172,6 +205,7 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
     static let defaultInitialSize = NSSize(width: 1200, height: 740)
 
     let state: SessionExplorerWindowState
+    let viewModel: SessionExplorerViewModel
     weak var store: Store?
     private let hostingWindowController: DetachedHostingWindowController
     var keyMonitor: Any?
@@ -182,12 +216,18 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
 
     init(
         store: Store,
-        state: SessionExplorerWindowState? = nil
+        state: SessionExplorerWindowState? = nil,
+        searchDebounceInterval: TimeInterval = SessionExplorerViewModel.defaultSearchDebounceInterval
     ) {
         let resolvedState = state ?? SessionExplorerWindowState()
+        let resolvedViewModel = SessionExplorerViewModel(
+            state: resolvedState,
+            searchDebounceInterval: searchDebounceInterval
+        )
         let initialSize = Self.resolvedInitialSize(visibleFrame: NSScreen.main?.visibleFrame)
         self.store = store
         self.state = resolvedState
+        viewModel = resolvedViewModel
         var onCloseCallback: (@MainActor () -> Void)?
         hostingWindowController = DetachedHostingWindowController(
             configuration: DetachedHostingWindowController.Configuration(
@@ -199,8 +239,10 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
                 onWillClose: { onCloseCallback?() },
                 makeRootView: {
                     AnyView(
-                        SessionExplorerWindowView(state: resolvedState)
-                            .environmentObjects(from: store)
+                        SessionExplorerWindowView(
+                            viewModel: resolvedViewModel,
+                            state: resolvedState
+                        )
                     )
                 }
             )
@@ -208,6 +250,7 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
         super.init()
         onCloseCallback = { [weak self] in
             self?.removeKeyMonitor()
+            self?.viewModel.unbind()
         }
     }
 
@@ -236,7 +279,10 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
         } else {
             state.resetToAllSessions()
         }
-        store?.refreshSessionIndexIfNeeded()
+        if let store {
+            viewModel.bind(to: store)
+            store.refreshSessionIndexIfNeeded()
+        }
         hostingWindowController.show()
         // Keep initial focus off the toolbar search field so `/` and `↑↓` triage work immediately.
         window?.makeFirstResponder(nil)
@@ -245,11 +291,13 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
 
     func close() {
         removeKeyMonitor()
+        viewModel.unbind()
         hostingWindowController.close()
     }
 
     func windowWillClose(_ notification: Notification) {
         removeKeyMonitor()
+        viewModel.unbind()
         hostingWindowController.windowWillClose(notification)
     }
 }
