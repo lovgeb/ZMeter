@@ -23,13 +23,15 @@ enum ProviderStatusPresentation {
         providerName: String,
         status: ProviderServiceStatus?,
         checksEnabled: Bool,
+        checkFailed: Bool = false,
         chinese: Bool = prefersChinese
     ) -> String {
         guard checksEnabled else {
             return "\(providerName) · \(L("Status checks disabled", chinese: chinese))"
         }
         guard let status else {
-            return "\(providerName) · \(L("Status not checked yet", chinese: chinese))"
+            let key = checkFailed ? "Status check unavailable" : "Status not checked yet"
+            return "\(providerName) · \(L(key, chinese: chinese))"
         }
         let label = status.severity.label(chinese: chinese)
         if status.isIncident, !status.trimmedSummary.isEmpty {
@@ -62,6 +64,7 @@ enum ProviderStatusPresentation {
             providerName: item.displayName,
             status: item.status,
             checksEnabled: checksEnabled,
+            checkFailed: item.checkFailed,
             chinese: chinese
         )
         return "\(health) (\(host))"
@@ -73,12 +76,14 @@ struct ProviderHealthDotView: View {
     let providerName: String
     let status: ProviderServiceStatus?
     let checksEnabled: Bool
+    var checkFailed: Bool = false
 
     var body: some View {
         let tooltip = ProviderStatusPresentation.healthTooltip(
             providerName: providerName,
             status: status,
-            checksEnabled: checksEnabled
+            checksEnabled: checksEnabled,
+            checkFailed: checkFailed
         )
         let dotColor: Color = if checksEnabled, let status {
             SharedQuotaColors.outageColor(for: status.severity, colorScheme: colorScheme)
@@ -91,6 +96,34 @@ struct ProviderHealthDotView: View {
             .frame(width: 6.5, height: 6.5)
             .help(tooltip)
             .accessibilityLabel(tooltip)
+    }
+}
+
+struct ProviderStatusCheckNowButton: View {
+    let isDisabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(L("Check Now"))
+                    .font(ZType.microSemibold)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isDisabled ? Color.secondary : Color.primary)
+        }
+        .buttonStyle(
+            HoverPillButtonStyle(
+                horizontalPadding: 7,
+                verticalPadding: 2.5,
+                cornerRadius: 999,
+                baseOpacity: 0.08
+            )
+        )
+        .disabled(isDisabled)
+        .help(L("Check provider statuses now"))
     }
 }
 
