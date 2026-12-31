@@ -122,19 +122,23 @@ public enum DirectAPIHTTPTransport {
             return mapStreamingError(streamingError)
         }
         if let transportError = error as? ProviderStatusTransportError {
-            switch transportError {
-            case .invalidResponse:
-                return .networkError("Invalid HTTP response")
-            case .disallowedRedirect:
-                return .disallowedRedirect
-            case let .responseTooLarge(maxBytes):
-                return .responseTooLarge(maxBytes: maxBytes)
-            }
+            return mapProviderStatusError(transportError)
         }
         if let urlError = error as? URLError, urlError.code == .timedOut {
             return .timedOut
         }
         return .networkError(ZMeterLogger.redact(error.localizedDescription))
+    }
+
+    private static func mapProviderStatusError(_ error: ProviderStatusTransportError) -> DirectAPIBalanceError {
+        switch error {
+        case .invalidResponse:
+            .networkError("Invalid HTTP response")
+        case .disallowedRedirect:
+            .disallowedRedirect
+        case let .responseTooLarge(maxBytes):
+            .responseTooLarge(maxBytes: maxBytes)
+        }
     }
 
     private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {

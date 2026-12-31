@@ -326,7 +326,7 @@ extension WebSessionAndBrowserOAuthTests {
         XCTAssertTrue(formRefreshBody.contains("refresh_token=ref-form"))
     }
 
-    func testOAuthExchangeAndRefreshErrorsRedactionAndRefreshPreservation() throws {
+    func testOAuthExchangeAndRefreshHTTPErrorPrefixes() throws {
         let config = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "claude"))
         let session = try XCTUnwrap(BrowserOAuthPKCE.makeSession(config: config, loopbackPort: 43213))
 
@@ -347,6 +347,11 @@ extension WebSessionAndBrowserOAuthTests {
         ) { error in
             XCTAssertEqual(error as? BrowserOAuthError, .tokenExchangeFailed("Token refresh failed (HTTP 502)"))
         }
+    }
+
+    func testOAuthExchangeAndRefreshRedactionAndRefreshPreservation() throws {
+        let config = try XCTUnwrap(BrowserOAuthProviderConfig.config(for: "claude"))
+        let session = try XCTUnwrap(BrowserOAuthPKCE.makeSession(config: config, loopbackPort: 43214))
 
         let transientCode = "oauth-code-secret-xyz98765"
         XCTAssertThrowsError(

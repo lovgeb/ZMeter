@@ -87,26 +87,26 @@ enum BoundedHTTPTransport {
     }
 }
 
+private enum BoundedHTTPCompletionMode {
+    case async
+    case sync(DispatchSemaphore)
+}
+
+private struct BoundedHTTPTerminalAction {
+    let continuation: CheckedContinuation<BoundedHTTPResponse, Error>?
+    let result: Result<BoundedHTTPResponse, Error>
+    let semaphore: DispatchSemaphore?
+
+    func complete() {
+        continuation?.resume(with: result)
+        semaphore?.signal()
+    }
+}
+
 final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private enum CompletionMode {
-        case async
-        case sync(DispatchSemaphore)
-    }
-
-    private struct TerminalAction {
-        let continuation: CheckedContinuation<BoundedHTTPResponse, Error>?
-        let result: Result<BoundedHTTPResponse, Error>
-        let semaphore: DispatchSemaphore?
-
-        func complete() {
-            continuation?.resume(with: result)
-            semaphore?.signal()
-        }
-    }
-
     private let maxResponseBytes: Int
     private let redirectPolicy: BoundedHTTPRedirectPolicy
-    private let completionMode: CompletionMode
+    private let completionMode: BoundedHTTPCompletionMode
     private let lock = NSLock()
 
     private var redirectCount = 0
@@ -153,7 +153,7 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
     }
 
     func cancel() {
-        let terminalAction: TerminalAction?
+        let terminalAction: BoundedHTTPTerminalAction?
         let taskToCancel: URLSessionDataTask?
         lock.lock()
         cancelled = true
@@ -197,7 +197,7 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         let allowed: Bool
-        let terminalAction: TerminalAction?
+        let terminalAction: BoundedHTTPTerminalAction?
 
         lock.lock()
         if finished {
@@ -228,7 +228,7 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
         let disposition: URLSession.ResponseDisposition
-        let terminalAction: TerminalAction?
+        let terminalAction: BoundedHTTPTerminalAction?
 
         lock.lock()
         if finished {
@@ -264,7 +264,7 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         dataTask: URLSessionDataTask,
         didReceive data: Data
     ) {
-        let terminalAction: TerminalAction?
+        let terminalAction: BoundedHTTPTerminalAction?
 
         lock.lock()
         if finished {
@@ -290,7 +290,7 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         task _: URLSessionTask,
         didCompleteWithError error: Error?
     ) {
-        let terminalAction: TerminalAction?
+        let terminalAction: BoundedHTTPTerminalAction?
 
         lock.lock()
         if finished {
@@ -329,17 +329,17 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         }
     }
 
-    private func finishLocked(with result: Result<BoundedHTTPResponse, Error>) -> TerminalAction {
+    private func finishLocked(with result: Result<BoundedHTTPResponse, Error>) -> BoundedHTTPTerminalAction {
         finished = true
         task = nil
         switch completionMode {
         case .async:
             let activeContinuation = continuation
             continuation = nil
-            return TerminalAction(continuation: activeContinuation, result: result, semaphore: nil)
+            return BoundedHTTPTerminalAction(continuation: activeContinuation, result: result, semaphore: nil)
         case let .sync(semaphore):
             syncResult = result
-            return TerminalAction(continuation: nil, result: result, semaphore: semaphore)
+            return BoundedHTTPTerminalAction(continuation: nil, result: result, semaphore: semaphore)
         }
     }
 }
