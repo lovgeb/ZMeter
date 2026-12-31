@@ -55,6 +55,13 @@ private struct JSONRPCResultEnvelope<Result: Encodable>: Encodable {
     let result: Result
 }
 
+private struct MCPRequestContext {
+    let state: LocalAPIStateSnapshot
+    let revision: Int?
+    let cache: LocalAPIResponseCache?
+    let now: Date
+}
+
 /// Stateless Streamable HTTP MCP JSON-RPC 2.0 handler served at `POST /mcp`.
 public enum LocalAPIMCPHandler {
     public static let defaultProtocolVersion = "2024-11-05"
@@ -105,14 +112,8 @@ public enum LocalAPIMCPHandler {
         case "tools/list":
             return jsonRPCResult(id: resolvedID, result: ["tools": toolDefinitions()])
         case "tools/call":
-            return handleToolCall(
-                id: resolvedID,
-                params: params,
-                state: state,
-                revision: revision,
-                cache: cache,
-                now: now
-            )
+            let context = MCPRequestContext(state: state, revision: revision, cache: cache, now: now)
+            return handleToolCall(id: resolvedID, params: params, context: context)
         default:
             return jsonRPCError(id: resolvedID, code: -32601, message: "Method not found: \(method)")
         }
@@ -141,10 +142,7 @@ public enum LocalAPIMCPHandler {
     private static func handleToolCall(
         id: Any,
         params: [String: Any],
-        state: LocalAPIStateSnapshot,
-        revision: Int?,
-        cache: LocalAPIResponseCache?,
-        now: Date
+        context: MCPRequestContext
     ) -> LocalHTTPResponse {
         guard let name = params["name"] as? String, !name.isEmpty else {
             return jsonRPCError(id: id, code: -32602, message: "Missing required tool name.")
@@ -156,10 +154,7 @@ public enum LocalAPIMCPHandler {
             guard let text = try resolveToolPayloadText(
                 name: name,
                 provider: provider,
-                state: state,
-                revision: revision,
-                cache: cache,
-                now: now
+                context: context
             ) else {
                 return jsonRPCError(id: id, code: -32602, message: "Unknown tool: \(name)")
             }
@@ -179,10 +174,7 @@ public enum LocalAPIMCPHandler {
     private static func resolveToolPayloadText(
         name: String,
         provider: String?,
-        state: LocalAPIStateSnapshot,
-        revision: Int?,
-        cache: LocalAPIResponseCache?,
-        now: Date
+        context: MCPRequestContext
     ) throws -> String? {
         guard let routePath = toolRoutePath(for: name) else { return nil }
 
@@ -190,32 +182,36 @@ public enum LocalAPIMCPHandler {
         let cacheKey = LocalAPIRouter.makeCacheKey(
             routePath: routePath,
             queryItems: queryItems,
-            state: state,
-            revision: revision,
-            now: now
+            state: context.state,
+            revision: context.revision,
+            now: context.now
         )
-        if let cache, let cacheKey, let cachedText = cache.text(for: cacheKey) {
+        if let cache = context.cache, let cacheKey, let cachedText = cache.text(for: cacheKey) {
             return cachedText
         }
 
         let encodedData: Data
         switch name {
         case "quota_status":
-            let payload = LocalAPIRouter.buildQuotaPayload(state: state, provider: provider, now: now)
+            let payload = LocalAPIRouter.buildQuotaPayload(
+                state: context.state,
+                provider: provider,
+                now: context.now
+            )
             encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
         case "usage_summary":
-            let payload = LocalAPIRouter.buildUsagePayload(state: state, now: now)
+            let payload = LocalAPIRouter.buildUsagePayload(state: context.state, now: context.now)
             encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
         case "quota_history":
-            let payload = LocalAPIRouter.buildHistoryPayload(state: state, provider: provider)
+            let payload = LocalAPIRouter.buildHistoryPayload(state: context.state, provider: provider)
             encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
         default:
-            let payload = LocalAPIRouter.buildHealthPayload(state: state, now: now)
+            let payload = LocalAPIRouter.buildHealthPayload(state: context.state, now: context.now)
             encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
         }
 
         let text = String(bytes: encodedData, encoding: .utf8) ?? "{}"
-        if let cache, let cacheKey {
+        if let cache = context.cache, let cacheKey {
             cache.store(encodedData, for: cacheKey, utf8Text: text)
         }
         return text
