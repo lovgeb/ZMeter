@@ -1,23 +1,43 @@
 import Foundation
 
 extension TokscaleService {
-    func pollDirectAPIBalances(
+    func enqueueDirectAPIBalances(
         profiles: [AccountProfile],
-        queue: DispatchQueue
-    ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
+        into group: DispatchGroup,
+        on queue: DispatchQueue,
+        completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
+    ) {
         let pausedDirectProviders = Set(
             profiles
                 .filter { $0.isPaused && ($0.credentialSource.isDefaultEnvironment || $0.accountKey == $0.providerKey) }
                 .map(\.providerKey)
         )
-        return DirectAPIBalancePoller.pollAll(
+        DirectAPIBalancePoller.enqueuePollAll(
             keychain: keychain,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedDirectProviders,
             queue: queue,
-            runner: directAPIResponseRunner
+            group: group,
+            runner: directAPIResponseRunner,
+            completion: completion
         )
+    }
+
+    func pollDirectAPIBalances(
+        profiles: [AccountProfile],
+        queue: DispatchQueue
+    ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        enqueueDirectAPIBalances(profiles: profiles, into: group, on: queue) { snapshot in
+            lock.lock()
+            results = snapshot
+            lock.unlock()
+        }
+        group.wait()
+        return results
     }
 
     func runHTTPProviderProbe(

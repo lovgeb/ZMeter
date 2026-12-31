@@ -147,40 +147,23 @@ public enum WebSessionQuotaPoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, credential: WebSessionCredential)] = []
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
-                for: providerKey,
-                keychain: keychain
-            ) {
-                targets.append((provider: providerKey, credential: credential))
-            }
-        }
-        guard !targets.isEmpty else { return [] }
-
-        return QuotaPollingSupport.mapConcurrently(
-            targets,
+        let group = DispatchGroup()
+        let resultLock = NSLock()
+        var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        enqueuePollAll(
+            keychain: keychain,
+            pausedProviderKeys: pausedProviderKeys,
             maxConcurrency: maxConcurrency,
-            queue: queue
-        ) { target in
-            let outcome: Result<[ProviderQuota], Error>
-            do {
-                let activeCredential = try refreshOAuthCredentialIfNeeded(
-                    for: target.provider,
-                    credential: target.credential,
-                    keychain: keychain,
-                    runner: runner
-                )
-                let quota = try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
-                outcome = .success([quota])
-            } catch {
-                outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
-            }
-            return (provider: target.provider, result: outcome)
+            queue: queue,
+            group: group,
+            runner: runner
+        ) { snapshot in
+            resultLock.lock()
+            results = snapshot
+            resultLock.unlock()
         }
+        group.wait()
+        return results
     }
 
     public static func clearOrganizationCache() {
@@ -228,5 +211,109 @@ public enum WebSessionQuotaPoller {
 
     private static func digestHex(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+extension WebSessionQuotaPoller {
+    static func enqueuePollAll(
+        keychain: APIKeyStoring,
+        pausedProviderKeys: Set<String> = [],
+        maxConcurrency: Int = defaultMaxConcurrency,
+        queue: DispatchQueue = DispatchQueue.global(qos: .utility),
+        group: DispatchGroup,
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
+    ) {
+        let targets = resolveTargets(keychain: keychain, pausedProviderKeys: pausedProviderKeys)
+        guard !targets.isEmpty else {
+            completion([])
+            return
+        }
+
+        let workerCount = min(max(1, maxConcurrency), targets.count)
+        let collector = ResultCollector(count: targets.count, workerCount: workerCount)
+
+        for _ in 0 ..< workerCount {
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                while let index = collector.nextTargetIndex() {
+                    let target = targets[index]
+                    let outcome: Result<[ProviderQuota], Error>
+                    do {
+                        let activeCredential = try refreshOAuthCredentialIfNeeded(
+                            for: target.provider,
+                            credential: target.credential,
+                            keychain: keychain,
+                            runner: runner
+                        )
+                        let quota = try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
+                        outcome = .success([quota])
+                    } catch {
+                        outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
+                    }
+                    collector.set(index: index, value: (provider: target.provider, result: outcome))
+                }
+                if let snapshot = collector.completeWorker() {
+                    completion(snapshot)
+                }
+            }
+        }
+    }
+
+    private static func resolveTargets(
+        keychain: APIKeyStoring,
+        pausedProviderKeys: Set<String>
+    ) -> [(provider: String, credential: WebSessionCredential)] {
+        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
+        var targets: [(provider: String, credential: WebSessionCredential)] = []
+
+        for providerKey in supportedProviderKeys {
+            guard !normalizedPaused.contains(providerKey) else { continue }
+            if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
+                for: providerKey,
+                keychain: keychain
+            ) {
+                targets.append((provider: providerKey, credential: credential))
+            }
+        }
+        return targets
+    }
+
+    private final class ResultCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private let targetCount: Int
+        private var nextIndex = 0
+        private var remainingWorkers: Int
+        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
+
+        init(count: Int, workerCount: Int) {
+            targetCount = count
+            remainingWorkers = workerCount
+            slots = Array(repeating: nil, count: count)
+        }
+
+        func nextTargetIndex() -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard nextIndex < targetCount else { return nil }
+            let index = nextIndex
+            nextIndex += 1
+            return index
+        }
+
+        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
+            lock.lock()
+            slots[index] = value
+            lock.unlock()
+        }
+
+        func completeWorker() -> [(provider: String, result: Result<[ProviderQuota], Error>)]? {
+            lock.lock()
+            defer { lock.unlock() }
+            remainingWorkers -= 1
+            guard remainingWorkers == 0 else { return nil }
+            return slots.compactMap { $0 }
+        }
     }
 }

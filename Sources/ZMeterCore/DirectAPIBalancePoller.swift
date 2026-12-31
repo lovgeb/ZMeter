@@ -94,37 +94,25 @@ public enum DirectAPIBalancePoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, apiKey: String)] = []
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            let resolved = ProviderCredentialRegistry.resolveCredential(
-                for: providerKey,
-                keychain: keychain,
-                environment: environment,
-                localConfigURL: localConfigURL
-            )
-            if let key = resolved.key, !key.isEmpty {
-                targets.append((provider: providerKey, apiKey: key))
-            }
-        }
-        guard !targets.isEmpty else { return [] }
-
-        return QuotaPollingSupport.mapConcurrently(
-            targets,
+        let group = DispatchGroup()
+        let resultLock = NSLock()
+        var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        enqueuePollAll(
+            keychain: keychain,
+            environment: environment,
+            localConfigURL: localConfigURL,
+            pausedProviderKeys: pausedProviderKeys,
             maxConcurrency: maxConcurrency,
-            queue: queue
-        ) { target in
-            let outcome: Result<[ProviderQuota], Error>
-            do {
-                let quota = try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
-                outcome = .success([quota])
-            } catch {
-                outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
-            }
-            return (provider: target.provider, result: outcome)
+            queue: queue,
+            group: group,
+            runner: runner
+        ) { snapshot in
+            resultLock.lock()
+            results = snapshot
+            resultLock.unlock()
         }
+        group.wait()
+        return results
     }
 
     public static func categorizeError(_ error: Error) -> DirectAPICategorizedError? {
@@ -248,6 +236,116 @@ public enum DirectAPIBalancePoller {
                 exitCode: nil,
                 message: ZMeterLogger.redact(message)
             )
+        }
+    }
+}
+
+extension DirectAPIBalancePoller {
+    static func enqueuePollAll(
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL,
+        pausedProviderKeys: Set<String> = [],
+        maxConcurrency: Int = defaultMaxConcurrency,
+        queue: DispatchQueue = DispatchQueue.global(qos: .utility),
+        group: DispatchGroup,
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
+    ) {
+        let targets = resolveTargets(
+            keychain: keychain,
+            environment: environment,
+            localConfigURL: localConfigURL,
+            pausedProviderKeys: pausedProviderKeys
+        )
+        guard !targets.isEmpty else {
+            completion([])
+            return
+        }
+
+        let workerCount = min(max(1, maxConcurrency), targets.count)
+        let collector = PollResultCollector(count: targets.count, workerCount: workerCount)
+
+        for _ in 0 ..< workerCount {
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                while let index = collector.nextTargetIndex() {
+                    let target = targets[index]
+                    let outcome: Result<[ProviderQuota], Error>
+                    do {
+                        let quota = try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
+                        outcome = .success([quota])
+                    } catch {
+                        outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
+                    }
+                    collector.set(index: index, value: (provider: target.provider, result: outcome))
+                }
+                if let snapshot = collector.completeWorker() {
+                    completion(snapshot)
+                }
+            }
+        }
+    }
+
+    private static func resolveTargets(
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL,
+        pausedProviderKeys: Set<String>
+    ) -> [(provider: String, apiKey: String)] {
+        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
+        var targets: [(provider: String, apiKey: String)] = []
+
+        for providerKey in supportedProviderKeys {
+            guard !normalizedPaused.contains(providerKey) else { continue }
+            let resolved = ProviderCredentialRegistry.resolveCredential(
+                for: providerKey,
+                keychain: keychain,
+                environment: environment,
+                localConfigURL: localConfigURL
+            )
+            if let key = resolved.key, !key.isEmpty {
+                targets.append((provider: providerKey, apiKey: key))
+            }
+        }
+        return targets
+    }
+
+    private final class PollResultCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private let targetCount: Int
+        private var nextIndex = 0
+        private var remainingWorkers: Int
+        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
+
+        init(count: Int, workerCount: Int) {
+            targetCount = count
+            remainingWorkers = workerCount
+            slots = Array(repeating: nil, count: count)
+        }
+
+        func nextTargetIndex() -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard nextIndex < targetCount else { return nil }
+            let index = nextIndex
+            nextIndex += 1
+            return index
+        }
+
+        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
+            lock.lock()
+            slots[index] = value
+            lock.unlock()
+        }
+
+        func completeWorker() -> [(provider: String, result: Result<[ProviderQuota], Error>)]? {
+            lock.lock()
+            defer { lock.unlock() }
+            remainingWorkers -= 1
+            guard remainingWorkers == 0 else { return nil }
+            return slots.compactMap { $0 }
         }
     }
 }

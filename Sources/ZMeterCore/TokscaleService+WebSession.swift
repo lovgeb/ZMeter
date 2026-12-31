@@ -170,76 +170,138 @@ extension TokscaleService {
         var profileOmp: [ProviderQuota] = []
     }
 
+    private final class QuotaResultsCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var results = ConcurrentQuotaFetchResults()
+
+        func update(_ mutation: (inout ConcurrentQuotaFetchResults) -> Void) {
+            lock.lock()
+            mutation(&results)
+            lock.unlock()
+        }
+
+        func snapshot() -> ConcurrentQuotaFetchResults {
+            lock.lock()
+            defer { lock.unlock() }
+            return results
+        }
+    }
+
     func runConcurrentQuotaSources(
         profiles: [AccountProfile],
         extraEnv: [String: String],
         queue: DispatchQueue
     ) -> ConcurrentQuotaFetchResults {
         let group = DispatchGroup()
-        let lock = NSLock()
-        var results = ConcurrentQuotaFetchResults()
+        let collector = QuotaResultsCollector()
 
-        func dispatch(_ work: @escaping () -> Void) {
-            group.enter()
-            queue.async {
-                defer { group.leave() }
-                work()
+        enqueueBaseCLIQuotaSources(extraEnv: extraEnv, into: group, on: queue, collector: collector)
+        enqueueSecondaryQuotaSources(profiles: profiles, into: group, on: queue, collector: collector)
+
+        group.wait()
+        return collector.snapshot()
+    }
+
+    private func enqueueBaseCLIQuotaSources(
+        extraEnv: [String: String],
+        into group: DispatchGroup,
+        on queue: DispatchQueue,
+        collector: QuotaResultsCollector
+    ) {
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
+            let value = runTokscaleQuota(extraEnvironment: extraEnv)
+            collector.update { $0.tokscale = value }
+        }
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
+            let value = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
+            collector.update { $0.omp = value }
+        }
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
+            let value = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
+            collector.update { $0.agy = value }
+        }
+    }
+
+    private func enqueueSecondaryQuotaSources(
+        profiles: [AccountProfile],
+        into group: DispatchGroup,
+        on queue: DispatchQueue,
+        collector: QuotaResultsCollector
+    ) {
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
+            enqueueEnabledExtensions(into: group, on: queue) { value in
+                collector.update { $0.extensions = value }
             }
         }
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
+            enqueueDirectAPIBalances(profiles: profiles, into: group, on: queue) { value in
+                collector.update { $0.directAPI = value }
+            }
+        }
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
+            enqueueWebSessionQuotas(profiles: profiles, into: group, on: queue) { value in
+                collector.update { $0.webSession = value }
+            }
+        }
+        group.enter()
+        queue.async { [self] in
+            defer { group.leave() }
+            enqueueActiveProfiles(profiles, into: group, on: queue) { profileTok, profileOmp in
+                collector.update {
+                    $0.profileTok = profileTok
+                    $0.profileOmp = profileOmp
+                }
+            }
+        }
+    }
 
-        func write(_ mutation: () -> Void) {
-            lock.lock()
-            mutation()
-            lock.unlock()
-        }
-
-        dispatch { [self] in
-            let value = runTokscaleQuota(extraEnvironment: extraEnv)
-            write { results.tokscale = value }
-        }
-        dispatch { [self] in
-            let value = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
-            write { results.omp = value }
-        }
-        dispatch { [self] in
-            let value = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
-            write { results.agy = value }
-        }
-        dispatch { [self] in
-            let value = runEnabledExtensions(queue: queue)
-            write { results.extensions = value }
-        }
-        dispatch { [self] in
-            let value = pollDirectAPIBalances(profiles: profiles, queue: queue)
-            write { results.directAPI = value }
-        }
-        dispatch { [self] in
-            let value = pollWebSessionQuotas(profiles: profiles, queue: queue)
-            write { results.webSession = value }
-        }
-
-        let (profileTok, profileOmp) = pollActiveProfiles(profiles, group: group, queue: queue)
-        group.wait()
-        results.profileTok = profileTok
-        results.profileOmp = profileOmp
-        return results
+    func enqueueWebSessionQuotas(
+        profiles: [AccountProfile],
+        into group: DispatchGroup,
+        on queue: DispatchQueue,
+        completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
+    ) {
+        let pausedProviders = Set(
+            profiles
+                .filter { $0.isPaused && ($0.credentialSource.isDefaultEnvironment || $0.accountKey == $0.providerKey) }
+                .map(\.providerKey)
+        )
+        WebSessionQuotaPoller.enqueuePollAll(
+            keychain: keychain,
+            pausedProviderKeys: pausedProviders,
+            queue: queue,
+            group: group,
+            runner: directAPIResponseRunner,
+            completion: completion
+        )
     }
 
     func pollWebSessionQuotas(
         profiles: [AccountProfile],
         queue: DispatchQueue
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let pausedProviders = Set(
-            profiles
-                .filter { $0.isPaused && ($0.credentialSource.isDefaultEnvironment || $0.accountKey == $0.providerKey) }
-                .map(\.providerKey)
-        )
-        return WebSessionQuotaPoller.pollAll(
-            keychain: keychain,
-            pausedProviderKeys: pausedProviders,
-            queue: queue,
-            runner: directAPIResponseRunner
-        )
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        enqueueWebSessionQuotas(profiles: profiles, into: group, on: queue) { snapshot in
+            lock.lock()
+            results = snapshot
+            lock.unlock()
+        }
+        group.wait()
+        return results
     }
 
     func runWebSessionProbe(

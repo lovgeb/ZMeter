@@ -590,15 +590,27 @@ public final class TokscaleService {
     private let graphQueue = DispatchQueue(label: "zmeter.tokscale.graph", qos: .utility)
     let quotaQueue = DispatchQueue(label: "zmeter.tokscale.quota", qos: .utility)
     private let hourlyQueue = DispatchQueue(label: "zmeter.tokscale.hourly", qos: .utility)
+    let hourlyWorkerQueue = DispatchQueue(
+        label: "zmeter.tokscale.hourly.workers",
+        qos: .utility,
+        attributes: .concurrent
+    )
+    let quotaWorkerQueue = DispatchQueue(
+        label: "zmeter.tokscale.quota.workers",
+        qos: .utility,
+        attributes: .concurrent
+    )
     private let prerequisiteQueue = DispatchQueue(label: "zmeter.tokscale.prereq", qos: .utility)
     let credentialQueue = DispatchQueue(label: "zmeter.tokscale.credentials", qos: .utility)
     private let extensionQueue = DispatchQueue(label: "zmeter.tokscale.extensions", qos: .utility)
+    let hourlyBreakdownCache = HourlyBreakdownCache()
+    let profileBackendCache = ProfileBackendCache()
     let pathLock = NSLock()
     let keychain: APIKeyStoring
     let localConfigURL: URL
     let userDefaults: UserDefaults
     private let negativeCacheTTL: TimeInterval
-    private let now: () -> Date
+    let now: () -> Date
     private let tokscaleCandidatePaths: [String]
     private let ompCandidatePaths: [String]
     private let agyCandidatePaths: [String]
@@ -1054,7 +1066,7 @@ public final class TokscaleService {
 
     public static let maxPerClientHourlyQueries = 16
     private static let maxClientFilterLength = 64
-    private static let maxHourlyConcurrency = 3
+    static let maxHourlyConcurrency = 3
     public static let maxProfileQuotaConcurrency = 3
 
     /// Accepts only non-empty ASCII identifiers matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
@@ -1136,17 +1148,28 @@ public final class TokscaleService {
             let hourKey = hourKeyFormatter.string(from: now())
 
             guard let combined = currentHourEntry(hourKey, clientFilter: nil) else {
+                hourlyBreakdownCache.invalidateHour(hourKey)
                 completion([])
                 return
             }
             let validClients = Self.sanitizeClientFilters(combined.clients)
+            let signature = HourlyCombinedSignature(hourKey: hourKey, entry: combined)
             guard includePerClientBreakdown, validClients.count > 1 else {
+                if validClients.count > 1 {
+                    let key = HourlyBreakdownKey(hourKey: hourKey, clients: validClients)
+                    hourlyBreakdownCache.invalidateIfSignatureChanged(key: key, combinedSignature: signature)
+                }
                 completion(combined.clients.isEmpty ? [] : [combined])
                 return
             }
 
-            let split = fetchPerClientEntries(hourKey: hourKey, clients: validClients)
-            completion(split.isEmpty ? [combined] : split)
+            fetchPerClientEntriesCoalesced(
+                hourKey: hourKey,
+                clients: validClients,
+                combinedSignature: signature
+            ) { split in
+                completion(split.isEmpty ? [combined] : split)
+            }
         }
     }
 
@@ -1164,40 +1187,16 @@ public final class TokscaleService {
             }
             hourKeyFormatter.timeZone = .current
             let hourKey = hourKeyFormatter.string(from: now())
-            let split = fetchPerClientEntries(hourKey: hourKey, clients: validClients)
-            completion(split)
+            fetchPerClientEntriesCoalesced(
+                hourKey: hourKey,
+                clients: validClients,
+                combinedSignature: nil,
+                completion: completion
+            )
         }
     }
 
-    private func fetchPerClientEntries(hourKey: String, clients: [String]) -> [HourlyJSON.Entry] {
-        guard !clients.isEmpty else { return [] }
-        var slots = [HourlyJSON.Entry?](repeating: nil, count: clients.count)
-        var nextIndex = 0
-        let stateLock = NSLock()
-        let workerCount = min(Self.maxHourlyConcurrency, clients.count)
-
-        DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
-            while true {
-                stateLock.lock()
-                let index = nextIndex
-                if index >= clients.count {
-                    stateLock.unlock()
-                    return
-                }
-                nextIndex += 1
-                stateLock.unlock()
-
-                let entry = currentHourEntry(hourKey, clientFilter: clients[index])
-                stateLock.lock()
-                slots[index] = entry
-                stateLock.unlock()
-            }
-        }
-
-        return slots.compactMap { $0 }
-    }
-
-    private func currentHourEntry(_ hourKey: String, clientFilter: String?) -> HourlyJSON.Entry? {
+    func currentHourEntry(_ hourKey: String, clientFilter: String?) -> HourlyJSON.Entry? {
         var arguments = ["hourly", "--today", "--json", "--hide-zero", "--no-spinner"]
         if let clientFilter {
             guard Self.isValidClientFilter(clientFilter) else {
