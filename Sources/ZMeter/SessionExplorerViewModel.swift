@@ -238,10 +238,10 @@ final class SessionExplorerViewModel: ObservableObject {
 
         let workItem = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, isBound else { return }
-                searchDebounceWorkItem = nil
-                criteria.debouncedSearchText = newValue
-                recomputeVisibleSessionsIfNeeded()
+                guard let self, self.isBound else { return }
+                self.searchDebounceWorkItem = nil
+                self.criteria.debouncedSearchText = newValue
+                self.recomputeVisibleSessionsIfNeeded()
             }
         }
         searchDebounceWorkItem = workItem

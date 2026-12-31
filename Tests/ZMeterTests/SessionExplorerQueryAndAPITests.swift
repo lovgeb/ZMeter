@@ -362,6 +362,7 @@ extension SessionExplorerQueryAndAPITests {
         let scanner = SessionIndexScanner(claudeRoots: [], ompRoots: [], codexRoots: [], cacheName: nil)
         let store = Store(defaults: defaults, sessionIndexScanner: scanner)
         store.indexedSessions = sampleSessions()
+        store.sessionIndexLastRefreshedAt = store.now()
         let controller = SessionExplorerWindowController(store: store, searchDebounceInterval: debounce)
         return ExplorerFixture(store: store, controller: controller, cleanup: {
             controller.close()

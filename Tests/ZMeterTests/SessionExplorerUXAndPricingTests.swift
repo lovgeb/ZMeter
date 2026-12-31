@@ -319,6 +319,7 @@ private extension SessionExplorerUXAndPricingTests {
         store.indexedSessions = sampleSessions()
         let controller = SessionExplorerWindowController(store: store)
         return (controller, {
+            _ = store
             controller.close()
             defaults.removePersistentDomain(forName: defaultsSuite)
         })
