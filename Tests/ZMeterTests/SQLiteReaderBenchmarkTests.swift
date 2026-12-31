@@ -77,6 +77,44 @@ final class SQLiteReaderBenchmarkTests: XCTestCase {
         XCTAssertGreaterThan(reader.dailyRecomputeCount, 1)
     }
 
+    func testT3SessionIndexColdStartAndActiveRefreshBenchmark() throws {
+        let dir = try makeTempDir()
+        let cacheDir = dir.appending(component: "cache", directoryHint: .isDirectory)
+        let dbURL = dir.appending(component: "statev2-session-bench.sqlite")
+        let now = Date(timeIntervalSince1970: 1_797_768_000)
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let database = try makeT3BenchDB(at: dbURL, turns: 5000, referenceDate: now)
+        defer { sqlite3_close(database) }
+
+        let reader = T3Reader(dbURL: dbURL, cacheName: nil)
+        let warmScanner = makeT3SessionScanner(reader: reader, cacheDir: cacheDir, now: now, timeZone: utc)
+        let baseline = warmScanner.scanSync(forceFullScan: true)
+        XCTAssertEqual(baseline.first?.turnCount, 5000)
+        XCTAssertEqual(warmScanner.lastT3Metrics.turnRowsScanned, 5000)
+
+        let coldStartScanner = makeT3SessionScanner(reader: reader, cacheDir: cacheDir, now: now, timeZone: utc)
+        let cached = coldStartScanner.scanSync()
+        XCTAssertEqual(coldStartScanner.lastScanStats.sqliteOpened, 0)
+        XCTAssertGreaterThanOrEqual(coldStartScanner.lastScanStats.cacheHits, 1)
+        XCTAssertEqual(cached, baseline)
+
+        let fresh = utcISOString(for: now.addingTimeInterval(-5))
+        let payload = #"{"turnTokenUsage":{"inputTokens":25,"outputTokens":10}}"#
+        measure {
+            for _ in 0 ..< 5 {
+                execBound(
+                    database,
+                    "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?)",
+                    ["pt-0", fresh, fresh, payload]
+                )
+                let updated = coldStartScanner.scanSync()
+                XCTAssertEqual(coldStartScanner.lastT3Metrics.turnRowsScanned, 1)
+                XCTAssertFalse(coldStartScanner.lastT3Metrics.didFullRebuild)
+                XCTAssertFalse(updated.isEmpty)
+            }
+        }
+    }
+
     func testOpenChamberReaderIdleLatencyBenchmark() throws {
         let dir = try makeTempDir()
         let dbURL = dir.appending(component: "opencode-bench.db")
@@ -204,6 +242,26 @@ private extension SQLiteReaderBenchmarkTests {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: date)
+    }
+
+    func makeT3SessionScanner(
+        reader: T3Reader,
+        cacheDir: URL,
+        now: Date,
+        timeZone: TimeZone
+    ) -> SessionIndexScanner {
+        let scanner = SessionIndexScanner(
+            claudeRoots: [],
+            ompRoots: [],
+            codexRoots: [],
+            t3Reader: reader,
+            cacheName: "t3-bench-sessions.json",
+            cacheDir: cacheDir,
+            coldThrottleInterval: 300
+        )
+        scanner.nowProvider = { now }
+        scanner.timeZoneProvider = { timeZone }
+        return scanner
     }
 
     func makeT3BenchDB(at url: URL, turns: Int, referenceDate: Date) throws -> OpaquePointer {
