@@ -59,6 +59,25 @@ public enum SafeNumerics {
         return Int(rounded)
     }
 
+    /// Safely converts a `Double` to a rounded `Int64`, returning `nil` if non-finite
+    /// or outside the representable `Int64` range.
+    public static func safeRoundedInt64(_ value: Double) -> Int64? {
+        guard value.isFinite else { return nil }
+        let rounded = value.rounded()
+        guard rounded.isFinite else { return nil }
+        guard rounded >= doubleIntInclusiveLowerBound, rounded < doubleIntExclusiveUpperBound else { return nil }
+        return Int64(rounded)
+    }
+
+    /// Saturating non-negative 64-bit addition clamped to `0...Int64.max`.
+    /// Negative operands are clamped to `0`, and overflow saturates at `Int64.max`.
+    public static func addingSaturating(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+        let left = lhs > 0 ? lhs : 0
+        let right = rhs > 0 ? rhs : 0
+        let (sum, overflow) = left.addingReportingOverflow(right)
+        return overflow ? Int64.max : sum
+    }
+
     /// Safely converts a `Double` to a rounded `Int` clamped to `0...Int.max`,
     /// returning `nil` if non-finite.
     public static func safeSaturatingRoundedInt(_ value: Double) -> Int? {

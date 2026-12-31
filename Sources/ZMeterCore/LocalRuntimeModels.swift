@@ -101,7 +101,7 @@ public struct LocalRuntimeSnapshot: Codable, Equatable, Identifiable, Sendable {
 
     public var totalMemoryBytes: Int64 {
         loadedModels.reduce(Int64(0)) { partial, model in
-            partial + (model.effectiveMemoryBytes ?? 0)
+            SafeNumerics.addingSaturating(partial, model.effectiveMemoryBytes ?? 0)
         }
     }
 

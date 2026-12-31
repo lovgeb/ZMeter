@@ -42,6 +42,12 @@ final class SafeNumericsTests: XCTestCase {
         XCTAssertEqual(SafeNumerics.addingSaturating(-10, -20), 0)
         XCTAssertEqual(SafeNumerics.addingSaturating(100, 250), 350)
 
+        XCTAssertEqual(SafeNumerics.addingSaturating(Int64.max, 1), Int64.max)
+        XCTAssertEqual(SafeNumerics.addingSaturating(Int64.max, Int64.max), Int64.max)
+        XCTAssertEqual(SafeNumerics.addingSaturating(Int64.min, 5), 5)
+        XCTAssertEqual(SafeNumerics.addingSaturating(Int64(-10), -20), 0)
+        XCTAssertEqual(SafeNumerics.addingSaturating(Int64(100), 250), 350)
+
         XCTAssertEqual(SafeNumerics.sumSaturating([Int.max, 1, 2]), Int.max)
         XCTAssertEqual(SafeNumerics.sumSaturating([-5, 10, 20]), 30)
         XCTAssertEqual(SafeNumerics.sumSaturating([Int]()), 0)
@@ -65,6 +71,17 @@ final class SafeNumericsTests: XCTestCase {
         XCTAssertEqual(SafeNumerics.safeRoundedInt(42.6), 43)
         XCTAssertEqual(SafeNumerics.safeRoundedInt(-42.6), -43)
         XCTAssertEqual(SafeNumerics.safeRoundedInt(0.0), 0)
+
+        XCTAssertNil(SafeNumerics.safeRoundedInt64(.nan))
+        XCTAssertNil(SafeNumerics.safeRoundedInt64(.infinity))
+        XCTAssertNil(SafeNumerics.safeRoundedInt64(-.infinity))
+        XCTAssertNil(SafeNumerics.safeRoundedInt64(1e20))
+        XCTAssertNil(SafeNumerics.safeRoundedInt64(-1e20))
+        XCTAssertNil(SafeNumerics.safeRoundedInt64(9_223_372_036_854_775_808.0))
+        XCTAssertEqual(SafeNumerics.safeRoundedInt64(-9_223_372_036_854_775_808.0), Int64.min)
+        XCTAssertEqual(SafeNumerics.safeRoundedInt64(42.6), 43)
+        XCTAssertEqual(SafeNumerics.safeRoundedInt64(-42.6), -43)
+        XCTAssertEqual(SafeNumerics.safeRoundedInt64(0.0), 0)
 
         XCTAssertNil(SafeNumerics.safeSaturatingRoundedInt(.nan))
         XCTAssertNil(SafeNumerics.safeSaturatingRoundedInt(.infinity))
