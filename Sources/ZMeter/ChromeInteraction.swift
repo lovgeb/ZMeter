@@ -31,8 +31,7 @@ enum ZChromeInteraction {
     }
 }
 
-/// Draws a 1pt accent focus border when a control is keyboard-focused and enabled,
-/// matching `FilterPillButtonStyle`.
+/// Draws a 1pt accent focus border when a control is keyboard-focused and enabled.
 struct ChromeFocusBorderModifier<BorderShape: InsettableShape>: ViewModifier {
     let shape: BorderShape
     var externalFocus: Bool?

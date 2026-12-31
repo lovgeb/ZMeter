@@ -2049,16 +2049,6 @@ struct DashboardView: View {
         let secondaryTrailing: String?
     }
 
-    static func modelClientDetail(clients: [String], chinese: Bool) -> String? {
-        if clients.count == 1, let only = clients.first {
-            return AgentStyle.shortName(for: only)
-        }
-        if clients.count > 1 {
-            return chinese ? "\(clients.count) Agent" : "\(clients.count) agents"
-        }
-        return nil
-    }
-
     static func timeIdleFooterMetrics(
         period: PeriodSnapshot,
         snapshot: UsageSnapshot,
@@ -2271,61 +2261,6 @@ struct DashboardView: View {
             return "\(prefix)（\(range)）：\(transition)（\(deltaText)）"
         }
         return "\(prefix) (\(range)): \(transition) (\(deltaText))"
-    }
-
-    static func modelTileTooltip(
-        _ segment: ModelSegment,
-        clients: [String],
-        totalTokens: Int,
-        chinese: Bool = prefersChinese
-    ) -> String {
-        let shareText = shareText(segment.tokens, of: totalTokens)
-        var lines = ["\(segment.model) · \(shareText)"]
-        lines.append(formatModelTooltip(segment, clients: clients, chinese: chinese))
-        return lines.joined(separator: "\n")
-    }
-
-    static func agentTileTooltip(
-        _ segment: ModelSegment,
-        topModels: [ModelSegment],
-        totalTokens: Int,
-        chinese: Bool = prefersChinese
-    ) -> String {
-        let shareText = shareText(segment.tokens, of: totalTokens)
-        var lines = ["\(AgentStyle.displayName(for: segment.model)) · \(shareText)"]
-        let topNames = topModels.prefix(4).map { "\($0.model) \(Fmt.tokens($0.tokens))" }
-        if !topNames.isEmpty {
-            lines.append(topNames.joined(separator: " · "))
-        }
-        lines.append(formatModelTooltip(segment, clients: [], chinese: chinese))
-        return lines.joined(separator: "\n")
-    }
-
-    static func formatModelTooltip(_ segment: ModelSegment, clients: [String], chinese: Bool) -> String {
-        var lines: [String] = []
-        if !clients.isEmpty {
-            lines.append(clients.map { AgentStyle.displayName(for: $0) }.joined(separator: " · "))
-        }
-        lines.append("\(Fmt.tokens(segment.tokens)) \(L("tok", chinese: chinese))")
-        let cacheShare = shareText(segment.cacheRead, of: segment.tokens)
-        let inShare = shareText(segment.input, of: segment.tokens)
-        let outShare = shareText(segment.output, of: segment.tokens)
-        var primaryParts = [
-            "\(L("cache", chinese: chinese)) \(Fmt.tokens(segment.cacheRead)) (\(cacheShare))",
-            "\(L("in", chinese: chinese)) \(Fmt.tokens(segment.input)) (\(inShare))"
-        ]
-        if segment.reasoning > 0 {
-            let reasonShare = shareText(segment.reasoning, of: segment.tokens)
-            primaryParts
-                .append("\(L("reason (legend)", chinese: chinese)) \(Fmt.tokens(segment.reasoning)) (\(reasonShare))")
-        }
-        primaryParts.append("\(L("out", chinese: chinese)) \(Fmt.tokens(segment.output)) (\(outShare))")
-        lines.append(primaryParts.joined(separator: " · "))
-        if segment.cacheWrite > 0 {
-            let cwShare = shareText(segment.cacheWrite, of: segment.tokens)
-            lines.append("\(L("cacheW (legend)", chinese: chinese)) \(Fmt.tokens(segment.cacheWrite)) (\(cwShare))")
-        }
-        return lines.joined(separator: "\n")
     }
 }
 

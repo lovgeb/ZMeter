@@ -2894,35 +2894,6 @@ final class ZMeterTests: XCTestCase {
         )
         XCTAssertEqual(zhDelta, "较昨日（12/11）：1.0M → 1.3M（+25%）")
 
-        // Rounding + <1% consistency (input 0.4% -> <1%, cacheRead 89.6% -> 90%, not truncated 0%/89%)
-        let seg = ModelSegment(
-            model: "gemini-4-neon",
-            tokens: 1000,
-            input: 4,
-            output: 50,
-            cacheRead: 896,
-            cacheWrite: 40,
-            reasoning: 10
-        )
-        let enModelTip = DashboardView.formatModelTooltip(seg, clients: ["antigravity-cli"], chinese: false)
-        XCTAssertTrue(enModelTip.contains("Antigravity CLI"))
-        XCTAssertTrue(enModelTip.contains("cache 896 (90%)"))
-        XCTAssertTrue(enModelTip.contains("in 4 (<1%)"))
-        XCTAssertTrue(enModelTip.contains("reasoning 10 (1%)"))
-        XCTAssertTrue(enModelTip.contains("out 50 (5%)"))
-        XCTAssertTrue(enModelTip.contains("cache write 40 (4%)"))
-        let cIdx = enModelTip.range(of: "cache 896")?.lowerBound
-        let iIdx = enModelTip.range(of: "in 4")?.lowerBound
-        let rIdx = enModelTip.range(of: "reasoning 10")?.lowerBound
-        let oIdx = enModelTip.range(of: "out 50")?.lowerBound
-        if let cIdx, let iIdx, let rIdx, let oIdx {
-            XCTAssertLessThan(cIdx, iIdx)
-            XCTAssertLessThan(iIdx, rIdx)
-            XCTAssertLessThan(rIdx, oIdx)
-        } else {
-            XCTFail("Expected cache, in, reasoning, and out ranges in model tooltip")
-        }
-
         XCTAssertEqual(L("Net income", chinese: true), "净收益")
         XCTAssertEqual(L("other (legend)", chinese: false), "other")
         XCTAssertEqual(L("other (legend)", chinese: true), "其他")
@@ -5078,12 +5049,6 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(monthZh.leading.label, "日均")
         XCTAssertEqual(monthZh.trailing?.label, "峰值")
         XCTAssertEqual(monthZh.secondaryTrailing, "17 条消息")
-
-        // modelClientDetail checks
-        XCTAssertNil(DashboardView.modelClientDetail(clients: [], chinese: false))
-        XCTAssertEqual(DashboardView.modelClientDetail(clients: ["antigravity-cli"], chinese: false), "AG CLI")
-        XCTAssertEqual(DashboardView.modelClientDetail(clients: ["pi", "omp"], chinese: false), "2 agents")
-        XCTAssertEqual(DashboardView.modelClientDetail(clients: ["pi", "omp"], chinese: true), "2 Agent")
 
         // Note: .day with previousTokens == 0 and avg30d == 0 falls back to Top model when modelTotals is non-empty.
         // Here we construct an empty-30d case by building a zero-day PeriodSnapshot for .day with a stubbed single
