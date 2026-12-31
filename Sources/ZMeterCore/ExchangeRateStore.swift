@@ -145,8 +145,12 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
     public static let defaultMaxResponseBytes = 256 * 1024
     public static let defaultMaxRedirects = URLSessionProviderStatusTransport.defaultMaxRedirects
 
+    static let sharedSession: URLSession = .init(
+        configuration: makeDefaultSessionConfiguration(timeout: defaultTimeout)
+    )
+
     private let timeout: TimeInterval
-    private let session: URLSession?
+    let session: URLSession
     private let maxResponseBytes: Int
     private let maxRedirects: Int
 
@@ -157,7 +161,13 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
         maxRedirects: Int = defaultMaxRedirects
     ) {
         self.timeout = timeout
-        self.session = session
+        if let session {
+            self.session = session
+        } else if timeout <= Self.defaultTimeout {
+            self.session = Self.sharedSession
+        } else {
+            self.session = URLSession(configuration: Self.makeDefaultSessionConfiguration(timeout: timeout))
+        }
         self.maxResponseBytes = max(0, maxResponseBytes)
         self.maxRedirects = max(0, maxRedirects)
     }
@@ -173,25 +183,13 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
             throw ExchangeRateError.invalidURL
         }
 
-        let ownedSession: URLSession?
-        let activeSession: URLSession
-        if let session {
-            ownedSession = nil
-            activeSession = session
-        } else {
-            let created = URLSession(configuration: Self.makeDefaultSessionConfiguration(timeout: timeout))
-            ownedSession = created
-            activeSession = created
-        }
-        defer { ownedSession?.finishTasksAndInvalidate() }
-
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         #if canImport(FoundationNetworking)
-            return try await fetchBuffered(request, session: activeSession)
+            return try await fetchBuffered(request, session: session)
         #else
-            return try await fetchStreaming(request, session: activeSession)
+            return try await fetchStreaming(request, session: session)
         #endif
     }
 
@@ -220,7 +218,11 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
 
             let response: BoundedHTTPResponse
             do {
-                response = try await BoundedHTTPTransport.executeAsync(task: task, delegate: delegate)
+                response = try await BoundedHTTPTransport.executeAsync(
+                    task: task,
+                    delegate: delegate,
+                    timeout: timeout
+                )
             } catch let error as BoundedHTTPStreamingError {
                 throw Self.mapStreamingError(error)
             }

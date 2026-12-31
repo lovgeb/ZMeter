@@ -6,6 +6,10 @@ import Foundation
 public extension LocalRuntimeCollector {
     static let maxResponseBytes = 2 * 1024 * 1024
 
+    internal static let sharedLoopbackSession: URLSession = .init(
+        configuration: makeHardenedSessionConfiguration(timeout: defaultProbeTimeout)
+    )
+
     static func makeHardenedSessionConfiguration(timeout: TimeInterval) -> URLSessionConfiguration {
         BoundedHTTPTransport.makeHardenedSessionConfiguration(
             timeout: timeout,
@@ -37,7 +41,7 @@ public extension LocalRuntimeCollector {
         #if canImport(FoundationNetworking)
             let config = session?.configuration ?? makeHardenedSessionConfiguration(timeout: timeout)
             let activeSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-            defer { activeSession.finishTasksAndInvalidate() }
+            defer { activeSession.invalidateAndCancel() }
             let task = activeSession.dataTask(with: request)
         #else
             let ownedSession: URLSession?
@@ -56,7 +60,11 @@ public extension LocalRuntimeCollector {
         #endif
 
         do {
-            let response = try await BoundedHTTPTransport.executeAsync(task: task, delegate: delegate)
+            let response = try await BoundedHTTPTransport.executeAsync(
+                task: task,
+                delegate: delegate,
+                timeout: timeout
+            )
             return (response.body, response.statusCode)
         } catch {
             return nil

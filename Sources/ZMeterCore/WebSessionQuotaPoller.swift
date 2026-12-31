@@ -159,18 +159,7 @@ public enum WebSessionQuotaPoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, credential: WebSessionCredential)] = []
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
-                for: providerKey,
-                keychain: keychain
-            ) {
-                targets.append((provider: providerKey, credential: credential))
-            }
-        }
+        let targets = resolvePollTargets(keychain: keychain, pausedProviderKeys: pausedProviderKeys)
         guard !targets.isEmpty else { return [] }
 
         let semaphore = DispatchSemaphore(value: max(1, maxConcurrency))
@@ -229,6 +218,25 @@ public enum WebSessionQuotaPoller {
         } catch {
             throw DirectAPIHTTPTransport.mapTransportError(error)
         }
+    }
+
+    static func resolvePollTargets(
+        keychain: APIKeyStoring,
+        pausedProviderKeys: Set<String>
+    ) -> [(provider: String, credential: WebSessionCredential)] {
+        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
+        var targets: [(provider: String, credential: WebSessionCredential)] = []
+
+        for providerKey in supportedProviderKeys {
+            guard !normalizedPaused.contains(providerKey) else { continue }
+            if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
+                for: providerKey,
+                keychain: keychain
+            ) {
+                targets.append((provider: providerKey, credential: credential))
+            }
+        }
+        return targets
     }
 
     static func cachedClaudeOrg(for cookieHeader: String) -> String? {

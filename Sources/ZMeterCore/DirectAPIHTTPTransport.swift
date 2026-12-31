@@ -60,10 +60,35 @@ extension DirectAPIBalanceError: LocalizedError {
 /// validation, a 10-second per-request timeout, and a bounded response body cap.
 public enum DirectAPIHTTPTransport {
     public typealias ResponseRunner = @Sendable (URLRequest) throws -> DirectAPIHTTPResponse
+    public typealias AsyncResponseRunner = @Sendable (URLRequest) async throws -> DirectAPIHTTPResponse
 
     public static let defaultTimeout: TimeInterval = 10
     public static let defaultMaxResponseBytes = 256 * 1024
     public static let defaultMaxRedirects = URLSessionProviderStatusTransport.defaultMaxRedirects
+
+    static let sharedSession: URLSession = .init(
+        configuration: makeSessionConfiguration(timeout: defaultTimeout)
+    )
+
+    static func makeAsyncRunner(from runner: ResponseRunner?) -> AsyncResponseRunner? {
+        guard let runner else { return nil }
+        return { request in
+            try runner(request)
+        }
+    }
+
+    static func resolveSession(
+        configuration: URLSessionConfiguration?,
+        session: URLSession?
+    ) -> (session: URLSession, ownsSession: Bool) {
+        if let configuration {
+            return (URLSession(configuration: configuration), true)
+        }
+        if let session {
+            return (session, false)
+        }
+        return (sharedSession, false)
+    }
 
     public static func isAllowedRequestURL(_ url: URL?) -> Bool {
         guard let url,
@@ -82,6 +107,59 @@ public enum DirectAPIHTTPTransport {
         )
     }
 
+    public static func performRequestAsync(
+        _ request: URLRequest,
+        maxResponseBytes: Int = defaultMaxResponseBytes,
+        maxRedirects: Int = defaultMaxRedirects,
+        configuration: URLSessionConfiguration? = nil,
+        session: URLSession? = nil
+    ) async throws -> DirectAPIHTTPResponse {
+        guard isAllowedRequestURL(request.url) else {
+            throw DirectAPIBalanceError.invalidURL
+        }
+        try Task.checkCancellation()
+
+        let effectiveTimeout = request.timeoutInterval > 0 ? request.timeoutInterval : defaultTimeout
+        var effectiveRequest = request
+        effectiveRequest.timeoutInterval = effectiveTimeout
+        let clampedMaxBytes = max(0, maxResponseBytes)
+        let clampedMaxRedirects = max(0, maxRedirects)
+
+        let delegate = BoundedHTTPStreamingDelegate(
+            maxResponseBytes: clampedMaxBytes,
+            redirectPolicy: .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
+        )
+
+        #if canImport(FoundationNetworking)
+            let config = configuration ?? session?.configuration ?? makeSessionConfiguration(timeout: effectiveTimeout)
+            let activeSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            defer { activeSession.invalidateAndCancel() }
+            let task = activeSession.dataTask(with: effectiveRequest)
+        #else
+            let resolved = resolveSession(configuration: configuration, session: session)
+            defer {
+                if resolved.ownsSession {
+                    resolved.session.finishTasksAndInvalidate()
+                }
+            }
+            let task = resolved.session.dataTask(with: effectiveRequest)
+            task.delegate = delegate
+        #endif
+
+        do {
+            let response = try await BoundedHTTPTransport.executeAsync(
+                task: task,
+                delegate: delegate,
+                timeout: effectiveTimeout
+            )
+            return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw mapTransportError(error)
+        }
+    }
+
     public static func performRequest(
         _ request: URLRequest,
         maxResponseBytes: Int = defaultMaxResponseBytes,
@@ -92,24 +170,25 @@ public enum DirectAPIHTTPTransport {
             throw DirectAPIBalanceError.invalidURL
         }
         let effectiveTimeout = request.timeoutInterval > 0 ? request.timeoutInterval : defaultTimeout
-        let config = configuration ?? makeSessionConfiguration(timeout: effectiveTimeout)
+        var effectiveRequest = request
+        effectiveRequest.timeoutInterval = effectiveTimeout
         let clampedMaxBytes = max(0, maxResponseBytes)
         let clampedMaxRedirects = max(0, maxRedirects)
 
         #if canImport(FoundationNetworking)
             return try performBufferedRequest(
-                request,
+                effectiveRequest,
                 timeout: effectiveTimeout,
                 maxResponseBytes: clampedMaxBytes,
-                configuration: config
+                configuration: configuration
             )
         #else
             return try performStreamingRequest(
-                request,
+                effectiveRequest,
                 timeout: effectiveTimeout,
                 maxResponseBytes: clampedMaxBytes,
                 maxRedirects: clampedMaxRedirects,
-                configuration: config
+                configuration: configuration
             )
         #endif
     }
@@ -161,14 +240,18 @@ public enum DirectAPIHTTPTransport {
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
-            configuration: URLSessionConfiguration
+            configuration: URLSessionConfiguration?
         ) throws -> DirectAPIHTTPResponse {
-            let session = URLSession(configuration: configuration)
-            defer { session.finishTasksAndInvalidate() }
+            let resolved = resolveSession(configuration: configuration, session: nil)
+            defer {
+                if resolved.ownsSession {
+                    resolved.session.finishTasksAndInvalidate()
+                }
+            }
 
             let semaphore = DispatchSemaphore(value: 0)
             let box = DirectAPIBufferedResultBox()
-            let task = session.dataTask(with: request) { data, response, error in
+            let task = resolved.session.dataTask(with: request) { data, response, error in
                 if let error {
                     box.store(.failure(mapTransportError(error)))
                 } else if let http = response as? HTTPURLResponse {
@@ -200,15 +283,18 @@ public enum DirectAPIHTTPTransport {
             timeout: TimeInterval,
             maxResponseBytes: Int,
             maxRedirects: Int,
-            configuration: URLSessionConfiguration
+            configuration: URLSessionConfiguration?
         ) throws -> DirectAPIHTTPResponse {
+            let config = configuration ?? makeSessionConfiguration(timeout: timeout)
+            let pooledSession: URLSession? = configuration == nil ? sharedSession : nil
             do {
                 let response = try BoundedHTTPTransport.executeSync(
                     request: request,
                     timeout: timeout,
                     maxResponseBytes: maxResponseBytes,
                     redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects),
-                    configuration: configuration
+                    configuration: config,
+                    session: pooledSession
                 )
                 return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
             } catch {

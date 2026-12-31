@@ -86,13 +86,13 @@ public extension TokscaleService {
         session: BrowserOAuthSession,
         completion: @escaping (Result<OAuthTokenPayload, Error>) -> Void
     ) {
-        quotaQueue.async { [self] in
+        Task(priority: .utility) { [self] in
             do {
-                let payload = try BrowserOAuthTokenExchanger.exchangeCode(
+                let payload = try await BrowserOAuthTokenExchanger.exchangeCodeAsync(
                     code,
                     config: config,
                     session: session,
-                    runner: directAPIResponseRunner
+                    runner: resolvedAsyncDirectAPIRunner
                 )
                 guard saveOAuthTokenToKeychain(payload, forProvider: config.providerKey) else {
                     completion(.failure(BrowserOAuthError.tokenExchangeFailed(
@@ -165,59 +165,66 @@ extension TokscaleService {
         var profileOmp: [ProviderQuota] = []
     }
 
-    func runConcurrentQuotaSources(
+    func runConcurrentQuotaSourcesAsync(
         profiles: [AccountProfile],
         extraEnv: [String: String],
         queue: DispatchQueue
-    ) -> ConcurrentQuotaFetchResults {
-        let group = DispatchGroup()
-        let lock = NSLock()
-        var results = ConcurrentQuotaFetchResults()
+    ) async -> ConcurrentQuotaFetchResults {
+        async let tokscale = runOnDispatchQueue(queue) { [self] in
+            runTokscaleQuota(extraEnvironment: extraEnv)
+        }
+        async let omp = runOnDispatchQueue(queue) { [self] in
+            runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
+        }
+        async let agy = runOnDispatchQueue(queue) { [self] in
+            runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
+        }
+        async let extensions = runOnDispatchQueue(queue) { [self] in
+            runEnabledExtensions(queue: queue)
+        }
+        async let profileResults = runOnDispatchQueue(queue) { [self] in
+            pollActiveProfiles(profiles, group: DispatchGroup(), queue: queue)
+        }
+        async let directAPI = pollDirectAPIBalancesAsync(profiles: profiles)
+        async let webSession = pollWebSessionQuotasAsync(profiles: profiles)
 
-        func dispatch(_ work: @escaping () -> Void) {
-            group.enter()
+        let (profileTok, profileOmp) = await profileResults
+        return await ConcurrentQuotaFetchResults(
+            tokscale: tokscale,
+            omp: omp,
+            agy: agy,
+            extensions: extensions,
+            directAPI: directAPI,
+            webSession: webSession,
+            profileTok: profileTok,
+            profileOmp: profileOmp
+        )
+    }
+
+    private func runOnDispatchQueue<T>(
+        _ queue: DispatchQueue,
+        _ work: @escaping () -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
             queue.async {
-                defer { group.leave() }
-                work()
+                continuation.resume(returning: work())
             }
         }
+    }
 
-        func write(_ mutation: () -> Void) {
-            lock.lock()
-            mutation()
-            lock.unlock()
-        }
-
-        dispatch { [self] in
-            let value = runTokscaleQuota(extraEnvironment: extraEnv)
-            write { results.tokscale = value }
-        }
-        dispatch { [self] in
-            let value = runOptionalCLIQuota(tool: .omp) { try OmpUsageParser.parse(data: $0) }
-            write { results.omp = value }
-        }
-        dispatch { [self] in
-            let value = runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
-            write { results.agy = value }
-        }
-        dispatch { [self] in
-            let value = runEnabledExtensions(queue: queue)
-            write { results.extensions = value }
-        }
-        dispatch { [self] in
-            let value = pollDirectAPIBalances(profiles: profiles, queue: queue)
-            write { results.directAPI = value }
-        }
-        dispatch { [self] in
-            let value = pollWebSessionQuotas(profiles: profiles, queue: queue)
-            write { results.webSession = value }
-        }
-
-        let (profileTok, profileOmp) = pollActiveProfiles(profiles, group: group, queue: queue)
-        group.wait()
-        results.profileTok = profileTok
-        results.profileOmp = profileOmp
-        return results
+    func pollWebSessionQuotasAsync(
+        profiles: [AccountProfile]
+    ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
+        let pausedProviders = Set(
+            profiles
+                .filter { $0.isPaused && ($0.credentialSource.isDefaultEnvironment || $0.accountKey == $0.providerKey) }
+                .map(\.providerKey)
+        )
+        return await WebSessionQuotaPoller.pollAllAsync(
+            keychain: keychain,
+            pausedProviderKeys: pausedProviders,
+            runner: resolvedAsyncDirectAPIRunner
+        )
     }
 
     func pollWebSessionQuotas(
@@ -235,6 +242,38 @@ extension TokscaleService {
             queue: queue,
             runner: directAPIResponseRunner
         )
+    }
+
+    func runWebSessionProbeAsync(
+        providerKey: String,
+        source: APIKeySource
+    ) async -> Result<ProviderConnectionProbeResult, Error> {
+        let credential: WebSessionCredential? = switch source {
+        case .oauthToken:
+            keychain.readOAuthToken(forProvider: providerKey).map { .oauthToken($0) }
+        case .sessionKey:
+            keychain.readSessionKey(forProvider: providerKey).map { .sessionKey($0) }
+        default:
+            ProviderCredentialRegistry.resolveWebSessionCredential(for: providerKey, keychain: keychain)
+        }
+        guard let credential else {
+            return .failure(ProviderConnectionTestError.missingCredential)
+        }
+        do {
+            let activeCredential = try await WebSessionQuotaPoller.refreshOAuthCredentialIfNeededAsync(
+                for: providerKey,
+                credential: credential,
+                keychain: keychain,
+                runner: resolvedAsyncDirectAPIRunner
+            )
+            return await ProviderConnectionProbe.probeWebSessionAsync(
+                providerKey: providerKey,
+                credential: activeCredential,
+                runner: resolvedAsyncDirectAPIRunner
+            )
+        } catch {
+            return .failure(ProviderConnectionProbe.mapToConnectionError(error))
+        }
     }
 
     func runWebSessionProbe(

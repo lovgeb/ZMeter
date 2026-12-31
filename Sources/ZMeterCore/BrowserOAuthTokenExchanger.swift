@@ -24,6 +24,23 @@ public enum BrowserOAuthTokenExchanger {
         return try makePostRequest(config: config, params: params, timeout: timeout)
     }
 
+    public static func exchangeCodeAsync(
+        _ code: String,
+        config: BrowserOAuthProviderConfig,
+        session: BrowserOAuthSession,
+        now: Date = Date(),
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
+    ) async throws -> OAuthTokenPayload {
+        ZMeterLogger.registerSensitiveValue(code, forKey: "oauth.transient.code")
+        let request = try makeTokenRequest(config: config, code: code, session: session)
+        let body = try await performTokenRequestAsync(
+            request,
+            runner: runner,
+            failurePrefix: "Token exchange failed"
+        )
+        return try parseTokenResponse(body, providerKey: config.providerKey, now: now)
+    }
+
     public static func exchangeCode(
         _ code: String,
         config: BrowserOAuthProviderConfig,
@@ -54,6 +71,29 @@ public enum BrowserOAuthTokenExchanger {
         return try makePostRequest(config: config, params: params, timeout: timeout)
     }
 
+    public static func refreshTokenAsync(
+        _ refreshToken: String,
+        config: BrowserOAuthProviderConfig,
+        now: Date = Date(),
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
+    ) async throws -> OAuthTokenPayload {
+        let accountPrefix = KeychainStore.providerOAuthAccount(for: config.providerKey)
+        ZMeterLogger.registerSensitiveValue(refreshToken, forKey: "\(accountPrefix).refresh")
+        let request = try makeRefreshRequest(config: config, refreshToken: refreshToken)
+        let body = try await performTokenRequestAsync(
+            request,
+            runner: runner,
+            failurePrefix: "Token refresh failed"
+        )
+        return try finalizeRefreshedToken(
+            body,
+            refreshToken: refreshToken,
+            providerKey: config.providerKey,
+            accountPrefix: accountPrefix,
+            now: now
+        )
+    }
+
     public static func refreshToken(
         _ refreshToken: String,
         config: BrowserOAuthProviderConfig,
@@ -68,20 +108,13 @@ public enum BrowserOAuthTokenExchanger {
             runner: runner,
             failurePrefix: "Token refresh failed"
         )
-        let parsed = try parseTokenResponse(body, providerKey: config.providerKey, now: now)
-        if parsed.refreshToken != nil {
-            return parsed
-        }
-        let preserved = OAuthTokenPayload(
-            accessToken: parsed.accessToken,
+        return try finalizeRefreshedToken(
+            body,
             refreshToken: refreshToken,
-            expiresAt: parsed.expiresAt,
-            tokenType: parsed.tokenType,
-            scope: parsed.scope,
-            organizationID: parsed.organizationID
+            providerKey: config.providerKey,
+            accountPrefix: accountPrefix,
+            now: now
         )
-        preserved.registerSensitiveValues(accountPrefix: accountPrefix)
-        return preserved
     }
 
     public static func parseTokenResponse(
@@ -136,6 +169,52 @@ public enum BrowserOAuthTokenExchanger {
             request.httpBody = encodeFormBody(params)
         }
         return request
+    }
+
+    private static func finalizeRefreshedToken(
+        _ body: Data,
+        refreshToken: String,
+        providerKey: String,
+        accountPrefix: String,
+        now: Date
+    ) throws -> OAuthTokenPayload {
+        let parsed = try parseTokenResponse(body, providerKey: providerKey, now: now)
+        if parsed.refreshToken != nil {
+            return parsed
+        }
+        let preserved = OAuthTokenPayload(
+            accessToken: parsed.accessToken,
+            refreshToken: refreshToken,
+            expiresAt: parsed.expiresAt,
+            tokenType: parsed.tokenType,
+            scope: parsed.scope,
+            organizationID: parsed.organizationID
+        )
+        preserved.registerSensitiveValues(accountPrefix: accountPrefix)
+        return preserved
+    }
+
+    private static func performTokenRequestAsync(
+        _ request: URLRequest,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner?,
+        failurePrefix: String
+    ) async throws -> Data {
+        let execute: DirectAPIHTTPTransport.AsyncResponseRunner = runner ?? { req in
+            try await DirectAPIHTTPTransport.performRequestAsync(req)
+        }
+        let response: DirectAPIHTTPResponse
+        do {
+            response = try await execute(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
+            throw BrowserOAuthError.tokenExchangeFailed(mapped.redactedDescription)
+        }
+        guard (200 ... 299).contains(response.statusCode) else {
+            throw BrowserOAuthError.tokenExchangeFailed("\(failurePrefix) (HTTP \(response.statusCode))")
+        }
+        return response.body
     }
 
     private static func performTokenRequest(

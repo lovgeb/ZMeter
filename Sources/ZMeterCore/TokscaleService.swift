@@ -608,6 +608,7 @@ public final class TokscaleService {
     private let commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)?
     let connectionProbeRunner: (@Sendable (URLRequest) throws -> Int)?
     let directAPIResponseRunner: DirectAPIHTTPTransport.ResponseRunner?
+    let directAPIAsyncResponseRunner: DirectAPIHTTPTransport.AsyncResponseRunner?
     private let maxStdoutBytes: Int
     private let maxStderrBytes: Int
     private let killGracePeriod: TimeInterval
@@ -654,6 +655,7 @@ public final class TokscaleService {
         commandRunner: (([String], [String: String], TimeInterval, String) throws -> Data)? = nil,
         connectionProbeRunner: (@Sendable (URLRequest) throws -> Int)? = nil,
         directAPIResponseRunner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        directAPIAsyncResponseRunner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
         maxStdoutBytes: Int = TokscaleService.defaultMaxStdoutBytes,
         maxStderrBytes: Int = TokscaleService.defaultMaxStderrBytes,
         killGracePeriod: TimeInterval = TokscaleService.defaultKillGracePeriod
@@ -691,6 +693,7 @@ public final class TokscaleService {
         self.commandRunner = commandRunner
         self.connectionProbeRunner = connectionProbeRunner
         self.directAPIResponseRunner = directAPIResponseRunner
+        self.directAPIAsyncResponseRunner = directAPIAsyncResponseRunner
         self.maxStdoutBytes = maxStdoutBytes
         self.maxStderrBytes = maxStderrBytes
         self.killGracePeriod = killGracePeriod

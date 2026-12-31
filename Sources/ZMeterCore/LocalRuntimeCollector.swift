@@ -256,6 +256,6 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
     }
 
     private static let defaultHTTPTransport: LocalRuntimeHTTPTransport = { url, timeout in
-        await fetchLoopbackHTTP(url: url, timeout: timeout)
+        await fetchLoopbackHTTP(url: url, timeout: timeout, session: sharedLoopbackSession)
     }
 }

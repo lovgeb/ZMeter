@@ -98,21 +98,12 @@ public enum DirectAPIBalancePoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, apiKey: String)] = []
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            let resolved = ProviderCredentialRegistry.resolveCredential(
-                for: providerKey,
-                keychain: keychain,
-                environment: environment,
-                localConfigURL: localConfigURL
-            )
-            if let key = resolved.key, !key.isEmpty {
-                targets.append((provider: providerKey, apiKey: key))
-            }
-        }
+        let targets = resolvePollTargets(
+            keychain: keychain,
+            environment: environment,
+            localConfigURL: localConfigURL,
+            pausedProviderKeys: pausedProviderKeys
+        )
         guard !targets.isEmpty else { return [] }
 
         let semaphore = DispatchSemaphore(value: max(1, maxConcurrency))
@@ -213,6 +204,30 @@ public enum DirectAPIBalancePoller {
         }
     }
 
+    static func resolvePollTargets(
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL,
+        pausedProviderKeys: Set<String>
+    ) -> [(provider: String, apiKey: String)] {
+        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
+        var targets: [(provider: String, apiKey: String)] = []
+
+        for providerKey in supportedProviderKeys {
+            guard !normalizedPaused.contains(providerKey) else { continue }
+            let resolved = ProviderCredentialRegistry.resolveCredential(
+                for: providerKey,
+                keychain: keychain,
+                environment: environment,
+                localConfigURL: localConfigURL
+            )
+            if let key = resolved.key, !key.isEmpty {
+                targets.append((provider: providerKey, apiKey: key))
+            }
+        }
+        return targets
+    }
+
     static func validateSuccessStatus(_ statusCode: Int) throws {
         switch statusCode {
         case 200 ... 299:
@@ -223,8 +238,10 @@ public enum DirectAPIBalancePoller {
             throw DirectAPIBalanceError.httpStatus(statusCode)
         }
     }
+}
 
-    private static func categorizeDirectError(_ error: DirectAPIBalanceError) -> DirectAPICategorizedError {
+private extension DirectAPIBalancePoller {
+    static func categorizeDirectError(_ error: DirectAPIBalanceError) -> DirectAPICategorizedError {
         switch error {
         case let .authenticationFailed(code):
             DirectAPICategorizedError(
@@ -265,7 +282,7 @@ public enum DirectAPIBalancePoller {
         }
     }
 
-    private static func categorizeProbeError(_ error: ProviderConnectionTestError) -> DirectAPICategorizedError {
+    static func categorizeProbeError(_ error: ProviderConnectionTestError) -> DirectAPICategorizedError {
         switch error {
         case .missingCredential:
             DirectAPICategorizedError(category: .authExpired, exitCode: nil, message: "Missing API key")
