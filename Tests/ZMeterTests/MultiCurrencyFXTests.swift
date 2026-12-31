@@ -277,4 +277,119 @@ final class MultiCurrencyFXTests: XCTestCase {
         )
         XCTAssertEqual(preview.displayChangeCount, 1)
     }
+
+    private func makeStubFXSession() -> URLSession {
+        let config = URLSessionExchangeRateTransport.makeDefaultSessionConfiguration(timeout: 2.0)
+        config.protocolClasses = [StubExchangeRateURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    func testExchangeRateTransportHardenedSessionAndURLValidation() async throws {
+        let config = URLSessionExchangeRateTransport.makeDefaultSessionConfiguration(timeout: 7.0)
+        XCTAssertNil(config.httpCookieStorage)
+        XCTAssertFalse(config.httpShouldSetCookies)
+        XCTAssertNil(config.urlCache)
+        XCTAssertNil(config.urlCredentialStorage)
+        XCTAssertEqual(config.timeoutIntervalForRequest, 7.0)
+        XCTAssertEqual(config.timeoutIntervalForResource, 7.0)
+
+        let transport = URLSessionExchangeRateTransport(session: makeStubFXSession())
+        let invalidURLs = try [
+            XCTUnwrap(URL(string: "http://open.er-api.com/v6/latest/USD")),
+            XCTUnwrap(URL(string: "https://localhost/v6/latest/USD")),
+            XCTUnwrap(URL(string: "https://127.0.0.1/v6/latest/USD")),
+            XCTUnwrap(URL(string: "https://user:pass@open.er-api.com/v6/latest/USD"))
+        ]
+        for url in invalidURLs {
+            do {
+                _ = try await transport.fetchRatesData(from: url)
+                XCTFail("Expected invalidURL for \(url)")
+            } catch let error as ExchangeRateError {
+                XCTAssertEqual(error, .invalidURL)
+            }
+        }
+    }
+
+    func testExchangeRateTransportEnforcesRedirectPolicyAndHopLimit() async throws {
+        let host = "fx-\(UUID().uuidString.lowercased()).example"
+        defer { StubExchangeRateURLProtocol.unregister(host: host) }
+
+        let origin = try XCTUnwrap(URL(string: "https://\(host)/v6/latest/USD"))
+        let sameHost = try XCTUnwrap(URL(string: "https://\(host)/v6/latest/USD/"))
+        let validBody = Data(#"{"result":"success","base_code":"USD","rates":{"EUR":0.91}}"#.utf8)
+        StubExchangeRateURLProtocol.register(host: host) { request in
+            request.url == origin
+                ? .redirect(statusCode: 301, location: sameHost)
+                : .response(statusCode: 200, headers: ["Content-Type": "application/json"], chunks: [validBody])
+        }
+        let transport = URLSessionExchangeRateTransport(session: makeStubFXSession(), maxRedirects: 1)
+        let data = try await transport.fetchRatesData(from: origin)
+        XCTAssertEqual(data, validBody)
+        XCTAssertEqual(StubExchangeRateURLProtocol.recordedURLs(for: host), [origin, sameHost])
+
+        let blockedTargets = try [
+            XCTUnwrap(URL(string: "https://evil.example/v6/latest/USD")),
+            XCTUnwrap(URL(string: "http://\(host)/v6/latest/USD")),
+            XCTUnwrap(URL(string: "https://127.0.0.1/v6/latest/USD"))
+        ]
+        for target in blockedTargets {
+            StubExchangeRateURLProtocol.register(host: host) { _ in .redirect(statusCode: 302, location: target) }
+            do {
+                _ = try await transport.fetchRatesData(from: origin)
+                XCTFail("Expected disallowedRedirect for \(target)")
+            } catch let error as ExchangeRateError {
+                XCTAssertEqual(error, .disallowedRedirect)
+            }
+            XCTAssertEqual(StubExchangeRateURLProtocol.recordedURLs(for: host), [origin])
+        }
+
+        let hop2 = try XCTUnwrap(URL(string: "https://\(host)/hop2"))
+        StubExchangeRateURLProtocol.register(host: host) { request in
+            .redirect(statusCode: 302, location: request.url == origin ? sameHost : hop2)
+        }
+        do {
+            _ = try await transport.fetchRatesData(from: origin)
+            XCTFail("Expected disallowedRedirect when hop limit exceeded")
+        } catch let error as ExchangeRateError {
+            XCTAssertEqual(error, .disallowedRedirect)
+        }
+        XCTAssertEqual(StubExchangeRateURLProtocol.recordedURLs(for: host), [origin, sameHost])
+    }
+
+    func testExchangeRateTransportSizeCapsAndStoreFallback() async throws {
+        let host = "fx-\(UUID().uuidString.lowercased()).example"
+        defer { StubExchangeRateURLProtocol.unregister(host: host) }
+        let url = try XCTUnwrap(URL(string: "https://\(host)/v6/latest/USD"))
+        let transport = URLSessionExchangeRateTransport(session: makeStubFXSession(), maxResponseBytes: 64)
+
+        StubExchangeRateURLProtocol.register(host: host) { _ in
+            .response(statusCode: 200, headers: ["Content-Length": "256"], chunks: [Data(repeating: 0x61, count: 16)])
+        }
+        do {
+            _ = try await transport.fetchRatesData(from: url)
+            XCTFail("Expected responseTooLarge for declared Content-Length")
+        } catch let error as ExchangeRateError {
+            XCTAssertEqual(error, .responseTooLarge(maxBytes: 64))
+        }
+
+        StubExchangeRateURLProtocol.register(host: host) { _ in
+            .response(
+                statusCode: 200,
+                headers: [:],
+                chunks: [Data(repeating: 0x61, count: 40), Data(repeating: 0x62, count: 40)]
+            )
+        }
+        do {
+            _ = try await transport.fetchRatesData(from: url)
+            XCTFail("Expected responseTooLarge for streamed oversized body")
+        } catch let error as ExchangeRateError {
+            XCTAssertEqual(error, .responseTooLarge(maxBytes: 64))
+        }
+
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ExchangeRateStore(defaults: defaults, endpointURL: url, transport: transport)
+        let fallback = await store.refreshIfNeeded(force: true)
+        XCTAssertEqual(fallback.source, .bundledFallback)
+    }
 }

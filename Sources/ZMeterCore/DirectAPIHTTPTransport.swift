@@ -76,16 +76,10 @@ public enum DirectAPIHTTPTransport {
     }
 
     public static func makeSessionConfiguration(timeout: TimeInterval = defaultTimeout) -> URLSessionConfiguration {
-        let effectiveTimeout = max(1, timeout)
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = effectiveTimeout
-        config.timeoutIntervalForResource = effectiveTimeout
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return config
+        BoundedHTTPTransport.makeHardenedSessionConfiguration(
+            timeout: max(1, timeout),
+            requestCachePolicy: .reloadIgnoringLocalCacheData
+        )
     }
 
     public static func performRequest(
@@ -124,6 +118,9 @@ public enum DirectAPIHTTPTransport {
         if let balanceError = error as? DirectAPIBalanceError {
             return balanceError
         }
+        if let streamingError = error as? BoundedHTTPStreamingError {
+            return mapStreamingError(streamingError)
+        }
         if let transportError = error as? ProviderStatusTransportError {
             switch transportError {
             case .invalidResponse:
@@ -138,6 +135,21 @@ public enum DirectAPIHTTPTransport {
             return .timedOut
         }
         return .networkError(ZMeterLogger.redact(error.localizedDescription))
+    }
+
+    private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
+        switch error {
+        case .invalidResponse:
+            return .networkError("Invalid HTTP response")
+        case .noResponse:
+            return .networkError("No HTTP response returned")
+        case .disallowedRedirect:
+            return .disallowedRedirect
+        case let .responseTooLarge(maxBytes):
+            return .responseTooLarge(maxBytes: maxBytes)
+        case .timedOut:
+            return .timedOut
+        }
     }
 
     #if canImport(FoundationNetworking)
@@ -186,24 +198,18 @@ public enum DirectAPIHTTPTransport {
             maxRedirects: Int,
             configuration: URLSessionConfiguration
         ) throws -> DirectAPIHTTPResponse {
-            let semaphore = DispatchSemaphore(value: 0)
-            let delegate = DirectAPIStreamingDelegate(
-                maxResponseBytes: maxResponseBytes,
-                maxRedirects: maxRedirects,
-                semaphore: semaphore
-            )
-            let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-            defer { session.invalidateAndCancel() }
-
-            let task = session.dataTask(with: request)
-            task.resume()
-
-            if semaphore.wait(timeout: .now() + timeout + 1) == .timedOut {
-                task.cancel()
-                delegate.recordTimeout()
-                throw DirectAPIBalanceError.timedOut
+            do {
+                let response = try BoundedHTTPTransport.executeSync(
+                    request: request,
+                    timeout: timeout,
+                    maxResponseBytes: maxResponseBytes,
+                    redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects),
+                    configuration: configuration
+                )
+                return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+            } catch {
+                throw mapTransportError(error)
             }
-            return try delegate.takeResult()
         }
     #endif
 }
@@ -223,154 +229,6 @@ public enum DirectAPIHTTPTransport {
             lock.lock()
             defer { lock.unlock() }
             return result
-        }
-    }
-#else
-    private final class DirectAPIStreamingDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-        private let maxResponseBytes: Int
-        private let maxRedirects: Int
-        private let semaphore: DispatchSemaphore
-        private let lock = NSLock()
-
-        private var redirectCount = 0
-        private var httpResponse: HTTPURLResponse?
-        private var body = Data()
-        private var finished = false
-        private var result: Result<DirectAPIHTTPResponse, Error>?
-
-        init(maxResponseBytes: Int, maxRedirects: Int, semaphore: DispatchSemaphore) {
-            self.maxResponseBytes = maxResponseBytes
-            self.maxRedirects = maxRedirects
-            self.semaphore = semaphore
-        }
-
-        func recordTimeout() {
-            lock.lock()
-            if !finished {
-                finished = true
-                result = .failure(DirectAPIBalanceError.timedOut)
-            }
-            lock.unlock()
-        }
-
-        func takeResult() throws -> DirectAPIHTTPResponse {
-            lock.lock()
-            let outcome = result
-            lock.unlock()
-            guard let outcome else {
-                throw DirectAPIBalanceError.networkError("No HTTP response returned")
-            }
-            return try outcome.get()
-        }
-
-        func urlSession(
-            _: URLSession,
-            task: URLSessionTask,
-            willPerformHTTPRedirection _: HTTPURLResponse,
-            newRequest request: URLRequest,
-            completionHandler: @escaping (URLRequest?) -> Void
-        ) {
-            let allowed: Bool
-            var shouldSignal = false
-            lock.lock()
-            if finished {
-                allowed = false
-            } else if URLSessionProviderStatusTransport.isAllowedRedirect(
-                from: task.originalRequest?.url,
-                to: request.url
-            ), redirectCount < maxRedirects {
-                redirectCount += 1
-                allowed = true
-            } else {
-                allowed = false
-                finished = true
-                result = .failure(DirectAPIBalanceError.disallowedRedirect)
-                shouldSignal = true
-            }
-            lock.unlock()
-
-            if allowed {
-                completionHandler(request)
-            } else {
-                completionHandler(nil)
-                task.cancel()
-                if shouldSignal { semaphore.signal() }
-            }
-        }
-
-        func urlSession(
-            _: URLSession,
-            dataTask _: URLSessionDataTask,
-            didReceive response: URLResponse,
-            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
-        ) {
-            let disposition: URLSession.ResponseDisposition
-            var shouldSignal = false
-            lock.lock()
-            if finished {
-                disposition = .cancel
-            } else if let http = response as? HTTPURLResponse {
-                if http.expectedContentLength > Int64(maxResponseBytes) {
-                    disposition = .cancel
-                    finished = true
-                    result = .failure(DirectAPIBalanceError.responseTooLarge(maxBytes: maxResponseBytes))
-                    shouldSignal = true
-                } else {
-                    httpResponse = http
-                    body = Data()
-                    if http.expectedContentLength > 0 {
-                        body.reserveCapacity(min(Int(http.expectedContentLength), maxResponseBytes))
-                    }
-                    disposition = .allow
-                }
-            } else {
-                disposition = .cancel
-                finished = true
-                result = .failure(DirectAPIBalanceError.networkError("Invalid HTTP response"))
-                shouldSignal = true
-            }
-            lock.unlock()
-
-            completionHandler(disposition)
-            if shouldSignal { semaphore.signal() }
-        }
-
-        func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-            var exceeded = false
-            lock.lock()
-            if !finished {
-                if data.count > maxResponseBytes - body.count {
-                    finished = true
-                    result = .failure(DirectAPIBalanceError.responseTooLarge(maxBytes: maxResponseBytes))
-                    exceeded = true
-                } else {
-                    body.append(data)
-                }
-            }
-            lock.unlock()
-
-            if exceeded {
-                dataTask.cancel()
-                semaphore.signal()
-            }
-        }
-
-        func urlSession(_: URLSession, task _: URLSessionTask, didCompleteWithError error: Error?) {
-            var shouldSignal = false
-            lock.lock()
-            if !finished {
-                finished = true
-                shouldSignal = true
-                if let error {
-                    result = .failure(DirectAPIHTTPTransport.mapTransportError(error))
-                } else if let http = httpResponse {
-                    result = .success(DirectAPIHTTPResponse(statusCode: http.statusCode, body: body))
-                } else {
-                    result = .failure(DirectAPIBalanceError.networkError("Invalid HTTP response"))
-                }
-            }
-            lock.unlock()
-            if shouldSignal { semaphore.signal() }
         }
     }
 #endif
