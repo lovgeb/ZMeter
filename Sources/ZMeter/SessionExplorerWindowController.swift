@@ -2,10 +2,17 @@ import AppKit
 import SwiftUI
 import ZMeterCore
 
+/// Active workspace mode inside the detached Session Explorer window.
+enum SessionExplorerMode: String, CaseIterable, Equatable, Sendable {
+    case sessions
+    case compare
+}
+
 /// Date range selector options inside the Session Explorer toolbar.
 enum SessionExplorerDatePreset: Equatable, Hashable {
     case all
     case day(String)
+    case customRange(startKey: String, endKey: String)
     case last7Days
     case last30Days
 }
@@ -15,6 +22,11 @@ enum SessionExplorerDatePreset: Equatable, Hashable {
 final class SessionExplorerWindowState: ObservableObject {
     static let dayKeyFormatter = SessionExplorerDayKeyFormatter()
 
+    @Published var mode: SessionExplorerMode = .sessions
+    @Published var comparePreset: ComparisonPreset = .last7VsPrior7
+    @Published var compareRangeA: ComparisonDateRange
+    @Published var compareRangeB: ComparisonDateRange
+    @Published var compareMetric: ComparisonMetric = .cost
     @Published var searchText: String = ""
     @Published var selectedAgentID: String?
     @Published var selectedModelID: String?
@@ -30,6 +42,15 @@ final class SessionExplorerWindowState: ObservableObject {
     private(set) var isBatchUpdating = false
     var onBatchUpdateComplete: (@MainActor () -> Void)?
 
+    init(referenceDate: Date = Date(), calendar: Calendar = .current) {
+        let initial = ComparisonPreset.last7VsPrior7.resolveRanges(
+            referenceDate: referenceDate,
+            calendar: calendar
+        )
+        compareRangeA = initial.rangeA
+        compareRangeB = initial.rangeB
+    }
+
     var hasNonDateFilters: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || selectedAgentID != nil
@@ -43,6 +64,7 @@ final class SessionExplorerWindowState: ObservableObject {
 
     func configureForSpikeDay(_ dayKey: String) {
         performBatchUpdate {
+            mode = .sessions
             searchText = ""
             selectedAgentID = nil
             selectedModelID = nil
@@ -57,6 +79,7 @@ final class SessionExplorerWindowState: ObservableObject {
 
     func configureForProject(key: String, name: String) {
         performBatchUpdate {
+            mode = .sessions
             searchText = ""
             selectedAgentID = nil
             selectedModelID = nil
@@ -76,6 +99,7 @@ final class SessionExplorerWindowState: ObservableObject {
 
     func resetToAllSessions() {
         performBatchUpdate {
+            mode = .sessions
             searchText = ""
             selectedAgentID = nil
             selectedModelID = nil
@@ -173,6 +197,8 @@ final class SessionExplorerWindowState: ObservableObject {
             .all
         case let .day(dayKey):
             .day(dayKey)
+        case let .customRange(startKey, endKey):
+            .range(startDayKey: startKey, endDayKey: endKey)
         case .last7Days:
             trailingRange(days: 7, referenceDate: referenceDate, calendar: calendar)
         case .last30Days:
@@ -269,9 +295,14 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
     func show(
         dayKey: String? = nil,
         projectKey: String? = nil,
-        projectName: String? = nil
+        projectName: String? = nil,
+        mode: SessionExplorerMode = .sessions
     ) {
-        if let projectKey, !projectKey.isEmpty {
+        if mode == .compare {
+            let referenceDate = store?.snapshot?.generatedAt ?? store?.now() ?? Date()
+            let calendar = store?.snapshot?.calendar ?? .current
+            state.configureForCompare(referenceDate: referenceDate, calendar: calendar)
+        } else if let projectKey, !projectKey.isEmpty {
             let resolvedName = (projectName?.isEmpty == false ? projectName : nil) ?? projectKey
             state.configureForProject(key: projectKey, name: resolvedName)
         } else if let dayKey, !dayKey.isEmpty {

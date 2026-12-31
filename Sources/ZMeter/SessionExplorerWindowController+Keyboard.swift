@@ -28,7 +28,7 @@ extension SessionExplorerWindowController {
     }
 
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
-        guard event.type == .keyDown, let window, event.window === window else {
+        guard event.type == .keyDown, let window, event.window === window, state.mode == .sessions else {
             return event
         }
         let isTextInput = KeyboardShortcutGuard.isTextInputActive(firstResponder: window.firstResponder)

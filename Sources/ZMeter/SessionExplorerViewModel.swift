@@ -41,6 +41,7 @@ final class SessionExplorerViewModel: ObservableObject {
     @Published private(set) var modelOptions: [String] = []
     @Published private(set) var isRefreshingSessionIndex = false
     @Published private(set) var currencyDisplayContext: CurrencyDisplayContext = .usdFallback
+    @Published private(set) var snapshot: UsageSnapshot?
 
     private(set) var queryExecutionCount = 0
     private(set) var facetRecomputationCount = 0
@@ -58,8 +59,8 @@ final class SessionExplorerViewModel: ObservableObject {
     private var indexedSessionsRevision = 0
     private var visibleSessionsByID: [String: IndexedSession] = [:]
 
-    private var activeCalendar: Calendar = .current
-    private var referenceDate: Date = .init()
+    private(set) var activeCalendar: Calendar = .current
+    private(set) var referenceDate: Date = .init()
     private var criteria = QueryCriteria()
     private var lastAppliedRevision: Int?
     private var lastAppliedQuery: SessionQuery?
@@ -200,6 +201,7 @@ final class SessionExplorerViewModel: ObservableObject {
     }
 
     private func syncStoreSnapshot(_ snapshot: UsageSnapshot?, fallbackDate: Date) {
+        self.snapshot = snapshot
         activeCalendar = snapshot?.calendar ?? .current
         referenceDate = snapshot?.generatedAt ?? fallbackDate
     }

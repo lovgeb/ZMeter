@@ -86,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
                 projectName: projectName
             )
         }
+        store.onOpenSessionExplorerCompare = { [weak self] in
+            self?.openSessionExplorerWindow(mode: .compare)
+        }
         store.onOpenSettings = { [weak self] _ in
             self?.presentInteractivePopover()
         }
@@ -1356,7 +1359,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
     func openSessionExplorerWindow(
         dayKey: String? = nil,
         projectKey: String? = nil,
-        projectName: String? = nil
+        projectName: String? = nil,
+        mode: SessionExplorerMode = .sessions
     ) {
         if popover.isShown {
             popover.performClose(nil)
@@ -1364,7 +1368,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         sessionExplorerWindowController.show(
             dayKey: dayKey,
             projectKey: projectKey,
-            projectName: projectName
+            projectName: projectName,
+            mode: mode
         )
     }
 

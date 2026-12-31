@@ -13,6 +13,11 @@ extension Store {
         onOpenSessionExplorer?(dayKey, projectKey, projectName)
     }
 
+    /// Opens the detached Session Explorer window directly in Compare mode.
+    func openSessionExplorerCompare() {
+        onOpenSessionExplorerCompare?()
+    }
+
     /// Triggers an incremental background session scan if the cached index is older than `ttl`.
     /// Runs on `SessionIndexScanner`'s `.utility` queue and never blocks popover rendering or `fetchGraph`.
     func refreshSessionIndexIfNeeded(ttl: TimeInterval = 30) {

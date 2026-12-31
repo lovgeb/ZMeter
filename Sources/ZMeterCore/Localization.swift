@@ -893,7 +893,38 @@ private let zhMap: [String: String] = [
     "Mask account names, plan tiers, project names, and folder paths":
         "隐藏账号名称、套餐等级、项目名称和文件夹路径",
     "Hidden folder": "已隐藏文件夹",
-    "Project %d": "项目 %d"
+    "Project %d": "项目 %d",
+    "/day": "/天",
+    "Biggest Movers": "变化最大项",
+    "By Model": "按模型",
+    "By Project": "按项目",
+    "Click any row to inspect sessions": "点击任意行查看对应会话",
+    "Compare": "对比",
+    "Compare periods": "对比时间段",
+    "Day %d": "第 %d 天",
+    "Delta": "差值",
+    "End": "结束",
+    "Last 30 vs prior 30": "近 30 天对比前 30 天",
+    "Last 7 vs prior 7": "近 7 天对比前 7 天",
+    "N/A": "无",
+    "New": "新增",
+    "No attributed project activity in selected ranges": "所选时间段内暂无归属项目记录",
+    "No day": "无对应日期",
+    "No day in shorter range": "较短时间段无此日",
+    "No model activity in selected ranges": "所选时间段内暂无模型记录",
+    "Paired Daily Cost (Day 1 to Day %d)": "每日费用对比（第 1 天至第 %d 天）",
+    "Paired Daily Tokens (Day 1 to Day %d)": "每日 Token 对比（第 1 天至第 %d 天）",
+    "Per 100 Messages": "每百条消息",
+    "Per Calendar Day": "每日均值",
+    "Range A": "范围 A",
+    "Range A (%d days) and Range B (%d days) differ in length — per-day rates are normalized.":
+        "范围 A（%d 天）与范围 B（%d 天）天数不同，已按自然日均值归一化对比。",
+    "Range B": "范围 B",
+    "Ranges overlap on %d shared day(s).": "两个时间段存在 %d 天重叠。",
+    "Start": "开始",
+    "Swap Range A and Range B": "交换范围 A 与范围 B",
+    "This month vs last month": "本月对比上月",
+    "vs": "对比"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

@@ -13,21 +13,34 @@ struct SessionExplorerToolbarView: View {
     let currencyContext: CurrencyDisplayContext
     let paneBorder: Color
     var availableWidth: CGFloat = 1200
+    var referenceDate = Date()
+    var calendar: Calendar = .current
     var onRefreshIndex: () -> Void = {}
 
     @Environment(\.colorScheme) private var colorScheme
 
     private var usesTwoRowLayout: Bool {
         let projectPillExtra = state.selectedProjectKey != nil ? 120 : 0
-        let singleRowThreshold = CGFloat(860 + max(0, agentOptions.count - 2) * 85 + projectPillExtra)
+        let singleRowThreshold = CGFloat(980 + max(0, agentOptions.count - 2) * 85 + projectPillExtra)
         return availableWidth < singleRowThreshold
     }
 
     var body: some View {
         Group {
-            if usesTwoRowLayout {
+            if state.mode == .compare {
+                HStack(spacing: 10) {
+                    SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
+                    SessionExplorerCompareToolbarControls(
+                        state: state,
+                        referenceDate: referenceDate,
+                        calendar: calendar,
+                        paneBorder: paneBorder
+                    )
+                }
+            } else if usesTwoRowLayout {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
+                        SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
                         searchField
                         Spacer(minLength: 4)
                         sortMenu
@@ -51,6 +64,7 @@ struct SessionExplorerToolbarView: View {
                 }
             } else {
                 HStack(spacing: 10) {
+                    SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
                     searchField
                     agentFilterBar
                     if !modelOptions.isEmpty {
@@ -226,33 +240,15 @@ private extension SessionExplorerToolbarView {
     var dateFilterControl: some View {
         switch state.datePreset {
         case let .day(dayKey):
-            HStack(spacing: 5) {
-                Text(Fmt.shortDay(dayKey, includeYear: true))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.orange)
-                    .lineLimit(1)
-                Button {
-                    state.datePreset = .all
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help(L("Clear date filter"))
-                .accessibilityLabel(L("Clear date filter"))
+            SessionExplorerDismissibleDatePill(label: Fmt.shortDay(dayKey, includeYear: true)) {
+                state.datePreset = .all
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.6)
+        case let .customRange(startKey, endKey):
+            SessionExplorerDismissibleDatePill(
+                label: ComparePalette.formatRange(ComparisonDateRange(startKey: startKey, endKey: endKey))
+            ) {
+                state.datePreset = .all
             }
-            .fixedSize(horizontal: true, vertical: false)
         default:
             Menu {
                 Button(L("All Dates")) { state.datePreset = .all }
@@ -287,6 +283,8 @@ private extension SessionExplorerToolbarView {
         switch state.datePreset {
         case .all: L("All Dates")
         case let .day(dayKey): Fmt.shortDay(dayKey, includeYear: true)
+        case let .customRange(startKey, endKey):
+            ComparePalette.formatRange(ComparisonDateRange(startKey: startKey, endKey: endKey))
         case .last7Days: L("Last 7 Days")
         case .last30Days: L("Last 30 Days")
         }
@@ -346,6 +344,7 @@ private extension SessionExplorerToolbarView {
     var exportCSVButton: some View {
         let dateTag: String = switch state.datePreset {
         case let .day(dayKey): dayKey
+        case let .customRange(startKey, endKey): "\(startKey)-to-\(endKey)"
         case .last7Days: "last-7d"
         case .last30Days: "last-30d"
         case .all: "all"

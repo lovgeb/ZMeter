@@ -31,16 +31,28 @@ struct SessionExplorerWindowView: View {
                     currencyContext: viewModel.currencyDisplayContext,
                     paneBorder: paneBorder,
                     availableWidth: geo.size.width,
+                    referenceDate: viewModel.referenceDate,
+                    calendar: viewModel.activeCalendar,
                     onRefreshIndex: { viewModel.refreshSessionIndex(forceFullScan: true) }
                 )
                 CardHairline()
-                splitBody(
-                    totalIndexedCount: viewModel.totalIndexedCount,
-                    visibleSessions: visibleSessions,
-                    selectedSession: selectedSession,
-                    tableWidth: tableWidth,
-                    inspectorWidth: inspectorWidth
-                )
+                if state.mode == .compare {
+                    SessionExplorerCompareView(
+                        state: state,
+                        snapshot: viewModel.snapshot,
+                        currencyContext: viewModel.currencyDisplayContext,
+                        paneBackground: paneBackground,
+                        paneBorder: paneBorder
+                    )
+                } else {
+                    splitBody(
+                        totalIndexedCount: viewModel.totalIndexedCount,
+                        visibleSessions: visibleSessions,
+                        selectedSession: selectedSession,
+                        tableWidth: tableWidth,
+                        inspectorWidth: inspectorWidth
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }

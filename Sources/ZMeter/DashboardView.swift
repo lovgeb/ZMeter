@@ -430,6 +430,16 @@ struct DashboardView: View {
             .disabled(!canGoForward)
             .help(L("Next period"))
             .accessibilityLabel(L("Next period"))
+
+            Button {
+                store.openSessionExplorerCompare()
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .buttonStyle(ChromeIconButtonStyle())
+            .help(L("Compare periods"))
+            .accessibilityLabel(L("Compare periods"))
         }
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.top, extraTopEmpty ? 9 : 7)
