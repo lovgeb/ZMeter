@@ -109,7 +109,7 @@ public final class WidgetProviderSwitcherStore: @unchecked Sendable {
         self.appGroupIdentifier = appGroupIdentifier
         self.fileName = fileName
         explicitFileURL = nil
-        self.containerURLProvider = containerURLProvider ?? WidgetProviderSwitcherStore.defaultContainerURL(for:)
+        self.containerURLProvider = containerURLProvider ?? WidgetAppGroupFileIO.defaultContainerURL(for:)
     }
 
     public init(fileURL: URL) {
@@ -117,16 +117,6 @@ public final class WidgetProviderSwitcherStore: @unchecked Sendable {
         fileName = fileURL.lastPathComponent
         explicitFileURL = fileURL
         containerURLProvider = { _ in nil }
-    }
-
-    private static func defaultContainerURL(for appGroupIdentifier: String) -> URL? {
-        #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
-            FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: appGroupIdentifier
-            )
-        #else
-            nil
-        #endif
     }
 
     public var stateFileURL: URL? {
@@ -319,41 +309,20 @@ public final class WidgetProviderSwitcherStore: @unchecked Sendable {
     }
 
     private func loadStateUnlocked() -> WidgetProviderSwitcherState? {
-        guard let targetURL = stateFileURL,
-              let data = BoundedFileReader.readData(at: targetURL, maxBytes: Self.maxStateBytes),
-              !data.isEmpty,
-              let decoded = try? WidgetSnapshotStore.makeDecoder().decode(
-                  WidgetProviderSwitcherState.self,
-                  from: data
-              ) else { return nil }
-        return decoded
+        guard let targetURL = stateFileURL else { return nil }
+        return WidgetAppGroupFileIO.readJSON(
+            WidgetProviderSwitcherState.self,
+            from: targetURL,
+            maxBytes: Self.maxStateBytes,
+            decoder: WidgetSnapshotStore.makeDecoder()
+        )
     }
 
     private func saveStateUnlocked(_ state: WidgetProviderSwitcherState) -> Bool {
         guard let targetURL = stateFileURL,
               let data = try? WidgetSnapshotStore.makeEncoder().encode(state) else { return false }
-        let fileManager = FileManager.default
-        let directory = targetURL.deletingLastPathComponent()
         do {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-            let tempURL = directory.appending(
-                component: ".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp",
-                directoryHint: .notDirectory
-            )
-            var shouldCleanup = true
-            defer {
-                if shouldCleanup {
-                    try? fileManager.removeItem(at: tempURL)
-                }
-            }
-            try data.write(to: tempURL, options: [])
-            let result = tempURL.path(percentEncoded: false).withCString { src in
-                targetURL.path(percentEncoded: false).withCString { dst in
-                    rename(src, dst)
-                }
-            }
-            guard result == 0 else { return false }
-            shouldCleanup = false
+            try WidgetAppGroupFileIO.writeAtomically(data, to: targetURL)
             return true
         } catch {
             return false

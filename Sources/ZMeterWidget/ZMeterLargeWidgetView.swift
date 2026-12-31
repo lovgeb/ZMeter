@@ -37,14 +37,15 @@ struct ZMeterLargeWidgetView: View {
         usesRichCards: Bool
     ) -> some View {
         if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
-            ZMeterLargeSingleProviderView(
+            ZMeterSingleProviderView(
                 item: singleItem,
                 tokenTotals: snapshot.tokenTotals,
                 isStale: isStale,
                 orientation: orientation,
                 resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                 paceSchedule: snapshot.displaySettings.paceSchedule,
-                now: now
+                now: now,
+                layout: .large
             )
         } else if usesRichCards {
             richCardsList(items: slice.items, isStale: isStale, orientation: orientation)
@@ -204,95 +205,27 @@ private struct ZMeterLargeRichProviderCard: View {
     let compact: Bool
 
     var body: some View {
-        let quota = item.quota
-        let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
-
         VStack(alignment: .leading, spacing: compact ? 7 : 10) {
-            headerRow(quota: quota, dominantTier: dominantTier)
-            windowsRow(quota: quota)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, compact ? 9 : 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .zmeterWidgetCardChrome(cornerRadius: 12)
-    }
-
-    private func headerRow(quota: ProviderQuota, dominantTier: QuotaPaceTier?) -> some View {
-        let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
-        return HStack(alignment: .center, spacing: 10) {
-            ZMeterWidgetSingleProviderGauge(
+            ZMeterWidgetProviderHeroHeader(
                 item: item,
                 isStale: isStale,
                 orientation: orientation,
                 paceSchedule: paceSchedule,
                 now: now,
-                scale: compact ? 1.35 : 1.5,
-                frameSize: compact ? 26 : 30
+                style: .richCard(compact: compact)
             )
-            VStack(alignment: .leading, spacing: 1) {
-                Text(quota.displayTitle)
-                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if !compactPlan.isEmpty {
-                    Text(compactPlan)
-                        .font(.system(size: compact ? 10 : 10.5, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-            .layoutPriority(0)
-            Spacer(minLength: 6)
-            if let dominantTier {
-                ZMeterWidgetPaceBadge(
-                    tier: dominantTier,
-                    fontSize: 9.5,
-                    horizontalPadding: 7,
-                    verticalPadding: 2.5
-                )
-                .layoutPriority(1)
-            }
+            ZMeterWidgetQuotaWindowPair(
+                quota: item.quota,
+                orientation: orientation,
+                resetTimeDisplayStyle: resetTimeDisplayStyle,
+                paceSchedule: paceSchedule,
+                now: now,
+                style: .richCard(compact: compact)
+            )
         }
-    }
-
-    private func windowsRow(quota: ProviderQuota) -> some View {
-        let sessionPace = QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
-        let weeklyPace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
-        return HStack(spacing: 12) {
-            if let session = quota.sessionRemainingPercent {
-                ZMeterWidgetWindowMeter(
-                    title: L("5h"),
-                    remainingPercent: session,
-                    resetsAt: quota.sessionResetsAt,
-                    pace: sessionPace,
-                    isWeekly: false,
-                    orientation: orientation,
-                    resetTimeDisplayStyle: resetTimeDisplayStyle,
-                    now: now,
-                    showsOrientationLabel: true,
-                    useFullResetLabel: true,
-                    valueFontSize: compact ? 14.5 : 16,
-                    barHeight: compact ? 5.5 : 6
-                )
-            }
-            if let weekly = quota.weeklyRemainingPercent {
-                ZMeterWidgetWindowMeter(
-                    title: "7d",
-                    remainingPercent: weekly,
-                    resetsAt: quota.weeklyResetsAt,
-                    pace: weeklyPace,
-                    isWeekly: true,
-                    orientation: orientation,
-                    resetTimeDisplayStyle: resetTimeDisplayStyle,
-                    now: now,
-                    showsOrientationLabel: true,
-                    useFullResetLabel: true,
-                    valueFontSize: compact ? 14.5 : 16,
-                    barHeight: compact ? 5.5 : 6
-                )
-            }
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, compact ? 9 : 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .zmeterWidgetCardChrome(cornerRadius: 12)
     }
 }

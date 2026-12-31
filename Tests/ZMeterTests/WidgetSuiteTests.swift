@@ -278,6 +278,62 @@ final class WidgetSwitcherAndFingerprintTests: XCTestCase {
         XCTAssertEqual(store.loadSelectedIndex(), 0)
 
         XCTAssertEqual(store.step(delta: 1, providerCount: 0), 0)
+
+        let entries = try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))
+        XCTAssertEqual(entries, ["widget-switcher-state.json"])
+    }
+
+    func testWidgetAppGroupFileIOReadWriteAndErrorCleanup() throws {
+        struct SamplePayload: Codable, Equatable {
+            let name: String
+            let count: Int
+        }
+
+        let dir = try makeTempDir()
+        let nestedDir = dir.appending(component: "nested", directoryHint: .isDirectory)
+        let fileURL = nestedDir.appending(component: "payload.json", directoryHint: .notDirectory)
+        let encoder = WidgetSnapshotStore.makeEncoder()
+        let decoder = WidgetSnapshotStore.makeDecoder()
+
+        XCTAssertNil(WidgetAppGroupFileIO.readJSON(SamplePayload.self, from: fileURL, maxBytes: 1024, decoder: decoder))
+
+        let first = SamplePayload(name: "first", count: 1)
+        try WidgetAppGroupFileIO.writeAtomically(encoder.encode(first), to: fileURL)
+        XCTAssertEqual(
+            WidgetAppGroupFileIO.readJSON(SamplePayload.self, from: fileURL, maxBytes: 1024, decoder: decoder),
+            first
+        )
+
+        let second = SamplePayload(name: "second", count: 2)
+        try WidgetAppGroupFileIO.writeAtomically(encoder.encode(second), to: fileURL)
+        XCTAssertEqual(
+            WidgetAppGroupFileIO.readJSON(SamplePayload.self, from: fileURL, maxBytes: 1024, decoder: decoder),
+            second
+        )
+        let entries = try FileManager.default.contentsOfDirectory(atPath: nestedDir.path(percentEncoded: false))
+        XCTAssertEqual(entries, ["payload.json"])
+
+        XCTAssertNil(WidgetAppGroupFileIO.readJSON(SamplePayload.self, from: fileURL, maxBytes: 4, decoder: decoder))
+
+        try Data().write(to: fileURL)
+        XCTAssertNil(WidgetAppGroupFileIO.readJSON(SamplePayload.self, from: fileURL, maxBytes: 1024, decoder: decoder))
+
+        try Data("{corrupt".utf8).write(to: fileURL)
+        XCTAssertNil(WidgetAppGroupFileIO.readJSON(SamplePayload.self, from: fileURL, maxBytes: 1024, decoder: decoder))
+
+        let blockingDir = dir.appending(component: "blocking-dir", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: blockingDir, withIntermediateDirectories: true)
+        try Data("occupied".utf8).write(
+            to: blockingDir.appending(component: "child.txt", directoryHint: .notDirectory)
+        )
+        do {
+            try WidgetAppGroupFileIO.writeAtomically(Data("{}".utf8), to: blockingDir)
+            XCTFail("Expected POSIX rename failure when target is a non-empty directory")
+        } catch let error as NSError {
+            XCTAssertEqual(error.domain, NSPOSIXErrorDomain)
+        }
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))
+        XCTAssertFalse(remaining.contains { $0.hasSuffix(".tmp") })
     }
 
     func testSharedQuotaBurndownGeometryMatchesExpectedCoordinates() {
