@@ -12241,7 +12241,10 @@ final class ZMeterTests: XCTestCase {
 
         var publishedCount = 0
         var cancellables = Set<AnyCancellable>()
-        store.$installedAgentInventory.dropFirst().sink { _ in publishedCount += 1 }.store(in: &cancellables)
+        store.liveActivityStore.$installedAgentInventory
+            .dropFirst()
+            .sink { _ in publishedCount += 1 }
+            .store(in: &cancellables)
 
         var flushCount = 0
         let firstFlush = expectation(description: "first inventory flush")
@@ -14284,7 +14287,7 @@ final class ZMeterTests: XCTestCase {
         XCTAssertEqual(keychain.mainThreadCalls, 0)
 
         let startupLoaded = expectation(description: "startup API key state loaded")
-        let startupSub = store.$hasKeychainAPIKey
+        let startupSub = store.settingsStore.$hasKeychainAPIKey
             .filter { $0 }
             .first()
             .sink { _ in startupLoaded.fulfill() }
@@ -14324,7 +14327,7 @@ final class ZMeterTests: XCTestCase {
 
         let store = Store(service: service, defaults: defaults)
         let startupLoaded = expectation(description: "startup load done")
-        let sub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
+        let sub = store.settingsStore.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in startupLoaded.fulfill() }
         wait(for: [startupLoaded], timeout: 5)
         sub.cancel()
 
@@ -14361,14 +14364,21 @@ final class ZMeterTests: XCTestCase {
         )
         let store = Store(service: service, defaults: defaults)
         let initialLoaded = expectation(description: "initial env state loaded")
-        let initSub = store.$apiKeySource.filter { $0 == .environment }.first().sink { _ in initialLoaded.fulfill() }
+        let initSub = store.settingsStore.$apiKeySource
+            .filter { $0 == .environment }
+            .first()
+            .sink { _ in initialLoaded.fulfill() }
         await fulfillment(of: [initialLoaded], timeout: 5)
         initSub.cancel()
 
         keychain.shouldFailSave = true
         keychain.resetCounts()
         let failDone = expectation(description: "failed save resets testing flag")
-        let failSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in failDone.fulfill() }
+        let failSub = store.settingsStore.$isTestingAPIKey
+            .dropFirst()
+            .filter { !$0 }
+            .first()
+            .sink { _ in failDone.fulfill() }
         let failedSave = await store.saveAndTestAPIKey("new-secret")
         XCTAssertFalse(failedSave)
         await fulfillment(of: [failDone], timeout: 5)
@@ -14380,7 +14390,11 @@ final class ZMeterTests: XCTestCase {
         keychain.shouldFailSave = false
         keychain.resetCounts()
         let saveDone = expectation(description: "save and test completes")
-        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        let saveSub = store.settingsStore.$isTestingAPIKey
+            .dropFirst()
+            .filter { !$0 }
+            .first()
+            .sink { _ in saveDone.fulfill() }
         let succeededSave = await store.saveAndTestAPIKey("new-secret")
         XCTAssertTrue(succeededSave)
         await fulfillment(of: [saveDone], timeout: 5)
@@ -14409,13 +14423,19 @@ final class ZMeterTests: XCTestCase {
         )
         let store = Store(service: service, defaults: defaults)
         let initialLoaded = expectation(description: "initial keychain state loaded")
-        let initSub = store.$hasKeychainAPIKey.filter { $0 }.first().sink { _ in initialLoaded.fulfill() }
+        let initSub = store.settingsStore.$hasKeychainAPIKey
+            .filter { $0 }
+            .first()
+            .sink { _ in initialLoaded.fulfill() }
         wait(for: [initialLoaded], timeout: 5)
         initSub.cancel()
 
         keychain.resetCounts()
         let clearDone = expectation(description: "clear reverts to env fallback")
-        let clearSub = store.$hasKeychainAPIKey.filter { !$0 }.first().sink { _ in clearDone.fulfill() }
+        let clearSub = store.settingsStore.$hasKeychainAPIKey
+            .filter { !$0 }
+            .first()
+            .sink { _ in clearDone.fulfill() }
         store.clearSavedAPIKey()
         wait(for: [clearDone], timeout: 5)
         clearSub.cancel()
@@ -14460,7 +14480,11 @@ final class ZMeterTests: XCTestCase {
         await fulfillment(of: [enteredPrereqRead], timeout: 5)
 
         let saveDone = expectation(description: "save completes while prereq is paused")
-        let saveSub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in saveDone.fulfill() }
+        let saveSub = store.settingsStore.$isTestingAPIKey
+            .dropFirst()
+            .filter { !$0 }
+            .first()
+            .sink { _ in saveDone.fulfill() }
         let saved = await store.saveAndTestAPIKey("fresh-key")
         XCTAssertTrue(saved)
         await fulfillment(of: [saveDone], timeout: 5)

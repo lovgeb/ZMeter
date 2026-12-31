@@ -127,8 +127,8 @@ struct SubscriptionLedgerWindowView: View {
         onBodyEvaluation?()
         let calendar = activeCalendar
         let currencyContext = CurrencyDisplayContext(
-            currency: quotaStore.quotaSettings.preferredCurrency,
-            rates: usageStore.exchangeRates
+            currency: quotaStore.quotaSettings.preferredCurrency.resolved(),
+            exchangeRates: usageStore.exchangeRates
         )
         let model = state.heatmapYear(
             for: subscriptionStore.subscriptions,

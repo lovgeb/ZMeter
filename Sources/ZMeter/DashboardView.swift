@@ -14,7 +14,7 @@ struct DashboardView: View {
     @State private var highlightedSettingsAnchor: SettingsSectionAnchor?
     @State private var highlightClearTask: Task<Void, Never>?
     @State private var observedShowingSettings: Bool?
-    @State private var observedPreferredCurrency: DisplayCurrency?
+    @State private var observedPreferredCurrency: PreferredCurrency?
 
     private let unclipped: Bool
     private let isSnapshot: Bool

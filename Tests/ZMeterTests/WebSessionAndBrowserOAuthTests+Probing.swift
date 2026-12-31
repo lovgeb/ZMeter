@@ -148,7 +148,7 @@ extension WebSessionAndBrowserOAuthTests {
 
         let store = Store(service: service, defaults: defaults)
         let done = expectation(description: "session key save & probe finishes")
-        let sub = store.$isTestingAPIKey
+        let sub = store.settingsStore.$isTestingAPIKey
             .dropFirst()
             .filter { !$0 }
             .first()
@@ -229,7 +229,7 @@ extension WebSessionAndBrowserOAuthTests {
         store.providerKeychainPresence["claude"] = true
 
         let done = expectation(description: "session key probe completes while API key exists")
-        let sub = store.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in done.fulfill() }
+        let sub = store.settingsStore.$isTestingAPIKey.dropFirst().filter { !$0 }.first().sink { _ in done.fulfill() }
         let saved = await store.saveAndTestSessionKey("sk-ant-sid01-coexist", forProvider: "claude")
         XCTAssertTrue(saved)
         await fulfillment(of: [done], timeout: 5)
