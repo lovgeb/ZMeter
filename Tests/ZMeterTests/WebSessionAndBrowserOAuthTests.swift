@@ -301,7 +301,8 @@ extension WebSessionAndBrowserOAuthTests {
             config: formConfig, code: "code-form", session: formSession
         )
         XCTAssertEqual(formTokenReq.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
-        let formTokenBody = try String(decoding: XCTUnwrap(formTokenReq.httpBody), as: UTF8.self)
+        let formTokenData = try XCTUnwrap(formTokenReq.httpBody)
+        let formTokenBody = try XCTUnwrap(String(bytes: formTokenData, encoding: .utf8))
         XCTAssertTrue(formTokenBody.contains("grant_type=authorization_code"))
         XCTAssertTrue(formTokenBody.contains("code=code-form"))
         XCTAssertFalse(formTokenBody.contains("state="))
@@ -321,7 +322,8 @@ extension WebSessionAndBrowserOAuthTests {
             config: formConfig, refreshToken: "ref-form"
         )
         XCTAssertEqual(formRefreshReq.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
-        let formRefreshBody = try String(decoding: XCTUnwrap(formRefreshReq.httpBody), as: UTF8.self)
+        let formRefreshData = try XCTUnwrap(formRefreshReq.httpBody)
+        let formRefreshBody = try XCTUnwrap(String(bytes: formRefreshData, encoding: .utf8))
         XCTAssertTrue(formRefreshBody.contains("grant_type=refresh_token"))
         XCTAssertTrue(formRefreshBody.contains("refresh_token=ref-form"))
     }
