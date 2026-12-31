@@ -154,7 +154,7 @@ private extension IncrementalJSONLSessionStoreTests {
         return Fixture(root: root, cacheDir: cacheDir, file: fileA)
     }
 
-    func makeStore(cacheDir: URL) -> IncrementalJSONLSessionStore<MockEntry> {
+    private func makeStore(cacheDir: URL) -> IncrementalJSONLSessionStore<MockEntry> {
         IncrementalJSONLSessionStore(
             cacheName: "store-test.json",
             cacheDir: cacheDir,
@@ -162,7 +162,7 @@ private extension IncrementalJSONLSessionStoreTests {
         )
     }
 
-    func makeEntry(
+    private func makeEntry(
         for file: DiscoveredSessionFile<String>,
         now: Date,
         tag: String,
