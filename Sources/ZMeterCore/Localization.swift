@@ -878,7 +878,25 @@ private let zhMap: [String: String] = [
     "Start Browser OAuth sign-in before pasting a callback URL": "请先开始浏览器 OAuth 登录，再粘贴回调 URL",
     "OAuth sign-in session expired — please start sign-in again": "OAuth 登录会话已过期 — 请重新开始登录",
     "Could not open browser automatically — paste the callback URL below after signing in":
-        "无法自动打开浏览器 — 登录后请在下方粘贴回调 URL"
+        "无法自动打开浏览器 — 登录后请在下方粘贴回调 URL",
+    "Latest %d of %d turns": "最新 %d / 共 %d 轮",
+    "Showing latest %d turns. Turn 1 omitted; totals include all %d turns.":
+        "仅显示最新 %d 轮，已省略第 1 轮；总计包含全部 %d 轮。",
+    "Showing latest %d turns. Turns 1–%d omitted; totals include all %d turns.":
+        "仅显示最新 %d 轮，已省略第 1–%d 轮；总计包含全部 %d 轮。",
+    "Navigate": "切换",
+    "Search": "搜索",
+    "No local sessions indexed yet": "尚未索引到本地会话",
+    "No indexed sessions on %@": "%@ 暂无已索引会话",
+    "Session Explorer indexes local transcripts for Claude Code, Oh My Pi, Codex, and T3 Code.":
+        "会话浏览器仅索引 Claude Code、Oh My Pi、Codex 和 T3 Code 的本地会话记录。",
+    "Session Explorer indexes local transcripts for Claude Code, Oh My Pi, Codex, and T3 Code. "
+        + "Activity on this day may come from another agent.":
+        "会话浏览器仅索引 Claude Code、Oh My Pi、Codex 和 T3 Code 的本地会话记录，当天活动可能来自其他 Agent。",
+    "No indexed sessions match your current search or filters.": "没有已索引会话匹配当前搜索或筛选条件。",
+    "Refresh Index": "刷新索引",
+    "Show All Sessions": "显示全部会话",
+    "Reset Filters": "重置筛选"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

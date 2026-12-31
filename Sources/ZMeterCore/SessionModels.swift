@@ -119,6 +119,17 @@ public struct IndexedSession: Codable, Equatable, Sendable, Identifiable {
         max(0, endedAt.timeIntervalSince(startedAt))
     }
 
+    /// Number of earlier turns omitted when `turns` retains only the latest bounded window.
+    public var omittedTurnCount: Int {
+        guard !turns.isEmpty else { return 0 }
+        return max(0, turnCount - turns.count)
+    }
+
+    /// True when `turns` holds a truncated trailing window of `turnCount`.
+    public var hasTruncatedTurns: Bool {
+        omittedTurnCount > 0
+    }
+
     public init(
         id: String,
         agentID: String,

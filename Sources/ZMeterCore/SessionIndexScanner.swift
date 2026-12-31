@@ -36,6 +36,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
         var offset: UInt64
         var lastActivitySec: Double?
         var activeModel: String?
+        var pricingFingerprint: String?
         var session: IndexedSession?
     }
 
@@ -50,7 +51,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
     private struct CachedT3Sessions {
         let signature: SQLiteFileSignature
         let timeZoneID: String
-        let pricingResolver: LocalPricingResolver
+        let pricingFingerprint: String
         let sessions: [IndexedSession]
     }
 
@@ -170,6 +171,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
 
         let resolveOptions = FileResolveOptions(
             pricingResolver: pricingResolver,
+            pricingFingerprint: pricingResolver.pricingFingerprint,
             forceReparse: forceFullScan,
             now: now
         )
@@ -198,6 +200,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
 
 private struct FileResolveOptions {
     let pricingResolver: LocalPricingResolver
+    let pricingFingerprint: String
     let forceReparse: Bool
     let now: Date
 }
@@ -211,8 +214,10 @@ extension SessionIndexScanner {
     ) -> Bool {
         let mtimeSec = file.mtime.timeIntervalSince1970
         let existing = options.forceReparse ? nil : cache[file.cacheKey]
+        let pricingMatches = existing?.pricingFingerprint == options.pricingFingerprint
 
         if let existing,
+           pricingMatches,
            existing.mtime == mtimeSec,
            existing.size == file.size,
            existing.offset == UInt64(file.size)
@@ -221,7 +226,10 @@ extension SessionIndexScanner {
             return false
         }
 
-        let isTailAppend = existing != nil && UInt64(file.size) > (existing?.offset ?? 0) && (existing?.offset ?? 0) > 0
+        let isTailAppend = pricingMatches
+            && existing != nil
+            && UInt64(file.size) > (existing?.offset ?? 0)
+            && (existing?.offset ?? 0) > 0
         let seed = isTailAppend ? existing : nil
 
         guard let parsed = parseSessionFile(
@@ -263,13 +271,14 @@ extension SessionIndexScanner {
             return []
         }
 
+        let pricingFingerprint = pricingResolver.pricingFingerprint
         let signature = ReadOnlySQLite.fileSignature(at: dbPath)
         if !forceFullScan,
            let signature,
            let cachedT3,
            cachedT3.signature == signature,
            cachedT3.timeZoneID == timeZone.identifier,
-           cachedT3.pricingResolver == pricingResolver
+           cachedT3.pricingFingerprint == pricingFingerprint
         {
             stats.cacheHits += 1
             return cachedT3.sessions
@@ -285,7 +294,7 @@ extension SessionIndexScanner {
             cachedT3 = CachedT3Sessions(
                 signature: signature,
                 timeZoneID: timeZone.identifier,
-                pricingResolver: pricingResolver,
+                pricingFingerprint: pricingFingerprint,
                 sessions: sessions
             )
         }

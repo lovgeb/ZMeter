@@ -21,6 +21,17 @@ final class SessionExplorerWindowState: ObservableObject {
     @Published var sortAscending: Bool = false
     @Published var selectedSessionID: String?
     @Published var focusSearchTrigger: Int = 0
+    @Published var defocusSearchTrigger: Int = 0
+
+    var hasNonDateFilters: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || selectedAgentID != nil
+            || selectedModelID != nil
+    }
+
+    var hasActiveFilters: Bool {
+        hasNonDateFilters || datePreset != .all
+    }
 
     func configureForSpikeDay(_ dayKey: String) {
         searchText = ""
@@ -33,13 +44,44 @@ final class SessionExplorerWindowState: ObservableObject {
     }
 
     func resetToAllSessions() {
+        searchText = ""
+        selectedAgentID = nil
+        selectedModelID = nil
         datePreset = .all
         sortField = .startTime
         sortAscending = false
+        selectedSessionID = nil
+    }
+
+    func clearFilters() {
+        searchText = ""
+        selectedAgentID = nil
+        selectedModelID = nil
+        datePreset = .all
     }
 
     func requestSearchFocus() {
         focusSearchTrigger &+= 1
+    }
+
+    func requestSearchDefocus() {
+        defocusSearchTrigger &+= 1
+    }
+
+    func moveSelection(by delta: Int, in visibleSessions: [IndexedSession]) {
+        guard !visibleSessions.isEmpty else { return }
+        if let selectedID = selectedSessionID,
+           let currentIndex = visibleSessions.firstIndex(where: { $0.id == selectedID })
+        {
+            let nextIndex = max(0, min(visibleSessions.count - 1, currentIndex + delta))
+            selectedSessionID = visibleSessions[nextIndex].id
+            return
+        }
+        if delta > 0 {
+            selectedSessionID = visibleSessions.count > 1 ? visibleSessions[1].id : visibleSessions[0].id
+        } else {
+            selectedSessionID = visibleSessions[0].id
+        }
     }
 
     func toggleSort(_ field: SessionSortField) {
@@ -103,11 +145,13 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
     static let defaultInitialSize = NSSize(width: 1200, height: 740)
 
     let state: SessionExplorerWindowState
-    private weak var store: Store?
+    weak var store: Store?
     private let hostingWindowController: DetachedHostingWindowController
+    var keyMonitor: Any?
 
     var window: NSWindow? { hostingWindowController.window }
     var isRootViewAttached: Bool { hostingWindowController.isRootViewAttached }
+    var hasKeyMonitor: Bool { keyMonitor != nil }
 
     init(
         store: Store,
@@ -117,6 +161,7 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
         let initialSize = Self.resolvedInitialSize(visibleFrame: NSScreen.main?.visibleFrame)
         self.store = store
         self.state = resolvedState
+        var onCloseCallback: (@MainActor () -> Void)?
         hostingWindowController = DetachedHostingWindowController(
             configuration: DetachedHostingWindowController.Configuration(
                 title: { L("ZMeter · Session Explorer") },
@@ -124,6 +169,7 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
                 initialSize: initialSize,
                 detachesRootViewOnClose: true,
                 usesContentMinSize: true,
+                onWillClose: { onCloseCallback?() },
                 makeRootView: {
                     AnyView(
                         SessionExplorerWindowView(state: resolvedState)
@@ -133,6 +179,9 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
             )
         )
         super.init()
+        onCloseCallback = { [weak self] in
+            self?.removeKeyMonitor()
+        }
     }
 
     static func resolvedInitialSize(visibleFrame: NSRect?) -> NSSize {
@@ -150,16 +199,21 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
     func show(dayKey: String? = nil) {
         if let dayKey, !dayKey.isEmpty {
             state.configureForSpikeDay(dayKey)
+        } else {
+            state.resetToAllSessions()
         }
         store?.refreshSessionIndexIfNeeded()
         hostingWindowController.show()
+        installKeyMonitorIfNeeded()
     }
 
     func close() {
+        removeKeyMonitor()
         hostingWindowController.close()
     }
 
     func windowWillClose(_ notification: Notification) {
+        removeKeyMonitor()
         hostingWindowController.windowWillClose(notification)
     }
 }

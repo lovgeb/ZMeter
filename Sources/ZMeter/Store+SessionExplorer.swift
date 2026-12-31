@@ -18,8 +18,15 @@ extension Store {
     }
 
     /// Runs an incremental (or forced full) local session index scan on a background `.utility` queue.
+    /// If a scan is already running, queues a single follow-up scan so pricing updates are never dropped.
     func refreshSessionIndex(forceFullScan: Bool = false) {
-        guard !isRefreshingSessionIndex else { return }
+        if isRefreshingSessionIndex {
+            pendingSessionIndexRefresh = true
+            if forceFullScan {
+                pendingSessionIndexForceFullScan = true
+            }
+            return
+        }
         isRefreshingSessionIndex = true
         let pricingResolver = localPricingResolver
         sessionIndexScanner.scan(
@@ -33,6 +40,12 @@ extension Store {
                 self.isRefreshingSessionIndex = false
                 if self.quotaSettings.localAPIEnabled {
                     self.syncLocalAPIState()
+                }
+                if self.pendingSessionIndexRefresh {
+                    let shouldForce = self.pendingSessionIndexForceFullScan
+                    self.pendingSessionIndexRefresh = false
+                    self.pendingSessionIndexForceFullScan = false
+                    self.refreshSessionIndex(forceFullScan: shouldForce)
                 }
             }
         }

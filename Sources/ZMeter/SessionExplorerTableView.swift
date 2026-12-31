@@ -4,6 +4,7 @@ import ZMeterCore
 /// High-density sortable session table pane for the detached Session Explorer window.
 struct SessionExplorerTableView: View {
     @ObservedObject var state: SessionExplorerWindowState
+    let totalIndexedCount: Int
     let visibleSessions: [IndexedSession]
     let selectedSessionID: String?
     let isRefreshing: Bool
@@ -11,8 +12,10 @@ struct SessionExplorerTableView: View {
     let paneBackground: Color
     let paneBorder: Color
     var availableWidth: CGFloat = 760
+    var onRefreshIndex: () -> Void = {}
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var showsModelColumn: Bool {
         availableWidth >= 590
@@ -23,6 +26,8 @@ struct SessionExplorerTableView: View {
             tableHeaderRow
             CardHairline()
             tableContent
+            CardHairline()
+            keyboardHintFooter
         }
         .background(paneBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay {
@@ -42,25 +47,33 @@ struct SessionExplorerTableView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if visibleSessions.isEmpty {
-            VStack(spacing: 6) {
-                Image(systemName: "tray")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.secondary)
-                Text(L("No matching sessions"))
-                    .font(ZType.rowTitleBold)
-                    .foregroundStyle(.primary)
-                Text(L("Try clearing search or date filters, or run an agent session."))
-                    .font(ZType.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let emptyKind = SessionExplorerEmptyStateKind.resolve(
+            totalIndexedCount: totalIndexedCount,
+            visibleCount: visibleSessions.count,
+            state: state
+        ) {
+            contextualEmptyState(for: emptyKind)
         } else {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(visibleSessions) { session in
-                        sessionRow(session: session, isSelected: session.id == selectedSessionID)
-                        Divider().opacity(0.25)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visibleSessions) { session in
+                            VStack(spacing: 0) {
+                                sessionRow(session: session, isSelected: session.id == selectedSessionID)
+                                Divider().opacity(0.25)
+                            }
+                            .id(session.id)
+                        }
+                    }
+                }
+                .onChange(of: selectedSessionID) { targetID in
+                    guard let targetID else { return }
+                    if ZMotion.shouldReduce(reduceMotion) {
+                        proxy.scrollTo(targetID)
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.12)) {
+                            proxy.scrollTo(targetID)
+                        }
                     }
                 }
             }

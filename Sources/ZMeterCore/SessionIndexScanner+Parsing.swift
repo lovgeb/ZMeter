@@ -65,6 +65,7 @@ extension SessionIndexScanner {
             offset: newOffset,
             lastActivitySec: session?.endedAt.timeIntervalSince1970,
             activeModel: accumulator.activeModel,
+            pricingFingerprint: pricingResolver.pricingFingerprint,
             session: session
         )
     }
@@ -285,20 +286,21 @@ private struct SessionFileAccumulator {
         accumulateTokens(turn, cost: resolvedCost, savings: savings, canonical: canonical)
         recordModelTransition(canonical: canonical, timestamp: turn.timestamp)
 
-        if turns.count < maxTurns {
-            turns.append(SessionTurnRecord(
-                turnIndex: turnCount,
-                timestamp: turn.timestamp,
-                model: turn.model,
-                canonicalModel: canonical,
-                inputTokens: turn.inputTokens,
-                outputTokens: turn.outputTokens,
-                cacheReadTokens: turn.cacheReadTokens,
-                cacheWriteTokens: turn.cacheWriteTokens,
-                reasoningTokens: turn.reasoningTokens,
-                estimatedCostUSD: resolvedCost,
-                isExplicitCost: turn.explicitCostUSD > 0
-            ))
+        turns.append(SessionTurnRecord(
+            turnIndex: turnCount,
+            timestamp: turn.timestamp,
+            model: turn.model,
+            canonicalModel: canonical,
+            inputTokens: turn.inputTokens,
+            outputTokens: turn.outputTokens,
+            cacheReadTokens: turn.cacheReadTokens,
+            cacheWriteTokens: turn.cacheWriteTokens,
+            reasoningTokens: turn.reasoningTokens,
+            estimatedCostUSD: resolvedCost,
+            isExplicitCost: turn.explicitCostUSD > 0
+        ))
+        if turns.count >= maxTurns * 2 {
+            turns.removeFirst(turns.count - maxTurns)
         }
     }
 
@@ -359,6 +361,7 @@ private struct SessionFileAccumulator {
         let primaryModel = tokensByModel.max(by: { $0.value < $1.value })?.key
             ?? modelsOrder.first
             ?? "unknown"
+        let boundedTurns = turns.count > maxTurns ? Array(turns.suffix(maxTurns)) : turns
         return IndexedSession(
             id: sessionID,
             agentID: agentID,
@@ -376,7 +379,7 @@ private struct SessionFileAccumulator {
             estimatedCostUSD: estimatedCostUSD,
             estimatedCacheSavingsUSD: estimatedCacheSavingsUSD,
             turnCount: turnCount,
-            turns: turns
+            turns: boundedTurns
         )
     }
 }

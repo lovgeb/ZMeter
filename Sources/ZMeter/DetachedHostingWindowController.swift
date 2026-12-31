@@ -16,6 +16,7 @@ final class DetachedHostingWindowController: NSObject, NSWindowDelegate {
         var makeWindow: (@MainActor (NSRect, NSWindow.StyleMask) -> NSWindow)?
         var onBeforePresent: (@MainActor () -> Void)?
         var onDidBecomeKey: (@MainActor () -> Void)?
+        var onWillClose: (@MainActor () -> Void)?
         let makeRootView: @MainActor () -> AnyView
     }
 
@@ -44,11 +45,13 @@ final class DetachedHostingWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        configuration.onWillClose?()
         detachRootViewIfConfigured()
         window?.orderOut(nil)
     }
 
     func windowWillClose(_: Notification) {
+        configuration.onWillClose?()
         detachRootViewIfConfigured()
     }
 

@@ -48,6 +48,8 @@ public struct LocalAPISessionItem: Codable, Equatable, Sendable {
     public let estimatedCostUSD: Double
     public let estimatedCacheSavingsUSD: Double
     public let turnCount: Int
+    public let turnsTruncated: Bool?
+    public let omittedTurnCount: Int?
     public let turns: [LocalAPISessionTurnItem]
 
     public init(from session: IndexedSession) {
@@ -70,6 +72,9 @@ public struct LocalAPISessionItem: Codable, Equatable, Sendable {
         estimatedCostUSD = session.estimatedCostUSD
         estimatedCacheSavingsUSD = session.estimatedCacheSavingsUSD
         turnCount = session.turnCount
+        let omitted = session.omittedTurnCount
+        turnsTruncated = omitted > 0 ? true : nil
+        omittedTurnCount = omitted > 0 ? omitted : nil
         turns = session.turns.map(LocalAPISessionTurnItem.init(from:))
     }
 }

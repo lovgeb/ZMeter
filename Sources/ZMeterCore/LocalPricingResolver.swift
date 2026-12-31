@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Per-million-token USD pricing rates for a single model or `provider/model` key.
@@ -112,6 +113,27 @@ public struct LocalPricingResolver: Equatable, Sendable {
     public let autoPriceLocalModels: Bool
     public let overlayStatus: LocalPricingOverlayStatus
     public let useBundledFallback: Bool
+
+    /// Deterministic SHA-256 fingerprint of all pricing inputs that affect cost resolution
+    /// (`customRates`, `autoPriceLocalModels`, and `useBundledFallback`).
+    public var pricingFingerprint: String {
+        var parts: [String] = [
+            "v1",
+            "auto=\(autoPriceLocalModels ? 1 : 0)",
+            "bundled=\(useBundledFallback ? 1 : 0)"
+        ]
+        parts.reserveCapacity(customRates.count + 3)
+        for key in customRates.keys.sorted() {
+            guard let rate = customRates[key] else { continue }
+            let inputBits = Self.canonicalRateBits(rate.inputPerMillionUSD)
+            let outputBits = Self.canonicalRateBits(rate.outputPerMillionUSD)
+            let cacheReadBits = Self.canonicalRateBits(rate.cacheReadPerMillionUSD)
+            let cacheWriteBits = Self.canonicalRateBits(rate.cacheWritePerMillionUSD)
+            parts.append("\(key)=\(inputBits):\(outputBits):\(cacheReadBits):\(cacheWriteBits)")
+        }
+        let digest = SHA256.hash(data: Data(parts.joined(separator: "|").utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
 
     public static var defaultDirectoryURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -293,6 +315,11 @@ public struct LocalPricingResolver: Equatable, Sendable {
             return true
         }
         return Self.isOpenWeightModelFamily(normalizedCanonical) || Self.isOpenWeightModelFamily(normalizedRaw)
+    }
+
+    private static func canonicalRateBits(_ value: Double) -> UInt64 {
+        let normalized = value == 0 ? 0.0 : value
+        return normalized.bitPattern
     }
 
     private static func emptyResolver(
