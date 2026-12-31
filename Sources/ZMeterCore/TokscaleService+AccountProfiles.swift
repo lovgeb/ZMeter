@@ -32,6 +32,7 @@ public extension TokscaleService {
         completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
     ) {
         quotaQueue.async { [self] in
+            keychain.preloadCache()
             let resolvedKey = resolveAPIKeyWithSource()
             let keyState = APIKeyState(source: resolvedKey.source)
             let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)

@@ -108,18 +108,22 @@ public extension TokscaleService {
     }
 
     func hasSessionKeyInKeychain(forProvider providerKey: String) -> Bool {
-        keychain.readSessionKey(forProvider: providerKey) != nil
+        guard ProviderAuthMode.supportsSessionKey(for: providerKey) else { return false }
+        return keychain.readSessionKey(forProvider: providerKey) != nil
     }
 
     func hasOAuthTokenInKeychain(forProvider providerKey: String) -> Bool {
-        keychain.readOAuthToken(forProvider: providerKey) != nil
+        guard ProviderAuthMode.supportsBrowserOAuth(for: providerKey) else { return false }
+        return keychain.readOAuthToken(forProvider: providerKey) != nil
     }
 
     func keychainPresence(forProvider providerKey: String) -> ProviderKeychainPresence {
         ProviderKeychainPresence(
             hasAPIKey: hasKeychainAPIKey(forProvider: providerKey),
-            hasSessionKey: hasSessionKeyInKeychain(forProvider: providerKey),
-            hasOAuthToken: hasOAuthTokenInKeychain(forProvider: providerKey)
+            hasSessionKey: ProviderAuthMode.supportsSessionKey(for: providerKey)
+                && hasSessionKeyInKeychain(forProvider: providerKey),
+            hasOAuthToken: ProviderAuthMode.supportsBrowserOAuth(for: providerKey)
+                && hasOAuthTokenInKeychain(forProvider: providerKey)
         )
     }
 
@@ -128,6 +132,7 @@ public extension TokscaleService {
         completion: @escaping ([String: ProviderKeychainPresence]) -> Void
     ) {
         credentialQueue.async { [self] in
+            keychain.preloadCache()
             var result: [String: ProviderKeychainPresence] = [:]
             for rawKey in providerKeys {
                 let key = ProviderCatalog.normalizeProviderKey(rawKey)

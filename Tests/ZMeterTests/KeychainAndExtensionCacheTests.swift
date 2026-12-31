@@ -18,6 +18,13 @@ private final class LockedKeychainMock {
                 if let forcedReadStatus {
                     return (forcedReadStatus, nil)
                 }
+                if query[kSecMatchLimit as String] as? String == kSecMatchLimitAll as String {
+                    guard !storage.isEmpty else { return (errSecItemNotFound, nil) }
+                    let items: [[String: Any]] = storage.map {
+                        [kSecAttrAccount as String: $0.key, kSecValueData as String: $0.value]
+                    }
+                    return (errSecSuccess, items)
+                }
                 let account = query[kSecAttrAccount as String] as? String
                 guard let account, let data = storage[account] else {
                     return (errSecItemNotFound, nil)
@@ -320,10 +327,7 @@ final class LocalExtensionHostCacheTests: XCTestCase {
         let firstPoll = expectation(description: "first quota poll completes")
         service.fetchQuota { _ in firstPoll.fulfill() }
         wait(for: [firstPoll], timeout: 5)
-        let expectedFirstPollReads = 13
-            + ProviderCredentialRegistry.extraProviderEnvironmentVariables.count
-            + (WebSessionQuotaPoller.supportedProviderKeys.count * 2)
-        XCTAssertEqual(mock.readCount(), expectedFirstPollReads)
+        XCTAssertEqual(mock.readCount(), 1)
 
         mock.resetReadCount()
         let secondPoll = expectation(description: "second quota poll completes")
