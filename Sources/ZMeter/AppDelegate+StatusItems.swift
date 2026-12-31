@@ -10,6 +10,7 @@ final class ProviderStatusItemController {
     let state: StatusBarState
     let hosting: NSHostingView<AnyView>
     var lastFittedContent: StatusBarContent?
+    var lastTooltipFingerprint: StatusTooltipFingerprint?
 
     init(
         accountKey: String,
@@ -121,6 +122,7 @@ extension AppDelegate {
         }
         statusHosting = nil
         lastPopoverAnchorButton = nil
+        lastPrimaryTooltipFingerprint = nil
     }
 
     func fitHostedStatusItem(
@@ -193,6 +195,11 @@ extension AppDelegate {
     }
 
     func updateProviderStatusItemTooltips() {
+        var sharedUsageHeader: [String]?
+        updateProviderStatusItemTooltips(at: now(), sharedUsageHeader: &sharedUsageHeader)
+    }
+
+    func updateProviderStatusItemTooltips(at currentNow: Date, sharedUsageHeader: inout [String]?) {
         guard !providerStatusItemOrder.isEmpty else { return }
         let statuses = store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:]
         for key in providerStatusItemOrder {
@@ -204,6 +211,17 @@ extension AppDelegate {
             } else {
                 [:]
             }
+            let limitingSelection = item.limitingWindow != nil ? store.limitingQuotaSelection : nil
+            let fingerprint = makeStatusTooltipFingerprint(
+                statusBarQuotas: [item.quota],
+                activeQuotas: [item.quota],
+                providerStatuses: scopedStatuses,
+                limitingSelection: limitingSelection,
+                now: currentNow
+            )
+            guard fingerprint != controller.lastTooltipFingerprint else { continue }
+            let usageHeader = resolveSharedTooltipUsageHeader(cache: &sharedUsageHeader)
+            statusTooltipBuildCount += 1
             let tooltip = Self.statusTooltip(
                 snapshot: store.snapshot,
                 installedInventory: store.installedAgentInventory,
@@ -220,8 +238,11 @@ extension AppDelegate {
                 quotaHealth: store.quotaHealth,
                 lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
                 providerStatuses: scopedStatuses,
-                limitingSelection: item.limitingWindow != nil ? store.limitingQuotaSelection : nil
+                limitingSelection: limitingSelection,
+                usageHeaderLines: usageHeader,
+                now: currentNow
             )
+            controller.lastTooltipFingerprint = fingerprint
             if button.toolTip != tooltip {
                 button.toolTip = tooltip
             }

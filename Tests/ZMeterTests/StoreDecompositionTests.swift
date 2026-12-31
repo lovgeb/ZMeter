@@ -25,17 +25,11 @@ final class StoreDecompositionTests: XCTestCase {
             QuotaSettingsView(selectedTab: .providers, onBodyEvaluation: { quotaSettingsBodies += 1 })
                 .environmentObjects(from: store)
         )
-        let explorerState = SessionExplorerWindowState()
-        let explorerViewModel = SessionExplorerViewModel(state: explorerState)
-        explorerViewModel.bind(to: store)
-        defer { explorerViewModel.unbind() }
-        let explorerHost = makeHostedView(
-            SessionExplorerWindowView(
-                viewModel: explorerViewModel,
-                state: explorerState,
-                onBodyEvaluation: { sessionExplorerBodies += 1 }
-            )
+        let (explorerViewModel, explorerHost) = makeBoundExplorerHost(
+            store: store,
+            onBodyEvaluation: { sessionExplorerBodies += 1 }
         )
+        defer { explorerViewModel.unbind() }
         drainMainLoop(hosts: [settingsHost, quotaSettingsHost, explorerHost])
 
         let settingsBaseline = settingsRenders
@@ -124,9 +118,10 @@ final class StoreDecompositionTests: XCTestCase {
         let store = try makeIsolatedStore()
         var counts = EvaluationCounts()
 
-        let explorerState = SessionExplorerWindowState()
-        let explorerViewModel = SessionExplorerViewModel(state: explorerState)
-        explorerViewModel.bind(to: store)
+        let (explorerViewModel, explorerHost) = makeBoundExplorerHost(
+            store: store,
+            onBodyEvaluation: { counts.explorer += 1 }
+        )
         defer { explorerViewModel.unbind() }
         let hosts: [NSView] = [
             makeHostedView(
@@ -143,13 +138,7 @@ final class StoreDecompositionTests: XCTestCase {
                 QuotaSettingsView(selectedTab: .menuBar, onBodyEvaluation: { counts.quotaSettings += 1 })
                     .environmentObjects(from: store)
             ),
-            makeHostedView(
-                SessionExplorerWindowView(
-                    viewModel: explorerViewModel,
-                    state: explorerState,
-                    onBodyEvaluation: { counts.explorer += 1 }
-                )
-            ),
+            explorerHost,
             makeHostedView(
                 SubscriptionLedgerWindowView(
                     state: SubscriptionLedgerWindowState(year: 2026),
@@ -225,10 +214,27 @@ final class StoreDecompositionTests: XCTestCase {
         XCTAssertGreaterThan(settingsEmissions, 0)
         XCTAssertEqual(rootEmissions, 0)
     }
+}
 
-    // MARK: - Helpers
+private extension StoreDecompositionTests {
+    func makeBoundExplorerHost(
+        store: Store,
+        onBodyEvaluation: @escaping @MainActor () -> Void
+    ) -> (SessionExplorerViewModel, NSView) {
+        let state = SessionExplorerWindowState()
+        let viewModel = SessionExplorerViewModel(state: state)
+        viewModel.bind(to: store)
+        let host = makeHostedView(
+            SessionExplorerWindowView(
+                viewModel: viewModel,
+                state: state,
+                onBodyEvaluation: onBodyEvaluation
+            )
+        )
+        return (viewModel, host)
+    }
 
-    private func makeHostedView<Content: View>(_ view: Content) -> NSHostingView<Content> {
+    func makeHostedView<Content: View>(_ view: Content) -> NSHostingView<Content> {
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 420, height: 600)
         host.layoutSubtreeIfNeeded()
