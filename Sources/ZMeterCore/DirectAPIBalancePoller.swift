@@ -46,15 +46,11 @@ public enum DirectAPIBalancePoller {
         apiKey: String,
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout
     ) -> URLRequest {
-        var request = URLRequest(
+        QuotaPollingSupport.makeJSONGetRequest(
             url: url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: timeout
+            timeout: timeout,
+            headers: ["Authorization": "Bearer \(apiKey)"]
         )
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        return request
     }
 
     /// Fetches and parses live credit balance for a single supported provider.
@@ -115,52 +111,19 @@ public enum DirectAPIBalancePoller {
         }
         guard !targets.isEmpty else { return [] }
 
-        let semaphore = DispatchSemaphore(value: max(1, maxConcurrency))
-        let group = DispatchGroup()
-        let collector = PollResultCollector(count: targets.count)
-
-        for (index, target) in targets.enumerated() {
-            group.enter()
-            queue.async {
-                semaphore.wait()
-                defer {
-                    semaphore.signal()
-                    group.leave()
-                }
-                let outcome: Result<[ProviderQuota], Error>
-                do {
-                    let quota = try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
-                    outcome = .success([quota])
-                } catch {
-                    outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
-                }
-                collector.set(index: index, value: (provider: target.provider, result: outcome))
+        return QuotaPollingSupport.mapConcurrently(
+            targets,
+            maxConcurrency: maxConcurrency,
+            queue: queue
+        ) { target in
+            let outcome: Result<[ProviderQuota], Error>
+            do {
+                let quota = try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
+                outcome = .success([quota])
+            } catch {
+                outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
             }
-        }
-
-        group.wait()
-        return collector.snapshot()
-    }
-
-    private final class PollResultCollector: @unchecked Sendable {
-        private let lock = NSLock()
-        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
-
-        init(count: Int) {
-            slots = Array(repeating: nil, count: count)
-        }
-
-        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
-            lock.lock()
-            slots[index] = value
-            lock.unlock()
-        }
-
-        func snapshot() -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-            lock.lock()
-            let values = slots.compactMap { $0 }
-            lock.unlock()
-            return values
+            return (provider: target.provider, result: outcome)
         }
     }
 
@@ -206,11 +169,7 @@ public enum DirectAPIBalancePoller {
         runner: DirectAPIHTTPTransport.ResponseRunner
     ) throws -> DirectAPIHTTPResponse {
         let request = makeAuthorizedRequest(url: url, apiKey: apiKey, timeout: timeout)
-        do {
-            return try runner(request)
-        } catch {
-            throw DirectAPIHTTPTransport.mapTransportError(error)
-        }
+        return try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
     static func validateSuccessStatus(_ statusCode: Int) throws {

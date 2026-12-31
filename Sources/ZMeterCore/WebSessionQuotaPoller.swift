@@ -60,19 +60,13 @@ public enum WebSessionQuotaPoller {
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
         additionalHeaders: [String: String] = [:]
     ) -> URLRequest {
-        var request = URLRequest(
+        QuotaPollingSupport.makeJSONGetRequest(
             url: url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: timeout
+            timeout: timeout,
+            httpShouldHandleCookies: false,
+            headers: ["Cookie": cookieHeader],
+            additionalHeaders: additionalHeaders
         )
-        request.httpMethod = "GET"
-        request.httpShouldHandleCookies = false
-        request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        for (name, value) in additionalHeaders {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        return request
     }
 
     public static func makeOAuthRequest(
@@ -82,19 +76,13 @@ public enum WebSessionQuotaPoller {
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
         additionalHeaders: [String: String] = [:]
     ) -> URLRequest {
-        var request = URLRequest(
+        QuotaPollingSupport.makeJSONGetRequest(
             url: url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: timeout
+            timeout: timeout,
+            httpShouldHandleCookies: false,
+            headers: ["Authorization": "\(tokenType) \(accessToken)"],
+            additionalHeaders: additionalHeaders
         )
-        request.httpMethod = "GET"
-        request.httpShouldHandleCookies = false
-        request.setValue("\(tokenType) \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        for (name, value) in additionalHeaders {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        return request
     }
 
     /// Fetches live quota for a single provider authenticated by a manual session key or OAuth token.
@@ -173,37 +161,26 @@ public enum WebSessionQuotaPoller {
         }
         guard !targets.isEmpty else { return [] }
 
-        let semaphore = DispatchSemaphore(value: max(1, maxConcurrency))
-        let group = DispatchGroup()
-        let collector = ResultCollector(count: targets.count)
-
-        for (index, target) in targets.enumerated() {
-            group.enter()
-            queue.async {
-                semaphore.wait()
-                defer {
-                    semaphore.signal()
-                    group.leave()
-                }
-                let outcome: Result<[ProviderQuota], Error>
-                do {
-                    let activeCredential = try refreshOAuthCredentialIfNeeded(
-                        for: target.provider,
-                        credential: target.credential,
-                        keychain: keychain,
-                        runner: runner
-                    )
-                    let quota = try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
-                    outcome = .success([quota])
-                } catch {
-                    outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
-                }
-                collector.set(index: index, value: (provider: target.provider, result: outcome))
+        return QuotaPollingSupport.mapConcurrently(
+            targets,
+            maxConcurrency: maxConcurrency,
+            queue: queue
+        ) { target in
+            let outcome: Result<[ProviderQuota], Error>
+            do {
+                let activeCredential = try refreshOAuthCredentialIfNeeded(
+                    for: target.provider,
+                    credential: target.credential,
+                    keychain: keychain,
+                    runner: runner
+                )
+                let quota = try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
+                outcome = .success([quota])
+            } catch {
+                outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
             }
+            return (provider: target.provider, result: outcome)
         }
-
-        group.wait()
-        return collector.snapshot()
     }
 
     public static func clearOrganizationCache() {
@@ -224,11 +201,7 @@ public enum WebSessionQuotaPoller {
         _ request: URLRequest,
         runner: DirectAPIHTTPTransport.ResponseRunner
     ) throws -> DirectAPIHTTPResponse {
-        do {
-            return try runner(request)
-        } catch {
-            throw DirectAPIHTTPTransport.mapTransportError(error)
-        }
+        try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
     static func cachedClaudeOrg(for cookieHeader: String) -> String? {
@@ -255,27 +228,5 @@ public enum WebSessionQuotaPoller {
 
     private static func digestHex(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private final class ResultCollector: @unchecked Sendable {
-        private let lock = NSLock()
-        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
-
-        init(count: Int) {
-            slots = Array(repeating: nil, count: count)
-        }
-
-        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
-            lock.lock()
-            slots[index] = value
-            lock.unlock()
-        }
-
-        func snapshot() -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-            lock.lock()
-            let values = slots.compactMap { $0 }
-            lock.unlock()
-            return values
-        }
     }
 }
