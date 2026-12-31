@@ -19,7 +19,12 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let saved = saveSessionKeyToKeychain(value, forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(saved, APIKeyState(source: source, hasKeychainKey: source == .keychain))
+            let state = resolveAPIKeyState(
+                forProvider: providerKey,
+                resolvedSource: source,
+                interactionMode: .interactive
+            )
+            completion(saved, state)
         }
     }
 
@@ -39,7 +44,12 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let deleted = deleteSessionKeyFromKeychain(forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(deleted, APIKeyState(source: source, hasKeychainKey: source == .keychain))
+            let state = resolveAPIKeyState(
+                forProvider: providerKey,
+                resolvedSource: source,
+                interactionMode: .interactive
+            )
+            completion(deleted, state)
         }
     }
 
@@ -56,7 +66,12 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let saved = saveOAuthTokenToKeychain(payload, forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(saved, APIKeyState(source: source, hasKeychainKey: source == .keychain))
+            let state = resolveAPIKeyState(
+                forProvider: providerKey,
+                resolvedSource: source,
+                interactionMode: .interactive
+            )
+            completion(saved, state)
         }
     }
 
@@ -76,7 +91,12 @@ public extension TokscaleService {
         quotaQueue.async { [self] in
             let deleted = deleteOAuthTokenFromKeychain(forProvider: providerKey)
             let source = currentAPIKeySource(forProvider: providerKey)
-            completion(deleted, APIKeyState(source: source, hasKeychainKey: source == .keychain))
+            let state = resolveAPIKeyState(
+                forProvider: providerKey,
+                resolvedSource: source,
+                interactionMode: .interactive
+            )
+            completion(deleted, state)
         }
     }
 

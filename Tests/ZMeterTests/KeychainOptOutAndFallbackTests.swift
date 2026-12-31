@@ -314,3 +314,29 @@ final class KeychainOptOutAndFallbackTests: XCTestCase {
         XCTAssertEqual(preview.displayChangeCount, 1)
     }
 }
+
+extension KeychainOptOutAndFallbackTests {
+    func testResolveAPIKeyStatePreservesHasKeychainKeyWhenEnvironmentWinsAndRespectsDisablePolicy() {
+        let spy = SpyInteractionKeychain()
+        spy.storage[KeychainStore.glmAccount] = "keychain-zai-secret"
+
+        let service = TokscaleService(
+            keychain: spy,
+            localConfigURL: URL(filePath: "/tmp/nonexistent-zcode-state-test.json"),
+            environmentProvider: { ["GLM_API_KEY": "env-zai-secret"] }
+        )
+
+        KeychainAccessPolicy.setUserPreferenceDisabled(false)
+        let activeState = service.resolveAPIKeyState(interactionMode: .backgroundNonInteractive)
+        XCTAssertEqual(activeState.source, .environment)
+        XCTAssertTrue(activeState.hasKeychainKey)
+        XCTAssertEqual(spy.readCalls.count, 1)
+        XCTAssertEqual(spy.readCalls[0].mode, .backgroundNonInteractive)
+
+        KeychainAccessPolicy.setUserPreferenceDisabled(true)
+        let disabledState = service.resolveAPIKeyState(interactionMode: .backgroundNonInteractive)
+        XCTAssertEqual(disabledState.source, .environment)
+        XCTAssertFalse(disabledState.hasKeychainKey)
+        XCTAssertEqual(spy.readCalls.count, 1)
+    }
+}

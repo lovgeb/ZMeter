@@ -358,10 +358,10 @@ final class LocalExtensionHostTests: XCTestCase {
         )
         let injected = ProviderCredentialRegistry.resolvedTokscaleEnvironment(
             keychain: keychain,
-            environment: ["DEEPSEEK_API_KEY": "ds-env-secret", "OPENROUTER_API_KEY": "or-env-loses"],
+            environment: ["DEEPSEEK_API_KEY": "ds-env-secret", "OPENROUTER_API_KEY": "or-env-wins"],
             localConfigURL: rootDir.appending(component: "missing.json")
         )
-        XCTAssertEqual(injected["OPENROUTER_API_KEY"], "or-keychain-secret")
+        XCTAssertEqual(injected["OPENROUTER_API_KEY"], "or-env-wins")
         XCTAssertEqual(injected["DEEPSEEK_API_KEY"], "ds-env-secret")
         XCTAssertNil(injected["MISTRAL_API_KEY"])
     }

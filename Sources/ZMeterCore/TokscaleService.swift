@@ -1270,10 +1270,33 @@ public final class TokscaleService {
     }
 
     public func resolveAPIKeyState(
+        forProvider providerKey: String = "z.ai",
         interactionMode: KeychainInteractionMode = .interactive
     ) -> APIKeyState {
-        let resolved = resolveAPIKeyWithSource(forProvider: "z.ai", interactionMode: interactionMode)
-        return APIKeyState(source: resolved.source)
+        let resolved = resolveAPIKeyWithSource(forProvider: providerKey, interactionMode: interactionMode)
+        return resolveAPIKeyState(
+            forProvider: providerKey,
+            resolvedSource: resolved.source,
+            interactionMode: interactionMode
+        )
+    }
+
+    func resolveAPIKeyState(
+        forProvider providerKey: String,
+        resolvedSource: APIKeySource,
+        interactionMode: KeychainInteractionMode
+    ) -> APIKeyState {
+        if resolvedSource == .keychain {
+            return APIKeyState(source: .keychain, hasKeychainKey: true)
+        }
+        let canProbeKeychain = (resolvedSource == .environment || resolvedSource == .localConfig)
+            && !KeychainAccessPolicy.isDisabled()
+        guard canProbeKeychain else {
+            return APIKeyState(source: resolvedSource, hasKeychainKey: false)
+        }
+        let activeKeychain = interactionMode == .backgroundNonInteractive ? keychain.nonInteractive : keychain
+        let hasKeychainKey = activeKeychain.readKey(account: KeychainStore.providerAccount(for: providerKey)) != nil
+        return APIKeyState(source: resolvedSource, hasKeychainKey: hasKeychainKey)
     }
 
     public func hasKeychainAPIKey(forProvider providerKey: String) -> Bool {
@@ -1351,10 +1374,12 @@ public final class TokscaleService {
     ) {
         credentialQueue.async { [self] in
             let saved = saveAPIKeyToKeychain(value, forProvider: providerKey)
-            let source = currentAPIKeySource(forProvider: providerKey, interactionMode: .backgroundNonInteractive)
             let state = saved
-                ? APIKeyState(source: source, hasKeychainKey: true)
-                : APIKeyState(source: source)
+                ? APIKeyState(
+                    source: currentAPIKeySource(forProvider: providerKey, interactionMode: .backgroundNonInteractive),
+                    hasKeychainKey: true
+                )
+                : resolveAPIKeyState(forProvider: providerKey, interactionMode: .backgroundNonInteractive)
             completion(saved, state)
         }
     }
@@ -1408,8 +1433,13 @@ public final class TokscaleService {
         credentialQueue.async { [self] in
             let account = KeychainStore.providerAccount(for: providerKey)
             let deleted = keychain.deleteKey(account: account)
-            let resolved = resolveAPIKeyWithSource(forProvider: providerKey)
-            completion(deleted, APIKeyState(source: resolved.source))
+            let state = deleted
+                ? APIKeyState(
+                    source: currentAPIKeySource(forProvider: providerKey, interactionMode: .backgroundNonInteractive),
+                    hasKeychainKey: false
+                )
+                : resolveAPIKeyState(forProvider: providerKey, interactionMode: .backgroundNonInteractive)
+            completion(deleted, state)
         }
     }
 

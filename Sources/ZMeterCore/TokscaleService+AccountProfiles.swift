@@ -40,7 +40,11 @@ public extension TokscaleService {
                 forProvider: "z.ai",
                 interactionMode: .backgroundNonInteractive
             )
-            let keyState = APIKeyState(source: resolvedKey.source)
+            let keyState = resolveAPIKeyState(
+                forProvider: "z.ai",
+                resolvedSource: resolvedKey.source,
+                interactionMode: .backgroundNonInteractive
+            )
             let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)
             let concurrent = DispatchQueue.global(qos: .utility)
             let fetched = runConcurrentQuotaSources(profiles: profiles, extraEnv: extraEnv, queue: concurrent)

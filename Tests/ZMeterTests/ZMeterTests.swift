@@ -14363,11 +14363,11 @@ final class ZMeterTests: XCTestCase {
         XCTAssertTrue(succeededSave)
         await fulfillment(of: [saveDone], timeout: 5)
         saveSub.cancel()
-        XCTAssertEqual(store.apiKeySource, .keychain)
+        XCTAssertEqual(store.apiKeySource, .environment)
         XCTAssertTrue(store.hasKeychainAPIKey)
         XCTAssertEqual(keychain.mainThreadCalls, 0)
         XCTAssertEqual(keychain.saveCount, 1)
-        XCTAssertEqual(keychain.readCount, 1)
+        XCTAssertEqual(keychain.readCount, 0)
     }
 
     @MainActor

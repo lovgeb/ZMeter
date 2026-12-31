@@ -223,9 +223,10 @@ extension Store {
         context: APIKeyTestContext
     ) {
         let key = context.targetKey
-        let hasAPIKey = probe.source == .keychain || (
-            context.authMode != .apiKey && context.authMode != nil && hasKeychainKey(forProvider: key)
-        )
+        let preservesExistingAPIKey = probe.source == .environment
+            || probe.source == .localConfig
+            || (context.authMode != .apiKey && context.authMode != nil)
+        let hasAPIKey = probe.source == .keychain || (preservesExistingAPIKey && hasKeychainKey(forProvider: key))
         let hasOAuth = probe.source == .oauthToken || hasOAuthTokenInKeychain(forProvider: key)
         let hasSession = probe.source == .sessionKey || hasSessionKeyInKeychain(forProvider: key)
         providerWebCredentialPresence[key] = ProviderKeychainPresence(
@@ -290,6 +291,9 @@ extension Store {
         hasOAuth: Bool,
         hasSession: Bool
     ) -> APIKeySource {
+        if probedSource == .environment || probedSource == .localConfig {
+            return probedSource
+        }
         if hasAPIKey { return .keychain }
         if hasOAuth { return .oauthToken }
         if hasSession { return .sessionKey }
