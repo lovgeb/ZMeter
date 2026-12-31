@@ -24,7 +24,7 @@ final class ProfileBackendCache: @unchecked Sendable {
     }
 
     static func credentialFingerprint(for profile: AccountProfile) -> String {
-        let descriptor: String = switch profile.credentialSource {
+        let descriptor = switch profile.credentialSource {
         case .defaultEnvironment:
             "default"
         case let .configDirectoryPath(rawPath):
