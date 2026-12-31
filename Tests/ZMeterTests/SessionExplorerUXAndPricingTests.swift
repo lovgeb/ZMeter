@@ -127,6 +127,10 @@ final class SessionExplorerUXAndPricingTests: XCTestCase {
         """
         try Data(pricingJSON.utf8).write(to: pricingDir.appending(component: LocalPricingResolver.fileName))
         store.reloadCustomPricing()
+        let pricingDeadline = Date().addingTimeInterval(5.0)
+        while store.localPricingResolver.overlayStatus != .loaded(count: 1, skippedCount: 0), Date() < pricingDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
         waitForSessionIndexIdle(store)
         XCTAssertEqual(store.indexedSessions.first?.estimatedCostUSD ?? -1, 7.25, accuracy: 0.0001)
     }

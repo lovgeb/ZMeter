@@ -311,7 +311,8 @@ final class InstalledAgentDetector {
         let now: Date
     }
 
-    private let queue = DispatchQueue(label: "zmeter.installedAgents", qos: .utility)
+    let queue = DispatchQueue(label: "zmeter.installedAgents", qos: .utility)
+    var onDirectoryStat: (@Sendable (String) -> Void)?
     private let customAppDirs: [URL]?
     private let extraPathDirs: [String]?
     private let customExtensionDirs: [URL]?
@@ -612,6 +613,7 @@ final class InstalledAgentDetector {
     }
 
     private func directoryMtime(atPath path: String, fileManager: FileManager = .default) -> Date? {
+        onDirectoryStat?(path)
         guard let attrs = try? fileManager.attributesOfItem(atPath: path),
               let mtime = attrs[.modificationDate] as? Date else { return nil }
         return mtime

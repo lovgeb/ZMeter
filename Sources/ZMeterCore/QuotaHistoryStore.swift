@@ -264,10 +264,12 @@ public final class QuotaHistoryStore: @unchecked Sendable {
     private var pendingSnapshot: QuotaHistorySnapshot?
     private var writeScheduled = false
     private let writeObserver: (@Sendable (QuotaHistorySnapshot) -> Void)?
+    private let readObserver: (@Sendable () -> Void)?
 
     public init(historyURL: URL = QuotaHistoryStore.defaultHistoryURL) {
         self.historyURL = historyURL
         writeObserver = nil
+        readObserver = nil
     }
 
     init(
@@ -276,6 +278,17 @@ public final class QuotaHistoryStore: @unchecked Sendable {
     ) {
         self.historyURL = historyURL
         self.writeObserver = writeObserver
+        readObserver = nil
+    }
+
+    init(
+        historyURL: URL = QuotaHistoryStore.defaultHistoryURL,
+        writeObserver: (@Sendable (QuotaHistorySnapshot) -> Void)? = nil,
+        readObserver: @escaping @Sendable () -> Void
+    ) {
+        self.historyURL = historyURL
+        self.writeObserver = writeObserver
+        self.readObserver = readObserver
     }
 
     public static func makeEncoder() -> JSONEncoder {
@@ -289,6 +302,7 @@ public final class QuotaHistoryStore: @unchecked Sendable {
     /// Loads persisted quota history from disk. Missing files return an empty
     /// snapshot silently; malformed or oversized files log a warning and start fresh.
     public func load(maxBytes: Int = QuotaHistoryStore.maxHistoryBytes) -> QuotaHistorySnapshot {
+        readObserver?()
         let path = historyURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else { return QuotaHistorySnapshot() }
         guard let data = BoundedFileReader.readData(at: historyURL, maxBytes: maxBytes) else {
@@ -310,6 +324,17 @@ public final class QuotaHistoryStore: @unchecked Sendable {
                 metadata: ["path": path]
             )
             return QuotaHistorySnapshot()
+        }
+    }
+
+    /// Loads persisted quota history asynchronously on the serial history utility queue
+    /// so startup hydration never blocks the main thread and runs ahead of queued writes.
+    public func loadAsync(
+        maxBytes: Int = QuotaHistoryStore.maxHistoryBytes,
+        completion: @escaping @Sendable (QuotaHistorySnapshot) -> Void
+    ) {
+        writeQueue.async { [self] in
+            completion(load(maxBytes: maxBytes))
         }
     }
 

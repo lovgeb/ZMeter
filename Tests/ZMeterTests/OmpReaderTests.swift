@@ -240,6 +240,10 @@ extension OmpReaderTests {
         store.flushUpdates()
 
         store.refreshOmpIfNeeded()
+        let deadline = Date().addingTimeInterval(2.0)
+        while !store.isDebugExportReady, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
         XCTAssertEqual(missingReader.scanCount, 0)
         XCTAssertTrue(store.isDebugExportReady)
     }
