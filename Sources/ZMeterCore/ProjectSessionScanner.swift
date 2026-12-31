@@ -45,7 +45,7 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         }
     }
 
-    struct CachedSessionFile: Codable, Equatable {
+    struct CachedSessionFile: IncrementalSessionCacheEntry, Codable, Equatable {
         var mtime: Double
         var size: Int
         var offset: UInt64
@@ -56,15 +56,11 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         var identities: [String: ProjectIdentity]
         var daily: ProjectDailyUsageTable
         var dailyByBranch: ProjectDailyBranchUsageTable
+
+        var activityTimestamp: Double? { last }
     }
 
-    struct DiscoveredFile {
-        let url: URL
-        let cacheKey: String
-        let kind: SourceKind
-        let mtime: Date
-        let size: Int
-    }
+    typealias DiscoveredFile = DiscoveredSessionFile<SourceKind>
 
     static let cwdNeedle = Data("\"cwd\"".utf8)
     static let usageNeedle = Data("\"usage\"".utf8)
@@ -82,10 +78,7 @@ public final class ProjectSessionScanner: @unchecked Sendable {
     private let customClaudeRoots: [URL]?
     private let customOmpRoots: [URL]?
     private let customCodexRoots: [URL]?
-    private let cacheName: String?
-    private let cacheDir: URL
-    private var cache: PartitionedDictionaryCache<CachedSessionFile>
-    private var cachedTimeZoneID: String?
+    private var store: IncrementalJSONLSessionStore<CachedSessionFile>
     private var revision: UInt64 = 0
     private var storedLastScanStats = ProjectSessionScanStats()
     let dates = ReaderDateParsers()
@@ -104,9 +97,11 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         customClaudeRoots = claudeRoots
         customOmpRoots = ompRoots
         customCodexRoots = codexRoots
-        self.cacheName = cacheName
-        self.cacheDir = cacheDir
-        cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
+        store = IncrementalJSONLSessionStore(
+            cacheName: cacheName,
+            cacheDir: cacheDir,
+            coldThrottleInterval: coldThrottleInterval
+        )
     }
 
     public var lastScanStats: ProjectSessionScanStats {
@@ -128,196 +123,38 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         let now = nowProvider()
         let timeZone = timeZoneProvider()
         dates.syncTimeZone(timeZone)
-        let currentTZ = timeZone.identifier
 
-        loadCacheIfNeeded(now: now)
-        let timeZoneChanged = cachedTimeZoneID != nil && cachedTimeZoneID != currentTZ
-        if timeZoneChanged {
-            cache.removeAll()
+        let files = SessionFileDiscovery.collectJSONLFiles(sources: [
+            (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
+            (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
+            (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
+        ])
+        let request = IncrementalSessionSyncRequest(
+            now: now,
+            timeZoneID: timeZone.identifier,
+            forceFullScan: forceFullScan
+        )
+        let syncResult = store.sync(files: files, request: request) { file, existing in
+            parseSessionFile(file, existing: existing)
         }
-        cachedTimeZoneID = currentTZ
-
-        var stats = ProjectSessionScanStats()
-        let files = discoverSessionFiles(stats: &stats)
-        var activeKeys = Set<String>()
-        var updatedKeys = Set<String>()
-        var dirty = timeZoneChanged
-
-        for file in files {
-            activeKeys.insert(file.cacheKey)
-            let updated = resolveFile(
-                file,
-                forceReparse: forceFullScan,
-                now: now,
-                stats: &stats,
-                updatedKeys: &updatedKeys
-            )
-            if updated {
-                dirty = true
-            }
-        }
-
-        let previousCount = cache.hot.count + cache.cold.count
-        cache.prune(keeping: activeKeys)
-        if cache.hot.count + cache.cold.count != previousCount {
-            dirty = true
-        }
-        if dirty || cache.hasPendingLegacyMigration {
-            cache.compactStaleHot(now: now, recentlyUpdated: updatedKeys, activityDate: Self.activityDate(for:))
-            if let cacheName {
-                cache.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
-            }
+        if syncResult.didChange {
             revision &+= 1
         }
 
-        storedLastScanStats = stats
-        return buildSummary()
-    }
-
-    private var claudeRoots: [URL] {
-        if let customClaudeRoots { return customClaudeRoots }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return [
-            home.appending(path: ".claude/projects", directoryHint: .isDirectory),
-            home.appending(path: ".config/claude/projects", directoryHint: .isDirectory)
-        ]
-    }
-
-    private var ompRoots: [URL] {
-        if let customOmpRoots { return customOmpRoots }
-        return [
-            FileManager.default.homeDirectoryForCurrentUser
-                .appending(path: ".omp/agent/sessions", directoryHint: .isDirectory)
-        ]
-    }
-
-    private var codexRoots: [URL] {
-        if let customCodexRoots { return customCodexRoots }
-        return [
-            FileManager.default.homeDirectoryForCurrentUser
-                .appending(path: ".codex/sessions", directoryHint: .isDirectory)
-        ]
-    }
-
-    private func loadCacheIfNeeded(now: Date) {
-        guard !cache.loaded else { return }
-        cache.loaded = true
-        if let cacheName {
-            cache.load(name: cacheName, in: cacheDir, now: now, activityDate: Self.activityDate(for:))
-        }
-    }
-
-    private static func activityDate(for entry: CachedSessionFile) -> Date {
-        Date(timeIntervalSince1970: max(entry.mtime, entry.last ?? entry.mtime))
-    }
-
-    private func discoverSessionFiles(stats: inout ProjectSessionScanStats) -> [DiscoveredFile] {
-        var discovered: [DiscoveredFile] = []
-        for root in claudeRoots {
-            collectJSONLFiles(under: root, kind: .claude, into: &discovered, stats: &stats)
-        }
-        for root in ompRoots {
-            collectJSONLFiles(under: root, kind: .omp, into: &discovered, stats: &stats)
-        }
-        for root in codexRoots {
-            collectJSONLFiles(under: root, kind: .codex, into: &discovered, stats: &stats)
-        }
-        return discovered
-    }
-
-    private func collectJSONLFiles(
-        under root: URL,
-        kind: SourceKind,
-        into discovered: inout [DiscoveredFile],
-        stats: inout ProjectSessionScanStats
-    ) {
-        let rootPath = root.path(percentEncoded: false)
-        guard FileManager.default.fileExists(atPath: rootPath), let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return
-        }
-
-        for case let item as URL in enumerator {
-            guard item.pathExtension == "jsonl", let values = try? item.resourceValues(
-                forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
-            ), values.isRegularFile == true else {
-                continue
-            }
-            stats.filesStatted += 1
-            let mtime = values.contentModificationDate ?? .distantPast
-            let size = max(0, values.fileSize ?? 0)
-            let key = ProjectPathSanitizer.fileCacheKey(for: item)
-            discovered.append(DiscoveredFile(url: item, cacheKey: key, kind: kind, mtime: mtime, size: size))
-        }
-    }
-
-    private func resolveFile(
-        _ file: DiscoveredFile,
-        forceReparse: Bool,
-        now: Date,
-        stats: inout ProjectSessionScanStats,
-        updatedKeys: inout Set<String>
-    ) -> Bool {
-        let mtimeSec = file.mtime.timeIntervalSince1970
-        let existing = forceReparse ? nil : cache[file.cacheKey]
-
-        if let existing,
-           existing.mtime == mtimeSec,
-           existing.size == file.size,
-           existing.offset == UInt64(file.size)
-        {
-            stats.cacheHits += 1
-            return false
-        }
-
-        let isTailAppend: Bool
-        let seed: CachedSessionFile?
-        if let existing, UInt64(file.size) > existing.offset, existing.offset > 0 {
-            isTailAppend = true
-            seed = existing
-        } else {
-            isTailAppend = false
-            seed = nil
-        }
-
-        guard let parsed = parseSessionFile(file, existing: seed) else {
-            return false
-        }
-
-        if isTailAppend {
-            stats.tailAppends += 1
-        } else {
-            stats.filesParsed += 1
-        }
-
-        cache.set(
-            parsed,
-            forKey: file.cacheKey,
-            wasCached: existing != nil,
-            now: now,
-            activityDate: Self.activityDate(for:)
+        storedLastScanStats = ProjectSessionScanStats(
+            filesStatted: syncResult.filesStatted,
+            filesParsed: syncResult.filesParsed,
+            cacheHits: syncResult.cacheHits,
+            tailAppends: syncResult.tailAppends
         )
-        updatedKeys.insert(file.cacheKey)
-        return true
+        return buildSummary()
     }
 }
 
 private extension ProjectSessionScanner {
     private func buildSummary() -> ProjectUsageSummary {
         var merged = ProjectUsageSummary(revision: revision)
-        for entry in cache.hot.values {
-            merged.merge(
-                ProjectUsageSummary(
-                    identities: entry.identities,
-                    daily: entry.daily,
-                    dailyByBranch: entry.dailyByBranch
-                )
-            )
-        }
-        for entry in cache.cold.values {
+        store.forEachEntry { _, entry in
             merged.merge(
                 ProjectUsageSummary(
                     identities: entry.identities,
