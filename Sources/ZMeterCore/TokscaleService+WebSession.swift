@@ -201,40 +201,68 @@ extension TokscaleService {
             write { results.agy = value }
         }
         dispatch { [self] in
-            let value = runEnabledExtensions(queue: queue)
-            write { results.extensions = value }
+            enqueueEnabledExtensions(into: group, on: queue) { value in
+                write { results.extensions = value }
+            }
         }
         dispatch { [self] in
-            let value = pollDirectAPIBalances(profiles: profiles, queue: queue)
-            write { results.directAPI = value }
+            enqueueDirectAPIBalances(profiles: profiles, into: group, on: queue) { value in
+                write { results.directAPI = value }
+            }
         }
         dispatch { [self] in
-            let value = pollWebSessionQuotas(profiles: profiles, queue: queue)
-            write { results.webSession = value }
+            enqueueWebSessionQuotas(profiles: profiles, into: group, on: queue) { value in
+                write { results.webSession = value }
+            }
+        }
+        dispatch { [self] in
+            enqueueActiveProfiles(profiles, into: group, on: queue) { profileTok, profileOmp in
+                write {
+                    results.profileTok = profileTok
+                    results.profileOmp = profileOmp
+                }
+            }
         }
 
-        let (profileTok, profileOmp) = pollActiveProfiles(profiles, group: group, queue: queue)
         group.wait()
-        results.profileTok = profileTok
-        results.profileOmp = profileOmp
         return results
+    }
+
+    func enqueueWebSessionQuotas(
+        profiles: [AccountProfile],
+        into group: DispatchGroup,
+        on queue: DispatchQueue,
+        completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
+    ) {
+        let pausedProviders = Set(
+            profiles
+                .filter { $0.isPaused && ($0.credentialSource.isDefaultEnvironment || $0.accountKey == $0.providerKey) }
+                .map(\.providerKey)
+        )
+        WebSessionQuotaPoller.enqueuePollAll(
+            keychain: keychain,
+            pausedProviderKeys: pausedProviders,
+            queue: queue,
+            group: group,
+            runner: directAPIResponseRunner,
+            completion: completion
+        )
     }
 
     func pollWebSessionQuotas(
         profiles: [AccountProfile],
         queue: DispatchQueue
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let pausedProviders = Set(
-            profiles
-                .filter { $0.isPaused && ($0.credentialSource.isDefaultEnvironment || $0.accountKey == $0.providerKey) }
-                .map(\.providerKey)
-        )
-        return WebSessionQuotaPoller.pollAll(
-            keychain: keychain,
-            pausedProviderKeys: pausedProviders,
-            queue: queue,
-            runner: directAPIResponseRunner
-        )
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        enqueueWebSessionQuotas(profiles: profiles, into: group, on: queue) { snapshot in
+            lock.lock()
+            results = snapshot
+            lock.unlock()
+        }
+        group.wait()
+        return results
     }
 
     func runWebSessionProbe(

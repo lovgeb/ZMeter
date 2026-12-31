@@ -35,8 +35,7 @@ public extension TokscaleService {
             let resolvedKey = resolveAPIKeyWithSource()
             let keyState = APIKeyState(source: resolvedKey.source)
             let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)
-            let concurrent = DispatchQueue.global(qos: .utility)
-            let fetched = runConcurrentQuotaSources(profiles: profiles, extraEnv: extraEnv, queue: concurrent)
+            let fetched = runConcurrentQuotaSources(profiles: profiles, extraEnv: extraEnv, queue: quotaWorkerQueue)
 
             let assembled = Self.assembleQuotaResult(
                 tokscaleResult: Self.mergeTokscaleResult(fetched.tokscale, profileQuotas: fetched.profileTok),
@@ -55,6 +54,7 @@ public extension TokscaleService {
         completion: @escaping (Result<[ProviderQuota], Error>) -> Void
     ) {
         quotaQueue.async { [self] in
+            profileBackendCache.invalidate(profileID: profile.id)
             if let validationError = validateProfileForQuotaTest(profile) {
                 completion(.failure(validationError))
                 return
@@ -215,26 +215,16 @@ extension TokscaleService {
     func runEnabledExtensions(
         queue: DispatchQueue
     ) -> [(id: String, result: Result<[ProviderQuota], Error>)] {
-        let enabledExtensions = extensionHost.discoverExtensions().filter { $0.isValid && $0.isEnabled }
-        guard !enabledExtensions.isEmpty else { return [] }
-        let extensionLock = NSLock()
-        var extensionSlots = [(id: String, result: Result<[ProviderQuota], Error>)?](
-            repeating: nil,
-            count: enabledExtensions.count
-        )
-        let innerGroup = DispatchGroup()
-        for (index, ext) in enabledExtensions.enumerated() {
-            innerGroup.enter()
-            queue.async { [self] in
-                defer { innerGroup.leave() }
-                let outcome = executeExtension(ext)
-                extensionLock.lock()
-                extensionSlots[index] = (id: ext.id, result: outcome)
-                extensionLock.unlock()
-            }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [(id: String, result: Result<[ProviderQuota], Error>)] = []
+        enqueueEnabledExtensions(into: group, on: queue) { outcomes in
+            lock.lock()
+            results = outcomes
+            lock.unlock()
         }
-        innerGroup.wait()
-        return extensionSlots.compactMap { $0 }
+        group.wait()
+        return results
     }
 
     func pollActiveProfiles(
@@ -242,35 +232,17 @@ extension TokscaleService {
         group: DispatchGroup,
         queue: DispatchQueue
     ) -> (tokscale: [ProviderQuota], omp: [ProviderQuota]) {
-        let activeProfiles = profiles.filter { !$0.isPaused && !$0.credentialSource.isDefaultEnvironment }
-        guard !activeProfiles.isEmpty else { return ([], []) }
-
+        let localGroup = DispatchGroup()
         let lock = NSLock()
-        let semaphore = DispatchSemaphore(value: Self.maxProfileQuotaConcurrency)
         var tokQuotas: [ProviderQuota] = []
         var ompQuotas: [ProviderQuota] = []
-        let innerGroup = DispatchGroup()
-
-        for profile in activeProfiles {
-            guard let profileEnv = extraEnvironment(for: profile) else { continue }
-            innerGroup.enter()
-            queue.async { [self] in
-                semaphore.wait()
-                defer {
-                    semaphore.signal()
-                    innerGroup.leave()
-                }
-                let (tok, omp) = pollSingleProfile(profile, extraEnv: profileEnv)
-                if !tok.isEmpty || !omp.isEmpty {
-                    lock.lock()
-                    tokQuotas.append(contentsOf: tok)
-                    ompQuotas.append(contentsOf: omp)
-                    lock.unlock()
-                }
-            }
+        enqueueActiveProfiles(profiles, into: localGroup, on: queue) { tok, omp in
+            lock.lock()
+            tokQuotas = tok
+            ompQuotas = omp
+            lock.unlock()
         }
-
-        innerGroup.wait()
+        localGroup.wait()
         _ = group
         return (tokQuotas, ompQuotas)
     }
@@ -279,20 +251,53 @@ extension TokscaleService {
         _ profile: AccountProfile,
         extraEnv: [String: String]
     ) -> (tokscale: [ProviderQuota], omp: [ProviderQuota]) {
-        var tokMatched: [ProviderQuota] = []
-        if let output = try? run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15) {
-            let trimmed = trimmingLeadingNoise(output)
-            if let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) {
-                tokMatched = QuotaParser.buildAll(from: entries)
-                    .filter { $0.canonicalKey == profile.providerKey }
-                    .map { $0.withAccount(profile: profile) }
+        let currentTime = now()
+        let preferred = profileBackendCache.backend(for: profile, now: currentTime) ?? .tokscale
+
+        switch preferred {
+        case .tokscale:
+            let tokMatched = pollProfileTokscale(profile: profile, extraEnv: extraEnv)
+            if tokMatched.contains(where: \.hasWindowQuota) {
+                profileBackendCache.store(.tokscale, for: profile, now: currentTime)
+                return (tokMatched, [])
             }
+            let ompMatched = pollProfileOmpFallback(profile: profile, extraEnv: extraEnv)
+            if ompMatched.contains(where: \.hasWindowQuota) {
+                profileBackendCache.store(.omp, for: profile, now: currentTime)
+            } else {
+                profileBackendCache.invalidate(profileID: profile.id)
+            }
+            return (tokMatched, ompMatched)
+
+        case .omp:
+            let ompMatched = pollProfileOmpFallback(profile: profile, extraEnv: extraEnv)
+            if ompMatched.contains(where: \.hasWindowQuota) {
+                profileBackendCache.store(.omp, for: profile, now: currentTime)
+                return ([], ompMatched)
+            }
+            profileBackendCache.invalidate(profileID: profile.id)
+            let tokMatched = pollProfileTokscale(profile: profile, extraEnv: extraEnv)
+            if tokMatched.contains(where: \.hasWindowQuota) {
+                profileBackendCache.store(.tokscale, for: profile, now: currentTime)
+            }
+            return (tokMatched, ompMatched)
         }
-        var ompMatched: [ProviderQuota] = []
-        if !tokMatched.contains(where: \.hasWindowQuota) {
-            ompMatched = pollProfileOmpFallback(profile: profile, extraEnv: extraEnv)
+    }
+
+    private func pollProfileTokscale(
+        profile: AccountProfile,
+        extraEnv: [String: String]
+    ) -> [ProviderQuota] {
+        guard let output = try? run(["usage", "--json"], extraEnvironment: extraEnv, timeout: 15) else {
+            return []
         }
-        return (tokMatched, ompMatched)
+        let trimmed = trimmingLeadingNoise(output)
+        guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
+            return []
+        }
+        return QuotaParser.buildAll(from: entries)
+            .filter { $0.canonicalKey == profile.providerKey }
+            .map { $0.withAccount(profile: profile) }
     }
 
     func pollProfileOmpFallback(profile: AccountProfile, extraEnv: [String: String]) -> [ProviderQuota] {
