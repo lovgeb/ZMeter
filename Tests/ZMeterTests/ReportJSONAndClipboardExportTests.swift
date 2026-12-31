@@ -208,6 +208,44 @@ final class ReportJSONExportTests: XCTestCase {
         XCTAssertNil(period.subscriptions["codex"])
         XCTAssertEqual(period.agents.map(\.id), ["claude"])
     }
+
+    func testDuplicateDisplayNameTieBreakingMatchesBetweenScopeAndJSONEncoder() throws {
+        let calendar = try utcCalendar()
+        let generatedAt = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 15)))
+        let march = makeSampleMarchReport()
+        let mcodeSub = AgentSubscription(
+            id: UUID(uuidString: "44444444-4444-4444-4444-444444444444") ?? UUID(),
+            amount: 12, currency: .usd, cycle: .monthly, startDate: "2026-03-01"
+        )
+        let micodeSub = AgentSubscription(
+            id: UUID(uuidString: "55555555-5555-5555-5555-555555555555") ?? UUID(),
+            amount: 18, currency: .usd, cycle: .monthly, startDate: "2026-03-01"
+        )
+        let subscriptions = ["micode": [micodeSub], "mcode": [mcodeSub]]
+
+        XCTAssertEqual(AgentNaming.displayName(for: "mcode"), "MiMo Code")
+        XCTAssertEqual(AgentNaming.displayName(for: "micode"), "MiMo Code")
+
+        let scoped = ReportSubscriptionScope.filteredSubscriptions(
+            for: march,
+            from: subscriptions,
+            at: generatedAt,
+            calendar: calendar
+        )
+        let rows = ReportSubscriptionScope.agentRows(for: march, filteredSubscriptions: scoped)
+        let jsonExport = ReportJSONEncoder.monthlyExport(
+            months: [march],
+            subscriptions: subscriptions,
+            generatedAt: generatedAt,
+            calendar: calendar
+        )
+        let jsonPeriod = try XCTUnwrap(jsonExport.reports.first)
+
+        XCTAssertEqual(rows.extraSubscribed.map(\.id), ["mcode", "micode"])
+        XCTAssertEqual(rows.all.map(\.id), ["claude", "mcode", "micode"])
+        XCTAssertEqual(jsonPeriod.agents.map(\.id), rows.all.map(\.id))
+        XCTAssertEqual(jsonPeriod.subscriptions, scoped)
+    }
 }
 
 final class ClipboardImageExportTests: XCTestCase {

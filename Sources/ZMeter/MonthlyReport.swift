@@ -2,98 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ZMeterCore
 
-// MARK: - Shared Projection & Subscription Helpers
+// MARK: - Shared Projection Formatting
 
-/// Elapsed vs total calendar days in a monthly or yearly report period.
-struct ReportPeriodSpan: Equatable {
-    let elapsed: Int
-    let total: Int
-
-    var isRunning: Bool { elapsed < total }
-}
-
-/// Shared pace and running-period projection math used by report cards and tests.
-struct ReportProjection: Equatable {
-    let isMonth: Bool
-    let span: ReportPeriodSpan
-    let paceTokens: Int
-    let projectedTotal: Int?
-
-    /// Days in the period a report key names ("2026-10" → 31, "2025" → 365, "2024" → 366).
-    static func periodLength(for key: String, calendar: Calendar = .current) -> Int? {
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        if parts.count == 2,
-           let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1))
-        {
-            return calendar.range(of: .day, in: .month, for: start)?.count
-        }
-        if parts.count == 1,
-           let start = calendar.date(from: DateComponents(year: parts[0], month: 1, day: 1))
-        {
-            return calendar.range(of: .day, in: .year, for: start)?.count
-        }
-        return nil
-    }
-
-    /// How far the period has lived: finished months/years are fully elapsed,
-    /// the running one stops at `generatedAt`.
-    static func periodSpan(
-        for key: String,
-        at generatedAt: Date = Date(),
-        calendar: Calendar = .current
-    ) -> ReportPeriodSpan? {
-        guard let total = periodLength(for: key, calendar: calendar) else { return nil }
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        let now = calendar.dateComponents([.year, .month], from: generatedAt)
-        let running = parts.count == 2
-            ? parts[0] == now.year && parts[1] == now.month
-            : parts.first == now.year
-        guard running else { return ReportPeriodSpan(elapsed: total, total: total) }
-        let elapsed = parts.count == 2
-            ? calendar.component(.day, from: generatedAt)
-            : (calendar.ordinality(of: .day, in: .year, for: generatedAt) ?? total)
-        return ReportPeriodSpan(elapsed: min(max(elapsed, 1), total), total: total)
-    }
-
-    static func isRunningPeriod(
-        for key: String,
-        at generatedAt: Date = Date(),
-        calendar: Calendar = .current
-    ) -> Bool {
-        periodSpan(for: key, at: generatedAt, calendar: calendar)?.isRunning ?? false
-    }
-
-    /// Computes exact daily (monthly report) or monthly-equivalent (yearly report) pace,
-    /// and linear calendar-day end-of-period projection when the period is still running.
-    static func calculate(
-        tokens: Int,
-        key: String,
-        at generatedAt: Date = Date(),
-        calendar: Calendar = .current
-    ) -> ReportProjection? {
-        guard tokens > 0, let span = periodSpan(for: key, at: generatedAt, calendar: calendar) else {
-            return nil
-        }
-        let isMonth = key.contains("-")
-        let divisor: Double = isMonth
-            ? Double(span.elapsed)
-            : Double(span.elapsed) / (Double(span.total) / 12.0)
-        guard divisor > 0,
-              let paceTokens = SafeNumerics.safeSaturatingRoundedInt(Double(tokens) / divisor) else
-        {
-            return nil
-        }
-        let projectedTotal: Int? = span.isRunning
-            ? SafeNumerics.safeSaturatingRoundedInt(Double(tokens) * Double(span.total) / Double(span.elapsed))
-            : nil
-        return ReportProjection(
-            isMonth: isMonth,
-            span: span,
-            paceTokens: paceTokens,
-            projectedTotal: projectedTotal
-        )
-    }
-
+extension ReportProjection {
     func formattedLine(chinese: Bool = prefersChinese) -> String {
         var text: String = if isMonth {
             chinese
@@ -112,62 +23,6 @@ struct ReportProjection: Equatable {
                     : " · ≈\(Fmt.tokens(projection)) for the year")
         }
         return text
-    }
-}
-
-/// Active and zero-usage subscribed agent rows for a single report period.
-struct ReportAgentRowSet {
-    let active: [MonthlyAgentRow]
-    let extraSubscribed: [MonthlyAgentRow]
-
-    var all: [MonthlyAgentRow] { active + extraSubscribed }
-}
-
-/// Shared subscription filtering and zero-usage agent row builder so PNG cards
-/// and CSV exports always report identical agent lists and subscriptions.
-enum ReportSubscriptionScope {
-    static func filteredSubscriptions(
-        for report: some ReportData,
-        from subscriptions: [String: [AgentSubscription]],
-        at generatedAt: Date = Date(),
-        calendar: Calendar = .current
-    ) -> [String: [AgentSubscription]] {
-        let activeIDs = Set(report.agents.map(\.id))
-        let includeAllConfigured = ReportProjection.isRunningPeriod(
-            for: report.key,
-            at: generatedAt,
-            calendar: calendar
-        )
-        let window = ReportExporter.periodWindow(forReportKey: report.key, calendar: calendar)
-        var result: [String: [AgentSubscription]] = [:]
-        for (id, items) in subscriptions {
-            let active = items.filter { sub in
-                guard sub.isValid else { return false }
-                if sub.startDate == nil, !includeAllConfigured, !activeIDs.contains(id) {
-                    return false
-                }
-                if let window {
-                    return sub.allocatedAmount(for: window, calendar: calendar) != nil
-                }
-                return true
-            }
-            if !active.isEmpty {
-                result[id] = active
-            }
-        }
-        return result
-    }
-
-    static func agentRows(
-        for report: some ReportData,
-        filteredSubscriptions subs: [String: [AgentSubscription]]
-    ) -> ReportAgentRowSet {
-        let activeIDs = Set(report.agents.map(\.id))
-        let extraSubAgents: [MonthlyAgentRow] = subs.keys
-            .filter { !activeIDs.contains($0) }
-            .sorted { AgentStyle.displayName(for: $0) < AgentStyle.displayName(for: $1) }
-            .map { MonthlyAgentRow(id: $0) }
-        return ReportAgentRowSet(active: report.agents, extraSubscribed: extraSubAgents)
     }
 }
 
@@ -1296,50 +1151,7 @@ enum ReportExporter {
     }
 
     nonisolated static func periodWindow(forReportKey key: String, calendar: Calendar = .current) -> PeriodSnapshot? {
-        let period: TimePeriod
-        let year: Int
-        let month: Int?
-        if key.contains("-") {
-            let parts = key.split(separator: "-")
-            guard parts.count == 2, let parsedYear = Int(parts[0]), let parsedMonth = Int(parts[1]) else { return nil }
-            period = .month
-            year = parsedYear
-            month = parsedMonth
-        } else {
-            guard let parsedYear = Int(key) else { return nil }
-            period = .year
-            year = parsedYear
-            month = nil
-        }
-        let unit: Calendar.Component = period == .month ? .month : .year
-        let components = DateComponents(year: year, month: month ?? 1, day: 1)
-        guard let start = calendar.date(from: components) else { return nil }
-        let count = calendar.range(of: .day, in: unit, for: start)?.count ?? 0
-        guard count > 0, let end = calendar.date(byAdding: .day, value: count - 1, to: start) else { return nil }
-        let startKey = period == .month ? "\(key)-01" : "\(key)-01-01"
-        let endKey = period == .month ? String(format: "%@-%02d", key, count) : "\(key)-12-31"
-        return PeriodSnapshot(
-            period: period,
-            granularity: .daily,
-            startKey: startKey,
-            endKey: endKey,
-            calendarStartDate: start,
-            calendarEndDate: end,
-            spanDays: count,
-            activeDays: 0,
-            bucket: Bucket(),
-            previousTokens: 0,
-            previousStartKey: "",
-            previousEndKey: "",
-            modelBars: [],
-            agentBars: [],
-            agentModelBars: [:],
-            modelTotals: [],
-            modelClients: [:],
-            agentTotals: [],
-            modelsByAgent: [:],
-            subscriptionUsage: [:]
-        )
+        ReportPeriodBounds.parse(forReportKey: key, calendar: calendar)?.makePeriodSnapshot()
     }
 
     /// Three sections — period totals, period × agent, period × agent × model.

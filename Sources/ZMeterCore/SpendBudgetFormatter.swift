@@ -52,10 +52,6 @@ public enum SpendBudgetFormatter {
         return Fmt.amountCompact(converted, currency: currency)
     }
 
-    public static func compactMenuBarUSD(_ value: Double) -> String {
-        compactMenuBar(value, currencyContext: .usdFallback)
-    }
-
     public static func overageLabel(
         _ overageUSD: Double,
         currencyContext: CurrencyDisplayContext = .usdFallback,
