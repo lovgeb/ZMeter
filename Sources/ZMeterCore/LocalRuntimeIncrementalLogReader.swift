@@ -158,7 +158,8 @@ final class LocalRuntimeIncrementalLogReader: @unchecked Sendable {
         let maxBytes = LocalRuntimeLogParser.maxLogFileBytes
         guard let metadata = BoundedFileReader.readMetadata(at: fileURL, followSymlinks: false),
               metadata.size >= 0,
-              UInt64(metadata.size) <= UInt64(maxBytes) else {
+              UInt64(metadata.size) <= UInt64(maxBytes) else
+        {
             cache.removeValue(forKey: canonicalPath)
             return 0
         }
@@ -212,7 +213,8 @@ final class LocalRuntimeIncrementalLogReader: @unchecked Sendable {
         let meta = readResult.metadata
         guard meta.deviceID == cached.deviceID,
               meta.inode == cached.inode,
-              meta.size >= cached.committedOffset else {
+              meta.size >= cached.committedOffset else
+        {
             return nil
         }
 

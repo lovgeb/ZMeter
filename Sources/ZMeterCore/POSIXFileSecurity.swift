@@ -233,11 +233,11 @@ extension POSIXFileSecurity {
     /// Extracts `(seconds, nanoseconds)` modification time from a POSIX `stat` struct.
     static func fileModificationTimestamp(from fileStat: stat) -> (seconds: Int64, nanoseconds: Int64) {
         #if canImport(Darwin)
-            return (Int64(fileStat.st_mtimespec.tv_sec), Int64(fileStat.st_mtimespec.tv_nsec))
+            (Int64(fileStat.st_mtimespec.tv_sec), Int64(fileStat.st_mtimespec.tv_nsec))
         #elseif canImport(Glibc)
-            return (Int64(fileStat.st_mtim.tv_sec), Int64(fileStat.st_mtim.tv_nsec))
+            (Int64(fileStat.st_mtim.tv_sec), Int64(fileStat.st_mtim.tv_nsec))
         #else
-            return (0, 0)
+            (0, 0)
         #endif
     }
 
