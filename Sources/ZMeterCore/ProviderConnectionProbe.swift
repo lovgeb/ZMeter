@@ -120,6 +120,36 @@ public enum ProviderConnectionProbe {
         )
     }
 
+    /// Probes a web-session or Browser OAuth credential asynchronously using pooled ephemeral HTTP transport.
+    public static func probeWebSessionAsync(
+        providerKey rawProviderKey: String,
+        credential: WebSessionCredential,
+        timeout: TimeInterval = defaultTimeout,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
+    ) async -> Result<ProviderConnectionProbeResult, Error> {
+        let providerKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        do {
+            let quota = try await WebSessionQuotaPoller.fetchQuotaAsync(
+                for: providerKey,
+                credential: credential,
+                timeout: timeout,
+                runner: runner
+            )
+            let status: ProviderConnectionProbeResult.Status = quota.hasWindowQuota
+                ? .connectedWithQuota
+                : .connectedWithoutQuota
+            let quotas = quota.hasWindowQuota ? [quota] : []
+            return .success(ProviderConnectionProbeResult(
+                providerKey: providerKey,
+                source: credential.source,
+                status: status,
+                quotas: quotas
+            ))
+        } catch {
+            return .failure(mapToConnectionError(error))
+        }
+    }
+
     /// Probes a web-session or Browser OAuth credential using ephemeral no-cookie HTTP transport.
     public static func probeWebSession(
         providerKey rawProviderKey: String,
@@ -169,6 +199,49 @@ public enum ProviderConnectionProbe {
         }
     }
 
+    /// Performs a bounded HTTP probe asynchronously for `endpoint`.
+    public static func probeAsync(
+        endpoint: ProviderConnectionProbeEndpoint,
+        apiKey: String,
+        source: APIKeySource,
+        timeout: TimeInterval = defaultTimeout,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
+    ) async -> Result<ProviderConnectionProbeResult, Error> {
+        let descriptor = ProviderCredentialRegistry.resolvedDescriptor(for: endpoint.providerKey)
+        ZMeterLogger.registerSensitiveValue(apiKey, forKey: descriptor.keychainAccount)
+
+        if DirectAPIBalancePoller.supports(providerKey: endpoint.providerKey) {
+            do {
+                let quota = try await DirectAPIBalancePoller.fetchBalanceAsync(
+                    for: endpoint.providerKey,
+                    apiKey: apiKey,
+                    timeout: timeout,
+                    runner: runner
+                )
+                return .success(ProviderConnectionProbeResult(
+                    providerKey: endpoint.providerKey,
+                    source: source,
+                    status: .connectedWithQuota,
+                    quotas: [quota]
+                ))
+            } catch {
+                return .failure(mapToConnectionError(error))
+            }
+        }
+
+        let request = makeRequest(for: endpoint, apiKey: apiKey, timeout: timeout)
+        do {
+            let response: DirectAPIHTTPResponse = if let runner {
+                try await runner(request)
+            } else {
+                try await performBoundedHTTPProbeAsync(request: request)
+            }
+            return evaluateHTTPStatus(response.statusCode, providerKey: endpoint.providerKey, source: source)
+        } catch {
+            return .failure(mapToConnectionError(error))
+        }
+    }
+
     /// Performs a bounded HTTP probe for `endpoint`, delegating balance-capable providers
     /// (such as DeepSeek and OpenRouter) to `DirectAPIBalancePoller` so valid keys return
     /// `.connectedWithQuota` with live `ProviderQuota` entries.
@@ -207,6 +280,16 @@ public enum ProviderConnectionProbe {
             return evaluateHTTPStatus(response.statusCode, providerKey: endpoint.providerKey, source: source)
         } catch {
             return .failure(mapToConnectionError(error))
+        }
+    }
+
+    public static func performBoundedHTTPProbeAsync(request: URLRequest) async throws -> DirectAPIHTTPResponse {
+        do {
+            return try await DirectAPIHTTPTransport.performRequestAsync(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw mapToConnectionError(error)
         }
     }
 

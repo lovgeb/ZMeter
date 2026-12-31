@@ -160,6 +160,30 @@ public enum DirectAPIBalancePoller {
         return try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
+    static func resolvePollTargets(
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL,
+        pausedProviderKeys: Set<String>
+    ) -> [(provider: String, apiKey: String)] {
+        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
+        var targets: [(provider: String, apiKey: String)] = []
+
+        for providerKey in supportedProviderKeys {
+            guard !normalizedPaused.contains(providerKey) else { continue }
+            let resolved = ProviderCredentialRegistry.resolveCredential(
+                for: providerKey,
+                keychain: keychain,
+                environment: environment,
+                localConfigURL: localConfigURL
+            )
+            if let key = resolved.key, !key.isEmpty {
+                targets.append((provider: providerKey, apiKey: key))
+            }
+        }
+        return targets
+    }
+
     static func validateSuccessStatus(_ statusCode: Int) throws {
         switch statusCode {
         case 200 ... 299:
@@ -170,8 +194,10 @@ public enum DirectAPIBalancePoller {
             throw DirectAPIBalanceError.httpStatus(statusCode)
         }
     }
+}
 
-    private static func categorizeDirectError(_ error: DirectAPIBalanceError) -> DirectAPICategorizedError {
+private extension DirectAPIBalancePoller {
+    static func categorizeDirectError(_ error: DirectAPIBalanceError) -> DirectAPICategorizedError {
         switch error {
         case let .authenticationFailed(code):
             DirectAPICategorizedError(
@@ -212,7 +238,7 @@ public enum DirectAPIBalancePoller {
         }
     }
 
-    private static func categorizeProbeError(_ error: ProviderConnectionTestError) -> DirectAPICategorizedError {
+    static func categorizeProbeError(_ error: ProviderConnectionTestError) -> DirectAPICategorizedError {
         switch error {
         case .missingCredential:
             DirectAPICategorizedError(category: .authExpired, exitCode: nil, message: "Missing API key")
@@ -252,7 +278,7 @@ extension DirectAPIBalancePoller {
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
     ) {
-        let targets = resolveTargets(
+        let targets = resolvePollTargets(
             keychain: keychain,
             environment: environment,
             localConfigURL: localConfigURL,
@@ -286,30 +312,6 @@ extension DirectAPIBalancePoller {
                 }
             }
         }
-    }
-
-    private static func resolveTargets(
-        keychain: APIKeyStoring,
-        environment: [String: String],
-        localConfigURL: URL,
-        pausedProviderKeys: Set<String>
-    ) -> [(provider: String, apiKey: String)] {
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, apiKey: String)] = []
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            let resolved = ProviderCredentialRegistry.resolveCredential(
-                for: providerKey,
-                keychain: keychain,
-                environment: environment,
-                localConfigURL: localConfigURL
-            )
-            if let key = resolved.key, !key.isEmpty {
-                targets.append((provider: providerKey, apiKey: key))
-            }
-        }
-        return targets
     }
 
     private final class PollResultCollector: @unchecked Sendable {

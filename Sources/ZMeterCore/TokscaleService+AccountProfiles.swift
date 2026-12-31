@@ -36,17 +36,23 @@ public extension TokscaleService {
             let resolvedKey = resolveAPIKeyWithSource()
             let keyState = APIKeyState(source: resolvedKey.source)
             let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)
-            let fetched = runConcurrentQuotaSources(profiles: profiles, extraEnv: extraEnv, queue: quotaWorkerQueue)
+            Task(priority: .utility) { [self] in
+                let fetched = await runConcurrentQuotaSourcesAsync(
+                    profiles: profiles,
+                    extraEnv: extraEnv,
+                    queue: quotaWorkerQueue
+                )
 
-            let assembled = Self.assembleQuotaResult(
-                tokscaleResult: Self.mergeTokscaleResult(fetched.tokscale, profileQuotas: fetched.profileTok),
-                ompResult: Self.mergeOmpResult(fetched.omp, profileQuotas: fetched.profileOmp),
-                agyResult: fetched.agy,
-                extensionResults: fetched.extensions,
-                directAPIResults: fetched.directAPI,
-                webSessionResults: fetched.webSession
-            )
-            completion(assembled, keyState)
+                let assembled = Self.assembleQuotaResult(
+                    tokscaleResult: Self.mergeTokscaleResult(fetched.tokscale, profileQuotas: fetched.profileTok),
+                    ompResult: Self.mergeOmpResult(fetched.omp, profileQuotas: fetched.profileOmp),
+                    agyResult: fetched.agy,
+                    extensionResults: fetched.extensions,
+                    directAPIResults: fetched.directAPI,
+                    webSessionResults: fetched.webSession
+                )
+                completion(assembled, keyState)
+            }
         }
     }
 
@@ -101,14 +107,18 @@ public extension TokscaleService {
                 return
             }
             if let overrideAPIKey {
-                completion(runDraftProviderConnectionProbe(
-                    providerKey: targetKey,
-                    rawOverrideKey: overrideAPIKey
-                ))
+                Task(priority: .utility) { [self] in
+                    await completion(runDraftProviderConnectionProbeAsync(
+                        providerKey: targetKey,
+                        rawOverrideKey: overrideAPIKey
+                    ))
+                }
                 return
             }
             if let webSource = webSessionSource(for: authMode) {
-                completion(runWebSessionProbe(providerKey: targetKey, source: webSource))
+                Task(priority: .utility) { [self] in
+                    await completion(runWebSessionProbeAsync(providerKey: targetKey, source: webSource))
+                }
                 return
             }
             let resolved = resolveEnvironmentForProbe(targetKey: targetKey, authMode: authMode)
@@ -116,32 +126,54 @@ public extension TokscaleService {
                 completion(.failure(ProviderConnectionTestError.missingCredential))
                 return
             }
-            if resolved.source.isWebSessionBacked {
-                completion(runWebSessionProbe(providerKey: targetKey, source: resolved.source))
-                return
-            }
-            if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
-                completion(runIsolatedBuiltInProbe(
-                    providerKey: targetKey,
-                    source: resolved.source,
-                    extraEnv: resolved.environment
-                ))
-                return
-            }
-            if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
-                completion(runHTTPProviderProbe(endpoint: endpoint, apiKey: apiKey, source: resolved.source))
-                return
-            }
-            completion(.success(ProviderConnectionProbeResult(
-                providerKey: targetKey,
-                source: resolved.source,
-                status: .credentialVerifiedNoEndpoint
-            )))
+            dispatchResolvedProviderProbe(
+                targetKey: targetKey,
+                resolved: resolved,
+                apiKey: apiKey,
+                completion: completion
+            )
         }
     }
 }
 
 private extension TokscaleService {
+    func dispatchResolvedProviderProbe(
+        targetKey: String,
+        resolved: ProviderCredentialRegistry.ResolvedProviderEnvironment,
+        apiKey: String,
+        completion: @escaping (Result<ProviderConnectionProbeResult, Error>) -> Void
+    ) {
+        if resolved.source.isWebSessionBacked {
+            Task(priority: .utility) { [self] in
+                await completion(runWebSessionProbeAsync(providerKey: targetKey, source: resolved.source))
+            }
+            return
+        }
+        if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
+            completion(runIsolatedBuiltInProbe(
+                providerKey: targetKey,
+                source: resolved.source,
+                extraEnv: resolved.environment
+            ))
+            return
+        }
+        if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
+            Task(priority: .utility) { [self] in
+                await completion(runHTTPProviderProbeAsync(
+                    endpoint: endpoint,
+                    apiKey: apiKey,
+                    source: resolved.source
+                ))
+            }
+            return
+        }
+        completion(.success(ProviderConnectionProbeResult(
+            providerKey: targetKey,
+            source: resolved.source,
+            status: .credentialVerifiedNoEndpoint
+        )))
+    }
+
     func webSessionSource(for authMode: ProviderAuthMode?) -> APIKeySource? {
         switch authMode {
         case .sessionKey: .sessionKey

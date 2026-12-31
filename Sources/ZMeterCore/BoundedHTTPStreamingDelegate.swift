@@ -22,71 +22,6 @@ struct BoundedHTTPResponse: Equatable, Sendable {
     let body: Data
 }
 
-enum BoundedHTTPTransport {
-    static func makeHardenedSessionConfiguration(
-        timeout: TimeInterval,
-        requestCachePolicy: URLRequest.CachePolicy? = nil,
-        waitsForConnectivity: Bool? = nil
-    ) -> URLSessionConfiguration {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeout
-        config.timeoutIntervalForResource = timeout
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        if let requestCachePolicy {
-            config.requestCachePolicy = requestCachePolicy
-        }
-        #if !os(Linux)
-            if let waitsForConnectivity {
-                config.waitsForConnectivity = waitsForConnectivity
-            }
-        #endif
-        return config
-    }
-
-    static func executeAsync(
-        task: URLSessionDataTask,
-        delegate: BoundedHTTPStreamingDelegate
-    ) async throws -> BoundedHTTPResponse {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                delegate.start(task: task, continuation: continuation)
-            }
-        } onCancel: {
-            delegate.cancel()
-        }
-    }
-
-    static func executeSync(
-        request: URLRequest,
-        timeout: TimeInterval,
-        maxResponseBytes: Int,
-        redirectPolicy: BoundedHTTPRedirectPolicy,
-        configuration: URLSessionConfiguration
-    ) throws -> BoundedHTTPResponse {
-        let semaphore = DispatchSemaphore(value: 0)
-        let delegate = BoundedHTTPStreamingDelegate(
-            maxResponseBytes: maxResponseBytes,
-            redirectPolicy: redirectPolicy,
-            semaphore: semaphore
-        )
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-
-        let task = session.dataTask(with: request)
-        task.resume()
-
-        if semaphore.wait(timeout: .now() + timeout + 1) == .timedOut {
-            task.cancel()
-            delegate.recordTimeout()
-            throw BoundedHTTPStreamingError.timedOut
-        }
-        return try delegate.takeResult()
-    }
-}
-
 private enum BoundedHTTPCompletionMode {
     case async
     case sync(DispatchSemaphore)
@@ -103,7 +38,7 @@ private struct BoundedHTTPTerminalAction {
     }
 }
 
-final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class BoundedHTTPStreamingDelegate: NSObject, @unchecked Sendable {
     private let maxResponseBytes: Int
     private let redirectPolicy: BoundedHTTPRedirectPolicy
     private let completionMode: BoundedHTTPCompletionMode
@@ -117,6 +52,7 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
     private var task: URLSessionDataTask?
     private var continuation: CheckedContinuation<BoundedHTTPResponse, Error>?
     private var syncResult: Result<BoundedHTTPResponse, Error>?
+    private var timeoutTimer: DispatchSourceTimer?
 
     init(
         maxResponseBytes: Int,
@@ -128,19 +64,37 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         completionMode = semaphore.map { .sync($0) } ?? .async
     }
 
+    deinit {
+        timeoutTimer?.cancel()
+    }
+
     func start(
         task: URLSessionDataTask,
-        continuation: CheckedContinuation<BoundedHTTPResponse, Error>
+        continuation: CheckedContinuation<BoundedHTTPResponse, Error>,
+        timeout: TimeInterval? = nil
     ) {
         let shouldCancel: Bool
+        let timerToResume: DispatchSourceTimer?
         lock.lock()
         if cancelled || finished {
             finished = true
             shouldCancel = true
+            timerToResume = nil
         } else {
             self.task = task
             self.continuation = continuation
             shouldCancel = false
+            if let timeout, timeout.isFinite, timeout > 0 {
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                timer.schedule(deadline: .now() + timeout)
+                timer.setEventHandler { [weak self] in
+                    self?.handleTimeout()
+                }
+                timeoutTimer = timer
+                timerToResume = timer
+            } else {
+                timerToResume = nil
+            }
         }
         lock.unlock()
 
@@ -148,8 +102,26 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
             task.cancel()
             continuation.resume(throwing: CancellationError())
         } else {
+            timerToResume?.resume()
             task.resume()
         }
+    }
+
+    private func handleTimeout() {
+        let terminalAction: BoundedHTTPTerminalAction?
+        let taskToCancel: URLSessionDataTask?
+        lock.lock()
+        if finished {
+            terminalAction = nil
+            taskToCancel = nil
+        } else {
+            taskToCancel = task
+            terminalAction = finishLocked(with: .failure(BoundedHTTPStreamingError.timedOut))
+        }
+        lock.unlock()
+
+        taskToCancel?.cancel()
+        terminalAction?.complete()
     }
 
     func cancel() {
@@ -189,6 +161,41 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         return try outcome.get()
     }
 
+    private func isRedirectAllowedLocked(from originalURL: URL?, to targetURL: URL?) -> Bool {
+        switch redirectPolicy {
+        case .rejectAll:
+            return false
+        case let .sameHostHTTPS(maxRedirects):
+            let limit = max(0, maxRedirects)
+            guard URLSessionProviderStatusTransport.isAllowedRedirect(
+                from: originalURL,
+                to: targetURL
+            ), redirectCount < limit else {
+                return false
+            }
+            redirectCount += 1
+            return true
+        }
+    }
+
+    private func finishLocked(with result: Result<BoundedHTTPResponse, Error>) -> BoundedHTTPTerminalAction {
+        finished = true
+        task = nil
+        timeoutTimer?.cancel()
+        timeoutTimer = nil
+        switch completionMode {
+        case .async:
+            let activeContinuation = continuation
+            continuation = nil
+            return BoundedHTTPTerminalAction(continuation: activeContinuation, result: result, semaphore: nil)
+        case let .sync(semaphore):
+            syncResult = result
+            return BoundedHTTPTerminalAction(continuation: nil, result: result, semaphore: semaphore)
+        }
+    }
+}
+
+extension BoundedHTTPStreamingDelegate: URLSessionDataDelegate {
     func urlSession(
         _: URLSession,
         task: URLSessionTask,
@@ -310,36 +317,5 @@ final class BoundedHTTPStreamingDelegate: NSObject, URLSessionDataDelegate, @unc
         lock.unlock()
 
         terminalAction?.complete()
-    }
-
-    private func isRedirectAllowedLocked(from originalURL: URL?, to targetURL: URL?) -> Bool {
-        switch redirectPolicy {
-        case .rejectAll:
-            return false
-        case let .sameHostHTTPS(maxRedirects):
-            let limit = max(0, maxRedirects)
-            guard URLSessionProviderStatusTransport.isAllowedRedirect(
-                from: originalURL,
-                to: targetURL
-            ), redirectCount < limit else {
-                return false
-            }
-            redirectCount += 1
-            return true
-        }
-    }
-
-    private func finishLocked(with result: Result<BoundedHTTPResponse, Error>) -> BoundedHTTPTerminalAction {
-        finished = true
-        task = nil
-        switch completionMode {
-        case .async:
-            let activeContinuation = continuation
-            continuation = nil
-            return BoundedHTTPTerminalAction(continuation: activeContinuation, result: result, semaphore: nil)
-        case let .sync(semaphore):
-            syncResult = result
-            return BoundedHTTPTerminalAction(continuation: nil, result: result, semaphore: semaphore)
-        }
     }
 }

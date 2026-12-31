@@ -4,6 +4,19 @@ import Foundation
 #endif
 
 public extension DirectAPIBalancePoller {
+    static func fetchDeepSeekBalanceAsync(
+        apiKey: String,
+        timeout: TimeInterval,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner
+    ) async throws -> ProviderQuota {
+        guard let url = URL(string: deepSeekBalanceURLString) else {
+            throw DirectAPIBalanceError.invalidURL
+        }
+        let response = try await executeHTTPAsync(url: url, apiKey: apiKey, timeout: timeout, runner: runner)
+        try validateSuccessStatus(response.statusCode)
+        return try parseDeepSeekBalance(data: response.body)
+    }
+
     static func fetchDeepSeekBalance(
         apiKey: String,
         timeout: TimeInterval,
@@ -63,6 +76,40 @@ public extension DirectAPIBalancePoller {
             weeklyResetsAt: nil,
             metrics: metrics
         )
+    }
+
+    static func fetchOpenRouterBalanceAsync(
+        apiKey: String,
+        timeout: TimeInterval,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner
+    ) async throws -> ProviderQuota {
+        let creditsURL = URL(string: openRouterCreditsURLString)
+        let authKeyURL = URL(string: openRouterAuthKeyURLString)
+        guard let creditsURL, let authKeyURL else { throw DirectAPIBalanceError.invalidURL }
+
+        let creditsResponse = try await executeHTTPAsync(
+            url: creditsURL,
+            apiKey: apiKey,
+            timeout: timeout,
+            runner: runner
+        )
+        switch creditsResponse.statusCode {
+        case 200 ... 299:
+            return try parseOpenRouterCredits(data: creditsResponse.body)
+        case 401:
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+        case 400, 403, 404:
+            let keyResponse = try await executeHTTPAsync(
+                url: authKeyURL,
+                apiKey: apiKey,
+                timeout: timeout,
+                runner: runner
+            )
+            try validateSuccessStatus(keyResponse.statusCode)
+            return try parseOpenRouterAuthKey(data: keyResponse.body)
+        default:
+            throw DirectAPIBalanceError.httpStatus(creditsResponse.statusCode)
+        }
     }
 
     static func fetchOpenRouterBalance(

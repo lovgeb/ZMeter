@@ -5,6 +5,50 @@ import Foundation
 #endif
 
 extension WebSessionQuotaPoller {
+    static func fetchClaudeQuotaAsync(
+        credential: WebSessionCredential,
+        timeout: TimeInterval,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner
+    ) async throws -> ProviderQuota {
+        switch credential {
+        case let .oauthToken(payload):
+            payload.registerSensitiveValues(accountPrefix: KeychainStore.providerOAuthAccount(for: "claude"))
+            guard let url = URL(string: claudeOAuthUsageURLString) else {
+                throw DirectAPIBalanceError.invalidURL
+            }
+            let request = makeOAuthRequest(
+                url: url,
+                accessToken: payload.accessToken,
+                tokenType: payload.tokenType,
+                timeout: timeout,
+                additionalHeaders: ["anthropic-beta": "oauth-2025-04-20"]
+            )
+            let response = try await executeRequestAsync(request, runner: runner)
+            try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+            return try parseClaudeUsageResponse(response.body)
+
+        case let .sessionKey(rawSecret):
+            guard let cookieHeader = normalizeCookieHeader(raw: rawSecret, providerKey: "claude") else {
+                throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+            }
+            let orgID = try await resolveClaudeOrganizationIDAsync(
+                cookieHeader: cookieHeader,
+                timeout: timeout,
+                runner: runner
+            )
+            guard let usageURL = URL(string: "https://claude.ai/api/organizations/\(orgID)/usage") else {
+                throw DirectAPIBalanceError.invalidURL
+            }
+            let usageReq = makeSessionRequest(url: usageURL, cookieHeader: cookieHeader, timeout: timeout)
+            let usageResp = try await executeRequestAsync(usageReq, runner: runner)
+            if usageResp.statusCode == 401 || usageResp.statusCode == 403 {
+                invalidateCachedClaudeOrg(for: cookieHeader)
+            }
+            try DirectAPIBalancePoller.validateSuccessStatus(usageResp.statusCode)
+            return try parseClaudeUsageResponse(usageResp.body)
+        }
+    }
+
     static func fetchClaudeQuota(
         credential: WebSessionCredential,
         timeout: TimeInterval,
@@ -104,6 +148,20 @@ extension WebSessionQuotaPoller {
         )
     }
 
+    static func fetchCodexQuotaAsync(
+        credential: WebSessionCredential,
+        timeout: TimeInterval,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner
+    ) async throws -> ProviderQuota {
+        guard let url = URL(string: codexUsageURLString) else {
+            throw DirectAPIBalanceError.invalidURL
+        }
+        let request = try makeCodexRequest(url: url, credential: credential, timeout: timeout)
+        let response = try await executeRequestAsync(request, runner: runner)
+        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+        return try parseCodexUsageResponse(response.body)
+    }
+
     static func fetchCodexQuota(
         credential: WebSessionCredential,
         timeout: TimeInterval,
@@ -112,11 +170,21 @@ extension WebSessionQuotaPoller {
         guard let url = URL(string: codexUsageURLString) else {
             throw DirectAPIBalanceError.invalidURL
         }
-        let request: URLRequest
+        let request = try makeCodexRequest(url: url, credential: credential, timeout: timeout)
+        let response = try executeRequest(request, runner: runner)
+        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+        return try parseCodexUsageResponse(response.body)
+    }
+
+    private static func makeCodexRequest(
+        url: URL,
+        credential: WebSessionCredential,
+        timeout: TimeInterval
+    ) throws -> URLRequest {
         switch credential {
         case let .oauthToken(payload):
             payload.registerSensitiveValues(accountPrefix: KeychainStore.providerOAuthAccount(for: "codex"))
-            request = makeOAuthRequest(
+            return makeOAuthRequest(
                 url: url,
                 accessToken: payload.accessToken,
                 tokenType: payload.tokenType,
@@ -126,11 +194,8 @@ extension WebSessionQuotaPoller {
             guard let cookieHeader = normalizeCookieHeader(raw: rawSecret, providerKey: "codex") else {
                 throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
             }
-            request = makeSessionRequest(url: url, cookieHeader: cookieHeader, timeout: timeout)
+            return makeSessionRequest(url: url, cookieHeader: cookieHeader, timeout: timeout)
         }
-        let response = try executeRequest(request, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
-        return try parseCodexUsageResponse(response.body)
     }
 
     static func parseCodexUsageResponse(_ data: Data, now: Date = Date()) throws -> ProviderQuota {
@@ -176,6 +241,27 @@ extension WebSessionQuotaPoller {
     private struct ParsedWindow {
         let remaining: Double
         let resetsAt: Date?
+    }
+
+    private static func resolveClaudeOrganizationIDAsync(
+        cookieHeader: String,
+        timeout: TimeInterval,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner
+    ) async throws -> String {
+        if let cached = cachedClaudeOrg(for: cookieHeader) {
+            return cached
+        }
+        guard let orgsURL = URL(string: claudeOrgsURLString) else {
+            throw DirectAPIBalanceError.invalidURL
+        }
+        let req = makeSessionRequest(url: orgsURL, cookieHeader: cookieHeader, timeout: timeout)
+        let resp = try await executeRequestAsync(req, runner: runner)
+        try DirectAPIBalancePoller.validateSuccessStatus(resp.statusCode)
+        guard let orgID = parseFirstOrganizationID(from: resp.body) else {
+            throw DirectAPIBalanceError.malformedResponse("Claude organizations response missing organization UUID")
+        }
+        storeCachedClaudeOrg(orgID, for: cookieHeader)
+        return orgID
     }
 
     private static func resolveClaudeOrganizationID(

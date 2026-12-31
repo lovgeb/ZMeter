@@ -187,6 +187,25 @@ public enum WebSessionQuotaPoller {
         try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
+    static func resolvePollTargets(
+        keychain: APIKeyStoring,
+        pausedProviderKeys: Set<String>
+    ) -> [(provider: String, credential: WebSessionCredential)] {
+        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
+        var targets: [(provider: String, credential: WebSessionCredential)] = []
+
+        for providerKey in supportedProviderKeys {
+            guard !normalizedPaused.contains(providerKey) else { continue }
+            if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
+                for: providerKey,
+                keychain: keychain
+            ) {
+                targets.append((provider: providerKey, credential: credential))
+            }
+        }
+        return targets
+    }
+
     static func cachedClaudeOrg(for cookieHeader: String) -> String? {
         let cacheKey = digestHex(cookieHeader)
         orgCacheLock.lock()
@@ -224,7 +243,7 @@ extension WebSessionQuotaPoller {
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
     ) {
-        let targets = resolveTargets(keychain: keychain, pausedProviderKeys: pausedProviderKeys)
+        let targets = resolvePollTargets(keychain: keychain, pausedProviderKeys: pausedProviderKeys)
         guard !targets.isEmpty else {
             completion([])
             return
@@ -259,25 +278,6 @@ extension WebSessionQuotaPoller {
                 }
             }
         }
-    }
-
-    private static func resolveTargets(
-        keychain: APIKeyStoring,
-        pausedProviderKeys: Set<String>
-    ) -> [(provider: String, credential: WebSessionCredential)] {
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, credential: WebSessionCredential)] = []
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
-                for: providerKey,
-                keychain: keychain
-            ) {
-                targets.append((provider: providerKey, credential: credential))
-            }
-        }
-        return targets
     }
 
     private final class ResultCollector: @unchecked Sendable {
