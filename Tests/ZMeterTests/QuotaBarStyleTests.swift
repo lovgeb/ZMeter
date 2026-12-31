@@ -154,7 +154,7 @@ final class QuotaBarStyleTests: XCTestCase {
 
                 let settingsHost = NSHostingView(
                     rootView: QuotaSettingsView()
-                        .environmentObject(store)
+                        .environmentObjects(from: store)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 )
                 settingsHost.appearance = NSAppearance(named: appearanceName)

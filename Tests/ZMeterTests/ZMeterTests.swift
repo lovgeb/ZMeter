@@ -3214,7 +3214,7 @@ final class ZMeterTests: XCTestCase {
             ("edge-light", ColorScheme.light, NSAppearance.Name.aqua)
         ] {
             let root = DashboardView()
-                .environmentObject(store)
+                .environmentObjects(from: store)
                 .environment(\.colorScheme, scheme)
                 .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
             let hosting = NSHostingView(rootView: root)
@@ -3968,7 +3968,7 @@ final class ZMeterTests: XCTestCase {
                 )
                 let hosting = NSHostingView(
                     rootView: QuotaSettingsView()
-                        .environmentObject(store)
+                        .environmentObjects(from: store)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
@@ -4091,7 +4091,7 @@ final class ZMeterTests: XCTestCase {
         ] {
             let hosting = NSHostingView(
                 rootView: DashboardView()
-                    .environmentObject(populatedStore)
+                    .environmentObjects(from: populatedStore)
                     .environment(\.colorScheme, scheme)
             )
             hosting.appearance = NSAppearance(named: appearanceName)
@@ -4453,7 +4453,7 @@ final class ZMeterTests: XCTestCase {
         for (label, view) in variants {
             for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                 let hosting = NSHostingView(
-                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                    rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
                 hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 1000)
@@ -5723,7 +5723,7 @@ final class ZMeterTests: XCTestCase {
         for (label, view) in views {
             for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                 let hosting = NSHostingView(
-                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                    rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
                 hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -5784,7 +5784,7 @@ final class ZMeterTests: XCTestCase {
 
         for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
             let hosting = NSHostingView(
-                rootView: card.environmentObject(store).environment(\.colorScheme, scheme)
+                rootView: card.environmentObjects(from: store).environment(\.colorScheme, scheme)
             )
             hosting.appearance = NSAppearance(named: appearanceName)
             hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -6070,7 +6070,7 @@ final class ZMeterTests: XCTestCase {
 
         for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
             let hosting = NSHostingView(
-                rootView: card.environmentObject(store).environment(\.colorScheme, scheme)
+                rootView: card.environmentObjects(from: store).environment(\.colorScheme, scheme)
             )
             hosting.appearance = NSAppearance(named: appearanceName)
             hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -6515,7 +6515,7 @@ final class ZMeterTests: XCTestCase {
         for (label, view) in scenarios {
             for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                 let hosting = NSHostingView(
-                    rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                    rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
                 hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -6728,7 +6728,7 @@ final class ZMeterTests: XCTestCase {
                 )
                 for (scheme, appearanceName) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
                     let hosting = NSHostingView(
-                        rootView: view.environmentObject(store).environment(\.colorScheme, scheme)
+                        rootView: view.environmentObjects(from: store).environment(\.colorScheme, scheme)
                     )
                     hosting.appearance = NSAppearance(named: appearanceName)
                     hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 900)
@@ -7051,7 +7051,7 @@ final class ZMeterTests: XCTestCase {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     QuotaSettingsView()
-                        .environmentObject(storeA)
+                        .environmentObjects(from: storeA)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -7059,7 +7059,7 @@ final class ZMeterTests: XCTestCase {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     QuotaSettingsView()
-                        .environmentObject(storeB)
+                        .environmentObjects(from: storeB)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -7067,7 +7067,7 @@ final class ZMeterTests: XCTestCase {
                         .font(ZType.microSemibold)
                         .foregroundStyle(.secondary)
                     QuotaSettingsView()
-                        .environmentObject(storeMixed)
+                        .environmentObjects(from: storeMixed)
                         .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
                 }
             }
@@ -10423,7 +10423,7 @@ final class ZMeterTests: XCTestCase {
                 (ColorScheme.light, NSAppearance.Name.aqua)
             ] {
                 let root = DashboardView(unclipped: true, isSnapshot: true)
-                    .environmentObject(store)
+                    .environmentObjects(from: store)
                     .environment(\.colorScheme, scheme)
                 let hosting = NSHostingView(rootView: root)
                 hosting.appearance = NSAppearance(named: appearanceName)
@@ -13374,7 +13374,7 @@ final class ZMeterTests: XCTestCase {
         func measureHeight(store: Store) -> CGFloat {
             let hosting = NSHostingView(
                 rootView: QuotaSettingsView()
-                    .environmentObject(store)
+                    .environmentObjects(from: store)
                     .frame(width: ZMetrics.popoverWidth - ZMetrics.contentPadding * 2)
             )
             hosting.layoutSubtreeIfNeeded()

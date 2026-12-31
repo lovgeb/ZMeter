@@ -53,6 +53,8 @@ private struct HostingWindowAccessor: NSViewRepresentable {
 /// Inline settings row for recording, displaying, resetting, and clearing the global Carbon hotkey.
 struct GlobalHotkeyRecorderRow: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @ObservedObject private var layoutResolver = KeyboardLayoutResolver.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

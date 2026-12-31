@@ -127,7 +127,7 @@ final class QuotaBatchSyncTests: XCTestCase {
         let snapshotBefore = store.localAPIStateBox.snapshot
 
         var objectWillChangeCount = 0
-        let cancellable = store.objectWillChange.sink { _ in
+        let cancellable = store.quotaStore.objectWillChange.sink { _ in
             objectWillChangeCount += 1
         }
         defer { cancellable.cancel() }
@@ -210,7 +210,7 @@ final class QuotaBatchSyncTests: XCTestCase {
         XCTAssertEqual(store.quotas, [quota])
 
         var objectWillChangeCount = 0
-        let cancellable = store.objectWillChange.sink { _ in
+        let cancellable = store.quotaStore.objectWillChange.sink { _ in
             objectWillChangeCount += 1
         }
         defer { cancellable.cancel() }

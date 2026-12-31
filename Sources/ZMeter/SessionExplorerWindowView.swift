@@ -7,7 +7,9 @@ import ZMeterCore
 /// persistent session inspector with token distribution and turn breakdown.
 struct SessionExplorerWindowView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var sessionExplorerStore: SessionExplorerStore
     @ObservedObject var state: SessionExplorerWindowState
+    var onBodyEvaluation: (@MainActor () -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isSearchFocused: Bool
 
@@ -20,7 +22,8 @@ struct SessionExplorerWindowView: View {
     }
 
     var body: some View {
-        let allSessions = store.indexedSessions
+        onBodyEvaluation?()
+        let allSessions = sessionExplorerStore.indexedSessions
         let visibleSessions = state.filteredSessions(
             from: allSessions,
             referenceDate: referenceDate,
@@ -28,7 +31,7 @@ struct SessionExplorerWindowView: View {
         )
         let selectedSession = resolvedSelection(in: visibleSessions)
 
-        GeometryReader { geo in
+        return GeometryReader { geo in
             let contentWidth = max(0, geo.size.width - 28 - 12)
             let inspectorWidth = max(300, min(390, contentWidth * 0.34))
             let tableWidth = max(0, contentWidth - inspectorWidth)
@@ -101,7 +104,7 @@ struct SessionExplorerWindowView: View {
                 totalIndexedCount: totalIndexedCount,
                 visibleSessions: visibleSessions,
                 selectedSessionID: selectedSession?.id,
-                isRefreshing: store.isRefreshingSessionIndex,
+                isRefreshing: sessionExplorerStore.isRefreshingSessionIndex,
                 currencyContext: store.currencyDisplayContext,
                 paneBackground: paneBackground,
                 paneBorder: paneBorder,

@@ -169,6 +169,8 @@ enum KeepAwakePresentation {
 /// prevent-display-sleep toggle, and assertion-failure alert strip with Retry.
 struct KeepAwakeSettingsSection: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var liveActivityStore: LiveActivityStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     var isHighlighted: Bool = false
 

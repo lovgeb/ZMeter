@@ -67,14 +67,16 @@ private struct KeepAwakeDockButtonStyle: ButtonStyle {
 /// Compact cup button embedded in `BottomDockBarView` that opens a non-destructive 3-mode popover.
 struct KeepAwakeDockButton: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var liveActivityStore: LiveActivityStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
     @State private var isMenuPresented = false
 
     var body: some View {
-        let mode = store.quotaSettings.keepAwakeMode
-        let status = store.keepAwakeStatus
+        let mode = quotaStore.quotaSettings.keepAwakeMode
+        let status = liveActivityStore.keepAwakeStatus
         let visual = KeepAwakePresentation.visualState(mode: mode, status: status)
         let accent = KeepAwakePresentation.accentColor(mode: mode, status: status, colorScheme: colorScheme)
         let label = KeepAwakePresentation.dockAccessibilityLabel(mode: mode, status: status)
@@ -95,7 +97,7 @@ struct KeepAwakeDockButton: View {
         }
         .popover(isPresented: $isMenuPresented, arrowEdge: .top) {
             KeepAwakeQuickMenuPopover(isPresented: $isMenuPresented)
-                .environmentObject(store)
+                .environmentObjects(from: store)
         }
         .help(tooltip)
         .accessibilityLabel(label)
@@ -153,14 +155,16 @@ struct KeepAwakeDockButton: View {
 /// Compact 3-mode quick switcher popover anchored to `KeepAwakeDockButton`.
 private struct KeepAwakeQuickMenuPopover: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var liveActivityStore: LiveActivityStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Binding var isPresented: Bool
     @State private var hoveredMode: KeepAwakeMode?
     @State private var hoveringSettings = false
 
     var body: some View {
-        let mode = store.quotaSettings.keepAwakeMode
-        let status = store.keepAwakeStatus
+        let mode = quotaStore.quotaSettings.keepAwakeMode
+        let status = liveActivityStore.keepAwakeStatus
         let accent = KeepAwakePresentation.accentColor(mode: mode, status: status, colorScheme: colorScheme)
         let title = KeepAwakePresentation.statusSummaryTitle(mode: mode, status: status)
         let subtitle = KeepAwakePresentation.statusSubtitle(mode: mode, status: status)

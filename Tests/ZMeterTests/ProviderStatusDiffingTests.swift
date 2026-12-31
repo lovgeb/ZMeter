@@ -165,7 +165,7 @@ final class ProviderStatusDiffingTests: XCTestCase {
         await fulfillment(of: [drained], timeout: 2.0)
 
         var changeCount = 0
-        let cancellable = store.objectWillChange.sink { _ in changeCount += 1 }
+        let cancellable = store.quotaStore.objectWillChange.sink { _ in changeCount += 1 }
         defer { cancellable.cancel() }
         var onUpdateCount = 0
         store.onUpdate = { onUpdateCount += 1 }

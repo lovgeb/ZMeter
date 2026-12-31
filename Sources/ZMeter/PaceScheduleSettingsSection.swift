@@ -6,6 +6,7 @@ import ZMeterShared
 /// used in DST-safe quota pace calculations across the app and widgets.
 struct PaceScheduleSettingsSection: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
 
     private static let startTimeOptions: [Int] = Array(

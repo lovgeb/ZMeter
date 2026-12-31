@@ -123,82 +123,127 @@ final class Store: ObservableObject {
 
     static let tokscaleInstallCommand = "npm install -g tokscale"
 
-    @Published var snapshot: UsageSnapshot? {
-        didSet { syncStatusBarState() }
+    let usageStore: UsageStore
+    let quotaStore: QuotaStore
+    let liveActivityStore: LiveActivityStore
+    let subscriptionStore: SubscriptionStore
+    let sessionExplorerStore: SessionExplorerStore
+    let settingsStore: SettingsStore
+
+    // MARK: - UsageStore Forwarding Accessors
+
+    var snapshot: UsageSnapshot? {
+        get { usageStore.snapshot }
+        set { usageStore.snapshot = newValue }
     }
 
-    @Published var quotas: [ProviderQuota] = [] {
-        didSet {
-            if quotaBatchDepth > 0 {
-                pendingStatusBarSync = true
-                pendingCountdownTimerSchedule = true
-                return
-            }
-            if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
-                _statusBarNow = now()
-            }
-            _ = syncStatusBarState()
-            scheduleReadoutCountdownTimer(at: _statusBarNow)
-        }
+    var loading: Bool {
+        get { usageStore.loading }
+        set { usageStore.loading = newValue }
     }
 
-    @Published var unavailableQuotaProviders: [String] = []
-    @Published var quotaHealth = QuotaHealthState() {
-        didSet {
-            if quotaBatchDepth > 0 {
-                pendingStatusBarSync = true
-                return
-            }
-            _ = syncStatusBarState()
-        }
+    var lastRefresh: Date? {
+        get { usageStore.lastRefresh }
+        set { usageStore.lastRefresh = newValue }
     }
 
-    @Published var lastSuccessfulQuotaFetch: Date? {
-        didSet {
-            if quotaBatchDepth > 0 {
-                pendingStatusBarSync = true
-                return
-            }
-            _ = syncStatusBarState()
-        }
+    var lastError: ScanError? {
+        get { usageStore.lastError }
+        set { usageStore.lastError = newValue }
     }
 
-    @Published var providerStatuses: [String: ProviderServiceStatus] = [:] {
-        didSet { _ = syncStatusBarState() }
+    var errorMessage: String? {
+        get { usageStore.errorMessage }
+        set { usageStore.errorMessage = newValue }
     }
 
-    @Published var providerStatusFailureCounts: [String: Int] = [:]
-    @Published var dismissedProviderIncidents: [String: DismissedProviderIncident] = [:]
-    @Published private(set) var quotaHistory: QuotaHistorySnapshot {
-        didSet {
-            if quotaBatchDepth > 0 {
-                if localAPIServer != nil {
-                    pendingLocalAPISync = true
-                }
-                return
-            }
-            if localAPIServer != nil {
-                syncLocalAPIState()
-            }
-        }
+    var localPricingResolver: LocalPricingResolver {
+        get { usageStore.localPricingResolver }
+        set { usageStore.localPricingResolver = newValue }
     }
 
-    @Published var quotaSettings: QuotaDisplaySettings {
-        didSet {
-            let modeChanged = oldValue.statusBarSourceMode != quotaSettings.statusBarSourceMode
-            if modeChanged || quotaSettings.statusBarSourceMode == .pinned {
-                limitingQuotaSelection = nil
-            }
-            if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
-                _statusBarNow = now()
-            }
-            _ = syncStatusBarState()
-            scheduleReadoutCountdownTimer(at: _statusBarNow)
-        }
+    var exchangeRates: ExchangeRateTable {
+        get { usageStore.exchangeRates }
+        set { usageStore.exchangeRates = newValue }
+    }
+
+    var isRefreshingExchangeRates: Bool {
+        get { usageStore.isRefreshingExchangeRates }
+        set { usageStore.isRefreshingExchangeRates = newValue }
+    }
+
+    var exportNotice: ExportNotice? {
+        get { usageStore.exportNotice }
+        set { usageStore.exportNotice = newValue }
+    }
+
+    private(set) var isExporting: Bool {
+        get { usageStore.isExporting }
+        set { usageStore.isExporting = newValue }
+    }
+
+    // MARK: - QuotaStore Forwarding Accessors
+
+    var quotas: [ProviderQuota] {
+        get { quotaStore.quotas }
+        set { quotaStore.quotas = newValue }
+    }
+
+    var unavailableQuotaProviders: [String] {
+        get { quotaStore.unavailableQuotaProviders }
+        set { quotaStore.unavailableQuotaProviders = newValue }
+    }
+
+    var quotaHealth: QuotaHealthState {
+        get { quotaStore.quotaHealth }
+        set { quotaStore.quotaHealth = newValue }
+    }
+
+    var lastSuccessfulQuotaFetch: Date? {
+        get { quotaStore.lastSuccessfulQuotaFetch }
+        set { quotaStore.lastSuccessfulQuotaFetch = newValue }
+    }
+
+    var providerStatuses: [String: ProviderServiceStatus] {
+        get { quotaStore.providerStatuses }
+        set { quotaStore.providerStatuses = newValue }
+    }
+
+    var providerStatusFailureCounts: [String: Int] {
+        get { quotaStore.providerStatusFailureCounts }
+        set { quotaStore.providerStatusFailureCounts = newValue }
+    }
+
+    var dismissedProviderIncidents: [String: DismissedProviderIncident] {
+        get { quotaStore.dismissedProviderIncidents }
+        set { quotaStore.dismissedProviderIncidents = newValue }
+    }
+
+    private(set) var quotaHistory: QuotaHistorySnapshot {
+        get { quotaStore.quotaHistory }
+        set { quotaStore.quotaHistory = newValue }
+    }
+
+    var quotaSettings: QuotaDisplaySettings {
+        get { quotaStore.quotaSettings }
+        set { quotaStore.quotaSettings = newValue }
     }
 
     /// In-memory hysteresis state for `Auto: Limiting` menu bar selection.
-    @Published private(set) var limitingQuotaSelection: LimitingQuotaSelection?
+    private(set) var limitingQuotaSelection: LimitingQuotaSelection? {
+        get { quotaStore.limitingQuotaSelection }
+        set { quotaStore.limitingQuotaSelection = newValue }
+    }
+
+    var isQuotaRefreshing: Bool {
+        get { quotaStore.isQuotaRefreshing }
+        set { quotaStore.isQuotaRefreshing = newValue }
+    }
+
+    var quotaStatusNotice: QuotaStatusNotice? {
+        get { quotaStore.quotaStatusNotice }
+        set { quotaStore.quotaStatusNotice = newValue }
+    }
 
     private var _statusBarNow: Date
     var statusBarNow: Date {
@@ -209,150 +254,277 @@ final class Store: ObservableObject {
         }
     }
 
-    @Published var liveAgents: [LiveAgent] = []
-    @Published var localRuntimes: [LocalRuntimeSnapshot] = []
-    @Published var installedAgentInventory: InstalledAgentInventory?
-    @Published var subscriptions: [String: [AgentSubscription]] {
-        didSet {
-            periodSubscriptionSummaryCache.invalidate()
-            _ = syncStatusBarState()
-            if quotaSettings.showsLiveResetCountdownInStatusBar {
-                scheduleReadoutCountdownTimer(at: now())
-            }
-        }
+    // MARK: - LiveActivityStore Forwarding Accessors
+
+    var liveAgents: [LiveAgent] {
+        get { liveActivityStore.liveAgents }
+        set { liveActivityStore.liveAgents = newValue }
     }
 
-    @Published var isPopoverOpen = false {
-        didSet {
-            if isPopoverOpen {
-                if !oldValue {
-                    performPopoverRefreshIfAllowed(.hourlyBreakdown)
-                    if let notice = exportNotice, exportNoticeWorkItem == nil {
-                        scheduleExportNoticeDismiss(for: notice.id)
-                    }
-                }
-            } else {
-                pendingHourlyBreakdown = false
-            }
-        }
+    var localRuntimes: [LocalRuntimeSnapshot] {
+        get { liveActivityStore.localRuntimes }
+        set { liveActivityStore.localRuntimes = newValue }
     }
 
-    @Published var loading = false
-    @Published var isQuotaRefreshing = false
-    @Published var lastError: ScanError? {
-        didSet {
-            guard !isSyncingError else { return }
-            isSyncingError = true
-            errorMessage = lastError?.summary
-            isSyncingError = false
-        }
+    var installedAgentInventory: InstalledAgentInventory? {
+        get { liveActivityStore.installedAgentInventory }
+        set { liveActivityStore.installedAgentInventory = newValue }
     }
 
-    @Published var errorMessage: String? {
-        didSet {
-            guard !isSyncingError else { return }
-            isSyncingError = true
-            if let message = errorMessage, !message.isEmpty {
-                if lastError?.summary != message {
-                    lastError = ScanError(
-                        kind: .general,
-                        title: L("Usage scan failed"),
-                        summary: message,
-                        remediationCommand: nil,
-                        technicalDetails: nil
-                    )
-                }
-            } else {
-                lastError = nil
-            }
-            isSyncingError = false
-        }
+    private(set) var keepAwakeStatus: KeepAwakeStatus {
+        get { liveActivityStore.keepAwakeStatus }
+        set { liveActivityStore.keepAwakeStatus = newValue }
     }
 
-    @Published var isBinaryMissing: Bool = ProcessInfo.processInfo.environment["ZMETER_SETUP"] == "1"
-    @Published var prerequisites: PrerequisiteStatus?
-    @Published var isCheckingPrerequisites = false
-    @Published var setupNotice: String?
-    @Published var isOnboardingDismissed = false
-    @Published var apiKeySource: APIKeySource = .none
-    @Published var hasKeychainAPIKey = false
-    @Published var isTestingAPIKey = false
-    @Published var quotaStatusNotice: QuotaStatusNotice?
-    @Published var accountProfiles: [AccountProfile] = []
-    @Published var accountProfileKeychainPresence: [String: Bool] = [:]
-    @Published var isAddingAccountProfile = false
-    @Published var savingProfileKeyIDs: Set<String> = []
-    @Published var testingProfileID: String?
-    @Published var profileStatusNotices: [String: QuotaStatusNotice] = [:]
-    @Published var providerKeySources: [String: APIKeySource] = [:]
-    @Published var providerKeychainPresence: [String: Bool] = [:]
-    @Published var providerWebCredentialPresence: [String: ProviderKeychainPresence] = [:]
-    @Published var providerAuthModes: [String: ProviderAuthMode] = [:]
-    @Published var providerSessionKeyDrafts: [String: String] = [:]
-    @Published var oauthCallbackURLDrafts: [String: String] = [:]
-    @Published var activeOAuthProviderKey: String?
-    @Published var activeOAuthPort: Int?
-    @Published var isExchangingOAuthToken = false
-    var activeOAuthSession: BrowserOAuthSession?
-    var oauthLoopbackListener: OAuthLoopbackListener?
-    var browserURLOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
-    @Published var providerStatusNotices: [String: QuotaStatusNotice] = [:]
-    @Published var testingKeyTargetID: String?
-    @Published var discoveredExtensions: [DiscoveredExtension] = []
-    @Published var localPricingResolver: LocalPricingResolver
-    @Published var indexedSessions: [IndexedSession] = []
-    @Published var isRefreshingSessionIndex = false
+    var isPopoverOpen: Bool {
+        get { liveActivityStore.isPopoverOpen }
+        set { liveActivityStore.isPopoverOpen = newValue }
+    }
+
+    // MARK: - SubscriptionStore Forwarding Accessors
+
+    var subscriptions: [String: [AgentSubscription]] {
+        get { subscriptionStore.subscriptions }
+        set { subscriptionStore.subscriptions = newValue }
+    }
+
+    var periodSubscriptionSummaryCache: PeriodSubscriptionSummaryCache {
+        subscriptionStore.periodSubscriptionSummaryCache
+    }
+
+    // MARK: - SessionExplorerStore Forwarding Accessors
+
+    var indexedSessions: [IndexedSession] {
+        get { sessionExplorerStore.indexedSessions }
+        set { sessionExplorerStore.indexedSessions = newValue }
+    }
+
+    var isRefreshingSessionIndex: Bool {
+        get { sessionExplorerStore.isRefreshingSessionIndex }
+        set { sessionExplorerStore.isRefreshingSessionIndex = newValue }
+    }
+
     var sessionIndexLastRefreshedAt: Date?
     var pendingSessionIndexRefresh = false
     var pendingSessionIndexForceFullScan = false
-    @Published var extensionSecretSources: [String: APIKeySource] = [:]
-    @Published var extensionSecretKeychainPresence: [String: Bool] = [:]
-    @Published var extensionStatusNotices: [String: QuotaStatusNotice] = [:]
-    @Published var portablePreferencesNotice: PortablePreferencesNotice?
-    @Published var stagedPortablePreferencesImport: PortablePreferencesImportPreview?
-    @Published var exportNotice: ExportNotice?
-    @Published private(set) var isExporting = false
-    @Published var lastRefresh: Date?
-    @Published var launchAtLoginState: LaunchAtLoginState
-    @Published private(set) var keepAwakeStatus: KeepAwakeStatus = .inactive
-    @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
-    @Published var isRecordingGlobalHotkey = false
-    @Published var isShowingSettings = false
-    @Published var selectedSettingsTab: SettingsTab = .general
-    @Published var pendingSettingsSectionAnchor: SettingsSectionAnchor?
-    @Published var settingsAPIKeyInput = "" {
-        didSet {
-            guard !isSyncingSettingsAPIKeyDraft else { return }
-            isSyncingSettingsAPIKeyDraft = true
-            if settingsAPIKeyInput.isEmpty {
-                settingsProviderKeyDrafts.removeValue(forKey: "z.ai")
-            } else if settingsProviderKeyDrafts["z.ai"] != settingsAPIKeyInput {
-                settingsProviderKeyDrafts["z.ai"] = settingsAPIKeyInput
-            }
-            isSyncingSettingsAPIKeyDraft = false
-        }
+
+    // MARK: - SettingsStore Forwarding Accessors
+
+    var isBinaryMissing: Bool {
+        get { settingsStore.isBinaryMissing }
+        set { settingsStore.isBinaryMissing = newValue }
     }
 
-    @Published var settingsProviderKeyDrafts: [String: String] = [:] {
-        didSet {
-            guard !isSyncingSettingsAPIKeyDraft else { return }
-            let zAiDraft = settingsProviderKeyDrafts["z.ai"] ?? ""
-            if settingsAPIKeyInput != zAiDraft {
-                isSyncingSettingsAPIKeyDraft = true
-                settingsAPIKeyInput = zAiDraft
-                isSyncingSettingsAPIKeyDraft = false
-            }
-        }
+    var prerequisites: PrerequisiteStatus? {
+        get { settingsStore.prerequisites }
+        set { settingsStore.prerequisites = newValue }
     }
 
-    @Published var settingsExtensionSecretDrafts: [String: String] = [:]
-    @Published var settingsExpandedProviderKey: String?
-    @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
-    @Published var exchangeRates: ExchangeRateTable = .fallback
-    @Published var isRefreshingExchangeRates = false
+    var isCheckingPrerequisites: Bool {
+        get { settingsStore.isCheckingPrerequisites }
+        set { settingsStore.isCheckingPrerequisites = newValue }
+    }
+
+    var setupNotice: String? {
+        get { settingsStore.setupNotice }
+        set { settingsStore.setupNotice = newValue }
+    }
+
+    var isOnboardingDismissed: Bool {
+        get { settingsStore.isOnboardingDismissed }
+        set { settingsStore.isOnboardingDismissed = newValue }
+    }
+
+    var apiKeySource: APIKeySource {
+        get { settingsStore.apiKeySource }
+        set { settingsStore.apiKeySource = newValue }
+    }
+
+    var hasKeychainAPIKey: Bool {
+        get { settingsStore.hasKeychainAPIKey }
+        set { settingsStore.hasKeychainAPIKey = newValue }
+    }
+
+    var isTestingAPIKey: Bool {
+        get { settingsStore.isTestingAPIKey }
+        set { settingsStore.isTestingAPIKey = newValue }
+    }
+
+    var accountProfiles: [AccountProfile] {
+        get { settingsStore.accountProfiles }
+        set { settingsStore.accountProfiles = newValue }
+    }
+
+    var accountProfileKeychainPresence: [String: Bool] {
+        get { settingsStore.accountProfileKeychainPresence }
+        set { settingsStore.accountProfileKeychainPresence = newValue }
+    }
+
+    var isAddingAccountProfile: Bool {
+        get { settingsStore.isAddingAccountProfile }
+        set { settingsStore.isAddingAccountProfile = newValue }
+    }
+
+    var savingProfileKeyIDs: Set<String> {
+        get { settingsStore.savingProfileKeyIDs }
+        set { settingsStore.savingProfileKeyIDs = newValue }
+    }
+
+    var testingProfileID: String? {
+        get { settingsStore.testingProfileID }
+        set { settingsStore.testingProfileID = newValue }
+    }
+
+    var profileStatusNotices: [String: QuotaStatusNotice] {
+        get { settingsStore.profileStatusNotices }
+        set { settingsStore.profileStatusNotices = newValue }
+    }
+
+    var providerKeySources: [String: APIKeySource] {
+        get { settingsStore.providerKeySources }
+        set { settingsStore.providerKeySources = newValue }
+    }
+
+    var providerKeychainPresence: [String: Bool] {
+        get { settingsStore.providerKeychainPresence }
+        set { settingsStore.providerKeychainPresence = newValue }
+    }
+
+    var providerWebCredentialPresence: [String: ProviderKeychainPresence] {
+        get { settingsStore.providerWebCredentialPresence }
+        set { settingsStore.providerWebCredentialPresence = newValue }
+    }
+
+    var providerAuthModes: [String: ProviderAuthMode] {
+        get { settingsStore.providerAuthModes }
+        set { settingsStore.providerAuthModes = newValue }
+    }
+
+    var providerSessionKeyDrafts: [String: String] {
+        get { settingsStore.providerSessionKeyDrafts }
+        set { settingsStore.providerSessionKeyDrafts = newValue }
+    }
+
+    var oauthCallbackURLDrafts: [String: String] {
+        get { settingsStore.oauthCallbackURLDrafts }
+        set { settingsStore.oauthCallbackURLDrafts = newValue }
+    }
+
+    var activeOAuthProviderKey: String? {
+        get { settingsStore.activeOAuthProviderKey }
+        set { settingsStore.activeOAuthProviderKey = newValue }
+    }
+
+    var activeOAuthPort: Int? {
+        get { settingsStore.activeOAuthPort }
+        set { settingsStore.activeOAuthPort = newValue }
+    }
+
+    var isExchangingOAuthToken: Bool {
+        get { settingsStore.isExchangingOAuthToken }
+        set { settingsStore.isExchangingOAuthToken = newValue }
+    }
+
+    var activeOAuthSession: BrowserOAuthSession?
+    var oauthLoopbackListener: OAuthLoopbackListener?
+    var browserURLOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+
+    var providerStatusNotices: [String: QuotaStatusNotice] {
+        get { settingsStore.providerStatusNotices }
+        set { settingsStore.providerStatusNotices = newValue }
+    }
+
+    var testingKeyTargetID: String? {
+        get { settingsStore.testingKeyTargetID }
+        set { settingsStore.testingKeyTargetID = newValue }
+    }
+
+    var discoveredExtensions: [DiscoveredExtension] {
+        get { settingsStore.discoveredExtensions }
+        set { settingsStore.discoveredExtensions = newValue }
+    }
+
+    var extensionSecretSources: [String: APIKeySource] {
+        get { settingsStore.extensionSecretSources }
+        set { settingsStore.extensionSecretSources = newValue }
+    }
+
+    var extensionSecretKeychainPresence: [String: Bool] {
+        get { settingsStore.extensionSecretKeychainPresence }
+        set { settingsStore.extensionSecretKeychainPresence = newValue }
+    }
+
+    var extensionStatusNotices: [String: QuotaStatusNotice] {
+        get { settingsStore.extensionStatusNotices }
+        set { settingsStore.extensionStatusNotices = newValue }
+    }
+
+    var portablePreferencesNotice: PortablePreferencesNotice? {
+        get { settingsStore.portablePreferencesNotice }
+        set { settingsStore.portablePreferencesNotice = newValue }
+    }
+
+    var stagedPortablePreferencesImport: PortablePreferencesImportPreview? {
+        get { settingsStore.stagedPortablePreferencesImport }
+        set { settingsStore.stagedPortablePreferencesImport = newValue }
+    }
+
+    var launchAtLoginState: LaunchAtLoginState {
+        get { settingsStore.launchAtLoginState }
+        set { settingsStore.launchAtLoginState = newValue }
+    }
+
+    var globalHotkeyState: GlobalHotkeyRegistrationState {
+        get { settingsStore.globalHotkeyState }
+        set { settingsStore.globalHotkeyState = newValue }
+    }
+
+    var isRecordingGlobalHotkey: Bool {
+        get { settingsStore.isRecordingGlobalHotkey }
+        set { settingsStore.isRecordingGlobalHotkey = newValue }
+    }
+
+    var isShowingSettings: Bool {
+        get { settingsStore.isShowingSettings }
+        set { settingsStore.isShowingSettings = newValue }
+    }
+
+    var selectedSettingsTab: SettingsTab {
+        get { settingsStore.selectedSettingsTab }
+        set { settingsStore.selectedSettingsTab = newValue }
+    }
+
+    var pendingSettingsSectionAnchor: SettingsSectionAnchor? {
+        get { settingsStore.pendingSettingsSectionAnchor }
+        set { settingsStore.pendingSettingsSectionAnchor = newValue }
+    }
+
+    var settingsAPIKeyInput: String {
+        get { settingsStore.settingsAPIKeyInput }
+        set { settingsStore.settingsAPIKeyInput = newValue }
+    }
+
+    var settingsProviderKeyDrafts: [String: String] {
+        get { settingsStore.settingsProviderKeyDrafts }
+        set { settingsStore.settingsProviderKeyDrafts = newValue }
+    }
+
+    var settingsExtensionSecretDrafts: [String: String] {
+        get { settingsStore.settingsExtensionSecretDrafts }
+        set { settingsStore.settingsExtensionSecretDrafts = newValue }
+    }
+
+    var settingsExpandedProviderKey: String? {
+        get { settingsStore.settingsExpandedProviderKey }
+        set { settingsStore.settingsExpandedProviderKey = newValue }
+    }
+
+    var localAPIServerStatus: LocalAPIServerStatus {
+        get { settingsStore.localAPIServerStatus }
+        set { settingsStore.localAPIServerStatus = newValue }
+    }
 
     let statusBarState = StatusBarState()
-    let periodSubscriptionSummaryCache = PeriodSubscriptionSummaryCache()
     let localAPIStateBox = LocalAPIStateBox()
     var localAPIServer: LoopbackHTTPServer?
 
@@ -386,8 +558,6 @@ final class Store: ObservableObject {
         }
     }
 
-    private var isSyncingError = false
-    private var isSyncingSettingsAPIKeyDraft = false
     private var quotaBatchDepth = 0
     private var pendingStatusBarSync = false
     private var pendingLocalAPISync = false
@@ -700,20 +870,19 @@ final class Store: ObservableObject {
             ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
         self.customPricingDirectoryURL = resolvedPricingDir
         self.customPricingFileURL = resolvedPricingFile
-        localPricingResolver = LocalPricingResolver.load(
+        let loadedPricingResolver = LocalPricingResolver.load(
             from: resolvedPricingFile,
             allowedDirectory: resolvedPricingDir,
             autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
         )
         self.exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
-        exchangeRates = self.exchangeRateStore.loadCached()
+        let loadedExchangeRates = self.exchangeRateStore.loadCached()
         let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
         AppLanguage.setUserPreference(loadedSettings.appLanguage)
-        quotaSettings = loadedSettings
-        subscriptions = SubscriptionPersistence.load(from: defaults)
-        accountProfiles = AccountProfilePersistence.load(from: defaults)
-        dismissedProviderIncidents = DismissedProviderIncidentPersistence.load(from: defaults)
-        isOnboardingDismissed = defaults.bool(forKey: Self.onboardingDismissedDefaultsKey)
+        let loadedSubscriptions = SubscriptionPersistence.load(from: defaults)
+        let loadedAccountProfiles = AccountProfilePersistence.load(from: defaults)
+        let loadedDismissedIncidents = DismissedProviderIncidentPersistence.load(from: defaults)
+        let loadedOnboardingDismissed = defaults.bool(forKey: Self.onboardingDismissedDefaultsKey)
         self.installedAgentDetector = installedAgentDetector
         self.ompReader = ompReader
         self.projectScanner = projectScanner
@@ -723,7 +892,7 @@ final class Store: ObservableObject {
         _statusBarNow = initialNow
         self.snapshotCache = snapshotCache
         self.quotaHistoryStore = quotaHistoryStore
-        quotaHistory = quotaHistoryStore.load()
+        let loadedQuotaHistory = quotaHistoryStore.load()
         customSnapshotBuilder = snapshotBuilder
         lastActiveSeen = initialNow
         self.widgetSnapshotStore = widgetSnapshotStore
@@ -733,7 +902,25 @@ final class Store: ObservableObject {
             manager: powerAssertionManager ?? SystemPowerAssertionManager(),
             now: now
         )
-        launchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+        let initialLaunchAtLoginState = LaunchAtLoginState(serviceStatus: launchAtLoginManager.status)
+        usageStore = UsageStore(
+            localPricingResolver: loadedPricingResolver,
+            exchangeRates: loadedExchangeRates
+        )
+        quotaStore = QuotaStore(
+            quotaSettings: loadedSettings,
+            dismissedProviderIncidents: loadedDismissedIncidents,
+            quotaHistory: loadedQuotaHistory
+        )
+        liveActivityStore = LiveActivityStore()
+        subscriptionStore = SubscriptionStore(subscriptions: loadedSubscriptions)
+        sessionExplorerStore = SessionExplorerStore()
+        settingsStore = SettingsStore(
+            isOnboardingDismissed: loadedOnboardingDismissed,
+            accountProfiles: loadedAccountProfiles,
+            launchAtLoginState: initialLaunchAtLoginState
+        )
+        bindSubStoreSideEffects()
         refreshDiscoveredExtensions(notifyIfChangedOnly: true)
         refreshAPIKeyState()
         refreshAccountProfileKeyStates()
@@ -742,6 +929,101 @@ final class Store: ObservableObject {
         }
         syncKeepAwake()
         syncStatusBarState()
+    }
+
+    private func bindSubStoreSideEffects() {
+        usageStore.onSnapshotDidSet = { [weak self] in
+            _ = self?.syncStatusBarState()
+        }
+        quotaStore.onQuotasDidSet = { [weak self] in
+            self?.handleQuotasDidSet()
+        }
+        quotaStore.onQuotaHealthDidSet = { [weak self] in
+            self?.handleBatchedStatusBarSync()
+        }
+        quotaStore.onLastSuccessfulQuotaFetchDidSet = { [weak self] in
+            self?.handleBatchedStatusBarSync()
+        }
+        quotaStore.onProviderStatusesDidSet = { [weak self] in
+            _ = self?.syncStatusBarState()
+        }
+        quotaStore.onQuotaHistoryDidSet = { [weak self] in
+            self?.handleQuotaHistoryDidSet()
+        }
+        quotaStore.onQuotaSettingsDidSet = { [weak self] oldValue in
+            self?.handleQuotaSettingsDidSet(oldValue: oldValue)
+        }
+        subscriptionStore.onSubscriptionsDidSet = { [weak self] in
+            self?.handleSubscriptionsDidSet()
+        }
+        liveActivityStore.onPopoverOpenDidSet = { [weak self] oldValue in
+            self?.handlePopoverOpenDidSet(oldValue: oldValue)
+        }
+    }
+
+    private func handleQuotasDidSet() {
+        if quotaBatchDepth > 0 {
+            pendingStatusBarSync = true
+            pendingCountdownTimerSchedule = true
+            return
+        }
+        if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
+            _statusBarNow = now()
+        }
+        _ = syncStatusBarState()
+        scheduleReadoutCountdownTimer(at: _statusBarNow)
+    }
+
+    private func handleBatchedStatusBarSync() {
+        if quotaBatchDepth > 0 {
+            pendingStatusBarSync = true
+            return
+        }
+        _ = syncStatusBarState()
+    }
+
+    private func handleQuotaHistoryDidSet() {
+        if quotaBatchDepth > 0 {
+            if localAPIServer != nil {
+                pendingLocalAPISync = true
+            }
+            return
+        }
+        if localAPIServer != nil {
+            syncLocalAPIState()
+        }
+    }
+
+    private func handleQuotaSettingsDidSet(oldValue: QuotaDisplaySettings) {
+        let modeChanged = oldValue.statusBarSourceMode != quotaSettings.statusBarSourceMode
+        if modeChanged || quotaSettings.statusBarSourceMode == .pinned {
+            limitingQuotaSelection = nil
+        }
+        if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
+            _statusBarNow = now()
+        }
+        _ = syncStatusBarState()
+        scheduleReadoutCountdownTimer(at: _statusBarNow)
+    }
+
+    private func handleSubscriptionsDidSet() {
+        _ = syncStatusBarState()
+        if quotaSettings.showsLiveResetCountdownInStatusBar {
+            scheduleReadoutCountdownTimer(at: now())
+        }
+    }
+
+    private func handlePopoverOpenDidSet(oldValue: Bool) {
+        if isPopoverOpen {
+            if !oldValue {
+                performPopoverRefreshIfAllowed(.hourlyBreakdown)
+                if let notice = exportNotice, exportNoticeWorkItem == nil {
+                    scheduleExportNoticeDismiss(for: notice.id)
+                }
+            }
+        } else {
+            pendingHourlyBreakdown = false
+        }
     }
 
     deinit {

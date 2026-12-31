@@ -13,6 +13,8 @@ struct LocalAPISettingsSection: View {
     }
 
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

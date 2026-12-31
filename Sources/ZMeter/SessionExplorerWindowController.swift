@@ -200,7 +200,7 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
                 makeRootView: {
                     AnyView(
                         SessionExplorerWindowView(state: resolvedState)
-                            .environmentObject(store)
+                            .environmentObjects(from: store)
                     )
                 }
             )

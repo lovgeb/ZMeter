@@ -5,6 +5,9 @@ import ZMeterCore
 /// Configures global daily and monthly USD spend caps plus per-agent monthly caps.
 struct SpendBudgetSettingsSection: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var quotaStore: QuotaStore
+    @EnvironmentObject var subscriptionStore: SubscriptionStore
+    @EnvironmentObject var usageStore: UsageStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

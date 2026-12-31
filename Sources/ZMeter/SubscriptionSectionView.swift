@@ -7,6 +7,9 @@ import ZMeterCore
 /// opens in the detached `SubscriptionLedgerWindowView`.
 struct SubscriptionSectionView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var subscriptionStore: SubscriptionStore
+    @EnvironmentObject var usageStore: UsageStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     let snapshot: UsageSnapshot
     let period: PeriodSnapshot
@@ -1020,6 +1023,9 @@ private struct SubscriptionRowHeaderConfig {
 
 private struct SubscriptionQuickAddFooterView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var subscriptionStore: SubscriptionStore
+    @EnvironmentObject var usageStore: UsageStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let snapshot: UsageSnapshot
@@ -1153,6 +1159,9 @@ enum SubscriptionEntryComposerMode: Hashable {
 
 struct SubscriptionEntryComposerView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var subscriptionStore: SubscriptionStore
+    @EnvironmentObject var usageStore: UsageStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

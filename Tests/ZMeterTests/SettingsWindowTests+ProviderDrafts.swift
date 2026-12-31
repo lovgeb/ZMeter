@@ -190,7 +190,7 @@ final class SettingsWindowProviderDraftTests: XCTestCase {
             let state = SettingsWindowState(selectedTab: .providers)
             let hosting = NSHostingView(
                 rootView: SettingsWindowView(state: state, onBack: {})
-                    .environmentObject(store)
+                    .environmentObjects(from: store)
                     .frame(width: ZMetrics.popoverWidth)
             )
             hosting.appearance = NSAppearance(named: appearanceName)

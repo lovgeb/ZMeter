@@ -5,6 +5,7 @@ import ZMeterCore
 /// visually separated from local CLI `quotaHealthBanner` errors.
 struct ProviderOutageBannerListView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var quotaStore: QuotaStore
 
     var body: some View {
         let incidents = store.visibleProviderIncidents

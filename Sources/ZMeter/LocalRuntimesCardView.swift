@@ -6,6 +6,8 @@ import ZMeterCore
 /// and daily local token volume.
 struct LocalRuntimesCardView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var liveActivityStore: LiveActivityStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
 
     private static let maxDisplayedModelsPerRuntime = 4

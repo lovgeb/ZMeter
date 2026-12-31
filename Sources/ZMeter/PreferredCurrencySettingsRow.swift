@@ -5,6 +5,8 @@ import ZMeterCore
 /// alongside daily exchange-rate freshness metadata and a manual refresh button.
 struct PreferredCurrencySettingsRow: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var usageStore: UsageStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {

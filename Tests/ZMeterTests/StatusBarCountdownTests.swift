@@ -157,7 +157,7 @@ final class StatusBarCountdownTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
 
         var storeEmissions = 0
-        let cancellable = store.objectWillChange.sink { storeEmissions += 1 }
+        let cancellable = store.quotaStore.objectWillChange.sink { storeEmissions += 1 }
         defer { cancellable.cancel() }
 
         // Mid-minute tick: display stays "1h1m" -> 0 Store emissions, 0 extra fitStatusItem passes

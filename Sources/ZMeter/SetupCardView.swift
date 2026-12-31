@@ -7,6 +7,9 @@ struct SetupCardView: View {
     static let maxVisibleDetectedAgents = 4
 
     @EnvironmentObject var store: Store
+    @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var usageStore: UsageStore
+    @EnvironmentObject var liveActivityStore: LiveActivityStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

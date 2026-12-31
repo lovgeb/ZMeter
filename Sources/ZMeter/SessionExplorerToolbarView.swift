@@ -5,6 +5,7 @@ import ZMeterCore
 /// Top search, filter, sort, and CSV export toolbar for the detached Session Explorer window.
 struct SessionExplorerToolbarView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var sessionExplorerStore: SessionExplorerStore
     @ObservedObject var state: SessionExplorerWindowState
     var isSearchFocused: FocusState<Bool>.Binding
     let visibleSessions: [IndexedSession]

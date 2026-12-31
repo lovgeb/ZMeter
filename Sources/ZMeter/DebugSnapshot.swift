@@ -31,7 +31,7 @@
             )
 
             if ProcessInfo.processInfo.environment["ZMETER_SNAPSHOT_EN_ONLY"] == "1" {
-                let enDark = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
+                let enDark = DashboardView(unclipped: true, isSnapshot: true).environmentObjects(from: store)
                 render(enDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_en_dark.png"))
                 print("[ZMeter] DebugSnapshot EN captured to \(dir.path(percentEncoded: false))")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -42,17 +42,17 @@
             }
 
             // 1. Default clipped popover Dark & Light
-            let dashDark = DashboardView(isSnapshot: true).environmentObject(store)
+            let dashDark = DashboardView(isSnapshot: true).environmentObjects(from: store)
             render(dashDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_dark.png"))
 
-            let dashLight = DashboardView(isSnapshot: true).environmentObject(store)
+            let dashLight = DashboardView(isSnapshot: true).environmentObjects(from: store)
             render(dashLight, appearance: .aqua, to: dir.appending(component: "dashboard_light.png"))
 
             // 2. Unclipped full dashboard Dark & Light
-            let unclippedDark = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
+            let unclippedDark = DashboardView(unclipped: true, isSnapshot: true).environmentObjects(from: store)
             render(unclippedDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_unclipped_dark.png"))
 
-            let unclippedLight = DashboardView(unclipped: true, isSnapshot: true).environmentObject(store)
+            let unclippedLight = DashboardView(unclipped: true, isSnapshot: true).environmentObjects(from: store)
             render(unclippedLight, appearance: .aqua, to: dir.appending(component: "dashboard_unclipped_light.png"))
 
             // 3. Usage Flow Month with top agent selected (Dark & Light)
@@ -64,7 +64,7 @@
                 isSnapshot: true,
                 initialPeriod: .month,
                 initialSelectedAgent: topAgent
-            ).environmentObject(store)
+            ).environmentObjects(from: store)
             render(drilldownDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_drilldown_dark.png"))
 
             let drilldownLight = DashboardView(
@@ -72,7 +72,7 @@
                 isSnapshot: true,
                 initialPeriod: .month,
                 initialSelectedAgent: topAgent
-            ).environmentObject(store)
+            ).environmentObjects(from: store)
             render(drilldownLight, appearance: .aqua, to: dir.appending(component: "dashboard_drilldown_light.png"))
 
             // 3b. Usage Flow hovered model node preview (Dark & Light)
@@ -82,7 +82,7 @@
                     isSnapshot: true,
                     initialPeriod: .month,
                     previewHoveredTimeModel: topTimeModel
-                ).environmentObject(store)
+                ).environmentObjects(from: store)
                 render(hoverDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_time_hover_dark.png"))
 
                 let hoverLight = DashboardView(
@@ -90,7 +90,7 @@
                     isSnapshot: true,
                     initialPeriod: .month,
                     previewHoveredTimeModel: topTimeModel
-                ).environmentObject(store)
+                ).environmentObjects(from: store)
                 render(hoverLight, appearance: .aqua, to: dir.appending(component: "dashboard_time_hover_light.png"))
 
                 if let topAgent {
@@ -100,7 +100,7 @@
                         initialPeriod: .month,
                         initialSelectedAgent: topAgent,
                         previewHoveredTimeModel: topTimeModel
-                    ).environmentObject(store)
+                    ).environmentObjects(from: store)
                     render(
                         crossHoverDark,
                         appearance: .darkAqua,
@@ -113,7 +113,7 @@
                         initialPeriod: .month,
                         initialSelectedAgent: topAgent,
                         previewHoveredTimeModel: topTimeModel
-                    ).environmentObject(store)
+                    ).environmentObjects(from: store)
                     render(
                         crossHoverLight,
                         appearance: .aqua,
@@ -166,14 +166,14 @@
                 isSnapshot: true,
                 initialPeriod: .month,
                 initialPeriodOffset: -1
-            ).environmentObject(store)
+            ).environmentObjects(from: store)
             render(prevMonthDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_prev_month_dark.png"))
 
             let yearDark = DashboardView(
                 unclipped: true,
                 isSnapshot: true,
                 initialPeriod: .year
-            ).environmentObject(store)
+            ).environmentObjects(from: store)
             render(yearDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_year_dark.png"))
 
             // 4. Idle & Active Working-Now Card previews (Dark & Light)
@@ -181,14 +181,14 @@
                 unclipped: true,
                 isSnapshot: true,
                 overrideLiveAgents: []
-            ).environmentObject(store)
+            ).environmentObjects(from: store)
             render(idleDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_idle_dark.png"))
 
             let idleLight = DashboardView(
                 unclipped: true,
                 isSnapshot: true,
                 overrideLiveAgents: []
-            ).environmentObject(store)
+            ).environmentObjects(from: store)
             render(idleLight, appearance: .aqua, to: dir.appending(component: "dashboard_idle_light.png"))
 
             let sampleLive = buildSampleLiveAgents(from: snapshot)
@@ -197,14 +197,14 @@
                     unclipped: true,
                     isSnapshot: true,
                     overrideLiveAgents: sampleLive
-                ).environmentObject(store)
+                ).environmentObjects(from: store)
                 render(liveDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_live_dark.png"))
 
                 let liveLight = DashboardView(
                     unclipped: true,
                     isSnapshot: true,
                     overrideLiveAgents: sampleLive
-                ).environmentObject(store)
+                ).environmentObjects(from: store)
                 render(liveLight, appearance: .aqua, to: dir.appending(component: "dashboard_live_light.png"))
             }
 
@@ -214,14 +214,14 @@
                 unclipped: true,
                 isSnapshot: true,
                 initialEditingSubs: true
-            ).environmentObject(subPreviewStore)
+            ).environmentObjects(from: subPreviewStore)
             render(subsEditDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_subs_edit_dark.png"))
 
             let subsEditLight = DashboardView(
                 unclipped: true,
                 isSnapshot: true,
                 initialEditingSubs: true
-            ).environmentObject(subPreviewStore)
+            ).environmentObjects(from: subPreviewStore)
             render(subsEditLight, appearance: .aqua, to: dir.appending(component: "dashboard_subs_edit_light.png"))
 
             let ledgerYear = snapshot.calendar.component(.year, from: snapshot.generatedAt)
@@ -243,7 +243,7 @@
                 initialQuickAdd: true,
                 initialDraftAgentID: "antigravity-cli"
             )
-            .environmentObject(subPreviewStore)
+            .environmentObjects(from: subPreviewStore)
             .padding(ZMetrics.contentPadding)
             .frame(width: ZMetrics.popoverWidth)
             render(quickAddCard, appearance: .aqua, to: dir.appending(component: "subscription_quick_add_light.png"))
@@ -257,25 +257,25 @@
                 unclipped: true,
                 isSnapshot: true,
                 overrideQuotas: zhQuotas
-            ).environmentObject(store)
+            ).environmentObjects(from: store)
             render(quotasZhDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_quotas_zh_dark.png"))
 
             // 7. Quota Display Settings Window (Dark & Light) + StatusBar 1-3 provider style previews
             let settingsStore = makeSampleSettingsStore(from: store)
             let settingsState = SettingsWindowState(selectedTab: .menuBar)
             let settingsDark = SettingsWindowView(state: settingsState)
-                .environmentObject(settingsStore)
+                .environmentObjects(from: settingsStore)
             render(settingsDark, appearance: .darkAqua, to: dir.appending(component: "dashboard_settings_dark.png"))
 
             let settingsLight = SettingsWindowView(state: settingsState)
-                .environmentObject(settingsStore)
+                .environmentObjects(from: settingsStore)
             render(settingsLight, appearance: .aqua, to: dir.appending(component: "dashboard_settings_light.png"))
 
             let generalState = SettingsWindowState(selectedTab: .general)
             render(
                 QuotaSettingsView(selectedTab: generalState.selectedTab)
                     .padding(ZMetrics.contentPadding)
-                    .environmentObject(settingsStore)
+                    .environmentObjects(from: settingsStore)
                     .frame(width: ZMetrics.popoverWidth),
                 appearance: .aqua,
                 to: dir.appending(component: "settings_general_light.png")
@@ -283,7 +283,7 @@
             render(
                 QuotaSettingsView(selectedTab: generalState.selectedTab)
                     .padding(ZMetrics.contentPadding)
-                    .environmentObject(settingsStore)
+                    .environmentObjects(from: settingsStore)
                     .frame(width: ZMetrics.popoverWidth),
                 appearance: .darkAqua,
                 to: dir.appending(component: "settings_general_dark.png")
@@ -293,7 +293,7 @@
             render(
                 QuotaSettingsView(selectedTab: providersState.selectedTab)
                     .padding(ZMetrics.contentPadding)
-                    .environmentObject(settingsStore)
+                    .environmentObjects(from: settingsStore)
                     .frame(width: ZMetrics.popoverWidth),
                 appearance: .aqua,
                 to: dir.appending(component: "settings_providers_light.png")
@@ -301,7 +301,7 @@
             render(
                 QuotaSettingsView(selectedTab: providersState.selectedTab)
                     .padding(ZMetrics.contentPadding)
-                    .environmentObject(settingsStore)
+                    .environmentObjects(from: settingsStore)
                     .frame(width: ZMetrics.popoverWidth),
                 appearance: .darkAqua,
                 to: dir.appending(component: "settings_providers_dark.png")
@@ -311,7 +311,7 @@
             render(
                 QuotaSettingsView(selectedTab: menuBarContentState.selectedTab)
                     .padding(ZMetrics.contentPadding)
-                    .environmentObject(settingsStore)
+                    .environmentObjects(from: settingsStore)
                     .frame(width: ZMetrics.popoverWidth),
                 appearance: .aqua,
                 to: dir.appending(component: "settings_menubar_light.png")
@@ -319,7 +319,7 @@
             render(
                 QuotaSettingsView(selectedTab: menuBarContentState.selectedTab)
                     .padding(ZMetrics.contentPadding)
-                    .environmentObject(settingsStore)
+                    .environmentObjects(from: settingsStore)
                     .frame(width: ZMetrics.popoverWidth),
                 appearance: .darkAqua,
                 to: dir.appending(component: "settings_menubar_dark.png")
@@ -338,7 +338,7 @@
                 hasCustomized: true
             )
             let settingsMixedDark = SettingsWindowView(state: settingsState)
-                .environmentObject(mixedSettingsStore)
+                .environmentObjects(from: mixedSettingsStore)
             render(
                 settingsMixedDark,
                 appearance: .darkAqua,
@@ -346,7 +346,7 @@
             )
 
             let settingsMixedLight = SettingsWindowView(state: settingsState)
-                .environmentObject(mixedSettingsStore)
+                .environmentObjects(from: mixedSettingsStore)
             render(
                 settingsMixedLight,
                 appearance: .aqua,
