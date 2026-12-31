@@ -1,5 +1,60 @@
 import Foundation
 
+private enum JSONRPCID: Encodable, Sendable {
+    case string(String)
+    case integer(Int64)
+    case number(Double)
+    case null
+
+    init(raw: Any) {
+        if let string = raw as? String {
+            self = .string(string)
+        } else if let number = raw as? NSNumber {
+            if type(of: number) == type(of: NSNumber(value: true)) {
+                self = .null
+            } else if number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                      let intValue = Int64(exactly: number.doubleValue)
+            {
+                self = .integer(intValue)
+            } else {
+                self = .number(number.doubleValue)
+            }
+        } else {
+            self = .null
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case let .string(value):
+            try container.encode(value)
+        case let .integer(value):
+            try container.encode(value)
+        case let .number(value):
+            try container.encode(value)
+        case .null:
+            try container.encodeNil()
+        }
+    }
+}
+
+private struct MCPToolCallTextContent: Encodable, Sendable {
+    let type = "text"
+    let text: String
+}
+
+private struct MCPToolCallResult: Encodable, Sendable {
+    let content: [MCPToolCallTextContent]
+    let isError: Bool
+}
+
+private struct JSONRPCResultEnvelope<Result: Encodable>: Encodable {
+    let jsonrpc = "2.0"
+    let id: JSONRPCID
+    let result: Result
+}
+
 /// Stateless Streamable HTTP MCP JSON-RPC 2.0 handler served at `POST /mcp`.
 public enum LocalAPIMCPHandler {
     public static let defaultProtocolVersion = "2024-11-05"
@@ -15,6 +70,8 @@ public enum LocalAPIMCPHandler {
     public static func handle(
         body: Data,
         state: LocalAPIStateSnapshot,
+        revision: Int? = nil,
+        cache: LocalAPIResponseCache? = nil,
         now: Date = Date()
     ) -> LocalHTTPResponse {
         let rawObject: Any
@@ -48,7 +105,14 @@ public enum LocalAPIMCPHandler {
         case "tools/list":
             return jsonRPCResult(id: resolvedID, result: ["tools": toolDefinitions()])
         case "tools/call":
-            return handleToolCall(id: resolvedID, params: params, state: state, now: now)
+            return handleToolCall(
+                id: resolvedID,
+                params: params,
+                state: state,
+                revision: revision,
+                cache: cache,
+                now: now
+            )
         default:
             return jsonRPCError(id: resolvedID, code: -32601, message: "Method not found: \(method)")
         }
@@ -78,6 +142,8 @@ public enum LocalAPIMCPHandler {
         id: Any,
         params: [String: Any],
         state: LocalAPIStateSnapshot,
+        revision: Int?,
+        cache: LocalAPIResponseCache?,
         now: Date
     ) -> LocalHTTPResponse {
         guard let name = params["name"] as? String, !name.isEmpty else {
@@ -87,40 +153,105 @@ public enum LocalAPIMCPHandler {
         let provider = arguments["provider"] as? String
 
         do {
-            let encodedData: Data
-            switch name {
-            case "quota_status":
-                let payload = LocalAPIRouter.buildQuotaPayload(state: state, provider: provider, now: now)
-                encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
-            case "usage_summary":
-                let payload = LocalAPIRouter.buildUsagePayload(state: state, now: now)
-                encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
-            case "quota_history":
-                let payload = LocalAPIRouter.buildHistoryPayload(state: state, provider: provider)
-                encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
-            case "provider_health":
-                let payload = LocalAPIRouter.buildHealthPayload(state: state, now: now)
-                encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
-            default:
+            guard let text = try resolveToolPayloadText(
+                name: name,
+                provider: provider,
+                state: state,
+                revision: revision,
+                cache: cache,
+                now: now
+            ) else {
                 return jsonRPCError(id: id, code: -32602, message: "Unknown tool: \(name)")
             }
-            let text = String(bytes: encodedData, encoding: .utf8) ?? "{}"
-            let result: [String: Any] = [
-                "content": [
-                    [
-                        "type": "text",
-                        "text": text
-                    ]
-                ],
-                "isError": false
-            ]
-            return jsonRPCResult(id: id, result: result)
+            let envelope = JSONRPCResultEnvelope(
+                id: JSONRPCID(raw: id),
+                result: MCPToolCallResult(
+                    content: [MCPToolCallTextContent(text: text)],
+                    isError: false
+                )
+            )
+            return encodeEnvelope(envelope)
         } catch {
             return jsonRPCError(id: id, code: -32603, message: "Internal error encoding tool result.")
         }
     }
 
-    private static func toolDefinitions() -> [[String: Any]] {
+    private static func resolveToolPayloadText(
+        name: String,
+        provider: String?,
+        state: LocalAPIStateSnapshot,
+        revision: Int?,
+        cache: LocalAPIResponseCache?,
+        now: Date
+    ) throws -> String? {
+        guard let routePath = toolRoutePath(for: name) else { return nil }
+
+        let queryItems: [String: String] = provider.map { ["provider": $0] } ?? [:]
+        let cacheKey = LocalAPIRouter.makeCacheKey(
+            routePath: routePath,
+            queryItems: queryItems,
+            state: state,
+            revision: revision,
+            now: now
+        )
+        if let cache, let cacheKey, let cachedText = cache.text(for: cacheKey) {
+            return cachedText
+        }
+
+        let encodedData: Data
+        switch name {
+        case "quota_status":
+            let payload = LocalAPIRouter.buildQuotaPayload(state: state, provider: provider, now: now)
+            encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
+        case "usage_summary":
+            let payload = LocalAPIRouter.buildUsagePayload(state: state, now: now)
+            encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
+        case "quota_history":
+            let payload = LocalAPIRouter.buildHistoryPayload(state: state, provider: provider)
+            encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
+        default:
+            let payload = LocalAPIRouter.buildHealthPayload(state: state, now: now)
+            encodedData = try LocalAPIRouter.encodeISO8601JSON(payload)
+        }
+
+        let text = String(bytes: encodedData, encoding: .utf8) ?? "{}"
+        if let cache, let cacheKey {
+            cache.store(encodedData, for: cacheKey, utf8Text: text)
+        }
+        return text
+    }
+
+    private static func toolRoutePath(for name: String) -> String? {
+        switch name {
+        case "quota_status":
+            "/v1/quota"
+        case "usage_summary":
+            "/v1/usage"
+        case "quota_history":
+            "/v1/history"
+        case "provider_health":
+            "/v1/health"
+        default:
+            nil
+        }
+    }
+
+    private static func encodeEnvelope(_ envelope: some Encodable) -> LocalHTTPResponse {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(envelope) else {
+            return LocalHTTPResponse.error(
+                statusCode: 500,
+                reasonPhrase: "Internal Server Error",
+                message: "Failed to serialize JSON-RPC response."
+            )
+        }
+        return LocalHTTPResponse.json(body: data)
+    }
+}
+
+private extension LocalAPIMCPHandler {
+    static func toolDefinitions() -> [[String: Any]] {
         let providerProperty: [String: Any] = [
             "type": "string",
             "description": "Optional canonical provider key filter (for example: claude, codex, z.ai)."
@@ -163,7 +294,7 @@ public enum LocalAPIMCPHandler {
         ]
     }
 
-    private static func jsonRPCResult(id: Any, result: [String: Any]) -> LocalHTTPResponse {
+    static func jsonRPCResult(id: Any, result: [String: Any]) -> LocalHTTPResponse {
         let envelope: [String: Any] = [
             "jsonrpc": "2.0",
             "id": id,
@@ -172,7 +303,7 @@ public enum LocalAPIMCPHandler {
         return serializeEnvelope(envelope)
     }
 
-    private static func jsonRPCError(id: Any, code: Int, message: String) -> LocalHTTPResponse {
+    static func jsonRPCError(id: Any, code: Int, message: String) -> LocalHTTPResponse {
         let envelope: [String: Any] = [
             "jsonrpc": "2.0",
             "id": id,
@@ -184,7 +315,7 @@ public enum LocalAPIMCPHandler {
         return serializeEnvelope(envelope)
     }
 
-    private static func serializeEnvelope(_ envelope: [String: Any]) -> LocalHTTPResponse {
+    static func serializeEnvelope(_ envelope: [String: Any]) -> LocalHTTPResponse {
         guard let data = try? JSONSerialization.data(
             withJSONObject: envelope,
             options: [.sortedKeys]

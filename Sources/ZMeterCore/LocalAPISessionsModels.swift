@@ -52,7 +52,7 @@ public struct LocalAPISessionItem: Codable, Equatable, Sendable {
     public let omittedTurnCount: Int?
     public let turns: [LocalAPISessionTurnItem]
 
-    public init(from session: IndexedSession) {
+    public init(from session: IndexedSession, includeTurns: Bool = true) {
         id = session.id
         agentID = session.agentID
         agentName = session.agentDisplayName
@@ -75,11 +75,12 @@ public struct LocalAPISessionItem: Codable, Equatable, Sendable {
         let omitted = session.omittedTurnCount
         turnsTruncated = omitted > 0 ? true : nil
         omittedTurnCount = omitted > 0 ? omitted : nil
-        turns = session.turns.map(LocalAPISessionTurnItem.init(from:))
+        turns = includeTurns ? session.turns.map(LocalAPISessionTurnItem.init(from:)) : []
     }
 }
 
 /// JSON payload returned by `GET /v1/sessions`.
+/// Per-turn `turns` arrays are omitted by default (`[]`) unless `include_turns=true` is passed.
 public struct LocalAPISessionsPayload: Codable, Equatable, Sendable {
     public let schemaVersion: Int
     public let generatedAt: Date
@@ -127,7 +128,10 @@ public extension LocalAPIRouter {
         )
         let filtered = SessionQueryEngine.filterAndSort(sessions: state.sessions, query: query)
         let limit = parseSessionsLimit(queryItems["limit"])
-        let bounded = filtered.prefix(limit).map(LocalAPISessionItem.init(from:))
+        let includeTurns = parseBoolQueryParameter(queryItems["include_turns"], defaultValue: false)
+        let bounded = filtered.prefix(limit).map {
+            LocalAPISessionItem(from: $0, includeTurns: includeTurns)
+        }
         return LocalAPISessionsPayload(
             schemaVersion: state.cachedSnapshot.schemaVersion,
             generatedAt: state.capturedAt,
@@ -135,6 +139,20 @@ public extension LocalAPIRouter {
             filteredCount: filtered.count,
             sessions: Array(bounded)
         )
+    }
+
+    private static func parseBoolQueryParameter(_ raw: String?, defaultValue: Bool) -> Bool {
+        guard let raw = trimmedNonEmpty(raw)?.lowercased() else {
+            return defaultValue
+        }
+        switch raw {
+        case "1", "true", "yes":
+            return true
+        case "0", "false", "no":
+            return false
+        default:
+            return defaultValue
+        }
     }
 
     private static func parseSessionDateFilter(queryItems: [String: String]) -> SessionDateFilter {

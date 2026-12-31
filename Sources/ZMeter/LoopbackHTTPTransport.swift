@@ -21,12 +21,15 @@ struct LoopbackHTTPResponsePayload {
 
 /// Shared IPv4 loopback (`127.0.0.1`) HTTP/1.1 listener transport owning a serial `DispatchQueue`,
 /// an `NWListener`, bounded concurrent connection tracking, and incremental request framing.
-/// All listener and connection callbacks execute on `queue`.
+/// All listener and socket lifecycle callbacks execute on `queue`; when `workerQueueLabel` is set,
+/// request handling and response serialization execute concurrently on a dedicated worker queue and
+/// hop back to `queue` to send the response and cancel the connection timeout.
 final class LoopbackHTTPTransport: @unchecked Sendable {
     struct Configuration: Sendable {
         let queueLabel: String
         let maxConcurrentConnections: Int
         var requestTimeoutSeconds: TimeInterval = LocalAPIHTTPConstants.requestTimeoutSeconds
+        var workerQueueLabel: String?
     }
 
     struct Handlers {
@@ -49,6 +52,7 @@ final class LoopbackHTTPTransport: @unchecked Sendable {
     }
 
     let queue: DispatchQueue
+    private let workerQueue: DispatchQueue?
     private let maxConcurrentConnections: Int
     private let requestTimeoutSeconds: TimeInterval
 
@@ -58,6 +62,9 @@ final class LoopbackHTTPTransport: @unchecked Sendable {
 
     init(configuration: Configuration) {
         queue = DispatchQueue(label: configuration.queueLabel, qos: .utility)
+        workerQueue = configuration.workerQueueLabel.map {
+            DispatchQueue(label: $0, qos: .utility, attributes: .concurrent)
+        }
         maxConcurrentConnections = max(1, configuration.maxConcurrentConnections)
         requestTimeoutSeconds = configuration.requestTimeoutSeconds
     }
@@ -160,6 +167,7 @@ final class LoopbackHTTPTransport: @unchecked Sendable {
         let session = LoopbackHTTPConnection(
             connection: connection,
             queue: queue,
+            workerQueue: workerQueue,
             timeoutSeconds: requestTimeoutSeconds,
             handlers: handlers
         )
@@ -177,11 +185,13 @@ private final class LoopbackHTTPConnection {
 
     private let connection: NWConnection
     private let queue: DispatchQueue
+    private let workerQueue: DispatchQueue?
     private let timeoutSeconds: TimeInterval
     private let handlers: LoopbackHTTPTransport.Handlers
 
     private var buffer = Data()
     private var timeoutWorkItem: DispatchWorkItem?
+    private var isHandlingRequest = false
     private var isSending = false
     private var finished = false
     var onComplete: (() -> Void)?
@@ -189,11 +199,13 @@ private final class LoopbackHTTPConnection {
     init(
         connection: NWConnection,
         queue: DispatchQueue,
+        workerQueue: DispatchQueue?,
         timeoutSeconds: TimeInterval,
         handlers: LoopbackHTTPTransport.Handlers
     ) {
         self.connection = connection
         self.queue = queue
+        self.workerQueue = workerQueue
         self.timeoutSeconds = timeoutSeconds
         self.handlers = handlers
     }
@@ -222,12 +234,12 @@ private final class LoopbackHTTPConnection {
     }
 
     private func receiveNextChunk() {
-        guard !finished, !isSending else { return }
+        guard !finished, !isSending, !isHandlingRequest else { return }
         let remaining = max(1, (LocalAPIHTTPConstants.maxRequestBytes + 1) - buffer.count)
         let chunkLimit = min(Self.readChunkLimit, remaining)
         connection
             .receive(minimumIncompleteLength: 1, maximumLength: chunkLimit) { [weak self] data, _, isComplete, error in
-                guard let self, !finished, !isSending else { return }
+                guard let self, !finished, !isSending, !isHandlingRequest else { return }
                 if let data, !data.isEmpty {
                     buffer.append(data)
                 }
@@ -238,7 +250,7 @@ private final class LoopbackHTTPConnection {
 
                 switch LocalHTTPParser.parseIncremental(buffer) {
                 case let .complete(request):
-                    sendAndClose(handlers.onRequest(request))
+                    dispatchRequest(request)
                 case let .failed(errorResponse):
                     sendAndClose(handlers.onParseFailure(errorResponse))
                 case .incomplete:
@@ -253,6 +265,24 @@ private final class LoopbackHTTPConnection {
                     }
                 }
             }
+    }
+
+    private func dispatchRequest(_ request: LocalHTTPRequest) {
+        guard !finished, !isSending, !isHandlingRequest else { return }
+        isHandlingRequest = true
+        guard let workerQueue else {
+            sendAndClose(handlers.onRequest(request))
+            return
+        }
+        let onRequest = handlers.onRequest
+        let controlQueue = queue
+        workerQueue.async { [weak self] in
+            let payload = onRequest(request)
+            controlQueue.async { [weak self] in
+                guard let self, !finished, !isSending else { return }
+                sendAndClose(payload)
+            }
+        }
     }
 
     private func sendAndClose(_ payload: LoopbackHTTPResponsePayload) {
