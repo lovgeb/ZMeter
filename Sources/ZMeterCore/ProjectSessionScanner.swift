@@ -6,17 +6,29 @@ public struct ProjectSessionScanStats: Equatable, Sendable {
     public var filesParsed = 0
     public var cacheHits = 0
     public var tailAppends = 0
+    public var directoriesVisited = 0
+    public var hotPathsRestatted = 0
+    public var coldReconciliationSweeps = 0
+    public var summaryRebuilds = 0
 
     public init(
         filesStatted: Int = 0,
         filesParsed: Int = 0,
         cacheHits: Int = 0,
-        tailAppends: Int = 0
+        tailAppends: Int = 0,
+        directoriesVisited: Int = 0,
+        hotPathsRestatted: Int = 0,
+        coldReconciliationSweeps: Int = 0,
+        summaryRebuilds: Int = 0
     ) {
         self.filesStatted = filesStatted
         self.filesParsed = filesParsed
         self.cacheHits = cacheHits
         self.tailAppends = tailAppends
+        self.directoriesVisited = directoriesVisited
+        self.hotPathsRestatted = hotPathsRestatted
+        self.coldReconciliationSweeps = coldReconciliationSweeps
+        self.summaryRebuilds = summaryRebuilds
     }
 }
 
@@ -30,6 +42,8 @@ public struct ProjectSessionScanStats: Equatable, Sendable {
 public final class ProjectSessionScanner: @unchecked Sendable {
     public static let shared = ProjectSessionScanner()
     public static let defaultCacheName = "project-sessions-v2.json"
+    public static let defaultColdReconciliationInterval: TimeInterval = SessionFileDiscovery
+        .defaultColdReconciliationInterval
 
     enum SourceKind {
         case claude
@@ -80,7 +94,9 @@ public final class ProjectSessionScanner: @unchecked Sendable {
     private let customCodexRoots: [URL]?
     private var store: IncrementalJSONLSessionStore<CachedSessionFile>
     private var revision: UInt64 = 0
+    private var cachedSummary: ProjectUsageSummary?
     private var storedLastScanStats = ProjectSessionScanStats()
+    private var storedSummaryRebuildCount = 0
     let dates = ReaderDateParsers()
 
     var nowProvider: () -> Date = Date.init
@@ -92,7 +108,8 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         codexRoots: [URL]? = nil,
         cacheName: String? = ProjectSessionScanner.defaultCacheName,
         cacheDir: URL = ReaderDiskCache.cacheDir,
-        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval,
+        coldReconciliationInterval: TimeInterval = ProjectSessionScanner.defaultColdReconciliationInterval
     ) {
         customClaudeRoots = claudeRoots
         customOmpRoots = ompRoots
@@ -100,7 +117,8 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         store = IncrementalJSONLSessionStore(
             cacheName: cacheName,
             cacheDir: cacheDir,
-            coldThrottleInterval: coldThrottleInterval
+            coldThrottleInterval: coldThrottleInterval,
+            coldReconciliationInterval: coldReconciliationInterval
         )
     }
 
@@ -108,6 +126,12 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return storedLastScanStats
+    }
+
+    var summaryRebuildCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedSummaryRebuildCount
     }
 
     public func summary(forceFullScan: Bool = false, completion: @escaping (ProjectUsageSummary) -> Void) {
@@ -124,30 +148,49 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         let timeZone = timeZoneProvider()
         dates.syncTimeZone(timeZone)
 
-        let files = SessionFileDiscovery.collectJSONLFiles(sources: [
-            (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
-            (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
-            (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
-        ])
         let request = IncrementalSessionSyncRequest(
             now: now,
             timeZoneID: timeZone.identifier,
             forceFullScan: forceFullScan
         )
-        let syncResult = store.sync(files: files, request: request) { file, existing in
+        let syncResult = store.sync(
+            sources: [
+                (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
+                (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
+                (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
+            ],
+            request: request
+        ) { file, existing in
             parseSessionFile(file, existing: existing)
         }
         if syncResult.didChange {
             revision &+= 1
         }
 
+        let summary: ProjectUsageSummary
+        let summaryRebuilds: Int
+        if let cachedSummary, !syncResult.didChange, !syncResult.timeZoneChanged {
+            summary = cachedSummary
+            summaryRebuilds = 0
+        } else {
+            let rebuilt = buildSummary()
+            cachedSummary = rebuilt
+            summary = rebuilt
+            summaryRebuilds = 1
+            storedSummaryRebuildCount += 1
+        }
+
         storedLastScanStats = ProjectSessionScanStats(
             filesStatted: syncResult.filesStatted,
             filesParsed: syncResult.filesParsed,
             cacheHits: syncResult.cacheHits,
-            tailAppends: syncResult.tailAppends
+            tailAppends: syncResult.tailAppends,
+            directoriesVisited: syncResult.directoriesVisited,
+            hotPathsRestatted: syncResult.hotPathsRestatted,
+            coldReconciliationSweeps: syncResult.coldReconciliationSweeps,
+            summaryRebuilds: summaryRebuilds
         )
-        return buildSummary()
+        return summary
     }
 }
 

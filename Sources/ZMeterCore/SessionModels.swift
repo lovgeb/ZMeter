@@ -213,6 +213,10 @@ public struct SessionIndexScanStats: Equatable, Sendable {
     public var tailAppends = 0
     public var sqliteOpened = 0
     public var sessionCount = 0
+    public var directoriesVisited = 0
+    public var hotPathsRestatted = 0
+    public var coldReconciliationSweeps = 0
+    public var indexRebuilds = 0
 
     public init(
         filesStatted: Int = 0,
@@ -220,7 +224,11 @@ public struct SessionIndexScanStats: Equatable, Sendable {
         cacheHits: Int = 0,
         tailAppends: Int = 0,
         sqliteOpened: Int = 0,
-        sessionCount: Int = 0
+        sessionCount: Int = 0,
+        directoriesVisited: Int = 0,
+        hotPathsRestatted: Int = 0,
+        coldReconciliationSweeps: Int = 0,
+        indexRebuilds: Int = 0
     ) {
         self.filesStatted = filesStatted
         self.filesParsed = filesParsed
@@ -228,6 +236,10 @@ public struct SessionIndexScanStats: Equatable, Sendable {
         self.tailAppends = tailAppends
         self.sqliteOpened = sqliteOpened
         self.sessionCount = sessionCount
+        self.directoriesVisited = directoriesVisited
+        self.hotPathsRestatted = hotPathsRestatted
+        self.coldReconciliationSweeps = coldReconciliationSweeps
+        self.indexRebuilds = indexRebuilds
     }
 }
 

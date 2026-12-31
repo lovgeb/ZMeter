@@ -121,9 +121,19 @@ public enum ProjectPathSanitizer {
         return stack.joined(separator: "/")
     }
 
+    private static let hexASCII: [UInt8] = Array("0123456789abcdef".utf8)
+
     static func sha256Hex(_ input: String) -> String {
         let digest = SHA256.hash(data: Data(input.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return String(unsafeUninitializedCapacity: 64) { buffer in
+            var index = 0
+            for byte in digest {
+                buffer[index] = hexASCII[Int(byte >> 4)]
+                buffer[index + 1] = hexASCII[Int(byte & 0x0F)]
+                index += 2
+            }
+            return index
+        }
     }
 
     private static func resolveDisambiguatorLength(for group: [ProjectIdentity]) -> Int {

@@ -16,6 +16,8 @@ public final class SessionIndexScanner: @unchecked Sendable {
     public static let shared = SessionIndexScanner()
     public static let defaultMaxTurnsPerSession = 250
     public static let defaultCacheName = "session-index-v2.json"
+    public static let defaultColdReconciliationInterval: TimeInterval = SessionFileDiscovery
+        .defaultColdReconciliationInterval
 
     enum SourceKind: String, Codable, Equatable {
         case claude
@@ -54,6 +56,11 @@ public final class SessionIndexScanner: @unchecked Sendable {
         let sessions: [IndexedSession]
     }
 
+    private struct T3LoadResult {
+        let sessions: [IndexedSession]
+        let didChange: Bool
+    }
+
     private let queue = DispatchQueue(label: "zmeter.session.index", qos: .utility)
     private let lock = NSLock()
     private let customClaudeRoots: [URL]?
@@ -63,7 +70,10 @@ public final class SessionIndexScanner: @unchecked Sendable {
     private let maxTurnsPerSession: Int
     private var store: IncrementalJSONLSessionStore<CachedSessionFile>
     private var cachedT3: CachedT3Sessions?
+    private var cachedPricingFingerprint: String?
+    private var cachedSessions: [IndexedSession]?
     private var storedLastScanStats = SessionIndexScanStats()
+    private var storedSessionRebuildCount = 0
     let dates = ReaderDateParsers()
 
     var nowProvider: () -> Date = Date.init
@@ -77,6 +87,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
         cacheName: String? = SessionIndexScanner.defaultCacheName,
         cacheDir: URL = ReaderDiskCache.cacheDir,
         coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval,
+        coldReconciliationInterval: TimeInterval = SessionIndexScanner.defaultColdReconciliationInterval,
         maxTurnsPerSession: Int = SessionIndexScanner.defaultMaxTurnsPerSession
     ) {
         customClaudeRoots = claudeRoots
@@ -87,7 +98,8 @@ public final class SessionIndexScanner: @unchecked Sendable {
         store = IncrementalJSONLSessionStore(
             cacheName: cacheName,
             cacheDir: cacheDir,
-            coldThrottleInterval: coldThrottleInterval
+            coldThrottleInterval: coldThrottleInterval,
+            coldReconciliationInterval: coldReconciliationInterval
         )
     }
 
@@ -95,6 +107,12 @@ public final class SessionIndexScanner: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return storedLastScanStats
+    }
+
+    var sessionRebuildCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedSessionRebuildCount
     }
 
     /// Scans local session logs asynchronously on the scanner's background `.utility` queue.
@@ -121,19 +139,69 @@ public final class SessionIndexScanner: @unchecked Sendable {
         let timeZone = timeZoneProvider()
         dates.syncTimeZone(timeZone)
 
-        let files = SessionFileDiscovery.collectJSONLFiles(sources: [
-            (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
-            (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
-            (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
-        ])
+        let syncResult = syncJSONLSessions(
+            now: now,
+            timeZone: timeZone,
+            pricingResolver: pricingResolver,
+            forceFullScan: forceFullScan
+        )
+        if syncResult.timeZoneChanged {
+            cachedT3 = nil
+        }
+
+        var stats = SessionIndexScanStats(
+            filesStatted: syncResult.filesStatted,
+            filesParsed: syncResult.filesParsed,
+            cacheHits: syncResult.cacheHits,
+            tailAppends: syncResult.tailAppends,
+            directoriesVisited: syncResult.directoriesVisited,
+            hotPathsRestatted: syncResult.hotPathsRestatted,
+            coldReconciliationSweeps: syncResult.coldReconciliationSweeps
+        )
+        let t3Result = loadT3Sessions(
+            pricingResolver: pricingResolver,
+            timeZone: timeZone,
+            forceFullScan: forceFullScan,
+            stats: &stats
+        )
+
+        let allSessions: [IndexedSession]
+        if let cachedSessions, !syncResult.didChange, !t3Result.didChange, !syncResult.timeZoneChanged {
+            allSessions = cachedSessions
+        } else {
+            let rebuilt = collectAllSessions(t3Sessions: t3Result.sessions)
+            cachedSessions = rebuilt
+            allSessions = rebuilt
+            stats.indexRebuilds = 1
+            storedSessionRebuildCount += 1
+        }
+        stats.sessionCount = allSessions.count
+        storedLastScanStats = stats
+        return allSessions
+    }
+
+    private func syncJSONLSessions(
+        now: Date,
+        timeZone: TimeZone,
+        pricingResolver: LocalPricingResolver,
+        forceFullScan: Bool
+    ) -> IncrementalSessionSyncResult {
+        let pricingFingerprint = pricingResolver.pricingFingerprint
+        let pricingChanged = cachedPricingFingerprint != nil && cachedPricingFingerprint != pricingFingerprint
+        cachedPricingFingerprint = pricingFingerprint
+
         let request = IncrementalSessionSyncRequest(
             now: now,
             timeZoneID: timeZone.identifier,
-            forceFullScan: forceFullScan
+            forceFullScan: forceFullScan,
+            cacheInvalidated: pricingChanged
         )
-        let pricingFingerprint = pricingResolver.pricingFingerprint
-        let syncResult = store.sync(
-            files: files,
+        return store.sync(
+            sources: [
+                (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
+                (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
+                (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
+            ],
             request: request,
             canReuse: { $0.pricingFingerprint == pricingFingerprint },
             parse: { file, existing in
@@ -145,41 +213,22 @@ public final class SessionIndexScanner: @unchecked Sendable {
                 )
             }
         )
-        if syncResult.timeZoneChanged {
-            cachedT3 = nil
-        }
-
-        var stats = SessionIndexScanStats(
-            filesStatted: syncResult.filesStatted,
-            filesParsed: syncResult.filesParsed,
-            cacheHits: syncResult.cacheHits,
-            tailAppends: syncResult.tailAppends
-        )
-        let t3Sessions = loadT3Sessions(
-            pricingResolver: pricingResolver,
-            timeZone: timeZone,
-            forceFullScan: forceFullScan,
-            stats: &stats
-        )
-        let allSessions = collectAllSessions(t3Sessions: t3Sessions)
-        stats.sessionCount = allSessions.count
-        storedLastScanStats = stats
-        return allSessions
     }
 }
 
 extension SessionIndexScanner {
-    func loadT3Sessions(
+    private func loadT3Sessions(
         pricingResolver: LocalPricingResolver,
         timeZone: TimeZone,
         forceFullScan: Bool,
         stats: inout SessionIndexScanStats
-    ) -> [IndexedSession] {
+    ) -> T3LoadResult {
         let reader = customT3Reader ?? T3Reader.shared
         let dbPath = reader.dbURL.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: dbPath) else {
+            let hadCached = cachedT3 != nil
             cachedT3 = nil
-            return []
+            return T3LoadResult(sessions: [], didChange: hadCached)
         }
 
         let pricingFingerprint = pricingResolver.pricingFingerprint
@@ -192,7 +241,7 @@ extension SessionIndexScanner {
            cachedT3.pricingFingerprint == pricingFingerprint
         {
             stats.cacheHits += 1
-            return cachedT3.sessions
+            return T3LoadResult(sessions: cachedT3.sessions, didChange: false)
         }
 
         stats.sqliteOpened += 1
@@ -208,8 +257,10 @@ extension SessionIndexScanner {
                 pricingFingerprint: pricingFingerprint,
                 sessions: sessions
             )
+        } else {
+            cachedT3 = nil
         }
-        return sessions
+        return T3LoadResult(sessions: sessions, didChange: true)
     }
 
     func collectAllSessions(t3Sessions: [IndexedSession]) -> [IndexedSession] {

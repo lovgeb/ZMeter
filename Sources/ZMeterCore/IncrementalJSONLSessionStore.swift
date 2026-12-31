@@ -16,6 +16,9 @@ struct DiscoveredSessionFile<SourceKind> {
 }
 
 enum SessionFileDiscovery {
+    /// Periodic reconciliation sweep interval to catch APFS appends to cold (>24h) files.
+    static let defaultColdReconciliationInterval: TimeInterval = 15 * 60
+
     static func claudeRoots(custom: [URL]?) -> [URL] {
         if let custom { return custom }
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -83,6 +86,19 @@ struct IncrementalSessionSyncRequest {
     let now: Date
     let timeZoneID: String
     let forceFullScan: Bool
+    let cacheInvalidated: Bool
+
+    init(
+        now: Date,
+        timeZoneID: String,
+        forceFullScan: Bool,
+        cacheInvalidated: Bool = false
+    ) {
+        self.now = now
+        self.timeZoneID = timeZoneID
+        self.forceFullScan = forceFullScan
+        self.cacheInvalidated = cacheInvalidated
+    }
 }
 
 struct IncrementalSessionSyncResult: Equatable {
@@ -90,23 +106,100 @@ struct IncrementalSessionSyncResult: Equatable {
     var filesParsed = 0
     var cacheHits = 0
     var tailAppends = 0
+    var directoriesVisited = 0
+    var hotPathsRestatted = 0
+    var coldReconciliationSweeps = 0
     var didChange = false
     var timeZoneChanged = false
 }
 
+struct TrackedSessionRootState: Equatable {
+    let sourceIndex: Int
+    let exists: Bool
+}
+
+struct TrackedSessionDirectoryState {
+    var mtime: Date
+    var sourceIndex: Int
+    var files: Set<String>
+    var subdirectories: Set<String>
+}
+
+struct SessionStoreSyncHandlers<Entry, SourceKind> {
+    let canReuse: (Entry) -> Bool
+    let parse: (DiscoveredSessionFile<SourceKind>, Entry?) -> Entry?
+}
+
+struct SessionStoreWalkContext {
+    let request: IncrementalSessionSyncRequest
+    var result: IncrementalSessionSyncResult
+    var updatedKeys = Set<String>()
+    var activeKeys = Set<String>()
+    var activePaths = Set<String>()
+    var visitedDirs = Set<String>()
+    var dirty: Bool
+
+    init(request: IncrementalSessionSyncRequest, timeZoneChanged: Bool) {
+        self.request = request
+        result = IncrementalSessionSyncResult(timeZoneChanged: timeZoneChanged)
+        dirty = timeZoneChanged
+    }
+}
+
+struct DirectoryWalkTarget<SourceKind> {
+    let url: URL
+    let dirPath: String
+    let mtime: Date
+    let sourceIndex: Int
+    let kind: SourceKind
+
+    func child(_ subdir: PendingWalkSubdirectory) -> DirectoryWalkTarget<SourceKind> {
+        DirectoryWalkTarget(
+            url: subdir.url,
+            dirPath: subdir.dirPath,
+            mtime: subdir.mtime,
+            sourceIndex: sourceIndex,
+            kind: kind
+        )
+    }
+}
+
+struct PendingWalkSubdirectory {
+    let url: URL
+    let dirPath: String
+    let mtime: Date
+}
+
+struct DirectoryScanSnapshot {
+    var files = Set<String>()
+    var subdirectories = Set<String>()
+    var childDirectories: [PendingWalkSubdirectory] = []
+}
+
 struct IncrementalJSONLSessionStore<Entry: IncrementalSessionCacheEntry & Codable> {
-    private let cacheName: String?
-    private let cacheDir: URL
-    private var cache: PartitionedDictionaryCache<Entry>
-    private var cachedTimeZoneID: String?
+    let cacheName: String?
+    let cacheDir: URL
+    let coldReconciliationInterval: TimeInterval
+    var cache: PartitionedDictionaryCache<Entry>
+    var cachedTimeZoneID: String?
+    var trackedRoots: [String: TrackedSessionRootState] = [:]
+    var trackedDirectories: [String: TrackedSessionDirectoryState] = [:]
+    var pathToCacheKey: [String: String] = [:]
+    var cacheKeyToPath: [String: String] = [:]
+    var pathToSourceIndex: [String: Int] = [:]
+    var retryKeys = Set<String>()
+    var hasCompletedFullScan = false
+    var lastColdSweepAt: Date?
 
     init(
         cacheName: String?,
         cacheDir: URL,
-        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval
+        coldThrottleInterval: TimeInterval = ReaderDiskCache.defaultColdThrottleInterval,
+        coldReconciliationInterval: TimeInterval = SessionFileDiscovery.defaultColdReconciliationInterval
     ) {
         self.cacheName = cacheName
         self.cacheDir = cacheDir
+        self.coldReconciliationInterval = coldReconciliationInterval
         cache = PartitionedDictionaryCache(coldThrottleInterval: coldThrottleInterval)
     }
 
@@ -169,7 +262,7 @@ struct IncrementalJSONLSessionStore<Entry: IncrementalSessionCacheEntry & Codabl
         return result
     }
 
-    private mutating func loadCacheIfNeeded(now: Date) {
+    mutating func loadCacheIfNeeded(now: Date) {
         guard !cache.loaded else { return }
         cache.loaded = true
         if let cacheName {
@@ -177,7 +270,7 @@ struct IncrementalJSONLSessionStore<Entry: IncrementalSessionCacheEntry & Codabl
         }
     }
 
-    private mutating func resolveFile<SourceKind>(
+    mutating func resolveFile<SourceKind>(
         _ file: DiscoveredSessionFile<SourceKind>,
         request: IncrementalSessionSyncRequest,
         canReuse: (Entry) -> Bool,
@@ -189,14 +282,23 @@ struct IncrementalJSONLSessionStore<Entry: IncrementalSessionCacheEntry & Codabl
         let reusableEntry: Entry? = existing.flatMap { canReuse($0) ? $0 : nil }
 
         if let reusableEntry, Self.isExactCacheHit(reusableEntry, size: file.size, mtimeSec: mtimeSec) {
+            retryKeys.remove(file.cacheKey)
             result.cacheHits += 1
             return false
         }
 
         let isTailAppend = reusableEntry.map { Self.isTailAppendCandidate($0, size: file.size) } ?? false
         let seed = isTailAppend ? reusableEntry : nil
-        guard let parsed = parse(file, seed) else { return false }
+        guard let parsed = parse(file, seed) else {
+            if request.now.timeIntervalSince(file.mtime) <= ReaderDiskCache.defaultHotWindow {
+                retryKeys.insert(file.cacheKey)
+            } else {
+                retryKeys.remove(file.cacheKey)
+            }
+            return false
+        }
 
+        retryKeys.remove(file.cacheKey)
         if isTailAppend {
             result.tailAppends += 1
         } else {
