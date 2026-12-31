@@ -78,6 +78,7 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
 /// Typed scroll anchors for deep-linking to specific cards within embedded Settings tabs.
 enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
     case keepAwake = "settings-section-keep-awake"
+    case localRuntimes = "settings-section-local-runtimes"
 
     var id: String { rawValue }
 
@@ -85,6 +86,8 @@ enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hasha
         switch self {
         case .keepAwake:
             .general
+        case .localRuntimes:
+            .providers
         }
     }
 }

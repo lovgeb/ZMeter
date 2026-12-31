@@ -12,6 +12,23 @@ struct OnboardingDetectedProviderItem: Identifiable, Equatable {
     let isConfigured: Bool
 }
 
+/// Live monitoring state for a detected local LLM runtime in the onboarding checklist.
+enum OnboardingLocalRuntimeStatus: Equatable, Sendable {
+    case running
+    case monitored
+    case paused
+}
+
+/// Lightweight view model representing a detected local LLM runtime inside the
+/// dedicated `LOCAL RUNTIMES` subsection of the onboarding checklist card.
+struct OnboardingLocalRuntimeItem: Identifiable, Equatable {
+    var id: String { kind.rawValue }
+    let kind: LocalRuntimeKind
+    let displayName: String
+    let iconClientID: String
+    let status: OnboardingLocalRuntimeStatus
+}
+
 extension Store {
     static let onboardingDismissedDefaultsKey = "onboardingChecklistDismissed.v1"
 
@@ -45,13 +62,23 @@ extension Store {
     }
 
     /// Opens Settings directly on the Providers tab with the requested provider's
-    /// credential editor expanded.
+    /// credential editor expanded. Local runtimes route to `LOCAL RUNTIMES` instead.
     func openProviderSetup(forProvider providerKey: String) {
         let normalized = ProviderCatalog.normalizeProviderKey(providerKey)
+        if LocalRuntimeKind(rawValue: normalized) != nil {
+            openLocalRuntimesSettings()
+            return
+        }
         if !normalized.isEmpty {
             settingsExpandedProviderKey = normalized
         }
         openSettings(tab: .providers)
+    }
+
+    /// Opens Settings directly on the Providers tab focused on `LocalRuntimesSettingsSection`.
+    func openLocalRuntimesSettings() {
+        settingsExpandedProviderKey = nil
+        openSettings(tab: .providers, section: .localRuntimes)
     }
 
     /// Copies the CLI sign-in command (`tokscale login`) to the system pasteboard.
@@ -59,15 +86,18 @@ extension Store {
         copyToPasteboard(Self.tokscaleLoginCommand)
     }
 
-    /// Builds the deterministically sorted list of locally detected catalog
-    /// providers for the inline onboarding checklist.
+    /// Builds the deterministically sorted list of locally detected cloud/agent catalog
+    /// providers (excluding local LLM runtimes) for the inline onboarding checklist.
     func onboardingDetectedProviders(chinese: Bool = prefersChinese) -> [OnboardingDetectedProviderItem] {
         let detectedKeys = detectedCatalogProviderKeys()
         guard !detectedKeys.isEmpty else { return [] }
 
+        let localRuntimeKeys = Set(ProviderCatalog.localRuntimeEntries.map(\.key))
         let quotaKeys = Set(quotas.map { ProviderCatalog.normalizeProviderKey($0.canonicalKey) })
         let items: [OnboardingDetectedProviderItem] = ProviderCatalog.allEntries.compactMap { entry in
-            guard detectedKeys.contains(entry.key) else { return nil }
+            guard detectedKeys.contains(entry.key), !localRuntimeKeys.contains(entry.key) else {
+                return nil
+            }
             let hasCredential = keySource(forProvider: entry.key) != .none
             let hasLiveQuota = quotaKeys.contains(entry.key)
             return OnboardingDetectedProviderItem(
@@ -84,6 +114,57 @@ extension Store {
             let rRank = onboardingSortRank(rhs)
             if lRank != rRank { return lRank < rRank }
             return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    /// Builds the deterministically sorted list of detected or monitored local LLM runtimes
+    /// for the dedicated `LOCAL RUNTIMES` subsection of the onboarding checklist.
+    func onboardingLocalRuntimes(chinese: Bool = prefersChinese) -> [OnboardingLocalRuntimeItem] {
+        let detectedKeys = detectedCatalogProviderKeys()
+        let snapshotsByKind = Dictionary(
+            localRuntimes.map { ($0.kind, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        let items: [OnboardingLocalRuntimeItem] = ProviderCatalog.localRuntimeEntries.compactMap { entry in
+            guard let kind = LocalRuntimeKind(rawValue: entry.key) else { return nil }
+            let isMonitored = isLocalRuntimeMonitored(kind)
+            let isInstalled = isLocalRuntimeInstalled(kind) || detectedKeys.contains(entry.key)
+            let isRunning = snapshotsByKind[kind]?.isRunning == true
+            guard isInstalled || isMonitored || isRunning else { return nil }
+
+            let status: OnboardingLocalRuntimeStatus = if !isMonitored {
+                .paused
+            } else if isRunning {
+                .running
+            } else {
+                .monitored
+            }
+
+            return OnboardingLocalRuntimeItem(
+                kind: kind,
+                displayName: entry.displayName(chinese: chinese),
+                iconClientID: entry.iconClientID,
+                status: status
+            )
+        }
+
+        let catalogOrder = Dictionary(
+            uniqueKeysWithValues: LocalRuntimeKind.allCases.enumerated().map { ($1, $0) }
+        )
+        return items.sorted { lhs, rhs in
+            let lRank = onboardingLocalRuntimeSortRank(lhs.status)
+            let rRank = onboardingLocalRuntimeSortRank(rhs.status)
+            if lRank != rRank { return lRank < rRank }
+            return (catalogOrder[lhs.kind] ?? Int.max) < (catalogOrder[rhs.kind] ?? Int.max)
+        }
+    }
+
+    private func onboardingLocalRuntimeSortRank(_ status: OnboardingLocalRuntimeStatus) -> Int {
+        switch status {
+        case .running: 0
+        case .monitored: 1
+        case .paused: 2
         }
     }
 

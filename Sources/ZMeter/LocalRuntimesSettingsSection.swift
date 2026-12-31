@@ -7,12 +7,13 @@ struct LocalRuntimesSettingsSection: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var isHighlighted: Bool = false
 
     @State private var portInputs: [LocalRuntimeKind: String] = [:]
     @State private var portErrors: [LocalRuntimeKind: String] = [:]
 
     var body: some View {
-        SettingsGroupCard(L("LOCAL RUNTIMES")) {
+        SettingsGroupCard(L("LOCAL RUNTIMES"), isHighlighted: isHighlighted) {
             Text("127.0.0.1")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
