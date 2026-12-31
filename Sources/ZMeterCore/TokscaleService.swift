@@ -1413,6 +1413,7 @@ public final class TokscaleService {
         ) -> Void
     ) {
         credentialQueue.async { [self] in
+            keychain.preloadCache()
             var sources: [String: APIKeySource] = [:]
             var presence: [String: Bool] = [:]
             var allKeys = ProviderCredentialRegistry.builtInProviders.map(\.canonicalKey)

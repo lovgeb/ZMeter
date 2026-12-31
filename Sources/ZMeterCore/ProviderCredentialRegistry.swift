@@ -295,6 +295,7 @@ public enum ProviderCredentialRegistry {
         localConfigURL: URL,
         excludingProvider: String? = nil
     ) -> [String: String] {
+        keychain.preloadCache()
         var injected: [String: String] = [:]
         let allProviderKeys = builtInProviders.map(\.canonicalKey) + extraProviderEnvironmentVariables.keys.sorted()
         for providerKey in allProviderKeys {

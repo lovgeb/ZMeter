@@ -7,6 +7,11 @@ public protocol APIKeyStoring {
     func readKey(account: String) -> String?
     @discardableResult func saveKey(_ value: String, account: String) -> Bool
     @discardableResult func deleteKey(account: String) -> Bool
+    func preloadCache()
+}
+
+public extension APIKeyStoring {
+    func preloadCache() {}
 }
 
 /// Native macOS Keychain helper backed by the Security framework.
@@ -50,30 +55,32 @@ public final class KeychainStore: APIKeyStoring {
         )
     }
 
-    private struct CacheEntry {
+    struct CacheEntry {
         let value: String?
         let expiresAt: Date
     }
 
-    private struct CacheGeneration: Equatable {
+    struct CacheGeneration: Equatable {
         let global: UInt64
         let account: UInt64
     }
 
-    private enum CacheLookup {
+    enum CacheLookup {
         case bypass
         case hit(String?)
         case miss(CacheGeneration)
     }
 
     public let service: String
-    private let operations: Operations
-    private let cacheTTL: TimeInterval
-    private let now: () -> Date
-    private let cacheLock = NSLock()
-    private var cache: [String: CacheEntry] = [:]
-    private var globalGeneration: UInt64 = 0
-    private var accountGenerations: [String: UInt64] = [:]
+    let operations: Operations
+    let cacheTTL: TimeInterval
+    let now: () -> Date
+    let cacheLock = NSLock()
+    var cache: [String: CacheEntry] = [:]
+    var globalGeneration: UInt64 = 0
+    var accountGenerations: [String: UInt64] = [:]
+    var snapshotExpiresAt: Date?
+    var snapshotExcludedAccounts: Set<String> = []
 
     public init(
         service: String = KeychainStore.defaultService,
@@ -104,9 +111,14 @@ public final class KeychainStore: APIKeyStoring {
         if let account {
             accountGenerations[account, default: 0] &+= 1
             cache.removeValue(forKey: account)
+            if snapshotExpiresAt != nil {
+                snapshotExcludedAccounts.insert(account)
+            }
         } else {
             globalGeneration &+= 1
             cache.removeAll()
+            snapshotExpiresAt = nil
+            snapshotExcludedAccounts.removeAll()
         }
     }
 
@@ -179,66 +191,6 @@ public final class KeychainStore: APIKeyStoring {
             cachedValue: deleted ? .some(nil) : nil
         )
         return deleted
-    }
-
-    private func isCacheable(account _: String) -> Bool {
-        cacheTTL > 0
-    }
-
-    private func currentGenerationLocked(for account: String) -> CacheGeneration {
-        CacheGeneration(global: globalGeneration, account: accountGenerations[account] ?? 0)
-    }
-
-    private func lookupCache(for account: String) -> CacheLookup {
-        guard isCacheable(account: account) else { return .bypass }
-        let currentNow = now()
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        if let entry = cache[account] {
-            if currentNow < entry.expiresAt {
-                return .hit(entry.value)
-            }
-            cache.removeValue(forKey: account)
-        }
-        return .miss(currentGenerationLocked(for: account))
-    }
-
-    private func storeCachedValueIfUnchanged(
-        _ value: String?,
-        for account: String,
-        expectedGeneration: CacheGeneration
-    ) {
-        guard isCacheable(account: account) else { return }
-        let expiresAt = now().addingTimeInterval(cacheTTL)
-        cacheLock.lock()
-        if currentGenerationLocked(for: account) == expectedGeneration {
-            cache[account] = CacheEntry(value: value, expiresAt: expiresAt)
-        }
-        cacheLock.unlock()
-    }
-
-    private func beginMutation(for account: String) -> CacheGeneration {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        accountGenerations[account, default: 0] &+= 1
-        return currentGenerationLocked(for: account)
-    }
-
-    private func finishMutation(
-        for account: String,
-        expectedGeneration: CacheGeneration,
-        cachedValue: String??
-    ) {
-        let expiresAt = now().addingTimeInterval(cacheTTL)
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        let isUncontended = currentGenerationLocked(for: account) == expectedGeneration
-        accountGenerations[account, default: 0] &+= 1
-        if isUncontended, isCacheable(account: account), let value = cachedValue {
-            cache[account] = CacheEntry(value: value, expiresAt: expiresAt)
-        } else {
-            cache.removeValue(forKey: account)
-        }
     }
 }
 
