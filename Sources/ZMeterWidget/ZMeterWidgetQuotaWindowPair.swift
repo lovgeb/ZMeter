@@ -31,6 +31,7 @@ struct ZMeterWidgetQuotaWindowPair: View {
         let pushesValueToBottom: Bool
         let cardChrome: CardChrome?
         let showsEmptyFallback: Bool
+        let supportsExtendedSummary: Bool
 
         static let largeSingleProvider = Style(
             axis: .vertical,
@@ -51,7 +52,8 @@ struct ZMeterWidgetQuotaWindowPair: View {
                 cornerRadius: 14,
                 expandsHeight: false
             ),
-            showsEmptyFallback: false
+            showsEmptyFallback: false,
+            supportsExtendedSummary: true
         )
 
         static let mediumSingleProvider = Style(
@@ -73,7 +75,8 @@ struct ZMeterWidgetQuotaWindowPair: View {
                 cornerRadius: 11,
                 expandsHeight: true
             ),
-            showsEmptyFallback: false
+            showsEmptyFallback: false,
+            supportsExtendedSummary: true
         )
 
         static func richCard(compact: Bool) -> Style {
@@ -91,7 +94,8 @@ struct ZMeterWidgetQuotaWindowPair: View {
                 contentSpacing: 2.5,
                 pushesValueToBottom: false,
                 cardChrome: nil,
-                showsEmptyFallback: false
+                showsEmptyFallback: false,
+                supportsExtendedSummary: true
             )
         }
 
@@ -109,7 +113,8 @@ struct ZMeterWidgetQuotaWindowPair: View {
             contentSpacing: 2.5,
             pushesValueToBottom: false,
             cardChrome: nil,
-            showsEmptyFallback: true
+            showsEmptyFallback: true,
+            supportsExtendedSummary: false
         )
     }
 
@@ -119,10 +124,16 @@ struct ZMeterWidgetQuotaWindowPair: View {
     var paceSchedule: QuotaPaceSchedule = .default
     let now: Date
     let style: Style
+    var showExtendedSummary: Bool = false
 
     var body: some View {
         let sessionPace = QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
         let weeklyPace = QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
+        let extendedSummary: WidgetExtendedQuotaSummary? = if showExtendedSummary, style.supportsExtendedSummary {
+            WidgetExtendedQuotaSummary.build(from: quota, orientation: orientation)
+        } else {
+            nil
+        }
 
         if style.showsEmptyFallback,
            quota.sessionRemainingPercent == nil,
@@ -131,6 +142,15 @@ struct ZMeterWidgetQuotaWindowPair: View {
             Text(L("No quota"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
+        } else if let extendedSummary {
+            VStack(alignment: .leading, spacing: 7) {
+                windowsStack(sessionPace: sessionPace, weeklyPace: weeklyPace)
+                ZMeterWidgetExtendedSummaryStrip(summary: extendedSummary)
+            }
+            .frame(
+                maxWidth: style.expandsContainer ? .infinity : nil,
+                maxHeight: style.expandsContainer ? .infinity : nil
+            )
         } else {
             windowsStack(sessionPace: sessionPace, weeklyPace: weeklyPace)
         }
@@ -227,6 +247,73 @@ struct ZMeterWidgetQuotaWindowPair: View {
                 .zmeterWidgetCardChrome(cornerRadius: chrome.cornerRadius)
         } else {
             meter
+        }
+    }
+}
+
+private struct ZMeterWidgetExtendedSummaryStrip: View {
+    let summary: WidgetExtendedQuotaSummary
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        let isFullColor = renderingMode.isFullColor
+        let dividerColor = Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10)
+
+        VStack(alignment: .leading, spacing: 5) {
+            Rectangle()
+                .fill(dividerColor)
+                .frame(height: 0.5)
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let label = summary.leadingLabel, let value = summary.leadingValue {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(label)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text(value)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(leadingValueColor(isFullColor: isFullColor))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if let label = summary.trailingLabel, let value = summary.trailingValue {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(label)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text(value)
+                            .font(
+                                summary.trailingIsMonospace
+                                    ? .system(size: 10, weight: .semibold, design: .monospaced)
+                                    : .system(size: 10, weight: .semibold, design: .rounded).monospacedDigit()
+                            )
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+
+    private func leadingValueColor(isFullColor: Bool) -> Color {
+        guard isFullColor else { return .primary }
+        switch summary.leadingTone {
+        case .neutral:
+            return .primary
+        case .warning:
+            return SharedQuotaColors.warning(for: colorScheme)
+        case .critical:
+            return SharedQuotaColors.critical(for: colorScheme)
         }
     }
 }

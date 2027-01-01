@@ -998,46 +998,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         var sharedUsageHeader: [String]?
         if let button = statusItem?.button, statusItem?.isVisible != false {
             let context = store.quotaDefaultContext
-            let statusBarQuotas = store.statusBarQuotas(using: context)
-            let activeQuotas = store.activeQuotas(using: context)
             let statuses = store.quotaSettings.providerStatusChecksEnabled ? store.providerStatuses : [:]
-            let fingerprint = makeStatusTooltipFingerprint(
-                statusBarQuotas: statusBarQuotas,
-                activeQuotas: activeQuotas,
-                providerStatuses: statuses,
-                limitingSelection: store.limitingQuotaSelection,
-                now: currentNow
-            )
-            if fingerprint != lastPrimaryTooltipFingerprint {
-                let usageHeader = resolveSharedTooltipUsageHeader(cache: &sharedUsageHeader)
-                statusTooltipBuildCount += 1
-                let tooltip = Self.statusTooltip(
-                    snapshot: store.snapshot,
-                    installedInventory: store.installedAgentInventory,
-                    statusBarQuotas: statusBarQuotas,
-                    activeQuotas: activeQuotas,
-                    statusBarStyle: store.quotaSettings.statusBarStyle,
-                    ringStyle: store.quotaSettings.ringStyle,
-                    providerStyles: store.quotaSettings.providerStyles,
-                    quotaOrientation: store.quotaSettings.quotaOrientation,
-                    resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
-                    paceSchedule: store.quotaSettings.paceSchedule,
-                    lastError: store.lastError,
-                    errorMessage: store.errorMessage,
-                    quotaHealth: store.quotaHealth,
-                    lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+            applyStatusTooltip(
+                to: button,
+                scope: StatusTooltipScope(
+                    statusBarQuotas: store.statusBarQuotas(using: context),
+                    activeQuotas: store.activeQuotas(using: context),
                     providerStatuses: statuses,
-                    limitingSelection: store.limitingQuotaSelection,
-                    usageHeaderLines: usageHeader,
-                    allQuotas: store.quotas,
-                    hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
-                    now: currentNow
-                )
-                lastPrimaryTooltipFingerprint = fingerprint
-                if button.toolTip != tooltip {
-                    button.toolTip = tooltip
-                }
-            }
+                    limitingSelection: store.limitingQuotaSelection
+                ),
+                now: currentNow,
+                lastFingerprint: &lastPrimaryTooltipFingerprint,
+                sharedUsageHeader: &sharedUsageHeader
+            )
         }
         updateProviderStatusItemTooltips(at: currentNow, sharedUsageHeader: &sharedUsageHeader)
         if needsStatusItemFit() {

@@ -7,6 +7,7 @@ struct ZMeterLargeWidgetView: View {
     let snapshot: WidgetSnapshot
     let now: Date
     let selectedProviderKey: String?
+    var showExtendedQuotaDetails: Bool = false
 
     var body: some View {
         let isStale = snapshot.isStale(now: now)
@@ -45,7 +46,8 @@ struct ZMeterLargeWidgetView: View {
                 resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                 paceSchedule: snapshot.displaySettings.paceSchedule,
                 now: now,
-                layout: .large
+                layout: .large,
+                showExtendedQuotaDetails: showExtendedQuotaDetails
             )
         } else if usesRichCards {
             richCardsList(items: slice.items, isStale: isStale, orientation: orientation)
@@ -69,7 +71,8 @@ struct ZMeterLargeWidgetView: View {
                     resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                     paceSchedule: snapshot.displaySettings.paceSchedule,
                     now: now,
-                    compact: isThreeCards
+                    compact: isThreeCards,
+                    showExtendedQuotaDetails: showExtendedQuotaDetails
                 )
             }
             Spacer(minLength: 0)
@@ -203,6 +206,7 @@ private struct ZMeterLargeRichProviderCard: View {
     let paceSchedule: QuotaPaceSchedule
     let now: Date
     let compact: Bool
+    var showExtendedQuotaDetails: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 7 : 10) {
@@ -220,7 +224,8 @@ private struct ZMeterLargeRichProviderCard: View {
                 resetTimeDisplayStyle: resetTimeDisplayStyle,
                 paceSchedule: paceSchedule,
                 now: now,
-                style: .richCard(compact: compact)
+                style: .richCard(compact: compact),
+                showExtendedSummary: showExtendedQuotaDetails
             )
         }
         .padding(.horizontal, 12)

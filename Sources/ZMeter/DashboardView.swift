@@ -1549,6 +1549,7 @@ struct DashboardView: View {
         let windowDuration: TimeInterval?
         let window: QuotaHistoryWindow?
         let pace: QuotaPaceAssessment?
+        let isSpendOverage: Bool
     }
 
     @ViewBuilder
@@ -1556,11 +1557,12 @@ struct DashboardView: View {
         let orientation = store.quotaSettings.quotaOrientation
         let paceSchedule = store.quotaSettings.paceSchedule
         let now = Date()
-        let items: [QuotaRowMetricItem] = quota.metrics.prefix(3).compactMap { metric in
+        let items: [QuotaRowMetricItem] = quota.metrics.compactMap { metric in
             Self.quotaRowMetricItem(
                 for: metric,
                 orientation: orientation,
                 paceSchedule: paceSchedule,
+                spendOverageLabel: quota.spendOverage?.label,
                 now: now
             )
         }
@@ -1588,12 +1590,16 @@ struct DashboardView: View {
         for metric: QuotaMetricItem,
         orientation: StatusBarQuotaOrientation,
         paceSchedule: QuotaPaceSchedule,
+        spendOverageLabel: String? = nil,
         now: Date
     ) -> QuotaRowMetricItem? {
         let pace = QuotaPaceCalculator.evaluate(metric: metric, now: now, schedule: paceSchedule)
         let window = QuotaHistoryWindow.from(metricLabel: metric.label)
         let clampedPercent = metric.remainingPercent.flatMap(SafeNumerics.clampedPercent)
-        if window == nil, metric.resetsAt == nil, let label = metric.remainingLabel, !label.isEmpty {
+        let isSpendOverage = spendOverageLabel.map {
+            metric.label.caseInsensitiveCompare($0) == .orderedSame
+        } ?? false
+        if window == nil, let label = metric.remainingLabel, !label.isEmpty {
             return QuotaRowMetricItem(
                 label: DirectAPIMetricLabel.localizedLabel(for: metric.label),
                 value: label,
@@ -1601,7 +1607,8 @@ struct DashboardView: View {
                 resetsAt: metric.resetsAt,
                 windowDuration: metric.windowDuration,
                 window: window,
-                pace: nil
+                pace: nil,
+                isSpendOverage: isSpendOverage
             )
         }
         if let pct = clampedPercent,
@@ -1617,7 +1624,8 @@ struct DashboardView: View {
                 resetsAt: metric.resetsAt,
                 windowDuration: metric.windowDuration,
                 window: window,
-                pace: pace
+                pace: pace,
+                isSpendOverage: isSpendOverage
             )
         }
         if let label = metric.remainingLabel, !label.isEmpty {
@@ -1628,7 +1636,8 @@ struct DashboardView: View {
                 resetsAt: metric.resetsAt,
                 windowDuration: metric.windowDuration,
                 window: window,
-                pace: nil
+                pace: nil,
+                isSpendOverage: isSpendOverage
             )
         }
         return nil
@@ -1656,41 +1665,24 @@ struct DashboardView: View {
             schedule: store.quotaSettings.paceSchedule
         )
         let isExpanded = state.expandedQuotaProviders.contains(quota.canonicalKey)
-        let hasBurndownWindow = items.contains { $0.window != nil && $0.percent != nil }
+        let isDetailsExpanded = state.expandedQuotaDetailsProviders.contains(quota.accountKey)
+        let primaryItems = items.filter { $0.window != nil }
+        let visiblePrimary = primaryItems.isEmpty ? items : primaryItems
+        let extraItems = primaryItems.isEmpty ? [] : items.filter { $0.window == nil }
+        let hasBurndownWindow = visiblePrimary.contains { $0.window != nil && $0.percent != nil }
         let hideInfo = store.quotaSettings.hidePersonalInfo
         let providerTitle = quota.displayTitle(in: store.quotas, hidePersonalInfo: hideInfo)
         return VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 6) {
-                    quotaProviderHeaderButton(
-                        provider: providerTitle,
-                        providerKey: quota.canonicalKey,
-                        isExpanded: isExpanded,
-                        hasBurndownWindow: hasBurndownWindow
-                    )
-                    .fixedSize()
-                    Spacer(minLength: 6)
-                    if let dominantTier {
-                        quotaPaceBadge(dominantTier)
-                            .fixedSize()
-                    }
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    quotaProviderHeaderButton(
-                        provider: providerTitle,
-                        providerKey: quota.canonicalKey,
-                        isExpanded: isExpanded,
-                        hasBurndownWindow: hasBurndownWindow
-                    )
-                    if let dominantTier {
-                        quotaPaceBadge(dominantTier)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            windowQuotaHeaderView(
+                providerTitle: providerTitle,
+                providerKey: quota.canonicalKey,
+                isExpanded: isExpanded,
+                hasBurndownWindow: hasBurndownWindow,
+                dominantTier: dominantTier
+            )
 
             VStack(alignment: .leading, spacing: 5) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                ForEach(Array(visiblePrimary.enumerated()), id: \.offset) { _, item in
                     windowQuotaMetricRow(
                         item,
                         orientation: orientation,
@@ -1699,6 +1691,15 @@ struct DashboardView: View {
                         now: now
                     )
                 }
+            }
+
+            if !extraItems.isEmpty {
+                extraQuotaDisclosureSection(
+                    quota: quota,
+                    extraItems: extraItems,
+                    orientation: orientation,
+                    isExpanded: isDetailsExpanded
+                )
             }
         }
     }
@@ -3280,5 +3281,200 @@ private struct FooterHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+extension DashboardView {
+    private func toggleQuotaDetails(for accountKey: String) {
+        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+            if state.expandedQuotaDetailsProviders.contains(accountKey) {
+                state.expandedQuotaDetailsProviders.remove(accountKey)
+            } else {
+                state.expandedQuotaDetailsProviders.insert(accountKey)
+            }
+        }
+    }
+
+    private func extraQuotaSectionTitle(for quota: ProviderQuota) -> String {
+        if quota.spendOverage != nil {
+            return L("Models & Extra Usage")
+        }
+        if quota.creditBalance != nil {
+            return L("Additional Limits & Credits")
+        }
+        if quota.modelQuotas != nil {
+            return L("Model Limits")
+        }
+        return L("Additional Quotas")
+    }
+
+    private func windowQuotaHeaderView(
+        providerTitle: String,
+        providerKey: String,
+        isExpanded: Bool,
+        hasBurndownWindow: Bool,
+        dominantTier: QuotaPaceTier?
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 6) {
+                quotaProviderHeaderButton(
+                    provider: providerTitle,
+                    providerKey: providerKey,
+                    isExpanded: isExpanded,
+                    hasBurndownWindow: hasBurndownWindow
+                )
+                .fixedSize()
+                Spacer(minLength: 6)
+                if let dominantTier {
+                    quotaPaceBadge(dominantTier)
+                        .fixedSize()
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                quotaProviderHeaderButton(
+                    provider: providerTitle,
+                    providerKey: providerKey,
+                    isExpanded: isExpanded,
+                    hasBurndownWindow: hasBurndownWindow
+                )
+                if let dominantTier {
+                    quotaPaceBadge(dominantTier)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func extraQuotaDisclosureSection(
+        quota: ProviderQuota,
+        extraItems: [QuotaRowMetricItem],
+        orientation: StatusBarQuotaOrientation,
+        isExpanded: Bool
+    ) -> some View {
+        let dividerColor = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.07)
+        let title = extraQuotaSectionTitle(for: quota)
+        return VStack(alignment: .leading, spacing: 6) {
+            Rectangle()
+                .fill(dividerColor)
+                .frame(height: 0.5)
+                .padding(.top, 2)
+
+            Button {
+                toggleQuotaDetails(for: quota.accountKey)
+            } label: {
+                HStack(alignment: .center, spacing: 5) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 9, alignment: .center)
+                    Text(title)
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    if !isExpanded {
+                        Text("+\(extraItems.count)")
+                            .font(ZType.microSemibold.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? L("Hide extended quota details") : L("Show extended quota details"))
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(extraItems.enumerated()), id: \.offset) { _, item in
+                        extraQuotaMetricRow(item, orientation: orientation)
+                    }
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func extraQuotaMetricRow(
+        _ item: QuotaRowMetricItem,
+        orientation: StatusBarQuotaOrientation
+    ) -> some View {
+        if let pct = item.percent {
+            let fillFraction: Double = if item.isSpendOverage {
+                min(max((100 - pct) / 100, 0), 1)
+            } else {
+                QuotaOrientationFormatter.barFillFraction(fromRemaining: pct, orientation: orientation) ?? 0
+            }
+            let healthColor = item.isSpendOverage
+                ? spendOverageColor(remainingPercent: pct)
+                : quotaHealthColor(percent: pct, pace: nil)
+            let valueText: String = if item.isSpendOverage {
+                item.value
+            } else {
+                QuotaOrientationFormatter.labeledPercent(fromRemaining: pct, orientation: orientation) ?? item.value
+            }
+            let highlightValue = !item.isSpendOverage && pct < 45
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(item.label)
+                        .font(ZType.micro)
+                        .foregroundStyle(Color.primary.opacity(0.84))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 6)
+                    Text(valueText)
+                        .font(
+                            item.isSpendOverage
+                                ? ZType.micro.monospaced()
+                                : ZType.microMedium.monospacedDigit()
+                        )
+                        .foregroundStyle(highlightValue ? healthColor : Color.primary.opacity(0.88))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                extraQuotaProgressBar(fillFraction: fillFraction, fillColor: healthColor)
+            }
+        } else {
+            HStack(alignment: .center, spacing: 6) {
+                Text(item.label)
+                    .font(ZType.micro)
+                    .foregroundStyle(Color.primary.opacity(0.84))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 6)
+                Text(item.value)
+                    .font(ZType.microSemibold.monospaced())
+                    .foregroundStyle(Color.primary.opacity(0.92))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private func spendOverageColor(remainingPercent: Double) -> Color {
+        if remainingPercent < 15 {
+            return ZColor.critical(for: colorScheme)
+        }
+        return ZColor.warning(for: colorScheme)
+    }
+
+    private func extraQuotaProgressBar(fillFraction: Double, fillColor: Color) -> some View {
+        let clamped = min(max(fillFraction, 0), 1)
+        let trackFill = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08)
+        return GeometryReader { geo in
+            let width = max(0, geo.size.width)
+            let fillWidth = clamped > 0 ? min(width, max(3, width * CGFloat(clamped))) : 0
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(trackFill)
+                    .frame(height: 4.5)
+                if fillWidth > 0 {
+                    Capsule()
+                        .fill(fillColor)
+                        .frame(width: fillWidth, height: 4.5)
+                }
+            }
+        }
+        .frame(height: 5)
     }
 }

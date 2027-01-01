@@ -1,6 +1,14 @@
+import AppKit
 import Foundation
 import ZMeterCore
 import ZMeterShared
+
+struct StatusTooltipScope {
+    let statusBarQuotas: [ProviderQuota]
+    let activeQuotas: [ProviderQuota]
+    let providerStatuses: [String: ProviderServiceStatus]
+    let limitingSelection: LimitingQuotaSelection?
+}
 
 struct StatusTooltipSnapshotFingerprint: Equatable {
     let generatedAt: Date
@@ -145,5 +153,51 @@ extension AppDelegate {
         )
         cache = built
         return built
+    }
+
+    func applyStatusTooltip(
+        to button: NSStatusBarButton,
+        scope: StatusTooltipScope,
+        now currentNow: Date,
+        lastFingerprint: inout StatusTooltipFingerprint?,
+        sharedUsageHeader: inout [String]?
+    ) {
+        let fingerprint = makeStatusTooltipFingerprint(
+            statusBarQuotas: scope.statusBarQuotas,
+            activeQuotas: scope.activeQuotas,
+            providerStatuses: scope.providerStatuses,
+            limitingSelection: scope.limitingSelection,
+            now: currentNow
+        )
+        guard fingerprint != lastFingerprint else { return }
+        let usageHeader = resolveSharedTooltipUsageHeader(cache: &sharedUsageHeader)
+        statusTooltipBuildCount += 1
+        let settings = store.quotaSettings
+        let tooltip = Self.statusTooltip(
+            snapshot: store.snapshot,
+            installedInventory: store.installedAgentInventory,
+            statusBarQuotas: scope.statusBarQuotas,
+            activeQuotas: scope.activeQuotas,
+            statusBarStyle: settings.statusBarStyle,
+            ringStyle: settings.ringStyle,
+            providerStyles: settings.providerStyles,
+            quotaOrientation: settings.quotaOrientation,
+            resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
+            paceSchedule: settings.paceSchedule,
+            lastError: store.lastError,
+            errorMessage: store.errorMessage,
+            quotaHealth: store.quotaHealth,
+            lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
+            providerStatuses: scope.providerStatuses,
+            limitingSelection: scope.limitingSelection,
+            usageHeaderLines: usageHeader,
+            allQuotas: store.quotas,
+            hidePersonalInfo: settings.hidePersonalInfo,
+            now: currentNow
+        )
+        lastFingerprint = fingerprint
+        if button.toolTip != tooltip {
+            button.toolTip = tooltip
+        }
     }
 }

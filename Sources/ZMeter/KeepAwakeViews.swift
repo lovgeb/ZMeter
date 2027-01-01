@@ -266,22 +266,13 @@ struct KeepAwakeSettingsSection: View {
     }
 
     private func preventDisplaySleepRow(isOff: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(L("Prevent display sleep"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(isOff ? .secondary : .primary)
-            Spacer(minLength: 6)
-            Toggle("", isOn: Binding(
+        KeepAwakePreventDisplaySleepRow(
+            isOn: Binding(
                 get: { store.quotaSettings.keepAwakePreventDisplaySleep },
                 set: { store.setKeepAwakePreventDisplaySleep($0) }
-            ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-            .disabled(isOff)
-            .opacity(isOff ? 0.45 : 1.0)
-        }
+            ),
+            isDisabled: isOff
+        )
         .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
     }
 }

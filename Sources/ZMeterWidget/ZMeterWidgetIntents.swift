@@ -62,6 +62,9 @@ import ZMeterShared
 
         @Parameter(title: "Provider")
         var provider: WidgetProviderEntity?
+
+        @Parameter(title: "Show Extended Quota Details", default: false)
+        var showExtendedQuotaDetails: Bool
     }
 
     @available(macOS 14.0, *)

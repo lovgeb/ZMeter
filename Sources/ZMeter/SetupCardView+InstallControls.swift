@@ -11,9 +11,6 @@ struct TokscaleInstallControlsView: View {
     let warningColor: Color
     let positiveColor: Color
 
-    @State private var copiedInstallCommand = false
-    @State private var copyResetWorkItem: DispatchWorkItem?
-
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             installCommandWell
@@ -35,39 +32,18 @@ struct TokscaleInstallControlsView: View {
                     .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
         }
-        .onDisappear {
-            copyResetWorkItem?.cancel()
-            copyResetWorkItem = nil
-        }
     }
 
     private var installCommandWell: some View {
-        MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(Store.tokscaleInstallCommand)
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(Color.primary.opacity(0.88))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                Spacer(minLength: 4)
-                Button {
-                    copyInstallCommand()
-                } label: {
-                    Text(copiedInstallCommand ? L("Copied") : L("Copy"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(copiedInstallCommand ? positiveColor : Color.primary)
-                        .lineLimit(1)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 7,
-                    verticalPadding: 2.5,
-                    cornerRadius: 5,
-                    baseOpacity: 0.11
-                ))
-                .fixedSize()
-            }
-        }
+        SetupCommandStripView(
+            displayText: Store.tokscaleInstallCommand,
+            copyText: Store.tokscaleInstallCommand,
+            textOpacity: 0.88,
+            showCopyIcon: false,
+            copyButtonCornerRadius: 5,
+            onCopy: { store.copyTokscaleInstallCommand() },
+            accessory: { EmptyView() }
+        )
     }
 
     private var actionButtonsRow: some View {
@@ -163,27 +139,11 @@ struct TokscaleInstallControlsView: View {
             .accessibleIconButton(L("Dismiss"))
         }
     }
-
-    private func copyInstallCommand() {
-        store.copyTokscaleInstallCommand()
-        copyResetWorkItem?.cancel()
-        withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            copiedInstallCommand = true
-        }
-        let item = DispatchWorkItem {
-            withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                copiedInstallCommand = false
-            }
-        }
-        copyResetWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
-    }
 }
 
 /// Detected local coding agents list shown inside `SetupCardView`.
 struct OnboardingDetectedAgentsSectionView: View {
     @EnvironmentObject var store: Store
-    @Environment(\.colorScheme) private var colorScheme
 
     let items: [OnboardingDetectedProviderItem]
     let warningColor: Color
@@ -194,7 +154,10 @@ struct OnboardingDetectedAgentsSectionView: View {
         let hasOverflow = items.count > SetupCardView.maxVisibleDetectedAgents
 
         VStack(alignment: .leading, spacing: 7) {
-            sectionHeader
+            SetupSectionHeaderView(
+                title: L("DETECTED AGENTS"),
+                count: items.isEmpty ? nil : items.count
+            )
             if visibleItems.isEmpty {
                 Text(L("No local coding agents detected yet. Sign in with the CLI or add a key in Providers & Keys."))
                     .font(ZType.caption)
@@ -209,27 +172,6 @@ struct OnboardingDetectedAgentsSectionView: View {
                 if hasOverflow {
                     viewAllProvidersLink
                 }
-            }
-        }
-    }
-
-    private var sectionHeader: some View {
-        HStack(alignment: .center, spacing: 5) {
-            Text(L("DETECTED AGENTS"))
-                .font(ZType.section)
-                .tracking(ZType.sectionTracking)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            if !items.isEmpty {
-                Text("\(items.count)")
-                    .font(ZType.microMedium.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(
-                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                        in: Capsule()
-                    )
             }
         }
     }
@@ -251,17 +193,7 @@ struct OnboardingDetectedAgentsSectionView: View {
     }
 
     private func agentRow(item: OnboardingDetectedProviderItem) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            AgentIconView(
-                clientID: item.iconClientID,
-                size: 16,
-                ringColor: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
-            )
-            Text(item.displayName)
-                .font(ZType.rowTitle)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
+        SetupChecklistRowView(iconClientID: item.iconClientID, title: item.displayName) {
             if item.isConfigured {
                 Button {
                     store.openProviderSetup(forProvider: item.key)
@@ -276,24 +208,125 @@ struct OnboardingDetectedAgentsSectionView: View {
                 .buttonStyle(.plain)
             } else {
                 SetupStatusPillView(text: L("Not set up"), color: warningColor, showDot: false)
-                Button {
+                SetupRowActionButton(title: L("Set up")) {
                     store.openProviderSetup(forProvider: item.key)
-                } label: {
-                    Text(L("Set up"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 8,
+            }
+        }
+    }
+}
+
+/// Shared uppercase section header with optional count badge for `SetupCardView` subsections.
+struct SetupSectionHeaderView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let title: String
+    let count: Int?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 5) {
+            Text(title)
+                .font(ZType.section)
+                .tracking(ZType.sectionTracking)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            if let count {
+                Text("\(count)")
+                    .font(ZType.microMedium.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                        in: Capsule()
+                    )
+            }
+        }
+    }
+}
+
+/// Shared checklist row with agent icon, title, and trailing status/action content.
+struct SetupChecklistRowView<Trailing: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let iconClientID: String
+    let title: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            AgentIconView(
+                clientID: iconClientID,
+                size: 16,
+                ringColor: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+            )
+            Text(title)
+                .font(ZType.rowTitle)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            trailing()
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// Compact capsule action button used at the trailing edge of onboarding checklist rows.
+struct SetupRowActionButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(ZType.microSemibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 8,
+            verticalPadding: 2.5,
+            cornerRadius: 999,
+            baseOpacity: 0.12
+        ))
+        .fixedSize()
+    }
+}
+
+/// Shared copyable command well with optional trailing accessory and timed copy feedback.
+struct SetupCommandStripView<Accessory: View>: View {
+    let displayText: String
+    let copyText: String
+    var textOpacity: Double = 0.88
+    var showCopyIcon = true
+    var copyButtonCornerRadius: CGFloat = 999
+    let onCopy: () -> Void
+    @ViewBuilder let accessory: () -> Accessory
+
+    var body: some View {
+        MetricWell(horizontalPadding: 8, verticalPadding: 5, cornerRadius: 7) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(displayText)
+                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(Color.primary.opacity(textOpacity))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Spacer(minLength: 4)
+                accessory()
+                TimedCopyPillButton(
+                    text: copyText,
+                    resetKey: copyText,
+                    showIcon: showCopyIcon,
                     verticalPadding: 2.5,
-                    cornerRadius: 999,
-                    baseOpacity: 0.12
-                ))
+                    cornerRadius: copyButtonCornerRadius,
+                    baseOpacity: 0.11
+                ) { _ in
+                    onCopy()
+                }
                 .fixedSize()
             }
         }
-        .padding(.vertical, 3)
     }
 }
 

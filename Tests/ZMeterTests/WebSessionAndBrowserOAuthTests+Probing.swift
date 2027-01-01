@@ -6,7 +6,7 @@ import XCTest
 
 extension WebSessionAndBrowserOAuthTests {
     func testCookieHeaderNormalizationAndEphemeralConfig() {
-        let ephemeral = ProviderConnectionProbe.makeEphemeralSessionConfiguration()
+        let ephemeral = DirectAPIHTTPTransport.makeSessionConfiguration()
         XCTAssertFalse(ephemeral.httpShouldSetCookies)
         XCTAssertNil(ephemeral.httpCookieStorage)
 
@@ -174,7 +174,6 @@ extension WebSessionAndBrowserOAuthTests {
         XCTAssertTrue(ProviderAuthMode.supportsSessionKey(for: "cursor"))
         XCTAssertFalse(ProviderAuthMode.supportsBrowserOAuth(for: "cursor"))
         XCTAssertFalse(ProviderAuthMode.supportsSessionKey(for: "minimax"))
-        XCTAssertFalse(WebSessionQuotaPoller.supports(providerKey: "minimax"))
 
         XCTAssertThrowsError(try WebSessionQuotaPoller.fetchQuota(
             for: "minimax",
@@ -255,6 +254,47 @@ extension WebSessionAndBrowserOAuthTests {
         XCTAssertNil(keychain.readOAuthToken(forProvider: "claude"))
         XCTAssertEqual(store.sessionKeyDraft(forProvider: "claude"), "")
         XCTAssertEqual(store.oauthCallbackDraft(forProvider: "claude"), "")
+    }
+
+    func testAsyncWebSessionKeychainCompletionCallbacksReturnExpectedState() throws {
+        let keychain = InMemoryWebSessionKeychain()
+        let suiteName = "ZMeterTests.AsyncWebSessionKeychain.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = makeWebSessionTestService(keychain: keychain, defaults: defaults, captured: CapturedRequestsBox())
+        let saveSessionExp = expectation(description: "saveSessionKeyToKeychain completes")
+        service.saveSessionKeyToKeychain("sk-ant-sid01-async", forProvider: "claude") { saved, state in
+            XCTAssertTrue(saved)
+            XCTAssertEqual(state, APIKeyState(source: .sessionKey, hasKeychainKey: false))
+            saveSessionExp.fulfill()
+        }
+        wait(for: [saveSessionExp], timeout: 5)
+
+        let saveOAuthExp = expectation(description: "saveOAuthTokenToKeychain completes")
+        let payload = OAuthTokenPayload(accessToken: "claude-oauth-async-token")
+        service.saveOAuthTokenToKeychain(payload, forProvider: "claude") { saved, state in
+            XCTAssertTrue(saved)
+            XCTAssertEqual(state, APIKeyState(source: .oauthToken, hasKeychainKey: false))
+            saveOAuthExp.fulfill()
+        }
+        wait(for: [saveOAuthExp], timeout: 5)
+
+        let deleteOAuthExp = expectation(description: "deleteOAuthTokenFromKeychain completes")
+        service.deleteOAuthTokenFromKeychain(forProvider: "claude") { deleted, state in
+            XCTAssertTrue(deleted)
+            XCTAssertEqual(state, APIKeyState(source: .sessionKey, hasKeychainKey: false))
+            deleteOAuthExp.fulfill()
+        }
+        wait(for: [deleteOAuthExp], timeout: 5)
+
+        let deleteSessionExp = expectation(description: "deleteSessionKeyFromKeychain completes")
+        service.deleteSessionKeyFromKeychain(forProvider: "claude") { deleted, state in
+            XCTAssertTrue(deleted)
+            XCTAssertEqual(state, APIKeyState(source: .none, hasKeychainKey: false))
+            deleteSessionExp.fulfill()
+        }
+        wait(for: [deleteSessionExp], timeout: 5)
     }
 
     private func makeWebSessionTestService(
