@@ -86,6 +86,9 @@ final class QuotaStore: ObservableObject {
     }
 
     @Published var providerStatusFailureCounts: [String: Int] = [:]
+    @Published var providerStatusInflight = false
+    @Published var lastProviderStatusFetch: Date?
+    @Published var providerStatusLastFailedKeys: Set<String> = []
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident]
     @Published var dismissedSpendBudgetAlerts: Set<String>
     @Published var spendBudgetNotificationsEnabled: Bool
