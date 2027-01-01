@@ -65,6 +65,62 @@ final class ProjectBreakdownCodexBranchTests: XCTestCase {
         XCTAssertFalse(cacheText.contains("rollout-1.jsonl"))
     }
 
+    func testCodexCamelCaseTokensAndNestedCostParityBetweenScanners() throws {
+        let root = try makeTempDir()
+        let codexBase = root.appending(path: "codex", directoryHint: .isDirectory)
+        let codexDayDir = codexBase.appending(path: "2026/04/11", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: codexDayDir, withIntermediateDirectories: true)
+
+        let codexLines = [
+            "{\"timestamp\":\"2026-04-11T09:00:00Z\",\"type\":\"session_meta\","
+                + "\"payload\":{\"cwd\":\"/Users/alice/dev/ZMeter\",\"git\":{\"branch\":\"feat/parity\"}}}",
+            "{\"timestamp\":\"2026-04-11T09:00:05Z\",\"type\":\"turn_context\","
+                + "\"payload\":{\"model\":\"gpt-5.4-codex\"}}",
+            "{\"timestamp\":\"2026-04-11T09:01:00Z\",\"type\":\"event_msg\","
+                + "\"payload\":{\"info\":{\"last_token_usage\":{\"inputTokens\":1200,\"outputTokens\":300,"
+                + "\"cacheReadInputTokens\":4500,\"cacheCreationInputTokens\":600,"
+                + "\"reasoningTokens\":250,\"cost\":{\"total\":0.48}}}}}"
+        ].joined(separator: "\n") + "\n"
+        try Data(codexLines.utf8).write(to: codexDayDir.appending(component: "rollout-camel.jsonl"))
+
+        let utc = TimeZone(identifier: "UTC") ?? .current
+        let projectScanner = ProjectSessionScanner(
+            claudeRoots: [], ompRoots: [], codexRoots: [codexBase], cacheName: nil
+        )
+        projectScanner.timeZoneProvider = { utc }
+
+        let missingT3 = T3Reader(dbURL: root.appending(component: "missing.sqlite"), cacheName: nil)
+        let sessionScanner = SessionIndexScanner(
+            claudeRoots: [], ompRoots: [], codexRoots: [codexBase], t3Reader: missingT3, cacheName: nil
+        )
+        sessionScanner.timeZoneProvider = { utc }
+
+        let zmeterID = try XCTUnwrap(ProjectPathSanitizer.sanitize("/Users/alice/dev/ZMeter"))
+        let projectUsage = try XCTUnwrap(
+            projectScanner.summarySync().daily["2026-04-11"]?[zmeterID.projectKey]?["codex"]?["gpt-5.4-codex"]
+        )
+        let indexed = try XCTUnwrap(sessionScanner.scanSync().first { $0.agentID == "codex" })
+
+        XCTAssertEqual(projectUsage.input, 1200)
+        XCTAssertEqual(projectUsage.output, 300)
+        XCTAssertEqual(projectUsage.cacheRead, 4500)
+        XCTAssertEqual(projectUsage.cacheWrite, 600)
+        XCTAssertEqual(projectUsage.reasoning, 250)
+        XCTAssertEqual(projectUsage.tokens, 6850)
+        XCTAssertEqual(projectUsage.explicitCostUSD, 0.48, accuracy: 0.0001)
+        XCTAssertEqual(projectUsage.explicitPricedTokens, 6850)
+
+        XCTAssertEqual(indexed.inputTokens, projectUsage.input)
+        XCTAssertEqual(indexed.outputTokens, projectUsage.output)
+        XCTAssertEqual(indexed.cacheReadTokens, projectUsage.cacheRead)
+        XCTAssertEqual(indexed.cacheWriteTokens, projectUsage.cacheWrite)
+        XCTAssertEqual(indexed.reasoningTokens, projectUsage.reasoning)
+        XCTAssertEqual(indexed.totalTokens, projectUsage.tokens)
+        XCTAssertEqual(indexed.estimatedCostUSD, projectUsage.explicitCostUSD, accuracy: 0.0001)
+        XCTAssertEqual(indexed.projectKey, zmeterID.projectKey)
+        XCTAssertEqual(indexed.gitBranch, "feat/parity")
+    }
+
     func testAggregatorPopulatesCodexBranchesAndResidualUnattributedBreakdown() throws {
         let (projectUsage, days) = try makeAggregatorFixture()
         let todayBucket = Bucket(tokens: 2500, messages: 3, input: 1600, output: 900, estimatedCostUSD: 25.0)
