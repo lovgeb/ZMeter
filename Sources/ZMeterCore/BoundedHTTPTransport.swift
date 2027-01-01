@@ -7,7 +7,8 @@ enum BoundedHTTPTransport {
     static func makeHardenedSessionConfiguration(
         timeout: TimeInterval,
         requestCachePolicy: URLRequest.CachePolicy? = nil,
-        waitsForConnectivity: Bool? = nil
+        waitsForConnectivity: Bool? = nil,
+        proxyPolicy: BoundedHTTPProxyPolicy = .activeRemote
     ) -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
@@ -24,6 +25,7 @@ enum BoundedHTTPTransport {
                 config.waitsForConnectivity = waitsForConnectivity
             }
         #endif
+        NetworkProxyConfiguration.applyProxy(to: config, policy: proxyPolicy)
         return config
     }
 
@@ -84,5 +86,34 @@ enum BoundedHTTPTransport {
             throw BoundedHTTPStreamingError.timedOut
         }
         return try delegate.takeResult()
+    }
+}
+
+final class ProxyAwareSessionPool: @unchecked Sendable {
+    private let lock = NSLock()
+    private let makeConfiguration: @Sendable () -> URLSessionConfiguration
+    private var cachedGeneration: UInt64
+    private var cachedSession: URLSession
+
+    init(makeConfiguration: @escaping @Sendable () -> URLSessionConfiguration) {
+        self.makeConfiguration = makeConfiguration
+        cachedGeneration = NetworkProxyConfiguration.generation
+        cachedSession = URLSession(configuration: makeConfiguration())
+    }
+
+    var currentSession: URLSession {
+        var retiredSession: URLSession?
+        let activeSession: URLSession
+        lock.lock()
+        let latestGeneration = NetworkProxyConfiguration.generation
+        if cachedGeneration != latestGeneration {
+            retiredSession = cachedSession
+            cachedSession = URLSession(configuration: makeConfiguration())
+            cachedGeneration = latestGeneration
+        }
+        activeSession = cachedSession
+        lock.unlock()
+        retiredSession?.finishTasksAndInvalidate()
+        return activeSession
     }
 }

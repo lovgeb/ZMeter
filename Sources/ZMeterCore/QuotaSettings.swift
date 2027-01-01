@@ -235,6 +235,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var localRuntimeSettings: LocalRuntimeSettings = .default
     public var hidePersonalInfo: Bool = false
     public var disableKeychainAccess: Bool = false
+    public var networkProxyURL: String?
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -269,7 +270,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         preferredCurrency: PreferredCurrency = .auto,
         localRuntimeSettings: LocalRuntimeSettings = .default,
         hidePersonalInfo: Bool = false,
-        disableKeychainAccess: Bool = false
+        disableKeychainAccess: Bool = false,
+        networkProxyURL: String? = nil
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -310,6 +312,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.localRuntimeSettings = localRuntimeSettings.sanitized
         self.hidePersonalInfo = hidePersonalInfo
         self.disableKeychainAccess = disableKeychainAccess
+        self.networkProxyURL = NetworkProxyConfiguration.sanitize(networkProxyURL)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -344,6 +347,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case localRuntimeSettings
         case hidePersonalInfo
         case disableKeychainAccess
+        case networkProxyURL
     }
 
     public init(from decoder: Decoder) throws {
@@ -440,12 +444,20 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             PreferredCurrency.self,
             forKey: .preferredCurrency
         )) ?? .auto
+        try decodeTailPreferences(from: container)
+    }
+
+    private mutating func decodeTailPreferences(from container: KeyedDecodingContainer<CodingKeys>) throws {
         localRuntimeSettings = (try? container.decodeIfPresent(
             LocalRuntimeSettings.self,
             forKey: .localRuntimeSettings
         ))?.sanitized ?? .default
         hidePersonalInfo = try container.decodeIfPresent(Bool.self, forKey: .hidePersonalInfo) ?? false
         disableKeychainAccess = try container.decodeIfPresent(Bool.self, forKey: .disableKeychainAccess) ?? false
+        networkProxyURL = try NetworkProxyConfiguration.sanitize(container.decodeIfPresent(
+            String.self,
+            forKey: .networkProxyURL
+        ))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -514,6 +526,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         if !sanitizedAgentCaps.isEmpty {
             try container.encode(sanitizedAgentCaps, forKey: .agentMonthlySpendCapsUSD)
         }
+        try container.encodeIfPresent(NetworkProxyConfiguration.sanitize(networkProxyURL), forKey: .networkProxyURL)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -933,60 +946,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             preferredCurrency: preferredCurrency,
             localRuntimeSettings: localRuntimeSettings.sanitized,
             hidePersonalInfo: hidePersonalInfo,
-            disableKeychainAccess: disableKeychainAccess
+            disableKeychainAccess: disableKeychainAccess,
+            networkProxyURL: networkProxyURL
         )
-    }
-
-    private static func sanitizeProviderStyles(
-        _ raw: [String: StatusBarProviderStyle]
-    ) -> [String: StatusBarProviderStyle] {
-        var result: [String: StatusBarProviderStyle] = [:]
-        let orderedKeys = raw.keys.sorted { lhs, rhs in
-            let lhsCanonical = QuotaParser.accountKey(for: lhs) == lhs
-            let rhsCanonical = QuotaParser.accountKey(for: rhs) == rhs
-            if lhsCanonical != rhsCanonical {
-                return lhsCanonical
-            }
-            return lhs < rhs
-        }
-        for rawKey in orderedKeys {
-            let key = QuotaParser.accountKey(for: rawKey)
-            guard !key.isEmpty, result[key] == nil else { continue }
-            result[key] = raw[rawKey]
-        }
-        return result
-    }
-
-    private static func sanitizeKeys(_ raw: [String], limit: Int?) -> [String] {
-        var seen = Set<String>()
-        var result: [String] = []
-        for item in raw {
-            let key = QuotaParser.accountKey(for: item)
-            guard !key.isEmpty, seen.insert(key).inserted else { continue }
-            result.append(key)
-            if let limit, result.count >= limit { break }
-        }
-        return result
-    }
-
-    private static func sanitizeProviderKeys(_ raw: [String]) -> [String] {
-        var seen = Set<String>()
-        var result: [String] = []
-        for item in raw {
-            let key = ProviderCatalog.normalizeProviderKey(item)
-            guard !key.isEmpty, seen.insert(key).inserted else { continue }
-            result.append(key)
-        }
-        return result
-    }
-
-    private static func sanitizeCustomProviders(_ raw: [CustomProviderEntry]) -> [CustomProviderEntry] {
-        var seen = Set<String>()
-        var result: [CustomProviderEntry] = []
-        for item in raw {
-            guard let clean = item.sanitized, seen.insert(clean.key).inserted else { continue }
-            result.append(clean)
-        }
-        return result
     }
 }

@@ -145,14 +145,28 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
     public static let defaultMaxResponseBytes = 256 * 1024
     public static let defaultMaxRedirects = URLSessionProviderStatusTransport.defaultMaxRedirects
 
-    static let sharedSession: URLSession = .init(
-        configuration: makeDefaultSessionConfiguration(timeout: defaultTimeout)
-    )
+    private static let sharedSessionPool = ProxyAwareSessionPool {
+        makeDefaultSessionConfiguration(timeout: defaultTimeout)
+    }
+
+    static var sharedSession: URLSession {
+        sharedSessionPool.currentSession
+    }
 
     private let timeout: TimeInterval
-    let session: URLSession
+    private let customSession: URLSession?
     private let maxResponseBytes: Int
     private let maxRedirects: Int
+
+    var session: URLSession {
+        if let customSession {
+            return customSession
+        }
+        if timeout <= Self.defaultTimeout {
+            return Self.sharedSession
+        }
+        return URLSession(configuration: Self.makeDefaultSessionConfiguration(timeout: timeout))
+    }
 
     public init(
         timeout: TimeInterval = defaultTimeout,
@@ -161,13 +175,7 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
         maxRedirects: Int = defaultMaxRedirects
     ) {
         self.timeout = timeout
-        if let session {
-            self.session = session
-        } else if timeout <= Self.defaultTimeout {
-            self.session = Self.sharedSession
-        } else {
-            self.session = URLSession(configuration: Self.makeDefaultSessionConfiguration(timeout: timeout))
-        }
+        customSession = session
         self.maxResponseBytes = max(0, maxResponseBytes)
         self.maxRedirects = max(0, maxRedirects)
     }
@@ -186,10 +194,18 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
+        let ownsSession = customSession == nil && timeout > Self.defaultTimeout
+        let activeSession = session
+        defer {
+            if ownsSession {
+                activeSession.finishTasksAndInvalidate()
+            }
+        }
+
         #if canImport(FoundationNetworking)
-            return try await fetchBuffered(request, session: session)
+            return try await fetchBuffered(request, session: activeSession)
         #else
-            return try await fetchStreaming(request, session: session)
+            return try await fetchStreaming(request, session: activeSession)
         #endif
     }
 

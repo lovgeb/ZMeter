@@ -933,7 +933,20 @@ private let zhMap: [String: String] = [
         "后台刷新不会弹出钥匙串密码提示。同时支持 ZMETER_DISABLE_KEYCHAIN_ACCESS=1。",
     "Enable Keychain access above to save keys in macOS Keychain": "在上方启用钥匙串访问以将密钥保存到 macOS 钥匙串",
     "Keychain access is disabled. Credentials resolve from environment variables and local config.":
-        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。"
+        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。",
+    "Network proxy": "网络代理",
+    "Optional HTTP, HTTPS, or SOCKS5 proxy; local addresses bypass automatically":
+        "可选 HTTP、HTTPS 或 SOCKS5 代理；本地地址自动直连",
+    "Proxy URL must start with http://, https://, or socks5://.":
+        "代理地址必须以 http://、https:// 或 socks5:// 开头。",
+    "Proxy URL must not include embedded credentials (user:pass@).":
+        "代理地址不能包含内嵌凭据（user:pass@）。",
+    "Proxy URL must include a host name or IP address.":
+        "代理地址必须包含主机名或 IP 地址。",
+    "Proxy URL must include a port between 1 and 65535.":
+        "代理地址必须包含 1 到 65535 之间的端口。",
+    "Enter a proxy URL in the format scheme://host:port.":
+        "请按 scheme://host:port 格式输入代理地址。"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

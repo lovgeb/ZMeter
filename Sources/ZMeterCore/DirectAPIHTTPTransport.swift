@@ -66,9 +66,13 @@ public enum DirectAPIHTTPTransport {
     public static let defaultMaxResponseBytes = 256 * 1024
     public static let defaultMaxRedirects = URLSessionProviderStatusTransport.defaultMaxRedirects
 
-    static let sharedSession: URLSession = .init(
-        configuration: makeSessionConfiguration(timeout: defaultTimeout)
-    )
+    private static let sharedSessionPool = ProxyAwareSessionPool {
+        makeSessionConfiguration(timeout: defaultTimeout)
+    }
+
+    static var sharedSession: URLSession {
+        sharedSessionPool.currentSession
+    }
 
     static func makeAsyncRunner(from runner: ResponseRunner?) -> AsyncResponseRunner? {
         guard let runner else { return nil }

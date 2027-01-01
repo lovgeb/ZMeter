@@ -19,6 +19,7 @@ extension Store {
     static func applyInitialGlobalPreferences(_ settings: QuotaDisplaySettings) {
         AppLanguage.setUserPreference(settings.appLanguage)
         KeychainAccessPolicy.setUserPreferenceDisabled(settings.disableKeychainAccess)
+        NetworkProxyConfiguration.setActiveProxyURL(settings.networkProxyURL)
     }
 
     func refreshAllKeychainBackedStates() {

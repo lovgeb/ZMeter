@@ -69,6 +69,8 @@ struct QuotaSettingsView: View {
                 CardHairline()
                 providerStatusChecksSection()
                 CardHairline()
+                NetworkProxySettingsRow()
+                CardHairline()
                 hidePersonalInfoSection()
             }
             PaceScheduleSettingsSection()
