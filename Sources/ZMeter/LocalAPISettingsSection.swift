@@ -168,58 +168,18 @@ private extension LocalAPISettingsSection {
                         .foregroundStyle(ZColor.warning(for: colorScheme))
                         .fixedSize()
                 }
-                portInputField()
-                applyPortButton(isDirty: isDirty)
+                SettingsMonospacedTextField(
+                    placeholder: String(QuotaDisplaySettings.defaultLocalAPIPort),
+                    text: $portInput
+                ) {
+                    if hasUnsavedPortChanges {
+                        applyPortInput()
+                    }
+                }
+                SettingsApplyButton(isDirty: isDirty, action: applyPortInput)
             }
         }
         .hoverRowHighlight()
-    }
-
-    private func portInputField() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return TextField(String(QuotaDisplaySettings.defaultLocalAPIPort), text: $portInput)
-            .textFieldStyle(.plain)
-            .font(.system(size: 11.5, weight: .regular, design: .monospaced).monospacedDigit())
-            .multilineTextAlignment(.trailing)
-            .frame(width: 72)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                colorScheme == .dark
-                    ? Color.black.opacity(0.32)
-                    : Color.primary.opacity(0.05),
-                in: shape
-            )
-            .overlay {
-                shape.strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                    lineWidth: 0.5
-                )
-            }
-            .onSubmit {
-                if hasUnsavedPortChanges {
-                    applyPortInput()
-                }
-            }
-    }
-
-    private func applyPortButton(isDirty: Bool) -> some View {
-        let applyFill: Color = isDirty
-            ? Color.accentColor
-            : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
-        return Button {
-            applyPortInput()
-        } label: {
-            Text(L("Apply"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(isDirty ? Color.white : Color.secondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(applyFill, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isDirty)
-        .opacity(isDirty ? 1.0 : 0.6)
     }
 
     private func clientSetupArea() -> some View {

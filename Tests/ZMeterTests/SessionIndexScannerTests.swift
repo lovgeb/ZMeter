@@ -177,6 +177,41 @@ final class SessionIndexScannerTests: XCTestCase {
         XCTAssertEqual(scanner.lastScanStats.cacheHits, 0)
         XCTAssertGreaterThan(updated.first?.estimatedCostUSD ?? 0, first.first?.estimatedCostUSD ?? 0)
     }
+
+    func testCodexCamelCaseTokensAndNestedCost() throws {
+        let roots = try makeFixtureRoots()
+        let codexLines = [
+            "{\"timestamp\":\"2026-12-28T17:00:00Z\",\"type\":\"turn_context\","
+                + "\"payload\":{\"model\":\"gpt-5.4-codex\"}}",
+            "{\"timestamp\":\"2026-12-28T17:00:30Z\",\"type\":\"event_msg\","
+                + "\"payload\":{\"usage\":{\"inputTokens\":1500,\"outputTokens\":400,"
+                + "\"cacheReadInputTokens\":6000,\"cacheCreationInputTokens\":900,"
+                + "\"reasoningTokens\":350,\"cost\":{\"total\":0.73}}}}"
+        ].joined(separator: "\n") + "\n"
+        try Data(codexLines.utf8).write(to: roots.codex.appending(component: "codex-camel.jsonl"))
+
+        let missingT3 = T3Reader(dbURL: tempDir.appending(component: "missing.sqlite"), cacheName: nil)
+        let scanner = SessionIndexScanner(
+            claudeRoots: [],
+            ompRoots: [],
+            codexRoots: [roots.codex],
+            t3Reader: missingT3,
+            cacheName: nil
+        )
+        scanner.timeZoneProvider = { TimeZone(identifier: "UTC") ?? .current }
+
+        let sessions = scanner.scanSync()
+        let codex = try XCTUnwrap(sessions.first { $0.agentID == "codex" })
+        XCTAssertEqual(codex.primaryModel, "gpt-5.4-codex")
+        XCTAssertEqual(codex.inputTokens, 1500)
+        XCTAssertEqual(codex.outputTokens, 400)
+        XCTAssertEqual(codex.cacheReadTokens, 6000)
+        XCTAssertEqual(codex.cacheWriteTokens, 900)
+        XCTAssertEqual(codex.reasoningTokens, 350)
+        XCTAssertEqual(codex.totalTokens, 9150)
+        XCTAssertEqual(codex.estimatedCostUSD, 0.73, accuracy: 0.0001)
+        XCTAssertEqual(codex.turns.first?.isExplicitCost, true)
+    }
 }
 
 private extension SessionIndexScannerTests {

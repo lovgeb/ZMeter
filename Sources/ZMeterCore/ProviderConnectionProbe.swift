@@ -78,48 +78,12 @@ public enum ProviderConnectionProbe {
         return ProviderCredentialRegistry.descriptor(for: key) != nil || endpoint(for: key) != nil
     }
 
-    public static func makeEphemeralSessionConfiguration(
-        timeout: TimeInterval = defaultTimeout
-    ) -> URLSessionConfiguration {
-        DirectAPIHTTPTransport.makeSessionConfiguration(timeout: timeout)
-    }
-
     public static func makeRequest(
         for endpoint: ProviderConnectionProbeEndpoint,
         apiKey: String,
         timeout: TimeInterval = defaultTimeout
     ) -> URLRequest {
         DirectAPIBalancePoller.makeAuthorizedRequest(url: endpoint.url, apiKey: apiKey, timeout: timeout)
-    }
-
-    public static func makeSessionRequest(
-        url: URL,
-        cookieHeader: String,
-        timeout: TimeInterval = defaultTimeout,
-        additionalHeaders: [String: String] = [:]
-    ) -> URLRequest {
-        WebSessionQuotaPoller.makeSessionRequest(
-            url: url,
-            cookieHeader: cookieHeader,
-            timeout: timeout,
-            additionalHeaders: additionalHeaders
-        )
-    }
-
-    public static func makeOAuthRequest(
-        url: URL,
-        accessToken: String,
-        tokenType: String = "Bearer",
-        timeout: TimeInterval = defaultTimeout,
-        additionalHeaders: [String: String] = [:]
-    ) -> URLRequest {
-        WebSessionQuotaPoller.makeOAuthRequest(
-            url: url,
-            accessToken: accessToken,
-            tokenType: tokenType,
-            timeout: timeout,
-            additionalHeaders: additionalHeaders
-        )
     }
 
     /// Probes a web-session or Browser OAuth credential asynchronously using pooled ephemeral HTTP transport.
@@ -303,10 +267,6 @@ public enum ProviderConnectionProbe {
         } catch {
             throw mapToConnectionError(error)
         }
-    }
-
-    public static func performHTTPProbe(request: URLRequest) throws -> Int {
-        try performBoundedHTTPProbe(request: request).statusCode
     }
 }
 

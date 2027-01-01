@@ -278,3 +278,62 @@ final class SpendBudgetTests: XCTestCase {
         XCTAssertEqual(preview.displayChangeCount, 4)
     }
 }
+
+@MainActor
+extension SpendBudgetTests {
+    func testDailyAndMonthlyCapApplyBlankClearAndInvalidValidation() throws {
+        let defaults = try makeIsolatedDefaults()
+        let store = Store(defaults: defaults)
+
+        var dailyInput = " $25.50 "
+        var validationError: String? = "stale error"
+        SpendBudgetSettingsSection.applyCap(input: &dailyInput, validationError: &validationError) {
+            store.setDailySpendCapUSD($0)
+        }
+        XCTAssertNil(validationError)
+        XCTAssertEqual(store.quotaSettings.dailySpendCapUSD, 25.5)
+        XCTAssertEqual(dailyInput, "25.50")
+
+        // Invalid input retains field text, leaves stored cap intact, and reports a warning.
+        dailyInput = "not-a-number"
+        SpendBudgetSettingsSection.applyCap(input: &dailyInput, validationError: &validationError) {
+            store.setDailySpendCapUSD($0)
+        }
+        XCTAssertNotNil(validationError)
+        XCTAssertEqual(dailyInput, "not-a-number")
+        XCTAssertEqual(store.quotaSettings.dailySpendCapUSD, 25.5)
+
+        // Blank or whitespace-only input clears the stored cap, field text, and validation error.
+        dailyInput = "   \n "
+        SpendBudgetSettingsSection.applyCap(input: &dailyInput, validationError: &validationError) {
+            store.setDailySpendCapUSD($0)
+        }
+        XCTAssertNil(validationError)
+        XCTAssertEqual(dailyInput, "")
+        XCTAssertNil(store.quotaSettings.dailySpendCapUSD)
+
+        // Monthly cap apply formats whole-dollar values and handles invalid + explicit clear paths.
+        var monthlyInput = "120.00"
+        SpendBudgetSettingsSection.applyCap(input: &monthlyInput, validationError: &validationError) {
+            store.setMonthlySpendCapUSD($0)
+        }
+        XCTAssertNil(validationError)
+        XCTAssertEqual(store.quotaSettings.monthlySpendCapUSD, 120)
+        XCTAssertEqual(monthlyInput, "120")
+
+        monthlyInput = "-10"
+        SpendBudgetSettingsSection.applyCap(input: &monthlyInput, validationError: &validationError) {
+            store.setMonthlySpendCapUSD($0)
+        }
+        XCTAssertNotNil(validationError)
+        XCTAssertEqual(monthlyInput, "-10")
+        XCTAssertEqual(store.quotaSettings.monthlySpendCapUSD, 120)
+
+        SpendBudgetSettingsSection.clearCap(input: &monthlyInput, validationError: &validationError) {
+            store.setMonthlySpendCapUSD($0)
+        }
+        XCTAssertNil(validationError)
+        XCTAssertEqual(monthlyInput, "")
+        XCTAssertNil(store.quotaSettings.monthlySpendCapUSD)
+    }
+}

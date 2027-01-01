@@ -30,14 +30,6 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         KeychainStore.providerSessionAccount(for: canonicalKey)
     }
 
-    public var oauthKeychainAccount: String {
-        KeychainStore.providerOAuthAccount(for: canonicalKey)
-    }
-
-    public var supportedAuthModes: [ProviderAuthMode] {
-        ProviderAuthMode.supportedModes(for: canonicalKey)
-    }
-
     public func displayName(chinese: Bool = prefersChinese) -> String {
         if canonicalKey == "z.ai" {
             return L("Z.ai / Zhipu GLM", chinese: chinese)
@@ -155,7 +147,7 @@ public enum ProviderCredentialRegistry {
     /// 2. Provider-specific local configuration (`~/.zcode/cli/config.json` for Z.ai,
     ///    bounded `gh auth token` CLI fallback for Copilot, or `state.vscdb` for Cursor)
     /// 3. macOS Keychain API key (`descriptor.keychainAccount`)
-    /// 4. macOS Keychain Browser OAuth token (`descriptor.oauthKeychainAccount`)
+    /// 4. macOS Keychain Browser OAuth token (`KeychainStore.providerOAuthAccount(for:)`)
     /// 5. macOS Keychain Manual Session Key (`descriptor.sessionKeychainAccount`).
     public static func resolveCredential(
         for rawProviderKey: String,

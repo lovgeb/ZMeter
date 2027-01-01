@@ -88,6 +88,9 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
     public let weeklyResetsAt: Date?
     public let weeklyWindowDuration: TimeInterval?
     public let metrics: [QuotaMetricItem]
+    public let spendOverage: ProviderSpendOverage?
+    public let creditBalance: ProviderCreditBalance?
+    public let modelQuotas: [ProviderModelQuota]?
 
     private enum CodingKeys: String, CodingKey {
         case canonicalKey
@@ -102,6 +105,9 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         case weeklyResetsAt
         case weeklyWindowDuration
         case metrics
+        case spendOverage
+        case creditBalance
+        case modelQuotas
     }
 
     public init(
@@ -116,7 +122,10 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         weeklyRemainingPercent: Double?,
         weeklyResetsAt: Date?,
         weeklyWindowDuration: TimeInterval? = nil,
-        metrics: [QuotaMetricItem]
+        metrics: [QuotaMetricItem],
+        spendOverage: ProviderSpendOverage? = nil,
+        creditBalance: ProviderCreditBalance? = nil,
+        modelQuotas: [ProviderModelQuota]? = nil
     ) {
         let resolvedCanonical = canonicalKey ?? QuotaParser.canonicalKey(for: provider)
         self.canonicalKey = resolvedCanonical
@@ -133,6 +142,9 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
         self.weeklyResetsAt = weeklyResetsAt
         self.weeklyWindowDuration = weeklyWindowDuration
         self.metrics = metrics
+        self.spendOverage = spendOverage
+        self.creditBalance = creditBalance
+        self.modelQuotas = (modelQuotas?.isEmpty == false) ? modelQuotas : nil
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +178,10 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
             container.decodeIfPresent(TimeInterval.self, forKey: .weeklyWindowDuration)
         )
         metrics = try container.decodeIfPresent([QuotaMetricItem].self, forKey: .metrics) ?? []
+        spendOverage = try container.decodeIfPresent(ProviderSpendOverage.self, forKey: .spendOverage)
+        creditBalance = try container.decodeIfPresent(ProviderCreditBalance.self, forKey: .creditBalance)
+        let decodedModelQuotas = try container.decodeIfPresent([ProviderModelQuota].self, forKey: .modelQuotas)
+        modelQuotas = (decodedModelQuotas?.isEmpty == false) ? decodedModelQuotas : nil
     }
 
     public var hasWindowQuota: Bool {
@@ -198,7 +214,10 @@ public struct ProviderQuota: Codable, Identifiable, Equatable, Sendable {
             weeklyRemainingPercent: weeklyRemainingPercent,
             weeklyResetsAt: weeklyResetsAt,
             weeklyWindowDuration: weeklyWindowDuration,
-            metrics: metrics
+            metrics: metrics,
+            spendOverage: spendOverage,
+            creditBalance: creditBalance,
+            modelQuotas: modelQuotas
         )
     }
 

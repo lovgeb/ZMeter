@@ -31,19 +31,6 @@ public enum DirectAPIBalancePoller {
         return supportedProviderKeys.contains(key)
     }
 
-    public static func primaryEndpointURL(for rawProviderKey: String) -> URL? {
-        switch ProviderCatalog.normalizeProviderKey(rawProviderKey) {
-        case "deepseek":
-            URL(string: deepSeekBalanceURLString)
-        case "openrouter":
-            URL(string: openRouterCreditsURLString)
-        case "copilot":
-            URL(string: copilotUserURLString)
-        default:
-            nil
-        }
-    }
-
     public static func makeAuthorizedRequest(
         url: URL,
         apiKey: String,

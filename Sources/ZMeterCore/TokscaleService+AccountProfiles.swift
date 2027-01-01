@@ -135,7 +135,7 @@ public extension TokscaleService {
             }
             let descriptor = ProviderCredentialRegistry.resolvedDescriptor(for: targetKey)
             keychain.clearDenialCooldown(account: descriptor.keychainAccount)
-            keychain.clearDenialCooldown(account: descriptor.oauthKeychainAccount)
+            keychain.clearDenialCooldown(account: KeychainStore.providerOAuthAccount(for: descriptor.canonicalKey))
             keychain.clearDenialCooldown(account: descriptor.sessionKeychainAccount)
             if let webSource = webSessionSource(for: authMode) {
                 Task(priority: .utility) { [self] in

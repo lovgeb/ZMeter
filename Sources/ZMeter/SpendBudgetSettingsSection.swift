@@ -65,16 +65,16 @@ struct SpendBudgetSettingsSection: View {
                 title: L("Daily cap"),
                 text: $dailyCapInput,
                 hasValue: store.quotaSettings.dailySpendCapUSD != nil,
-                onApply: applyDailyCap,
-                onClear: clearDailyCap
+                onApply: { applyCap(input: $dailyCapInput) { store.setDailySpendCapUSD($0) } },
+                onClear: { clearCap(input: $dailyCapInput) { store.setDailySpendCapUSD($0) } }
             )
             CardHairline()
             capInputRow(
                 title: L("Monthly cap"),
                 text: $monthlyCapInput,
                 hasValue: store.quotaSettings.monthlySpendCapUSD != nil,
-                onApply: applyMonthlyCap,
-                onClear: clearMonthlyCap
+                onApply: { applyCap(input: $monthlyCapInput) { store.setMonthlySpendCapUSD($0) } },
+                onClear: { clearCap(input: $monthlyCapInput) { store.setMonthlySpendCapUSD($0) } }
             )
             CardHairline()
             perAgentCapsSection()
@@ -131,18 +131,8 @@ private extension SpendBudgetSettingsSection {
             }
             Spacer(minLength: 6)
             HStack(spacing: 6) {
-                usdInputField(placeholder: L("No limit"), text: text, onSubmit: onApply)
-                Button(action: onApply) {
-                    Text(L("Apply"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 9,
-                    verticalPadding: 4,
-                    cornerRadius: 999,
-                    baseOpacity: 0.10
-                ))
+                SettingsMonospacedTextField(placeholder: L("No limit"), text: text, onSubmit: onApply)
+                applyPillButton(action: onApply)
                 if hasValue {
                     Button(action: onClear) {
                         Text(L("Clear"))
@@ -187,18 +177,8 @@ private extension SpendBudgetSettingsSection {
                 .frame(maxWidth: 130, alignment: .leading)
 
                 Spacer(minLength: 4)
-                usdInputField(placeholder: "$50", text: $agentCapInput, onSubmit: applyAgentCap)
-                Button(action: applyAgentCap) {
-                    Text(L("Apply"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 9,
-                    verticalPadding: 4,
-                    cornerRadius: 999,
-                    baseOpacity: 0.10
-                ))
+                SettingsMonospacedTextField(placeholder: "$50", text: $agentCapInput, onSubmit: applyAgentCap)
+                applyPillButton(action: applyAgentCap)
             }
 
             if store.currencyDisplayContext.currency != .usd,
@@ -260,88 +240,39 @@ private extension SpendBudgetSettingsSection {
         .hoverRowHighlight()
     }
 
-    private func usdInputField(
-        placeholder: String,
-        text: Binding<String>,
-        onSubmit: @escaping () -> Void
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return TextField(placeholder, text: text)
-            .textFieldStyle(.plain)
-            .font(.system(size: 11.5, weight: .regular, design: .monospaced).monospacedDigit())
-            .multilineTextAlignment(.trailing)
-            .frame(width: 72)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                colorScheme == .dark
-                    ? Color.black.opacity(0.32)
-                    : Color.primary.opacity(0.05),
-                in: shape
-            )
-            .overlay {
-                shape.strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                    lineWidth: 0.5
-                )
-            }
-            .onSubmit(onSubmit)
+    private func applyPillButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(L("Apply"))
+                .font(ZType.microSemibold)
+                .foregroundStyle(.primary)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 9,
+            verticalPadding: 4,
+            cornerRadius: 999,
+            baseOpacity: 0.10
+        ))
     }
 
     private func syncInputsFromSettings() {
-        dailyCapInput = formatEditableCap(store.quotaSettings.dailySpendCapUSD)
-        monthlyCapInput = formatEditableCap(store.quotaSettings.monthlySpendCapUSD)
+        dailyCapInput = Self.formatEditableCap(store.quotaSettings.dailySpendCapUSD)
+        monthlyCapInput = Self.formatEditableCap(store.quotaSettings.monthlySpendCapUSD)
     }
 
-    private func formatEditableCap(_ value: Double?) -> String {
-        guard let value = SpendBudgetSanitizer.sanitizeCapUSD(value) else { return "" }
-        let whole = value.rounded()
-        if abs(value - whole) < 0.005 {
-            return String(format: "%.0f", whole)
-        }
-        return String(format: "%.2f", value)
+    private func applyCap(input: Binding<String>, setCap: (Double?) -> Void) {
+        var inputText = input.wrappedValue
+        var error = validationError
+        Self.applyCap(input: &inputText, validationError: &error, setCap: setCap)
+        input.wrappedValue = inputText
+        validationError = error
     }
 
-    private func applyDailyCap() {
-        let trimmed = dailyCapInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            clearDailyCap()
-            return
-        }
-        guard let parsed = SpendBudgetSanitizer.parseCapUSD(trimmed) else {
-            validationError = L("Enter a positive USD amount (e.g. 100) or leave blank to clear.")
-            return
-        }
-        validationError = nil
-        store.setDailySpendCapUSD(parsed)
-        dailyCapInput = formatEditableCap(parsed)
-    }
-
-    private func clearDailyCap() {
-        validationError = nil
-        store.setDailySpendCapUSD(nil)
-        dailyCapInput = ""
-    }
-
-    private func applyMonthlyCap() {
-        let trimmed = monthlyCapInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            clearMonthlyCap()
-            return
-        }
-        guard let parsed = SpendBudgetSanitizer.parseCapUSD(trimmed) else {
-            validationError = L("Enter a positive USD amount (e.g. 100) or leave blank to clear.")
-            return
-        }
-        validationError = nil
-        store.setMonthlySpendCapUSD(parsed)
-        monthlyCapInput = formatEditableCap(parsed)
-    }
-
-    private func clearMonthlyCap() {
-        validationError = nil
-        store.setMonthlySpendCapUSD(nil)
-        monthlyCapInput = ""
+    private func clearCap(input: Binding<String>, setCap: (Double?) -> Void) {
+        var inputText = input.wrappedValue
+        var error = validationError
+        Self.clearCap(input: &inputText, validationError: &error, setCap: setCap)
+        input.wrappedValue = inputText
+        validationError = error
     }
 
     private func applyAgentCap() {
@@ -355,5 +286,45 @@ private extension SpendBudgetSettingsSection {
             store.setAgentMonthlySpendCapUSD(parsed, forAgent: selectedAgentKey)
         }
         agentCapInput = ""
+    }
+}
+
+extension SpendBudgetSettingsSection {
+    static func formatEditableCap(_ value: Double?) -> String {
+        guard let value = SpendBudgetSanitizer.sanitizeCapUSD(value) else { return "" }
+        let whole = value.rounded()
+        if abs(value - whole) < 0.005 {
+            return String(format: "%.0f", whole)
+        }
+        return String(format: "%.2f", value)
+    }
+
+    static func applyCap(
+        input: inout String,
+        validationError: inout String?,
+        setCap: (Double?) -> Void
+    ) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            clearCap(input: &input, validationError: &validationError, setCap: setCap)
+            return
+        }
+        guard let parsed = SpendBudgetSanitizer.parseCapUSD(trimmed) else {
+            validationError = L("Enter a positive USD amount (e.g. 100) or leave blank to clear.")
+            return
+        }
+        validationError = nil
+        setCap(parsed)
+        input = formatEditableCap(parsed)
+    }
+
+    static func clearCap(
+        input: inout String,
+        validationError: inout String?,
+        setCap: (Double?) -> Void
+    ) {
+        validationError = nil
+        setCap(nil)
+        input = ""
     }
 }

@@ -485,10 +485,6 @@ public enum APIKeySource: String, Codable, Equatable, Sendable {
     case localConfig
     case none
 
-    public var isKeychainBacked: Bool {
-        self == .keychain || self == .sessionKey || self == .oauthToken
-    }
-
     public var isWebSessionBacked: Bool {
         self == .sessionKey || self == .oauthToken
     }
@@ -779,9 +775,19 @@ public final class TokscaleService {
         let (tokQuotas, tokError) = collectTokscaleResult(tokscaleResult, at: now, into: &sourceHealth, logger: logger)
         let (ompQuotas, ompUnavailable) = collectOmpResult(ompResult, at: now, into: &sourceHealth, logger: logger)
         let agyQuotas = collectAgyResult(agyResult, at: now, into: &sourceHealth, logger: logger)
-        let extensionQuotas = collectExtensionResults(extensionResults, at: now, into: &sourceHealth, logger: logger)
-        let directAPIQuotas = collectDirectAPIResults(directAPIResults, at: now, into: &sourceHealth, logger: logger)
-        let webSessionQuotas = collectWebSessionResults(webSessionResults, at: now, into: &sourceHealth, logger: logger)
+        let batchContext = (now: now, logger: logger)
+        let extensionQuotas = collectBatchResults(
+            extensionResults, into: &sourceHealth, context: batchContext,
+            source: { .localExtension(id: $0.id) }, result: { $0.result }
+        )
+        let directAPIQuotas = collectBatchResults(
+            directAPIResults, into: &sourceHealth, context: batchContext,
+            source: { .directAPI(provider: $0.provider) }, result: { $0.result }
+        )
+        let webSessionQuotas = collectBatchResults(
+            webSessionResults, into: &sourceHealth, context: batchContext,
+            source: { .webSession(provider: $0.provider) }, result: { $0.result }
+        )
 
         if let tokError {
             let hasFallback = !ompQuotas.isEmpty || !agyQuotas.isEmpty
@@ -863,21 +869,28 @@ public final class TokscaleService {
         }
     }
 
-    private static func collectExtensionResults(
-        _ results: [(id: String, result: Result<[ProviderQuota], Error>)],
-        at now: Date,
+    private static func collectBatchResults<Item>(
+        _ results: [Item],
         into sourceHealth: inout [SourceHealth],
-        logger: ZMeterLogger
+        context: (now: Date, logger: ZMeterLogger),
+        source: (Item) -> QuotaSource,
+        result: (Item) -> Result<[ProviderQuota], Error>
     ) -> [ProviderQuota] {
         var collected: [ProviderQuota] = []
         for item in results {
-            let source = QuotaSource.localExtension(id: item.id)
-            switch item.result {
+            let itemSource = source(item)
+            switch result(item) {
             case let .success(quotas):
                 collected.append(contentsOf: quotas)
-                sourceHealth.append(.healthy(source: source, at: now))
+                sourceHealth.append(.healthy(source: itemSource, at: context.now))
             case let .failure(error):
-                recordQuotaSourceFailure(source: source, error: error, at: now, into: &sourceHealth, logger: logger)
+                recordQuotaSourceFailure(
+                    source: itemSource,
+                    error: error,
+                    at: context.now,
+                    into: &sourceHealth,
+                    logger: context.logger
+                )
             }
         }
         return collected
@@ -903,46 +916,6 @@ public final class TokscaleService {
                 "detail": health.message ?? ""
             ]
         )
-    }
-
-    private static func collectDirectAPIResults(
-        _ results: [(provider: String, result: Result<[ProviderQuota], Error>)],
-        at now: Date,
-        into sourceHealth: inout [SourceHealth],
-        logger: ZMeterLogger
-    ) -> [ProviderQuota] {
-        var collected: [ProviderQuota] = []
-        for item in results {
-            let source = QuotaSource.directAPI(provider: item.provider)
-            switch item.result {
-            case let .success(quotas):
-                collected.append(contentsOf: quotas)
-                sourceHealth.append(.healthy(source: source, at: now))
-            case let .failure(error):
-                recordQuotaSourceFailure(source: source, error: error, at: now, into: &sourceHealth, logger: logger)
-            }
-        }
-        return collected
-    }
-
-    private static func collectWebSessionResults(
-        _ results: [(provider: String, result: Result<[ProviderQuota], Error>)],
-        at now: Date,
-        into sourceHealth: inout [SourceHealth],
-        logger: ZMeterLogger
-    ) -> [ProviderQuota] {
-        var collected: [ProviderQuota] = []
-        for item in results {
-            let source = QuotaSource.webSession(provider: item.provider)
-            switch item.result {
-            case let .success(quotas):
-                collected.append(contentsOf: quotas)
-                sourceHealth.append(.healthy(source: source, at: now))
-            case let .failure(error):
-                recordQuotaSourceFailure(source: source, error: error, at: now, into: &sourceHealth, logger: logger)
-            }
-        }
-        return collected
     }
 
     private static func buildMergedQuotaResult(

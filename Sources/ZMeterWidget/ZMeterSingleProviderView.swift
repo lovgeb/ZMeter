@@ -52,6 +52,7 @@ struct ZMeterSingleProviderView: View {
     var paceSchedule: QuotaPaceSchedule = .default
     let now: Date
     let layout: Layout
+    var showExtendedQuotaDetails: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: layout.outerSpacing) {
@@ -70,7 +71,8 @@ struct ZMeterSingleProviderView: View {
                 resetTimeDisplayStyle: resetTimeDisplayStyle,
                 paceSchedule: paceSchedule,
                 now: now,
-                style: layout.windowPairStyle
+                style: layout.windowPairStyle,
+                showExtendedSummary: showExtendedQuotaDetails
             )
 
             if layout.insertsBottomSpacer {
