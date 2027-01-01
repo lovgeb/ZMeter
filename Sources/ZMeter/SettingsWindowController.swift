@@ -8,6 +8,7 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
     case general
     case menuBar
     case providers
+    case advanced
 
     var id: String { rawValue }
 
@@ -19,6 +20,8 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             "menubar.rectangle"
         case .providers:
             "key.fill"
+        case .advanced:
+            "terminal"
         }
     }
 
@@ -30,6 +33,8 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             "2"
         case .providers:
             "3"
+        case .advanced:
+            "4"
         }
     }
 
@@ -45,6 +50,8 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             "2"
         case .providers:
             "3"
+        case .advanced:
+            "4"
         }
     }
 
@@ -56,6 +63,8 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             L("Menu Bar", chinese: chinese)
         case .providers:
             L("Providers", chinese: chinese)
+        case .advanced:
+            L("Advanced", chinese: chinese)
         }
     }
 
@@ -71,6 +80,8 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
             self = .menuBar
         case .providers:
             self = .providers
+        case .advanced:
+            self = .advanced
         }
     }
 }
@@ -82,8 +93,6 @@ enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hasha
     case paceSchedule = "settings-section-pace-schedule"
     case spendBudget = "settings-section-spend-budget"
     case keepAwake = "settings-section-keep-awake"
-    case localAPI = "settings-section-local-api"
-    case portablePreferences = "settings-section-portable-preferences"
 
     // Menu Bar tab
     case menuBar = "settings-section-menu-bar"
@@ -95,6 +104,10 @@ enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hasha
     case providersAndKeys = "settings-section-providers-and-keys"
     case accountProfiles = "settings-section-account-profiles"
     case localRuntimes = "settings-section-local-runtimes"
+
+    // Advanced tab
+    case localAPI = "settings-section-local-api"
+    case portablePreferences = "settings-section-portable-preferences"
     case localExtensions = "settings-section-local-extensions"
     case customPricing = "settings-section-custom-pricing"
 
@@ -102,12 +115,14 @@ enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hasha
 
     var tab: SettingsTab {
         switch self {
-        case .general, .paceSchedule, .spendBudget, .keepAwake, .localAPI, .portablePreferences:
+        case .general, .paceSchedule, .spendBudget, .keepAwake:
             .general
         case .menuBar, .popoverHeader, .hiddenProviders:
             .menuBar
-        case .keychainAccess, .providersAndKeys, .accountProfiles, .localRuntimes, .localExtensions, .customPricing:
+        case .keychainAccess, .providersAndKeys, .accountProfiles, .localRuntimes:
             .providers
+        case .localAPI, .portablePreferences, .localExtensions, .customPricing:
+            .advanced
         }
     }
 }
@@ -146,6 +161,7 @@ struct SettingsNavigationHeader: View {
     var searchFocusRequestID: Int = 0
     var isRecordingShortcut: Bool = false
     var hasUnsavedProviderDrafts: Bool = false
+    var hasUnsavedAdvancedDrafts: Bool = false
     var onBack: (() -> Void)?
     var onSubmitSearch: (() -> Void)?
     @State private var hoveredTab: SettingsTab?
@@ -159,6 +175,7 @@ struct SettingsNavigationHeader: View {
         searchFocusRequestID: Int = 0,
         isRecordingShortcut: Bool = false,
         hasUnsavedProviderDrafts: Bool = false,
+        hasUnsavedAdvancedDrafts: Bool = false,
         onBack: (() -> Void)? = nil,
         onSubmitSearch: (() -> Void)? = nil
     ) {
@@ -167,12 +184,22 @@ struct SettingsNavigationHeader: View {
         self.searchFocusRequestID = searchFocusRequestID
         self.isRecordingShortcut = isRecordingShortcut
         self.hasUnsavedProviderDrafts = hasUnsavedProviderDrafts
+        self.hasUnsavedAdvancedDrafts = hasUnsavedAdvancedDrafts
         self.onBack = onBack
         self.onSubmitSearch = onSubmitSearch
     }
 
     nonisolated static func backTooltip(chinese: Bool = prefersChinese) -> String {
         ZChromeInteraction.shortcutTooltip(L("Back", chinese: chinese), shortcut: "Esc")
+    }
+
+    nonisolated static func showsUnsavedDot(
+        for tab: SettingsTab,
+        hasUnsavedProviderDrafts: Bool,
+        hasUnsavedAdvancedDrafts: Bool
+    ) -> Bool {
+        (tab == .providers && hasUnsavedProviderDrafts)
+            || (tab == .advanced && hasUnsavedAdvancedDrafts)
     }
 
     var body: some View {
@@ -225,12 +252,12 @@ struct SettingsNavigationHeader: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3) {
             ForEach(SettingsTab.allCases) { tab in
                 tabButton(for: tab)
             }
         }
-        .padding(3.5)
+        .padding(3)
         .background(
             Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -253,7 +280,11 @@ struct SettingsNavigationHeader: View {
         )
         let isFocused = focusedTab == tab
         let title = tab.title()
-        let showsUnsavedDot = tab == .providers && hasUnsavedProviderDrafts
+        let showsUnsavedDot = Self.showsUnsavedDot(
+            for: tab,
+            hasUnsavedProviderDrafts: hasUnsavedProviderDrafts,
+            hasUnsavedAdvancedDrafts: hasUnsavedAdvancedDrafts
+        )
         let accessibilityTitle = showsUnsavedDot ? String(format: L("%@, unsaved draft"), title) : title
         let shape = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
         return Button {
@@ -267,7 +298,7 @@ struct SettingsNavigationHeader: View {
             tabLabel(for: tab, title: title, isSelected: isSelected, showsUnsavedDot: showsUnsavedDot)
                 .foregroundStyle(tabForeground(isSelected: isSelected, isHovered: isHovered))
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 4)
                 .padding(.vertical, 5)
                 .background(tabFill(isSelected: isSelected, isHovered: isHovered), in: shape)
                 .overlay {
@@ -304,9 +335,9 @@ struct SettingsNavigationHeader: View {
     }
 
     private func tabLabel(for tab: SettingsTab, title: String, isSelected: Bool, showsUnsavedDot: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3.5) {
             Image(systemName: tab.symbolName)
-                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
             Text(title)
                 .font(isSelected ? ZType.captionSemibold : ZType.captionMedium)
                 .lineLimit(1)
@@ -333,54 +364,5 @@ struct SettingsNavigationHeader: View {
             return Color.primary.opacity(ZChromeInteraction.unselectedTabHoverFillOpacity)
         }
         return .clear
-    }
-}
-
-/// Embedded tabbed Settings view matching the unified 420pt popover width.
-/// Also used directly by snapshots and layout unit tests.
-struct SettingsWindowView: View {
-    @EnvironmentObject var store: Store
-    @EnvironmentObject var settingsStore: SettingsStore
-    @ObservedObject var state: SettingsWindowState
-    var showsTabBar: Bool = true
-    var onBack: (() -> Void)?
-    var onRender: (() -> Void)?
-
-    var body: some View {
-        onRender?()
-        return VStack(spacing: 0) {
-            if showsTabBar {
-                SettingsNavigationHeader(
-                    selectedTab: $state.selectedTab,
-                    searchQuery: $state.searchQuery,
-                    isRecordingShortcut: settingsStore.isRecordingGlobalHotkey,
-                    hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
-                    onBack: onBack
-                )
-                CardHairline()
-            }
-
-            ScrollView {
-                QuotaSettingsView(
-                    selectedTab: state.selectedTab,
-                    searchQuery: state.searchQuery,
-                    onSelectSearchResult: { result in
-                        state.selectedTab = result.tab
-                        state.searchQuery = ""
-                        if let providerKey = result.providerKey {
-                            store.settingsExpandedProviderKey = providerKey
-                        }
-                    }
-                )
-                .padding(.horizontal, ZMetrics.contentPadding)
-                .padding(.top, 10)
-                .padding(.bottom, 14)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-        }
-        .frame(width: ZMetrics.popoverWidth)
-        .onAppear {
-            store.refreshLaunchAtLoginStatus()
-        }
     }
 }

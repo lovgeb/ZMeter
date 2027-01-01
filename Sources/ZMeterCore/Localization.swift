@@ -962,35 +962,12 @@ private let baseZhMap: [String: String] = [
     "Search settings…": "搜索设置…",
     "No matching settings": "未找到匹配的设置",
     "Try searching by tab, section, provider name, or CLI alias": "可按标签页、分组、服务商名称或 CLI 别名搜索",
-    "HIDDEN PROVIDERS": "已隐藏的服务商"
+    "HIDDEN PROVIDERS": "已隐藏的服务商",
+    "Advanced": "高级",
+    "Default pricing": "默认定价",
+    "Manage local manifest plugins": "管理本地 manifest 插件",
+    "Expanded": "已展开",
+    "Collapsed": "已折叠"
 ]
 
 private let zhMap: [String: String] = baseZhMap.merging(zhMapExtended) { _, new in new }
-
-/// Typed errors surfaced when rendering, encoding, or copying an exported report fails.
-public enum ReportExportError: LocalizedError, Equatable {
-    case imageRenderFailed
-    case pngEncodingFailed
-    case tiffEncodingFailed
-    case clipboardWriteFailed
-    case jsonEncodingFailed
-
-    public var errorDescription: String? {
-        localizedDescription(chinese: prefersChinese)
-    }
-
-    public func localizedDescription(chinese: Bool) -> String {
-        switch self {
-        case .imageRenderFailed:
-            L("Could not render the report image. Please try exporting again.", chinese: chinese)
-        case .pngEncodingFailed:
-            L("Could not encode the report image as PNG. Please try exporting again.", chinese: chinese)
-        case .tiffEncodingFailed:
-            L("Could not encode the report image as TIFF. Please try exporting again.", chinese: chinese)
-        case .clipboardWriteFailed:
-            L("Could not copy the report image to the clipboard. Please try again.", chinese: chinese)
-        case .jsonEncodingFailed:
-            L("Could not encode the usage report as JSON. Please try exporting again.", chinese: chinese)
-        }
-    }
-}

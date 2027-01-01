@@ -1,7 +1,7 @@
 import SwiftUI
 import ZMeterCore
 
-/// Compact Custom Pricing card rendered in Settings -> Providers.
+/// Compact Custom Pricing card rendered in Settings -> Advanced.
 /// Displays `custom-pricing.json` load status, the auto-`$0` local-model toggle,
 /// and side-by-side Open and Reload actions.
 struct CustomPricingSectionView: View {
@@ -9,17 +9,55 @@ struct CustomPricingSectionView: View {
     @EnvironmentObject var usageStore: UsageStore
     @Environment(\.colorScheme) var colorScheme
 
+    var isHighlighted: Bool = false
+
+    @State private var userExpandedOverride: Bool?
+
     var body: some View {
         let resolver = store.localPricingResolver
         let status = resolver.overlayStatus
         let chinese = prefersChinese
+        let hasActiveDiagnostic = status.isInvalid
+            || store.customPricingFileNotice != nil
+            || Self.inlineDiagnosticMessage(
+                for: status,
+                fileNotice: store.customPricingFileNotice,
+                chinese: chinese
+            ) != nil
+        let defaultExpanded = status.isActive || hasActiveDiagnostic || isHighlighted
+        let shouldAutoExpand = hasActiveDiagnostic || isHighlighted
+        let expandedBinding = Binding<Bool>(
+            get: { userExpandedOverride ?? defaultExpanded },
+            set: { userExpandedOverride = $0 }
+        )
+        let summaryTint: Color = if status.isActive {
+            ZColor.positive(for: colorScheme)
+        } else if hasActiveDiagnostic {
+            ZColor.warning(for: colorScheme)
+        } else {
+            .secondary
+        }
 
-        SettingsGroupCard(L("CUSTOM PRICING", chinese: chinese)) {
+        SettingsGroupCard(
+            L("CUSTOM PRICING", chinese: chinese),
+            isHighlighted: isHighlighted,
+            isExpanded: expandedBinding
+        ) {
+            Text(Self.collapsedSummaryTitle(for: status, chinese: chinese))
+                .font(ZType.micro.monospacedDigit())
+                .foregroundStyle(summaryTint)
+                .lineLimit(1)
+        } content: {
             statusRow(status: status, chinese: chinese)
             CardHairline()
             autoZeroToggleRow(chinese: chinese)
             CardHairline()
             actionButtonsRow(chinese: chinese)
+        }
+        .onChange(of: shouldAutoExpand) { autoExpand in
+            if autoExpand {
+                userExpandedOverride = true
+            }
         }
     }
 
