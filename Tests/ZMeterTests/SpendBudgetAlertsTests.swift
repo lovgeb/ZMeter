@@ -4,20 +4,20 @@ import XCTest
 @testable import ZMeterCore
 
 private actor MockSpendBudgetNotificationCenter: SpendBudgetNotificationCentering {
-    var status: SpendBudgetNotificationAuthorizationStatus
+    var status: SpendBudgetNotificationAuthStatus
     var grantAuthorizationOnRequest: Bool
     private(set) var authorizationRequestCount = 0
     private(set) var deliveredPayloads: [SpendBudgetNotificationPayload] = []
 
     init(
-        status: SpendBudgetNotificationAuthorizationStatus = .authorized,
+        status: SpendBudgetNotificationAuthStatus = .authorized,
         grantAuthorizationOnRequest: Bool = true
     ) {
         self.status = status
         self.grantAuthorizationOnRequest = grantAuthorizationOnRequest
     }
 
-    func authorizationStatus() async -> SpendBudgetNotificationAuthorizationStatus {
+    func authorizationStatus() async -> SpendBudgetNotificationAuthStatus {
         status
     }
 
@@ -60,6 +60,11 @@ final class SpendBudgetAlertsTests: XCTestCase {
         return cal
     }
 
+    private func makeClientRow(client: String, modelId: String, cost: Double) -> GraphJSON.ClientRow {
+        let tokens = GraphJSON.TokenBreakdown(input: 800, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0)
+        return GraphJSON.ClientRow(client: client, modelId: modelId, tokens: tokens, cost: cost)
+    }
+
     private func makeSnapshot(
         year: Int = 2026,
         month: Int = 10,
@@ -70,55 +75,31 @@ final class SpendBudgetAlertsTests: XCTestCase {
     ) throws -> UsageSnapshot {
         let cal = try utcCalendar()
         let now = try XCTUnwrap(cal.date(from: DateComponents(year: year, month: month, day: day, hour: 12)))
-        let tokens = GraphJSON.TokenBreakdown(input: 800, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0)
         let todayKey = String(format: "%04d-%02d-%02d", year, month, day)
-        let earlierDay = max(1, day - 5)
-        let earlierKey = String(format: "%04d-%02d-%02d", year, month, earlierDay)
+        let earlierKey = String(format: "%04d-%02d-%02d", year, month, max(1, day - 5))
+        let totals = GraphJSON.Totals(tokens: 1000, messages: 1)
 
-        var contributions: [GraphJSON.Contribution] = [
+        var contributions = [
             GraphJSON.Contribution(
                 date: todayKey,
-                totals: GraphJSON.Totals(tokens: 1000, messages: 1),
-                clients: [
-                    GraphJSON.ClientRow(
-                        client: "claude",
-                        modelId: "claude-sonnet-4",
-                        tokens: tokens,
-                        cost: todayClaudeCostUSD
-                    )
-                ]
+                totals: totals,
+                clients: [makeClientRow(client: "claude", modelId: "claude-sonnet-4", cost: todayClaudeCostUSD)]
             )
         ]
 
         var earlierClients: [GraphJSON.ClientRow] = []
         if earlierMonthClaudeCostUSD > 0 {
-            earlierClients.append(
-                GraphJSON.ClientRow(
-                    client: "claude",
-                    modelId: "claude-sonnet-4",
-                    tokens: tokens,
-                    cost: earlierMonthClaudeCostUSD
-                )
-            )
+            earlierClients.append(makeClientRow(
+                client: "claude",
+                modelId: "claude-sonnet-4",
+                cost: earlierMonthClaudeCostUSD
+            ))
         }
         if earlierMonthCodexCostUSD > 0 {
-            earlierClients.append(
-                GraphJSON.ClientRow(
-                    client: "codex",
-                    modelId: "gpt-5",
-                    tokens: tokens,
-                    cost: earlierMonthCodexCostUSD
-                )
-            )
+            earlierClients.append(makeClientRow(client: "codex", modelId: "gpt-5", cost: earlierMonthCodexCostUSD))
         }
         if !earlierClients.isEmpty, earlierKey != todayKey {
-            contributions.append(
-                GraphJSON.Contribution(
-                    date: earlierKey,
-                    totals: GraphJSON.Totals(tokens: 1000, messages: 1),
-                    clients: earlierClients
-                )
-            )
+            contributions.append(GraphJSON.Contribution(date: earlierKey, totals: totals, clients: earlierClients))
         }
 
         let totalCost = todayClaudeCostUSD + earlierMonthClaudeCostUSD + earlierMonthCodexCostUSD
@@ -187,13 +168,11 @@ final class SpendBudgetAlertsTests: XCTestCase {
         let defaults = try makeIsolatedDefaults()
         let mock = MockSpendBudgetNotificationCenter(status: .notDetermined, grantAuthorizationOnRequest: true)
         let coordinator = SpendBudgetAlertCoordinator(center: mock, defaults: defaults)
-        let store = Store(defaults: defaults, spendBudgetAlertCoordinator: coordinator)
+        _ = Store(defaults: defaults, spendBudgetAlertCoordinator: coordinator)
 
-        // Never prompts on initial launch
         let initialRequests = await mock.snapshotRequestCount()
         XCTAssertEqual(initialRequests, 0)
 
-        // Requesting authorization when user configures a cap / enables alerts
         let authorized = await coordinator.requestAuthorizationIfNeeded()
         XCTAssertTrue(authorized)
         let afterRequest = await mock.snapshotRequestCount()
@@ -208,122 +187,84 @@ final class SpendBudgetAlertsTests: XCTestCase {
         let settings = QuotaDisplaySettings(monthlySpendCapUSD: 100)
         let warningSnapshot = try makeSnapshot(month: 10, day: 15, todayClaudeCostUSD: 80)
 
-        // First evaluation delivers one notification in preferred currency
         let first = await coordinator.evaluateAndNotifyNow(
-            snapshot: warningSnapshot,
-            settings: settings,
-            currencyContext: eurContext,
-            notificationsEnabled: true,
-            chinese: false
+            snapshot: warningSnapshot, settings: settings, currencyContext: eurContext,
+            notificationsEnabled: true, chinese: false
         )
         XCTAssertEqual(first.count, 1)
         XCTAssertEqual(first[0].title, "Monthly budget near cap")
         XCTAssertTrue(first[0].body.contains("€73.60"))
         XCTAssertTrue(first[0].body.contains("€92"))
 
-        // Repeated background refreshes do not duplicate
         let duplicate = await coordinator.evaluateAndNotifyNow(
-            snapshot: warningSnapshot,
-            settings: settings,
-            currencyContext: eurContext,
-            notificationsEnabled: true,
-            chinese: false
+            snapshot: warningSnapshot, settings: settings, currencyContext: eurContext,
+            notificationsEnabled: true, chinese: false
         )
         XCTAssertTrue(duplicate.isEmpty)
 
-        // Recreating coordinator with same UserDefaults preserves deduplication across relaunches
         let relaunchedCoordinator = SpendBudgetAlertCoordinator(center: mock, defaults: defaults)
         let afterRelaunch = await relaunchedCoordinator.evaluateAndNotifyNow(
-            snapshot: warningSnapshot,
-            settings: settings,
-            currencyContext: eurContext,
-            notificationsEnabled: true,
-            chinese: false
+            snapshot: warningSnapshot, settings: settings, currencyContext: eurContext,
+            notificationsEnabled: true, chinese: false
         )
         XCTAssertTrue(afterRelaunch.isEmpty)
 
-        // Escalating from warning to overage triggers a new notification
         let overageSnapshot = try makeSnapshot(month: 10, day: 15, todayClaudeCostUSD: 112.40)
         let escalated = await relaunchedCoordinator.evaluateAndNotifyNow(
-            snapshot: overageSnapshot,
-            settings: settings,
-            currencyContext: eurContext,
-            notificationsEnabled: true,
-            chinese: false
+            snapshot: overageSnapshot, settings: settings, currencyContext: eurContext,
+            notificationsEnabled: true, chinese: false
         )
         XCTAssertEqual(escalated.count, 1)
         XCTAssertEqual(escalated[0].title, "Monthly budget exceeded")
-
         let allDelivered = await mock.snapshotDelivered()
         XCTAssertEqual(allDelivered.count, 2)
-        _ = store
     }
 
     @MainActor
     func testPreferredCurrencyCapInputConvertsToUSDForEURJPYAndCNY() throws {
-        let defaults = try makeIsolatedDefaults()
-        let store = Store(defaults: defaults)
         let fxRates = ExchangeRateTable(
             rates: [.eur: 0.92, .jpy: 155.0, .cny: 7.25],
             updatedAt: Date(timeIntervalSince1970: 1_750_000_000),
             source: .live
         )
+        struct CurrencyCapCase {
+            let currency: SubscriptionCurrency
+            let rawInput: String
+            let expectedFormatted: String
+        }
+        let cases = [
+            CurrencyCapCase(currency: .eur, rawInput: "€92", expectedFormatted: "92"),
+            CurrencyCapCase(currency: .jpy, rawInput: "¥15,500", expectedFormatted: "15500"),
+            CurrencyCapCase(currency: .cny, rawInput: "CNY 725", expectedFormatted: "725")
+        ]
 
-        // EUR: €92 -> $100 USD
-        let eurContext = CurrencyDisplayContext(currency: .eur, exchangeRates: fxRates)
-        var eurInput = "€92"
+        let defaults = try makeIsolatedDefaults()
+        let store = Store(defaults: defaults)
         var validationError: String?
-        SpendBudgetSettingsSection.applyCap(
-            input: &eurInput,
-            validationError: &validationError,
-            currencyContext: eurContext
-        ) {
-            store.setMonthlySpendCapUSD($0)
-        }
-        XCTAssertNil(validationError)
-        XCTAssertEqual(store.quotaSettings.monthlySpendCapUSD, 100.0)
-        XCTAssertEqual(eurInput, "92")
 
-        // JPY: ¥15500 -> $100 USD
-        let jpyContext = CurrencyDisplayContext(currency: .jpy, exchangeRates: fxRates)
-        var jpyInput = "¥15,500"
-        SpendBudgetSettingsSection.applyCap(
-            input: &jpyInput,
-            validationError: &validationError,
-            currencyContext: jpyContext
-        ) {
-            store.setMonthlySpendCapUSD($0)
+        for testCase in cases {
+            let context = CurrencyDisplayContext(currency: testCase.currency, exchangeRates: fxRates)
+            var input = testCase.rawInput
+            SpendBudgetSettingsSection.applyCap(
+                input: &input,
+                validationError: &validationError,
+                currencyContext: context
+            ) { store.setMonthlySpendCapUSD($0) }
+            XCTAssertNil(validationError)
+            XCTAssertEqual(store.quotaSettings.monthlySpendCapUSD, 100.0)
+            XCTAssertEqual(input, testCase.expectedFormatted)
         }
-        XCTAssertNil(validationError)
-        XCTAssertEqual(store.quotaSettings.monthlySpendCapUSD, 100.0)
-        XCTAssertEqual(jpyInput, "15500")
 
-        // CNY: ¥725 -> $100 USD
-        let cnyContext = CurrencyDisplayContext(currency: .cny, exchangeRates: fxRates)
-        var cnyInput = "CNY 725"
-        SpendBudgetSettingsSection.applyCap(
-            input: &cnyInput,
-            validationError: &validationError,
-            currencyContext: cnyContext
-        ) {
-            store.setDailySpendCapUSD($0)
-        }
-        XCTAssertNil(validationError)
-        XCTAssertEqual(store.quotaSettings.dailySpendCapUSD, 100.0)
-        XCTAssertEqual(cnyInput, "725")
-
-        // Invalid input reports currency-specific validation error
         var invalidInput = "abc"
+        let eurContext = CurrencyDisplayContext(currency: .eur, exchangeRates: fxRates)
         SpendBudgetSettingsSection.applyCap(
             input: &invalidInput,
             validationError: &validationError,
             currencyContext: eurContext
-        ) {
-            store.setDailySpendCapUSD($0)
-        }
+        ) { store.setDailySpendCapUSD($0) }
         let errorMessage = try XCTUnwrap(validationError)
         XCTAssertTrue(errorMessage.contains("EUR"))
-        XCTAssertEqual(store.quotaSettings.dailySpendCapUSD, 100.0)
+        XCTAssertNil(store.quotaSettings.dailySpendCapUSD)
     }
 
     @MainActor

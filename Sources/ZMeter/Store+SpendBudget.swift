@@ -62,9 +62,9 @@ extension Store {
         if enabled {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let authorized = await self.spendBudgetAlertCoordinator.requestAuthorizationIfNeeded()
+                let authorized = await spendBudgetAlertCoordinator.requestAuthorizationIfNeeded()
                 if authorized {
-                    self.evaluateSpendBudgetAlerts()
+                    evaluateSpendBudgetAlerts()
                 }
             }
         }
@@ -73,9 +73,9 @@ extension Store {
     func requestSpendBudgetNotificationAuthorizationIfNeeded() {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let authorized = await self.spendBudgetAlertCoordinator.requestAuthorizationIfNeeded()
+            let authorized = await spendBudgetAlertCoordinator.requestAuthorizationIfNeeded()
             if authorized {
-                self.evaluateSpendBudgetAlerts()
+                evaluateSpendBudgetAlerts()
             }
         }
     }

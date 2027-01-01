@@ -53,5 +53,12 @@ let zhMapExtended: [String: String] = [
     "Visible rows for %@": "%@ 的可见配额行",
     "Restore defaults": "恢复默认",
     "All rows hidden": "所有配额行已隐藏",
-    "Drag to reorder": "拖动以调整顺序"
+    "Drag to reorder": "拖动以调整顺序",
+    "Review caps": "查看预算上限",
+    "Budget notifications": "预算通知",
+    "Stored in USD": "以美元存储",
+    "Daily budget exceeded": "每日预算已超出",
+    "Daily budget near cap": "每日预算接近上限",
+    "Monthly budget exceeded": "本月预算已超出",
+    "Monthly budget near cap": "本月预算接近上限"
 ]

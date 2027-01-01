@@ -2,7 +2,7 @@ import Foundation
 import UserNotifications
 import ZMeterCore
 
-enum SpendBudgetNotificationAuthorizationStatus: Equatable, Sendable {
+enum SpendBudgetNotificationAuthStatus: Equatable, Sendable {
     case notDetermined
     case denied
     case authorized
@@ -15,7 +15,7 @@ struct SpendBudgetNotificationPayload: Equatable, Sendable {
 }
 
 protocol SpendBudgetNotificationCentering: Sendable {
-    func authorizationStatus() async -> SpendBudgetNotificationAuthorizationStatus
+    func authorizationStatus() async -> SpendBudgetNotificationAuthStatus
     func requestAuthorization() async -> Bool
     func deliver(_ payload: SpendBudgetNotificationPayload) async throws
 }
@@ -29,7 +29,7 @@ struct SystemSpendBudgetNotificationCenter: SpendBudgetNotificationCentering {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
-    func authorizationStatus() async -> SpendBudgetNotificationAuthorizationStatus {
+    func authorizationStatus() async -> SpendBudgetNotificationAuthStatus {
         guard Self.isSupportedBundle else { return .denied }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
@@ -143,7 +143,7 @@ final class SpendBudgetAlertCoordinator {
         guard !breaches.isEmpty else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = await self.deliverNewBreaches(
+            _ = await deliverNewBreaches(
                 breaches,
                 currencyContext: currencyContext,
                 agentDisplayName: agentDisplayName,
