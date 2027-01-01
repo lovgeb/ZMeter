@@ -68,7 +68,9 @@ extension StatusBarContent {
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: scopedStatuses,
             allQuotas: allQuotas,
-            hidePersonalInfo: hidePersonalInfo
+            hidePersonalInfo: hidePersonalInfo,
+            highContrastStatusColors: highContrastStatusColors,
+            statusColorOverrides: statusColorOverrides
         )
     }
 }
@@ -240,7 +242,8 @@ extension StatusBarView {
             paceSchedule: content.paceSchedule,
             now: content.paceReferenceDate,
             providerSeverities: content.providerStatuses.mapValues(\.severity),
-            layoutMode: .mergedStacked
+            layoutMode: .mergedStacked,
+            statusColorPreferences: content.statusColorPreferences
         )
         VStack(alignment: .leading, spacing: 0.5) {
             ForEach(Array(zip(content.mode.items, rows).enumerated()), id: \.element.0.id) { _, pair in

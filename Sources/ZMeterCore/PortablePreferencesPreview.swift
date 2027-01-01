@@ -102,7 +102,9 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
             current.monthlySpendCapUSD != incoming.monthlySpendCapUSD,
             current.agentMonthlySpendCapsUSD != incoming.agentMonthlySpendCapsUSD,
             current.preferredCurrency != incoming.preferredCurrency,
-            current.disableKeychainAccess != incoming.disableKeychainAccess
+            current.disableKeychainAccess != incoming.disableKeychainAccess,
+            current.highContrastStatusColors != incoming.highContrastStatusColors,
+            current.statusColorOverrides != incoming.statusColorOverrides
         ]
         return diffs.filter(\.self).count
     }

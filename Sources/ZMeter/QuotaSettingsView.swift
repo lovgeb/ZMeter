@@ -7,8 +7,9 @@ import ZMeterCore
 /// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {
     @EnvironmentObject var store: Store
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(\.colorSchemeContrast) var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var selectedTab: SettingsTab = .menuBar
     var highlightedSection: SettingsSectionAnchor?
@@ -232,6 +233,10 @@ struct QuotaSettingsView: View {
             settings: settings,
             currencyContext: store.currencyDisplayContext
         )
+        let statusColorPreferences = StatusColorPreferences(
+            highContrast: settings.highContrastStatusColors,
+            overrides: settings.statusColorOverrides
+        )
 
         return VStack(alignment: .leading, spacing: 16) {
             SettingsGroupCard(L("MENU BAR")) {
@@ -328,6 +333,10 @@ struct QuotaSettingsView: View {
 
                 CardHairline()
 
+                statusColorsSection(settings: settings)
+
+                CardHairline()
+
                 defaultStyleRow(settings: settings)
 
                 CardHairline()
@@ -395,6 +404,7 @@ struct QuotaSettingsView: View {
                 )
             }
         }
+        .statusColorPreferences(statusColorPreferences)
         .onChange(of: availableSupplementary.isEmpty) { isEmpty in
             if isEmpty {
                 showAvailableTopBarProviders = false
@@ -1915,15 +1925,27 @@ private struct QuotaSettingsPreviewWell: View {
             resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
             now: previewNow
         )
-        previewContent(mode: mode, readout: readout, stackedRows: stackedRows, now: previewNow)
-            .opacity(isSample ? 0.5 : 1.0)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.statusBarLayoutMode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.resetTimeDisplayStyle)
-            .fixedSize()
-            .help(tooltip)
+        let statusColorPreferences = StatusColorPreferences(
+            highContrast: settings.highContrastStatusColors,
+            overrides: settings.statusColorOverrides
+        )
+        previewContent(
+            mode: mode,
+            readout: readout,
+            stackedRows: stackedRows,
+            statusColorPreferences: statusColorPreferences,
+            now: previewNow
+        )
+        .statusColorPreferences(statusColorPreferences)
+        .opacity(isSample ? 0.5 : 1.0)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.statusBarLayoutMode)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.resetTimeDisplayStyle)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: statusColorPreferences)
+        .fixedSize()
+        .help(tooltip)
     }
 
     @ViewBuilder
@@ -1931,21 +1953,40 @@ private struct QuotaSettingsPreviewWell: View {
         mode: StatusBarQuotaMode,
         readout: String?,
         stackedRows: [String]?,
+        statusColorPreferences: StatusColorPreferences,
         now previewNow: Date
     ) -> some View {
         if settings.statusBarLayoutMode == .separateItems,
            settings.statusBarSourceMode != .autoLimiting,
            mode.items.count > 1
         {
-            separateItemsPreview(mode: mode, now: previewNow)
+            separateItemsPreview(
+                mode: mode,
+                statusColorPreferences: statusColorPreferences,
+                now: previewNow
+            )
         } else if let stackedRows, stackedRows.count == 2, mode.items.count == 2 {
-            stackedPreview(mode: mode, stackedRows: stackedRows, now: previewNow)
+            stackedPreview(
+                mode: mode,
+                stackedRows: stackedRows,
+                statusColorPreferences: statusColorPreferences,
+                now: previewNow
+            )
         } else {
-            mergedPreview(mode: mode, readout: readout, now: previewNow)
+            mergedPreview(
+                mode: mode,
+                readout: readout,
+                statusColorPreferences: statusColorPreferences,
+                now: previewNow
+            )
         }
     }
 
-    private func separateItemsPreview(mode: StatusBarQuotaMode, now previewNow: Date) -> some View {
+    private func separateItemsPreview(
+        mode: StatusBarQuotaMode,
+        statusColorPreferences: StatusColorPreferences,
+        now previewNow: Date
+    ) -> some View {
         HStack(alignment: .center, spacing: 4) {
             ForEach(mode.items) { item in
                 let singleMode = StatusBarQuotaMode(
@@ -1970,7 +2011,8 @@ private struct QuotaSettingsPreviewWell: View {
                             quotaOrientation: settings.quotaOrientation,
                             paceSchedule: settings.paceSchedule,
                             now: previewNow,
-                            showMonogramForSingleItem: true
+                            showMonogramForSingleItem: true,
+                            statusColorPreferences: statusColorPreferences
                         )
                         if let itemReadout {
                             Text(itemReadout)
@@ -1989,6 +2031,7 @@ private struct QuotaSettingsPreviewWell: View {
     private func stackedPreview(
         mode: StatusBarQuotaMode,
         stackedRows: [String],
+        statusColorPreferences: StatusColorPreferences,
         now previewNow: Date
     ) -> some View {
         let gauge = StatusBarQuotaGauge(
@@ -1997,7 +2040,8 @@ private struct QuotaSettingsPreviewWell: View {
             quotaOrientation: settings.quotaOrientation,
             paceSchedule: settings.paceSchedule,
             now: previewNow,
-            layoutMode: .mergedStacked
+            layoutMode: .mergedStacked,
+            statusColorPreferences: statusColorPreferences
         )
         return MetricWell(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 6) {
             VStack(alignment: .leading, spacing: 0.5) {
@@ -2017,7 +2061,12 @@ private struct QuotaSettingsPreviewWell: View {
         }
     }
 
-    private func mergedPreview(mode: StatusBarQuotaMode, readout: String?, now previewNow: Date) -> some View {
+    private func mergedPreview(
+        mode: StatusBarQuotaMode,
+        readout: String?,
+        statusColorPreferences: StatusColorPreferences,
+        now previewNow: Date
+    ) -> some View {
         MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
             HStack(alignment: .center, spacing: 4) {
                 StatusBarQuotaGauge(
@@ -2025,7 +2074,8 @@ private struct QuotaSettingsPreviewWell: View {
                     quotaOrientation: settings.quotaOrientation,
                     paceSchedule: settings.paceSchedule,
                     now: previewNow,
-                    layoutMode: settings.statusBarLayoutMode
+                    layoutMode: settings.statusBarLayoutMode,
+                    statusColorPreferences: statusColorPreferences
                 )
                 if let readout {
                     Text(readout)
@@ -2041,11 +2091,22 @@ private struct QuotaSettingsPreviewWell: View {
 }
 
 @MainActor
-private func renderStyleGlyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
+private func renderStyleGlyphImage(
+    for style: StatusBarProviderStyle,
+    colorScheme: ColorScheme,
+    colorSchemeContrast: ColorSchemeContrast = .standard,
+    statusColorPreferences: StatusColorPreferences = .default
+) -> NSImage? {
     let renderer = ImageRenderer(
-        content: StatusBarStyleGlyph(style: style)
-            .foregroundStyle(.primary)
-            .environment(\.colorScheme, colorScheme)
+        content: StatusBarStyleGlyph(
+            style: style,
+            highContrastStatusColors: statusColorPreferences.highContrast,
+            statusColorOverrides: statusColorPreferences.overrides,
+            contrastOverride: colorSchemeContrast
+        )
+        .foregroundStyle(.primary)
+        .environment(\.colorScheme, colorScheme)
+        .statusColorPreferences(statusColorPreferences)
     )
     renderer.scale = 2
     guard let image = renderer.nsImage else { return nil }
@@ -2075,6 +2136,8 @@ private struct StatusBarStyleMenuButton: View {
     let mode: Mode
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
 
     private var isProviderOverride: Bool { mode.isProviderOverride }
 
@@ -2176,7 +2239,12 @@ private struct StatusBarStyleMenuButton: View {
                 NativeMenuItem(
                     title: String(format: L("Use Default (%@)"), defaultStyle.shortTitle),
                     isSelected: customStyle == nil,
-                    image: renderStyleGlyphImage(for: defaultStyle, colorScheme: colorScheme)
+                    image: renderStyleGlyphImage(
+                        for: defaultStyle,
+                        colorScheme: colorScheme,
+                        colorSchemeContrast: colorSchemeContrast,
+                        statusColorPreferences: statusColorPreferences
+                    )
                 ) {
                     onSelect(nil)
                 },
@@ -2187,7 +2255,12 @@ private struct StatusBarStyleMenuButton: View {
             NativeMenuItem(
                 title: option.menuTitle,
                 isSelected: selectedOption == option,
-                image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
+                image: renderStyleGlyphImage(
+                    for: option,
+                    colorScheme: colorScheme,
+                    colorSchemeContrast: colorSchemeContrast,
+                    statusColorPreferences: statusColorPreferences
+                )
             ) {
                 switch mode {
                 case let .defaultStyle(_, onSelect): onSelect(option)

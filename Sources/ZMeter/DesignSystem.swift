@@ -81,22 +81,58 @@ enum ZType {
 /// Period declines intentionally use a cool slate tone so they never collide with
 /// Cache's amber-orange hue.
 enum ZColor {
-    static func positive(for colorScheme: ColorScheme) -> Color {
-        SharedQuotaColors.positive(for: colorScheme)
+    static func positive(
+        for colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard,
+        preferences: StatusColorPreferences = .default
+    ) -> Color {
+        SharedQuotaColors.positive(
+            for: colorScheme,
+            highContrast: preferences.effectiveHighContrast(for: contrast),
+            overrides: preferences.overrides
+        )
     }
 
-    static func positiveSubtle(for colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
+    static func positiveSubtle(
+        for colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard,
+        preferences: StatusColorPreferences = .default
+    ) -> Color {
+        let highContrast = preferences.effectiveHighContrast(for: contrast)
+        if highContrast || preferences.overrides.positive != nil {
+            return SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: preferences.overrides
+            )
+        }
+        return colorScheme == .dark
             ? Color.green.opacity(0.88)
             : Color(red: 0.08, green: 0.54, blue: 0.27)
     }
 
-    static func warning(for colorScheme: ColorScheme) -> Color {
-        SharedQuotaColors.warning(for: colorScheme)
+    static func warning(
+        for colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard,
+        preferences: StatusColorPreferences = .default
+    ) -> Color {
+        SharedQuotaColors.warning(
+            for: colorScheme,
+            highContrast: preferences.effectiveHighContrast(for: contrast),
+            overrides: preferences.overrides
+        )
     }
 
-    static func critical(for colorScheme: ColorScheme) -> Color {
-        SharedQuotaColors.critical(for: colorScheme)
+    static func critical(
+        for colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard,
+        preferences: StatusColorPreferences = .default
+    ) -> Color {
+        SharedQuotaColors.critical(
+            for: colorScheme,
+            highContrast: preferences.effectiveHighContrast(for: contrast),
+            overrides: preferences.overrides
+        )
     }
 
     static func declineForeground(for colorScheme: ColorScheme) -> Color {
