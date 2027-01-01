@@ -87,36 +87,35 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         settings: QuotaDisplaySettings = .default,
         context: QuotaDefaultContext = .empty,
         previousLimitingSelection: LimitingQuotaSelection? = nil,
+        frontmostProviderKey: String? = nil,
         now: Date = Date()
     ) -> StatusBarQuotaMode {
         if settings.statusBarSourceMode == .autoLimiting {
-            let selection = LimitingQuotaSelector.select(
+            return resolveAutoLimiting(
                 from: quotas,
-                hiddenProviderKeys: settings.hiddenProviderKeys,
-                previous: previousLimitingSelection,
-                now: now,
-                paceSchedule: settings.paceSchedule
+                settings: settings,
+                previousLimitingSelection: previousLimitingSelection,
+                now: now
             )
-            let matched = selection.flatMap { sel in
-                quotas.first(where: { $0.accountKey == sel.providerKey })
-            }
-            let items: [StatusBarQuotaItem] = if let selection, let matched {
-                [
+        }
+
+        if settings.statusBarSourceMode == .frontmostApp,
+           let matched = resolveFrontmostQuota(
+               from: quotas,
+               settings: settings,
+               frontmostProviderKey: frontmostProviderKey
+           )
+        {
+            return StatusBarQuotaMode(
+                items: [
                     StatusBarQuotaItem(
                         quota: matched,
-                        style: settings.resolvedStyle(forProvider: matched.accountKey),
-                        limitingWindow: selection.window
+                        style: settings.resolvedStyle(forProvider: matched.accountKey)
                     )
-                ]
-            } else {
-                []
-            }
-            return StatusBarQuotaMode(
-                items: items,
+                ],
                 placeholderStyle: settings.defaultProviderStyle,
                 quotaOrientation: settings.quotaOrientation,
-                paceSchedule: settings.paceSchedule,
-                limitingSelection: items.isEmpty ? nil : selection
+                paceSchedule: settings.paceSchedule
             )
         }
 
