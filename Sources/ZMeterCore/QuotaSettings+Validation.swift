@@ -15,4 +15,16 @@ public extension QuotaDisplaySettings {
         guard isASCIIDigits, let parsed = Int(trimmed) else { return nil }
         return (minLocalAPIPort ... maxLocalAPIPort).contains(parsed) ? parsed : nil
     }
+
+    @discardableResult
+    mutating func updateCustomProviderEndpoint(
+        _ endpoint: CustomProviderEndpointConfig?,
+        forKey rawKey: String
+    ) -> CustomProviderEntry? {
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        guard !key.isEmpty,
+              let index = customProviders.firstIndex(where: { $0.key == key }) else { return nil }
+        customProviders[index].endpoint = endpoint?.sanitized
+        return customProviders[index]
+    }
 }

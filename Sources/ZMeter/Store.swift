@@ -1846,7 +1846,8 @@ final class Store: ObservableObject {
     @discardableResult
     func saveAndTestAPIKey(
         _ rawKey: String,
-        forProvider providerKey: String = "z.ai"
+        forProvider providerKey: String = "z.ai",
+        customEndpoint: CustomProviderEndpointConfig? = nil
     ) async -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -1872,7 +1873,12 @@ final class Store: ObservableObject {
                 continuation.resume(returning: (saved, state))
             }
         }
-        let handled = handleSaveAPIKeyResult(saved: saved, state: state, context: context)
+        let handled = handleSaveAPIKeyResult(
+            saved: saved,
+            state: state,
+            context: context,
+            customEndpoint: customEndpoint
+        )
         if handled,
            providerKeyDraft(forProvider: targetKey).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
         {
@@ -1884,7 +1890,8 @@ final class Store: ObservableObject {
     private func handleSaveAPIKeyResult(
         saved: Bool,
         state: APIKeyState,
-        context: APIKeyTestContext
+        context: APIKeyTestContext,
+        customEndpoint: CustomProviderEndpointConfig? = nil
     ) -> Bool {
         guard context.revision == apiKeyStateRevision else { return false }
         guard saved else {
@@ -1907,7 +1914,7 @@ final class Store: ObservableObject {
             applyAPIKeyState(state)
         }
         quotaNoticeGeneration &+= 1
-        runProviderConnectionProbe(context: context, fromSave: true)
+        runProviderConnectionProbe(context: context, fromSave: true, customEndpoint: customEndpoint)
         return true
     }
 
@@ -2001,7 +2008,10 @@ final class Store: ObservableObject {
         quotaNoticeGeneration &+= 1
         let generation = quotaFetchGeneration
         isQuotaRefreshing = true
-        service.fetchQuota(profiles: accountProfiles) { [weak self] result, fetchedKeyState in
+        service.fetchQuota(
+            profiles: accountProfiles,
+            customProviders: quotaSettings.customProviders
+        ) { [weak self] result, fetchedKeyState in
             DispatchQueue.main.async {
                 guard let self,
                       revision == self.apiKeyStateRevision,
@@ -3287,7 +3297,10 @@ final class Store: ObservableObject {
         let noticeGeneration = quotaNoticeGeneration
         isQuotaRefreshing = true
         let keyRevision = apiKeyStateRevision
-        service.fetchQuota(profiles: accountProfiles) { [weak self] result, keyState in
+        service.fetchQuota(
+            profiles: accountProfiles,
+            customProviders: quotaSettings.customProviders
+        ) { [weak self] result, keyState in
             DispatchQueue.main.async {
                 guard let self, self.quotaFetchGeneration == generation else { return }
                 self.isQuotaRefreshing = false

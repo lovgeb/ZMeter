@@ -31,6 +31,7 @@ extension TokscaleService {
 
     func runConcurrentQuotaSources(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
         extraEnv: [String: String],
         queue: DispatchQueue
     ) -> ConcurrentQuotaFetchResults {
@@ -38,7 +39,13 @@ extension TokscaleService {
         let collector = QuotaResultsCollector()
 
         enqueueBaseCLIQuotaSources(extraEnv: extraEnv, into: group, on: queue, collector: collector)
-        enqueueSecondaryQuotaSources(profiles: profiles, into: group, on: queue, collector: collector)
+        enqueueSecondaryQuotaSources(
+            profiles: profiles,
+            customProviders: customProviders,
+            into: group,
+            on: queue,
+            collector: collector
+        )
 
         group.wait()
         return collector.snapshot()
@@ -72,6 +79,7 @@ extension TokscaleService {
 
     private func enqueueSecondaryQuotaSources(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
         into group: DispatchGroup,
         on queue: DispatchQueue,
         collector: QuotaResultsCollector
@@ -86,7 +94,12 @@ extension TokscaleService {
         group.enter()
         queue.async { [self] in
             defer { group.leave() }
-            enqueueDirectAPIBalances(profiles: profiles, into: group, on: queue) { value in
+            enqueueDirectAPIBalances(
+                profiles: profiles,
+                customProviders: customProviders,
+                into: group,
+                on: queue
+            ) { value in
                 collector.update { $0.directAPI = value }
             }
         }
@@ -133,6 +146,7 @@ extension TokscaleService {
 
     func runConcurrentQuotaSourcesAsync(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
         extraEnv: [String: String],
         queue: DispatchQueue
     ) async -> ConcurrentQuotaFetchResults {
@@ -147,7 +161,10 @@ extension TokscaleService {
         }
         async let extensions = runEnabledExtensionsAsync(on: queue)
         async let profileResults = pollActiveProfilesAsync(profiles, on: queue)
-        async let directAPI = pollDirectAPIBalancesAsync(profiles: profiles)
+        async let directAPI = pollDirectAPIBalancesAsync(
+            profiles: profiles,
+            customProviders: customProviders
+        )
         async let webSession = pollWebSessionQuotasAsync(profiles: profiles)
 
         let (profileTok, profileOmp) = await profileResults

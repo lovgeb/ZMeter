@@ -90,14 +90,29 @@ public enum DirectAPIHTTPTransport {
         return (sharedSession, false)
     }
 
+    public static func isStrictLoopbackHost(_ host: String) -> Bool {
+        let normalized = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        return normalized == "localhost" || normalized == "127.0.0.1"
+    }
+
     public static func isAllowedRequestURL(_ url: URL?) -> Bool {
+        isAllowedRequestURL(url, allowLoopbackHTTP: false)
+    }
+
+    public static func isAllowedRequestURL(_ url: URL?, allowLoopbackHTTP: Bool) -> Bool {
         guard let url,
-              url.scheme?.lowercased() == "https",
               url.user == nil,
               url.password == nil,
-              let host = url.host?.lowercased(), !host.isEmpty,
-              !URLSessionProviderStatusTransport.isLoopbackOrIPLiteral(host: host) else { return false }
-        return true
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(), !host.isEmpty else { return false }
+
+        if scheme == "https", !URLSessionProviderStatusTransport.isLoopbackOrIPLiteral(host: host) {
+            return true
+        }
+        if allowLoopbackHTTP, scheme == "http" || scheme == "https", isStrictLoopbackHost(host) {
+            return true
+        }
+        return false
     }
 
     public static func makeSessionConfiguration(timeout: TimeInterval = defaultTimeout) -> URLSessionConfiguration {
@@ -111,10 +126,11 @@ public enum DirectAPIHTTPTransport {
         _ request: URLRequest,
         maxResponseBytes: Int = defaultMaxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects,
+        allowLoopbackHTTP: Bool = false,
         configuration: URLSessionConfiguration? = nil,
         session: URLSession? = nil
     ) async throws -> DirectAPIHTTPResponse {
-        guard isAllowedRequestURL(request.url) else {
+        guard isAllowedRequestURL(request.url, allowLoopbackHTTP: allowLoopbackHTTP) else {
             throw DirectAPIBalanceError.invalidURL
         }
         try Task.checkCancellation()
@@ -124,10 +140,15 @@ public enum DirectAPIHTTPTransport {
         effectiveRequest.timeoutInterval = effectiveTimeout
         let clampedMaxBytes = max(0, maxResponseBytes)
         let clampedMaxRedirects = max(0, maxRedirects)
+        let isLoopbackRequest = allowLoopbackHTTP
+            && request.url?.host.map(isStrictLoopbackHost) == true
+        let redirectPolicy: BoundedHTTPRedirectPolicy = isLoopbackRequest
+            ? .rejectAll
+            : .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
 
         let delegate = BoundedHTTPStreamingDelegate(
             maxResponseBytes: clampedMaxBytes,
-            redirectPolicy: .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
+            redirectPolicy: redirectPolicy
         )
 
         #if canImport(FoundationNetworking)
@@ -164,9 +185,10 @@ public enum DirectAPIHTTPTransport {
         _ request: URLRequest,
         maxResponseBytes: Int = defaultMaxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects,
+        allowLoopbackHTTP: Bool = false,
         configuration: URLSessionConfiguration? = nil
     ) throws -> DirectAPIHTTPResponse {
-        guard isAllowedRequestURL(request.url) else {
+        guard isAllowedRequestURL(request.url, allowLoopbackHTTP: allowLoopbackHTTP) else {
             throw DirectAPIBalanceError.invalidURL
         }
         let effectiveTimeout = request.timeoutInterval > 0 ? request.timeoutInterval : defaultTimeout
@@ -174,8 +196,14 @@ public enum DirectAPIHTTPTransport {
         effectiveRequest.timeoutInterval = effectiveTimeout
         let clampedMaxBytes = max(0, maxResponseBytes)
         let clampedMaxRedirects = max(0, maxRedirects)
+        let isLoopbackRequest = allowLoopbackHTTP
+            && request.url?.host.map(isStrictLoopbackHost) == true
+        let redirectPolicy: BoundedHTTPRedirectPolicy = isLoopbackRequest
+            ? .rejectAll
+            : .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
 
         #if canImport(FoundationNetworking)
+            _ = redirectPolicy
             return try performBufferedRequest(
                 effectiveRequest,
                 timeout: effectiveTimeout,
@@ -187,7 +215,7 @@ public enum DirectAPIHTTPTransport {
                 effectiveRequest,
                 timeout: effectiveTimeout,
                 maxResponseBytes: clampedMaxBytes,
-                maxRedirects: clampedMaxRedirects,
+                redirectPolicy: redirectPolicy,
                 configuration: configuration
             )
         #endif
@@ -282,7 +310,7 @@ public enum DirectAPIHTTPTransport {
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
-            maxRedirects: Int,
+            redirectPolicy: BoundedHTTPRedirectPolicy,
             configuration: URLSessionConfiguration?
         ) throws -> DirectAPIHTTPResponse {
             let config = configuration ?? makeSessionConfiguration(timeout: timeout)
@@ -292,7 +320,7 @@ public enum DirectAPIHTTPTransport {
                     request: request,
                     timeout: timeout,
                     maxResponseBytes: maxResponseBytes,
-                    redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects),
+                    redirectPolicy: redirectPolicy,
                     configuration: config,
                     session: pooledSession
                 )

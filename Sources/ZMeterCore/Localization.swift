@@ -933,7 +933,31 @@ private let zhMap: [String: String] = [
         "后台刷新不会弹出钥匙串密码提示。同时支持 ZMETER_DISABLE_KEYCHAIN_ACCESS=1。",
     "Enable Keychain access above to save keys in macOS Keychain": "在上方启用钥匙串访问以将密钥保存到 macOS 钥匙串",
     "Keychain access is disabled. Credentials resolve from environment variables and local config.":
-        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。"
+        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。",
+    "OpenRouter / Credits JSON": "OpenRouter / 余额 JSON",
+    "OpenAI / Usage & Billing": "OpenAI / 用量与账单",
+    "Anthropic / Admin Limits": "Anthropic / 管理限额",
+    "LiteLLM / Key Info": "LiteLLM / 密钥信息",
+    "Custom JSON Path": "自定义 JSON 路径",
+    "JSON Path": "JSON 路径",
+    "Endpoint saved — add an API key to poll": "端点已保存 — 请添加 API 密钥以开始轮询",
+    "Endpoint settings saved": "端点设置已保存",
+    "Verified: %@ %@ (%d%% left)": "已验证：%@ %@（剩余 %d%%）",
+    "Verified: %@ %@": "已验证：%@ %@",
+    "Quota Endpoint": "额度端点",
+    "Preset": "预设",
+    "Endpoint URL": "端点 URL",
+    "Auth Header": "认证请求头",
+    "Header Name": "请求头名称",
+    "Header Prefix": "请求头前缀",
+    "Bearer (optional)": "Bearer（可选）",
+    "Currency Path": "货币路径",
+    "Remaining Path": "剩余路径",
+    "Limit Path": "限额路径",
+    "Used Path (optional)": "已用路径（可选）",
+    "Allow local HTTP (localhost / 127.0.0.1)": "允许本地 HTTP（localhost / 127.0.0.1）",
+    "Invalid HTTPS endpoint URL": "无效的 HTTPS 端点 URL",
+    "Disallowed HTTP redirect": "不允许的 HTTP 重定向"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

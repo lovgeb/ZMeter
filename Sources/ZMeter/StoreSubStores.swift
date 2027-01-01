@@ -220,6 +220,7 @@ final class SettingsStore: ObservableObject {
     }
 
     @Published var settingsExtensionSecretDrafts: [String: String] = [:]
+    @Published var settingsCustomEndpointDrafts: [String: CustomProviderEndpointDraft] = [:]
     @Published var settingsExpandedProviderKey: String?
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 

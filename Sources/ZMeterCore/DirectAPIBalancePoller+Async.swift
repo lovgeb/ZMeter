@@ -35,13 +35,14 @@ public extension DirectAPIBalancePoller {
         }
     }
 
-    /// Resolves credentials for all supported direct API providers and polls them concurrently
-    /// using bounded Swift structured concurrency without blocking GCD worker threads.
+    /// Resolves credentials for all supported direct API providers and configured custom providers,
+    /// then polls them concurrently using bounded Swift structured concurrency without blocking GCD worker threads.
     static func pollAllAsync(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         pausedProviderKeys: Set<String> = [],
+        customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil
@@ -51,6 +52,7 @@ public extension DirectAPIBalancePoller {
             environment: environment,
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedProviderKeys,
+            customProviders: customProviders,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
         guard !targets.isEmpty else { return [] }
@@ -70,18 +72,7 @@ public extension DirectAPIBalancePoller {
                 let target = targets[index]
                 nextIndex += 1
                 group.addTask {
-                    let outcome: Result<[ProviderQuota], Error>
-                    do {
-                        try Task.checkCancellation()
-                        let quota = try await fetchBalanceAsync(
-                            for: target.provider,
-                            apiKey: target.apiKey,
-                            runner: runner
-                        )
-                        outcome = .success([quota])
-                    } catch {
-                        outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
-                    }
+                    let outcome = await pollTargetAsync(target, runner: runner)
                     return (index, target.provider, outcome)
                 }
             }
@@ -97,6 +88,23 @@ public extension DirectAPIBalancePoller {
         }
 
         return slots.compactMap { $0 }
+    }
+
+    private static func pollTargetAsync(
+        _ target: ResolvedPollTarget,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner?
+    ) async -> Result<[ProviderQuota], Error> {
+        do {
+            try Task.checkCancellation()
+            let quota: ProviderQuota = if let customEntry = target.customEntry {
+                try await fetchCustomBalanceAsync(for: customEntry, apiKey: target.apiKey, runner: runner)
+            } else {
+                try await fetchBalanceAsync(for: target.provider, apiKey: target.apiKey, runner: runner)
+            }
+            return .success([quota])
+        } catch {
+            return .failure(DirectAPIHTTPTransport.mapTransportError(error))
+        }
     }
 }
 
@@ -122,6 +130,43 @@ extension DirectAPIBalancePoller {
             throw CancellationError()
         } catch {
             throw DirectAPIHTTPTransport.mapTransportError(error)
+        }
+    }
+
+    final class PollResultCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private let targetCount: Int
+        private var nextIndex = 0
+        private var remainingWorkers: Int
+        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
+
+        init(count: Int, workerCount: Int) {
+            targetCount = count
+            remainingWorkers = workerCount
+            slots = Array(repeating: nil, count: count)
+        }
+
+        func nextTargetIndex() -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard nextIndex < targetCount else { return nil }
+            let index = nextIndex
+            nextIndex += 1
+            return index
+        }
+
+        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
+            lock.lock()
+            slots[index] = value
+            lock.unlock()
+        }
+
+        func completeWorker() -> [(provider: String, result: Result<[ProviderQuota], Error>)]? {
+            lock.lock()
+            defer { lock.unlock() }
+            remainingWorkers -= 1
+            guard remainingWorkers == 0 else { return nil }
+            return slots.compactMap { $0 }
         }
     }
 }
